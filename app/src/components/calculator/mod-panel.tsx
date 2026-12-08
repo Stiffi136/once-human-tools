@@ -55,6 +55,7 @@ import {
   type ModSlotState,
   type SlotView,
 } from "./mod-view";
+import { GameText } from "./game-text";
 import { InventoryButton } from "./inventory-button";
 import { SlotGlyph } from "./slot-glyph";
 
@@ -505,9 +506,10 @@ export const ModPanel = component$<ModPanelProps>(
                         {e.title && (
                           <span class="text-sm font-medium">{e.title}</span>
                         )}
-                        <p class="text-muted-foreground text-sm text-pretty">
-                          {e.text}
-                        </p>
+                        <GameText
+                          view={e.rich}
+                          class="text-muted-foreground text-sm"
+                        />
                         {e.effects.some(isModelEffect) && (
                           <ul class="mt-0.5 flex flex-col">
                             {e.effects.filter(isModelEffect).map(effectRow)}

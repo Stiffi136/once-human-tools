@@ -50,6 +50,7 @@ import {
   type ArmorState,
   type EffectView,
 } from "./armor-view";
+import { GameText } from "./game-text";
 import { InventoryButton } from "./inventory-button";
 import { SlotGlyph } from "./slot-glyph";
 
@@ -557,9 +558,10 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                     {part.skill.name && (
                       <span class="text-sm font-medium">{part.skill.name}</span>
                     )}
-                    <p class="text-muted-foreground text-sm text-pretty">
-                      {part.skill.text}
-                    </p>
+                    <GameText
+                      view={part.skill.rich}
+                      class="text-muted-foreground text-sm"
+                    />
                     {effectList(part.skill.effects)}
                     {(part.skill.kind === "text" ||
                       part.skill.effects.some((e) => !e.inModel)) &&
@@ -624,14 +626,13 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                         {b.active && <KindBadge kind={b.kind} />}
                       </div>
                       <div class="flex min-w-0 flex-col gap-1">
-                        <p
+                        <GameText
+                          view={b.rich}
                           class={cn(
-                            "text-sm text-pretty",
+                            "text-sm",
                             b.active && "text-muted-foreground",
                           )}
-                        >
-                          {b.text}
-                        </p>
+                        />
                         {b.active && effectList(b.effects)}
                         {b.active &&
                           (b.kind === "text" ||

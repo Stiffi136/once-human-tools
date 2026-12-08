@@ -27,6 +27,13 @@ import {
   splitModName,
   sumBuckets,
 } from "../../lib/mods";
+import {
+  EMPTY_RICH,
+  richLookup,
+  richView,
+  type RichLookup,
+  type RichView,
+} from "./rich-view";
 
 // the slot settings are part of a build: see lib/builds.ts
 export {
@@ -48,6 +55,8 @@ export interface ModContext {
   keywords: KeywordData | null;
   /** Translated keyword names, e.g. "Burn" / "Verbrennung". */
   keywordNames: Partial<Record<KeywordId, string>>;
+  /** Keyword names and explanations for the texts. */
+  rich: RichLookup;
 }
 
 export interface ModItem {
@@ -70,6 +79,8 @@ export interface EntryView {
   key: string; // "sub0".."sub3", "core", "shiny"
   title: string;
   text: string;
+  /** The text with structure (numbers, keywords with explanations). */
+  rich: RichView;
   kind: "auto" | "text";
   unresolved: boolean;
   effects: EffectView[];
@@ -126,6 +137,7 @@ export function modContext(
     byCode: new Map(data.mods.map((m) => [m.code, m])),
     keywords,
     keywordNames,
+    rich: richLookup(keywords, tr),
   };
 }
 
@@ -140,6 +152,7 @@ async function entryView(
       key,
       title: "",
       text: "",
+      rich: EMPTY_RICH,
       kind: "text",
       unresolved: false,
       effects: [],
@@ -151,6 +164,7 @@ async function entryView(
     key,
     title: gameText(e.name, ctx.tr),
     text: desc,
+    rich: richView(ctx.rich, e.desc, e.descValues, ctx.tr),
     kind: r.kind,
     unresolved: r.unresolved,
     effects: r.effects.map((x, i) => ({
