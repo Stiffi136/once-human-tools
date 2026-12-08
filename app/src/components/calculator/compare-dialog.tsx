@@ -5,8 +5,8 @@ import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import { Dialog } from "../common/dialog";
 import { ITEM_QUALITY, qualityOf } from "../common/quality";
 import { Button } from "../ui";
-import type { BuildEval } from "./build-calc";
 import { fieldClass } from "./effect-controls";
+import type { BuildEvalSim } from "./sim-calc";
 
 /** Value of the build on screen in the build selection. */
 export const COMPARE_CURRENT = "current";
@@ -20,8 +20,8 @@ export interface CompareDialogProps {
   /** Build B ("" = none); it is also the comparison of the result panel. */
   selB: string;
   onSelectB$: QRL<(value: string) => void>;
-  a: BuildEval | null;
-  b: BuildEval | null;
+  a: BuildEvalSim | null;
+  b: BuildEvalSim | null;
   /** Keep a copy of the build on screen as build B. */
   onSnapshot$: QRL<() => void>;
 }
@@ -34,6 +34,11 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
   const fn = useFormatNumber();
   const a = props.a?.numbers ?? null;
   const b = props.b?.numbers ?? null;
+  const sa = props.a?.sim ?? null;
+  const sb = props.b?.sim ?? null;
+  /** DPS of a source in a simulation. */
+  const simDps = (x: typeof sa, k: "weapon" | "keyword" | "dot" | "extra") =>
+    x ? x.split[k] / x.settings.duration : undefined;
 
   const format = (x: number, kind: Kind) =>
     kind === "percent"
@@ -105,7 +110,7 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
     </tr>
   );
 
-  const card = (letter: string, e: BuildEval | null, chosen: boolean) => (
+  const card = (letter: string, e: BuildEvalSim | null, chosen: boolean) => (
     <div class="bg-background flex min-h-20 flex-col gap-1 rounded-md border px-3 py-2 text-xs">
       {e ? (
         <>
@@ -288,6 +293,41 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
                 false,
                 true,
               )}
+
+              {(sa || sb) &&
+                group(t("calc.cmp.sim@@Simulation (DPS over the fight)"))}
+              {(sa || sb) &&
+                row(
+                  t("calc.sim.dps@@Simulated DPS"),
+                  sa?.dps,
+                  sb?.dps,
+                  "number",
+                  true,
+                )}
+              {(sa || sb) &&
+                row(
+                  t("calc.weapon@@Weapon"),
+                  simDps(sa, "weapon"),
+                  simDps(sb, "weapon"),
+                )}
+              {(sa || sb) &&
+                row(
+                  t("calc.keyword@@Keyword"),
+                  simDps(sa, "keyword"),
+                  simDps(sb, "keyword"),
+                )}
+              {(sa || sb) &&
+                row(
+                  t("calc.sim.dot@@Damage over time"),
+                  simDps(sa, "dot"),
+                  simDps(sb, "dot"),
+                )}
+              {(sa || sb) &&
+                row(
+                  t("calc.sim.extra@@Extra triggers"),
+                  simDps(sa, "extra"),
+                  simDps(sb, "extra"),
+                )}
 
               {group(t("calc.hits@@Damage per hit"))}
               {row(t("calc.normal@@Normal hit"), a?.r.normal, b?.r.normal)}

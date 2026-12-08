@@ -4,7 +4,10 @@ import { LuChevronRight, LuCrosshair } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import { Hint } from "../common/hint";
 import { ITEM_QUALITY, qualityOf } from "../common/quality";
+import type { SimSettingsState } from "../../lib/builds";
 import type { BuildEval, BuildNumbers, TraitView } from "./build-calc";
+import type { SimView } from "./sim-calc";
+import { SimResult } from "./sim-result";
 
 export interface ResultPanelProps {
   /** Name and rarity of the weapon ("" without a weapon). */
@@ -18,6 +21,14 @@ export interface ResultPanelProps {
   view: TraitView | null;
   /** Build B of the comparison, null = no comparison (or B has no weapon). */
   other: BuildEval | null;
+  /** Settings of the simulation of the build (a store: the toggle and the inputs change it). */
+  simSettings: SimSettingsState;
+  /** Simulation of the build on screen (null while it is computed or in the average view). */
+  sim: SimView | null;
+  /** Simulation of build B, null = none. */
+  otherSim: SimView | null;
+  /** The build's weakspot hit rate in % (default of the simulation). */
+  weakspotDefault: string;
 }
 
 const summaryClass =
@@ -195,92 +206,132 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
         )}
 
         {res && (
+          <div
+            role="group"
+            aria-label={t("calc.sim.viewLabel@@Result")}
+            class="bg-background grid grid-cols-2 gap-1 rounded-md border p-0.5 text-xs"
+          >
+            {(["average", "sim"] as const).map((view) => (
+              <button
+                key={view}
+                type="button"
+                aria-pressed={props.simSettings.view === view}
+                class={cn(
+                  "focus-visible:ring-ring h-7 rounded-sm font-medium focus-visible:ring-1 focus-visible:outline-hidden",
+                  props.simSettings.view === view
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+                onClick$={() => (props.simSettings.view = view)}
+              >
+                {view === "average"
+                  ? t("calc.sim.viewAverage@@Average")
+                  : t("calc.sim.viewSim@@Simulation")}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {res && props.simSettings.view === "sim" && (
+          <SimResult
+            sim={props.sim}
+            settings={props.simSettings}
+            weakspotDefault={props.weakspotDefault}
+            averageDps={res.r.totalSustainedDps}
+            other={props.otherSim}
+            keywordName={v?.keywordName ?? ""}
+          />
+        )}
+
+        {res && (
           <>
             {/* total DPS */}
-            <div class="flex flex-col gap-2">
-              <div class="grid grid-cols-2 gap-2">
-                {big(
-                  t("calc.burstDps@@Burst DPS"),
-                  t(
-                    "calc.burstHint@@Damage per second while firing, without reloads. Weapon and keyword together.",
-                  ),
-                  res.r.totalBurstDps,
-                  o?.r.totalBurstDps,
-                  true,
-                )}
-                {big(
-                  t("calc.sustainedDps@@Sustained DPS"),
-                  t(
-                    "calc.sustainedHint@@Damage per second over full cycles of magazine and reload. Weapon and keyword together.",
-                  ),
-                  res.r.totalSustainedDps,
-                  o?.r.totalSustainedDps,
-                  false,
+            {props.simSettings.view !== "sim" && (
+              <div class="flex flex-col gap-2">
+                <div class="grid grid-cols-2 gap-2">
+                  {big(
+                    t("calc.burstDps@@Burst DPS"),
+                    t(
+                      "calc.burstHint@@Damage per second while firing, without reloads. Weapon and keyword together.",
+                    ),
+                    res.r.totalBurstDps,
+                    o?.r.totalBurstDps,
+                    true,
+                  )}
+                  {big(
+                    t("calc.sustainedDps@@Sustained DPS"),
+                    t(
+                      "calc.sustainedHint@@Damage per second over full cycles of magazine and reload. Weapon and keyword together.",
+                    ),
+                    res.r.totalSustainedDps,
+                    o?.r.totalSustainedDps,
+                    false,
+                  )}
+                </div>
+                {hasKwDps && kw && (
+                  <>
+                    <div
+                      class="flex h-1.5 gap-px overflow-hidden rounded-full"
+                      aria-hidden="true"
+                    >
+                      <div
+                        class="bg-primary"
+                        style={{ width: `${(1 - kwShare) * 100}%` }}
+                      />
+                      <div class="flex-1 bg-sky-400" />
+                    </div>
+                    <table class="w-full text-xs tabular-nums">
+                      <thead>
+                        <tr class="text-muted-foreground">
+                          <th class="text-left font-normal">
+                            {t("calc.split@@Share")}
+                          </th>
+                          <th class="w-12 text-right font-normal" />
+                          <th class="w-20 text-right font-normal">
+                            {t("calc.burstShort@@Burst")}
+                          </th>
+                          <th class="w-20 text-right font-normal">
+                            {t("calc.sustainedShort@@Sustained")}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td class="py-0.5">
+                            <span class="bg-primary mr-1.5 inline-block size-2 rounded-xs" />
+                            {t("calc.weapon@@Weapon")}
+                          </td>
+                          <td class="text-muted-foreground text-right">
+                            {p1(1 - kwShare)}
+                          </td>
+                          <td class="text-right font-medium">
+                            {n0(res.r.burstDps)}
+                          </td>
+                          <td class="text-right font-medium">
+                            {n0(res.r.sustainedDps)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td class="py-0.5">
+                            <span class="mr-1.5 inline-block size-2 rounded-xs bg-sky-400" />
+                            {v?.keywordName || t("calc.keyword@@Keyword")}
+                          </td>
+                          <td class="text-muted-foreground text-right">
+                            {p1(kwShare)}
+                          </td>
+                          <td class="text-right font-medium">
+                            {n0(kw.burstDps)}
+                          </td>
+                          <td class="text-right font-medium">
+                            {n0(kw.sustainedDps)}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </>
                 )}
               </div>
-              {hasKwDps && kw && (
-                <>
-                  <div
-                    class="flex h-1.5 gap-px overflow-hidden rounded-full"
-                    aria-hidden="true"
-                  >
-                    <div
-                      class="bg-primary"
-                      style={{ width: `${(1 - kwShare) * 100}%` }}
-                    />
-                    <div class="flex-1 bg-sky-400" />
-                  </div>
-                  <table class="w-full text-xs tabular-nums">
-                    <thead>
-                      <tr class="text-muted-foreground">
-                        <th class="text-left font-normal">
-                          {t("calc.split@@Share")}
-                        </th>
-                        <th class="w-12 text-right font-normal" />
-                        <th class="w-20 text-right font-normal">
-                          {t("calc.burstShort@@Burst")}
-                        </th>
-                        <th class="w-20 text-right font-normal">
-                          {t("calc.sustainedShort@@Sustained")}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td class="py-0.5">
-                          <span class="bg-primary mr-1.5 inline-block size-2 rounded-xs" />
-                          {t("calc.weapon@@Weapon")}
-                        </td>
-                        <td class="text-muted-foreground text-right">
-                          {p1(1 - kwShare)}
-                        </td>
-                        <td class="text-right font-medium">
-                          {n0(res.r.burstDps)}
-                        </td>
-                        <td class="text-right font-medium">
-                          {n0(res.r.sustainedDps)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td class="py-0.5">
-                          <span class="mr-1.5 inline-block size-2 rounded-xs bg-sky-400" />
-                          {v?.keywordName || t("calc.keyword@@Keyword")}
-                        </td>
-                        <td class="text-muted-foreground text-right">
-                          {p1(kwShare)}
-                        </td>
-                        <td class="text-right font-medium">
-                          {n0(kw.burstDps)}
-                        </td>
-                        <td class="text-right font-medium">
-                          {n0(kw.sustainedDps)}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </>
-              )}
-            </div>
+            )}
 
             {/* damage per hit */}
             <div>

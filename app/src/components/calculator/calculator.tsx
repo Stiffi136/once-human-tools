@@ -79,6 +79,7 @@ import { GameIcon } from "../game-icon/game-icon";
 import { ArmorPanel } from "./armor-panel";
 import {
   armorContext,
+  computeArmor,
   emptyArmorResult,
   type ArmorContext,
   type ArmorResult,
@@ -88,7 +89,6 @@ import {
   computeBuild,
   evaluateBuild,
   traitViewOf,
-  type BuildEval,
   type GameContext,
   type KeywordContext,
   type TraitView,
@@ -107,6 +107,12 @@ import {
   type SlotView,
 } from "./mod-view";
 import { ResultPanel } from "./result-panel";
+import {
+  simOfBuild,
+  simulateView,
+  type BuildEvalSim,
+  type SimView,
+} from "./sim-calc";
 import { TraitInfo } from "./trait-info";
 import { WEAPON_FRAME, WeaponPicker, type WeaponOption } from "./weapon-picker";
 
@@ -210,8 +216,9 @@ export const Calculator = component$(() => {
   const showCompare = useSignal(false);
   const transferMessage = useSignal("");
   const compareA = useSignal(COMPARE_CURRENT);
-  const evalA = useSignal<BuildEval | null>(null);
-  const evalB = useSignal<BuildEval | null>(null);
+  const evalA = useSignal<BuildEvalSim | null>(null);
+  const evalB = useSignal<BuildEvalSim | null>(null);
+  const simView = useSignal<SimView | null>(null);
 
   const modCtx = useSignal<NoSerialize<ModContext>>();
   const modStatus = useSignal<"loading" | "ready" | "error">("loading");
@@ -368,6 +375,33 @@ export const Calculator = component$(() => {
     );
   });
 
+  // combat simulation of the build on screen (only in the simulation view)
+  useTask$(async ({ track, cleanup }) => {
+    const w = track(() => selected.value);
+    const tv = track(() => traitView.value);
+    const views = track(() => modViews.value);
+    const kw = track(() => kwCtx.value);
+    const mods = track(() => modCtx.value);
+    const armor = track(() => armorCtx.value);
+    const json = track(() => JSON.stringify(build));
+    const b = JSON.parse(json) as BuildData;
+    if (!w || !kw || b.sim.view !== "sim") {
+      simView.value = null;
+      return;
+    }
+    let stale = false;
+    cleanup(() => (stale = true));
+    const r = await simulateView(
+      { keywords: kw, mods: mods ?? null },
+      w,
+      b,
+      tv,
+      views,
+      armor ? computeArmor(armor, b.armor) : null,
+    );
+    if (!stale) simView.value = r;
+  });
+
   /** The saved build on screen, and whether the build differs from it. */
   const active = useComputed$(
     () => saved.list.find((b) => b.id === link.activeId) ?? null,
@@ -407,8 +441,12 @@ export const Calculator = component$(() => {
       mods: mods ?? null,
       armor: armor ?? null,
     };
-    const evaluate = async (json: string) =>
-      json ? await evaluateBuild(g, JSON.parse(json) as BuildData) : null;
+    const evaluate = async (json: string): Promise<BuildEvalSim | null> => {
+      if (!json) return null;
+      const b = JSON.parse(json) as BuildData;
+      const e = await evaluateBuild(g, b);
+      return e ? { ...e, sim: await simOfBuild(g, b) } : null;
+    };
     const [a, b] = await Promise.all([evaluate(jsonA), evaluate(jsonB)]);
     evalA.value = a;
     evalB.value = b;
@@ -1121,6 +1159,10 @@ export const Calculator = component$(() => {
           numbers={res}
           view={traitView.value}
           other={link.compare ? evalB.value : null}
+          simSettings={build.sim}
+          sim={simView.value}
+          otherSim={link.compare ? (evalB.value?.sim ?? null) : null}
+          weakspotDefault={build.bonuses.weakspotHitRate}
         >
           <div
             q:slot="compare"
