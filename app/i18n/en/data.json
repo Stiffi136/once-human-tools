@@ -29,8 +29,9 @@
     "version": "Game version",
     "which": "Which folder?",
     "whichFolder": "The “Once Human” folder that contains ONCE_HUMAN.exe and script.npk.",
-    "whichLinux": "Linux (default): ~/.local/share/Steam/steamapps/common/Once Human. In the file dialog, Ctrl+H shows hidden folders such as .local.",
+    "whichHidden": "In the file dialog, Ctrl+H shows hidden folders such as .local.",
+    "whichLinux": "Linux (default):",
     "whichSteam": "Steam: right-click Once Human → Manage → Browse local files.",
-    "whichWindows": "Windows (default): C:\\Program Files (x86)\\Steam\\steamapps\\common\\Once Human"
+    "whichWindows": "Windows (default):"
   }
 }

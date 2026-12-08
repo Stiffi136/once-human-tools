@@ -11,9 +11,11 @@ import {
 import { isServer } from "@builder.io/qwik/build";
 import { inlineTranslate, useFormatNumber, useSpeakLocale } from "qwik-speak";
 import type { Value } from "../../lib/bindict";
-import { localize, table, translator } from "../../lib/data";
+import { localize, tableByKey, translator } from "../../lib/data";
 import type { StoredMeta } from "../../lib/store";
 import { gameLang } from "../../speak-config";
+import { cn } from "@qwik-ui/utils";
+import { Card, Checkbox, Input, Label } from "../ui";
 
 const LIST_MAX = 300;
 const SHOW_MAX = 100;
@@ -35,8 +37,8 @@ export const TableBrowser = component$<{ meta: Signal<StoredMeta | null> }>(
     const names = useComputed$(() => {
       const q = filter.value.trim().toLowerCase();
       return (meta.value?.keys ?? [])
-        .filter((k) => k.startsWith("data/"))
-        .map((k) => k.slice(5))
+        .filter((k) => k.startsWith("data/") || k.startsWith("client/"))
+        .map((k) => (k.startsWith("data/") ? k.slice(5) : k))
         .filter((n) => !q || n.includes(q))
         .sort();
     });
@@ -51,7 +53,7 @@ export const TableBrowser = component$<{ meta: Signal<StoredMeta | null> }>(
       error.value = "";
       try {
         const [raw, tr] = await Promise.all([
-          table(name),
+          tableByKey(name.startsWith("client/") ? name : "data/" + name),
           orig ? null : translator(gameLang(locale.lang)),
         ]);
         data.value = noSerialize({ value: localize(raw, tr) });
@@ -95,76 +97,93 @@ export const TableBrowser = component$<{ meta: Signal<StoredMeta | null> }>(
 
     const v = view.value;
     return (
-      <section class="card">
-        <h2>{t("tables.heading@@Tables")}</h2>
-        <div class="row">
-          <input
-            type="search"
-            placeholder={t("tables.search@@Search a table, e.g. gun_base")}
-            autoComplete="off"
-            bind:value={filter}
-          />
-          <label class="check">
-            <input type="checkbox" bind:checked={original} />
-            {t("tables.original@@Original game texts (Chinese)")}
-          </label>
-        </div>
-        <ul class="table-list">
-          {names.value.slice(0, LIST_MAX).map((n) => (
-            <li
-              key={n}
-              class={{ sel: n === selected.value }}
-              onClick$={() => select(n)}
-            >
-              {n}
-            </li>
-          ))}
-          {names.value.length > LIST_MAX && (
-            <li class="sub">
-              {t("tables.more@@… {{n}} more, refine the search", {
-                n: names.value.length - LIST_MAX,
-              })}
-            </li>
-          )}
-        </ul>
-
-        {selected.value && (
-          <div class="table-view">
-            <div class="row">
-              <h3>{selected.value}</h3>
-              <input
-                type="search"
-                placeholder={t("tables.filter@@Filter by key or text")}
-                autoComplete="off"
-                bind:value={keyFilter}
-              />
+      <Card.Root>
+        <Card.Header>
+          <Card.Title class="text-lg">{t("tables.heading@@Tables")}</Card.Title>
+        </Card.Header>
+        <Card.Content class="flex flex-col gap-3">
+          <div class="flex flex-wrap items-center gap-3">
+            <Input
+              type="search"
+              class="h-10 flex-1 basis-56"
+              placeholder={t("tables.search@@Search a table, e.g. gun_base")}
+              autoComplete="off"
+              bind:value={filter}
+            />
+            <div class="flex items-center gap-2">
+              <Checkbox id="orig-texts" bind:checked={original} />
+              <Label for="orig-texts" class="text-muted-foreground text-sm">
+                {t("tables.original@@Original game texts (Chinese)")}
+              </Label>
             </div>
-            {loading.value && (
-              <p class="sub">{t("tables.loading@@Loading …")}</p>
-            )}
-            {error.value && <p class="err">{error.value}</p>}
-            {v && !loading.value && (
-              <>
-                <p class="sub">
-                  {t("tables.entries@@{{n}} entries", { n: fn(v.total) })}
-                  {keyFilter.value.trim() && (
-                    <>, {t("tables.hits@@{{n}} matches", { n: fn(v.hits) })}</>
-                  )}
-                  {v.hits > SHOW_MAX && (
-                    <>
-                      ,{" "}
-                      {t("tables.firstShown@@the first {{n}} are shown", {
-                        n: SHOW_MAX,
-                      })}
-                    </>
-                  )}
-                </p>
-                <pre>{v.json}</pre>
-              </>
-            )}
           </div>
-        )}
-      </section>
+          <ul class="rounded-base max-h-64 overflow-auto border text-sm">
+            {names.value.slice(0, LIST_MAX).map((n) => (
+              <li
+                key={n}
+                class={cn(
+                  "hover:bg-accent cursor-pointer border-b px-3 py-1.5 break-all last:border-b-0",
+                  n === selected.value && "bg-accent text-primary",
+                )}
+                onClick$={() => select(n)}
+              >
+                {n}
+              </li>
+            ))}
+            {names.value.length > LIST_MAX && (
+              <li class="text-muted-foreground px-3 py-1.5">
+                {t("tables.more@@… {{n}} more, refine the search", {
+                  n: names.value.length - LIST_MAX,
+                })}
+              </li>
+            )}
+          </ul>
+
+          {selected.value && (
+            <div class="flex flex-col gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <h3 class="font-medium break-all">{selected.value}</h3>
+                <Input
+                  type="search"
+                  class="h-10 flex-1 basis-56"
+                  placeholder={t("tables.filter@@Filter by key or text")}
+                  autoComplete="off"
+                  bind:value={keyFilter}
+                />
+              </div>
+              {loading.value && (
+                <p class="text-muted-foreground text-sm">
+                  {t("tables.loading@@Loading …")}
+                </p>
+              )}
+              {error.value && <p class="text-alert text-sm">{error.value}</p>}
+              {v && !loading.value && (
+                <>
+                  <p class="text-muted-foreground text-sm">
+                    {t("tables.entries@@{{n}} entries", { n: fn(v.total) })}
+                    {keyFilter.value.trim() && (
+                      <>
+                        , {t("tables.hits@@{{n}} matches", { n: fn(v.hits) })}
+                      </>
+                    )}
+                    {v.hits > SHOW_MAX && (
+                      <>
+                        ,{" "}
+                        {t("tables.firstShown@@the first {{n}} are shown", {
+                          n: SHOW_MAX,
+                        })}
+                      </>
+                    )}
+                  </p>
+                  <pre class="rounded-base bg-background max-h-[70vh] overflow-auto p-3 text-xs break-words whitespace-pre-wrap">
+                    {v.json}
+                  </pre>
+                </>
+              )}
+            </div>
+          )}
+        </Card.Content>
+      </Card.Root>
     );
   },
 );
