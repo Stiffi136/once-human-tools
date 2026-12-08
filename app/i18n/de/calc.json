@@ -1,6 +1,7 @@
 {
   "calc": {
     "average": "Durchschnitt",
+    "basicStats": "Grundwerte",
     "bonusHint": "Trage deine Boni aus Kalibrierungen, Buffs und Effekten ein, die der Rechner nicht lesen kann. Sie kommen zu den Werten der Waffe, der Mods und der Rüstung dazu.",
     "bonuses": "Boni",
     "bucket": {
@@ -154,6 +155,7 @@
       "chancePerShot": "Chance pro Schuss",
       "elementalDmg": "Elementar-SDN",
       "elementalHint": "Zählt für das Element des Stichworts der Waffe (Verbrennung: Brand, Stromstoß: Schock, Frostvortex: Frost, Instabiler Bomber: Explosion).",
+      "features": "Waffeneigenschaften",
       "heading": "Waffeneigenschaft",
       "howBurn": "Jeder Stapel verursacht alle {{tick}} s {{base}} der Psi-Intensität als Status-SDN, {{dur}} s lang, bis zu {{n}} Stapel. Jede Auslösung fügt einen Stapel hinzu und erneuert die Dauer.",
       "howBurst": "Jede Auslösung verursacht {{base}} der Psi-Intensität als Status-SDN.",
@@ -162,6 +164,7 @@
       "howHit": "Jede Auslösung verursacht {{base}} des Angriffs als Waffen-SDN (Waffen-SDN, Krit., Schwachstelle und Schadensabfall wirken).",
       "howMark": "Markiert das Ziel: Verwundbarkeit +{{base}} für {{dur}} s.",
       "howVortex": "Jede Auslösung erzeugt einen Wirbel, der alle {{tick}} s {{base}} der Psi-Intensität als Status-SDN verursacht, {{dur}} s lang, bis zu {{n}} Wirbel gleichzeitig.",
+      "inCalc": "Im Rechner",
       "inputs": "Stichwort- und Status-SDN",
       "keywordDmg": "Stichwort-SDN",
       "keywordDmgOf": "{{name}}-SDN",

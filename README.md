@@ -65,7 +65,8 @@ The data code in `app/src/lib/` has no framework dependency:
 | `buff-effects.ts` | mod effects evaluated from the buff logic trees |
 | `keywords.ts` | weapon trait keywords (Shrapnel, Burn, ...): base values, triggers |
 | `armor.ts` | armor parts, sets and their effects; Psi Intensity of the parts |
-| `text.ts` | `cleanText`: removes the game's text markup (all displayed game texts) |
+| `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
+| `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
 | `builds.ts` | builds, saved builds and inventory: data, `localStorage` (with migration), export / import |
 
 Deployment: `.github/workflows/deploy.yml` builds and publishes the site on every push

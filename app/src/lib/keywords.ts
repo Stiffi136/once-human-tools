@@ -213,8 +213,23 @@ export interface KeywordTrigger {
   usesChanceBonus: boolean;
 }
 
+/** A keyword for the text display (buff_tag_data with is_keyword = 1). */
+export interface GlossaryEntry {
+  /** keyword_status_id = key of buff_tag_data (301 Burn … 312 Shrapnel). */
+  status: number;
+  /** Name (chs_name), e.g. "Shrapnel". */
+  name: GameText;
+  /** One-line description (simp_desc): "Deals DMG to extra parts of the enemy." */
+  short: GameText;
+  /** Explanation: buff_desc of the keyword buff (a template) with its display values. */
+  desc: GameText;
+  descValues: string[];
+}
+
 export interface KeywordData {
   list: Keyword[];
+  /** All keywords of the game with names and descriptions, by status id. */
+  glossary: Map<number, GlossaryEntry>;
   byId: Map<KeywordId, Keyword>;
   /** By keyword_status_id / mod genre_lib (301 … 312). */
   byStatus: Map<number, Keyword>;
@@ -225,8 +240,8 @@ export interface KeywordData {
 const num = (v: Value | undefined, d = 0): number => (typeof v === "number" ? v : Number(v ?? d) || d);
 
 export async function loadKeywords(getTable: GetTable): Promise<KeywordData> {
-  const [charProps, skills, buffLevels] = (await Promise.all(
-    ["data/char_property_data", "data/passive_skill_data", "data/buff_level_data"].map((n) =>
+  const [charProps, skills, buffLevels, tags] = (await Promise.all(
+    ["data/char_property_data", "data/passive_skill_data", "data/buff_level_data", "data/buff_tag_data"].map((n) =>
       getTable(n).catch(() => ({})),
     ),
   )) as Table[];
@@ -268,8 +283,22 @@ export async function loadKeywords(getTable: GetTable): Promise<KeywordData> {
       },
     };
   });
+  const glossary = new Map<number, GlossaryEntry>();
+  for (const key in tags) {
+    const r = tags[key];
+    if (!num(r.is_keyword)) continue;
+    const lv = buffLevels[`(${num(r.buff)}, 1)`];
+    glossary.set(Number(key), {
+      status: Number(key),
+      name: r.chs_name ?? key,
+      short: r.simp_desc ?? "",
+      desc: lv?.buff_desc ?? "",
+      descValues: Array.isArray(lv?.desc_value) ? (lv.desc_value as Value[]).map((v) => String(v ?? "")) : [],
+    });
+  }
   return {
     list,
+    glossary,
     byId: new Map(list.map((k) => [k.spec.id, k])),
     byStatus: new Map(list.map((k) => [k.spec.status, k])),
     attrName: (attr: string) => charProps[attr]?.attr_chs_name ?? attr,

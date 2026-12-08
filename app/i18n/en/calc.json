@@ -1,6 +1,7 @@
 {
   "calc": {
     "average": "Average",
+    "basicStats": "Basic stats",
     "bonusHint": "Add your bonuses from calibrations, buffs and effects the calculator cannot read. They add to the values of the weapon, the mods and the armor.",
     "bonuses": "Bonuses",
     "bucket": {
@@ -154,6 +155,7 @@
       "chancePerShot": "Chance per shot",
       "elementalDmg": "Elemental DMG",
       "elementalHint": "Counts for the element of the weapon's keyword (Burn: Blaze, Power Surge: Shock, Frost Vortex: Frost, Unstable Bomber: Blast).",
+      "features": "Weapon features",
       "heading": "Weapon trait",
       "howBurn": "Each stack deals {{base}} of Psi Intensity as status DMG every {{tick}} s for {{dur}} s, up to {{n}} stacks. Each trigger adds a stack and refreshes the duration.",
       "howBurst": "Each trigger deals {{base}} of Psi Intensity as status DMG.",
@@ -162,6 +164,7 @@
       "howHit": "Each trigger deals {{base}} of Attack as weapon DMG (Weapon DMG, crit, weakspot and falloff apply).",
       "howMark": "Marks the target: Vulnerability +{{base}} for {{dur}} s.",
       "howVortex": "Each trigger creates a vortex that deals {{base}} of Psi Intensity as status DMG every {{tick}} s for {{dur}} s, up to {{n}} vortices at the same time.",
+      "inCalc": "In the calculator",
       "inputs": "Keyword and status damage",
       "keywordDmg": "Keyword DMG",
       "keywordDmgOf": "{{name}} DMG",

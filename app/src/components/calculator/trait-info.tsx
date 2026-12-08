@@ -3,8 +3,8 @@ import { LuAlertTriangle } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import type { KeywordResult } from "../../lib/damage";
 import { isAbsoluteBucket } from "../../lib/mods";
-import { Badge } from "../ui";
 import type { TraitView } from "./build-calc";
+import { GameText, SectionHeading } from "./game-text";
 
 export interface TraitInfoProps {
   view: TraitView;
@@ -78,94 +78,107 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
   const isStatus = p?.kind === "dot" || p?.kind === "burst";
 
   return (
-    <div class="flex flex-col gap-2">
-      <div class="flex flex-wrap items-center gap-2">
-        <span class="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          {t("calc.kw.heading@@Weapon trait")}
-        </span>
-        <span class="text-sm font-medium">{v.traitName}</span>
-        {v.keyword && <Badge class="px-2">{v.keywordName}</Badge>}
-      </div>
-      {v.traitText && (
-        <p class="text-muted-foreground text-sm text-pretty whitespace-pre-line">
-          {v.traitText}
-        </p>
-      )}
-      {!p && (
-        <p class="text-muted-foreground text-xs">
-          {t(
-            "calc.kw.noKeyword@@This trait has no keyword the calculator knows; its effects are not included.",
-          )}
-        </p>
-      )}
-      {p && (
-        <div class="bg-background/60 flex flex-col gap-1 rounded-md border px-3 py-2">
-          <p class="text-sm text-pretty">{how}</p>
-          <p class="text-muted-foreground text-xs text-pretty">
-            {trig.kind === "chance" &&
-              (trig.usesChanceBonus
-                ? t(
-                    "calc.kw.trigChance@@Trigger from the game data: {{p}} per shot on hit; trigger chance bonuses multiply it.",
-                    { p: fromData },
-                  )
-                : t(
-                    "calc.kw.trigChanceFixed@@Trigger from the game data: {{p}} per shot on hit.",
-                    { p: fromData },
-                  ))}
-            {trig.kind === "hit" &&
-              t("calc.kw.trigHit@@Trigger from the game data: every hit.")}
-            {(trig.kind === "special" || trig.kind === "none") &&
-              t(
-                "calc.kw.trigSpecial@@The trigger depends on counters, reloads, crits or cooldowns (see the trait text). Enter the chance per shot under Bonuses, e.g. every 3 hits = 33 %.",
-              )}
-            {props.override !== null &&
-              " " +
-                t("calc.kw.trigOverride@@Your value: {{p}} per shot.", {
-                  p: own,
-                })}
-          </p>
-          {isStatus && props.psi <= 0 && (
-            <p class="text-alert flex items-center gap-1.5 text-xs">
-              <LuAlertTriangle class="size-3.5 shrink-0" />
-              {t(
-                "calc.kw.needPsi@@Status DMG needs Psi Intensity: choose armor parts with Psi Intensity or enter it under Bonuses.",
-              )}
-            </p>
-          )}
-        </div>
-      )}
-      {(v.bonuses.length > 0 || v.notIncluded.length > 0) && (
-        <div class="flex flex-col gap-1 text-xs">
-          {v.bonuses.length > 0 && (
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="text-muted-foreground">
-                {t("calc.kw.traitBonuses@@Trait bonuses in the model:")}
+    <div class="flex flex-col gap-3">
+      <SectionHeading>{t("calc.kw.features@@Weapon features")}</SectionHeading>
+      {(v.feature || v.traitText.paragraphs.length > 0) && (
+        <div class="bg-background/60 overflow-hidden rounded-md border">
+          {v.feature && (
+            <div class="flex flex-col gap-0.5 border-b px-3 py-2">
+              <span class="text-sm font-medium text-amber-400">
+                [{v.feature.name}]
               </span>
-              {v.bonuses.map((x, i) => (
-                <span
-                  key={i}
-                  class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap"
-                >
-                  {x.name}{" "}
-                  <span class="text-emerald-300 tabular-nums">
-                    {isAbsoluteBucket(x.bucket)
-                      ? `+${n2(x.value)}`
-                      : `+${p1(x.value)}`}
-                  </span>
-                </span>
-              ))}
+              {v.feature.short && (
+                <span class="text-sm">{v.feature.short}</span>
+              )}
             </div>
           )}
-          {v.notIncluded.length > 0 && (
-            <p class="text-muted-foreground/80 text-pretty">
-              {t(
-                "calc.kw.traitNotIncluded@@Not included (conditional, add them under Bonuses if needed):",
-              )}{" "}
-              {v.notIncluded.join(", ")}
-            </p>
-          )}
+          <GameText
+            view={v.traitText}
+            bullets
+            class="px-3 text-sm leading-relaxed"
+          />
         </div>
       )}
+      <div class="flex flex-col gap-2 border-t border-dashed pt-3">
+        <span class="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+          {t("calc.kw.inCalc@@In the calculator")}
+        </span>
+        {!p && (
+          <p class="text-muted-foreground text-xs">
+            {t(
+              "calc.kw.noKeyword@@This trait has no keyword the calculator knows; its effects are not included.",
+            )}
+          </p>
+        )}
+        {p && (
+          <div class="bg-background/60 flex flex-col gap-1 rounded-md border px-3 py-2">
+            <p class="text-sm text-pretty">{how}</p>
+            <p class="text-muted-foreground text-xs text-pretty">
+              {trig.kind === "chance" &&
+                (trig.usesChanceBonus
+                  ? t(
+                      "calc.kw.trigChance@@Trigger from the game data: {{p}} per shot on hit; trigger chance bonuses multiply it.",
+                      { p: fromData },
+                    )
+                  : t(
+                      "calc.kw.trigChanceFixed@@Trigger from the game data: {{p}} per shot on hit.",
+                      { p: fromData },
+                    ))}
+              {trig.kind === "hit" &&
+                t("calc.kw.trigHit@@Trigger from the game data: every hit.")}
+              {(trig.kind === "special" || trig.kind === "none") &&
+                t(
+                  "calc.kw.trigSpecial@@The trigger depends on counters, reloads, crits or cooldowns (see the trait text). Enter the chance per shot under Bonuses, e.g. every 3 hits = 33 %.",
+                )}
+              {props.override !== null &&
+                " " +
+                  t("calc.kw.trigOverride@@Your value: {{p}} per shot.", {
+                    p: own,
+                  })}
+            </p>
+            {isStatus && props.psi <= 0 && (
+              <p class="text-alert flex items-center gap-1.5 text-xs">
+                <LuAlertTriangle class="size-3.5 shrink-0" />
+                {t(
+                  "calc.kw.needPsi@@Status DMG needs Psi Intensity: choose armor parts with Psi Intensity or enter it under Bonuses.",
+                )}
+              </p>
+            )}
+          </div>
+        )}
+        {(v.bonuses.length > 0 || v.notIncluded.length > 0) && (
+          <div class="flex flex-col gap-1 text-xs">
+            {v.bonuses.length > 0 && (
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-muted-foreground">
+                  {t("calc.kw.traitBonuses@@Trait bonuses in the model:")}
+                </span>
+                {v.bonuses.map((x, i) => (
+                  <span
+                    key={i}
+                    class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap"
+                  >
+                    {x.name}{" "}
+                    <span class="text-emerald-300 tabular-nums">
+                      {isAbsoluteBucket(x.bucket)
+                        ? `+${n2(x.value)}`
+                        : `+${p1(x.value)}`}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
+            {v.notIncluded.length > 0 && (
+              <p class="text-muted-foreground/80 text-pretty">
+                {t(
+                  "calc.kw.traitNotIncluded@@Not included (conditional, add them under Bonuses if needed):",
+                )}{" "}
+                {v.notIncluded.join(", ")}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 });

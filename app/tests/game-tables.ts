@@ -79,3 +79,29 @@ export function englishTranslator(): (v: Value) => string {
     return typeof v === "string" ? v : "";
   };
 }
+
+/** Game text translator for a language ("en", "de"), like translator() in src/lib/data.ts. */
+export function languageTranslator(lang: string): (text: string) => string {
+  const map = new Map<string, string>();
+  for (const f of ["", "_v1", "_v2", "_v3", "_v4"]) {
+    const file = path.join(
+      JSON_DIR,
+      "translate",
+      `translate_data_${lang}${f}.json`,
+    );
+    if (!fs.existsSync(file)) continue;
+    const d = JSON.parse(fs.readFileSync(file, "utf8")) as Record<
+      string,
+      string
+    >;
+    for (const k in d) map.set(k, d[k]);
+  }
+  return (text: string) => {
+    const hit = map.get(text);
+    if (hit !== undefined) return hit;
+    const i = text.indexOf("_$S@");
+    if (i < 0) return text;
+    const s = text.slice(0, i);
+    return map.get(s) ?? s;
+  };
+}

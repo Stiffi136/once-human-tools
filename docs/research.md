@@ -392,6 +392,25 @@ Spreading Marks, United We Stand, Durable / Portable / Final Territory (area buf
 allies), Reckless Bomber (crit rate → bomber DMG, computed at runtime), Bombardier Souvenir,
 Heavy Explosives, Shock Diffusion.
 
+### Game text markup (weapon traits, mod and armor effects)
+
+The text of a trait is `buff_level_data[(trait buff, 1)].buff_desc` with `desc_value` for `{n}`.
+Structure in the raw text (parsed by `lib/rich-text.ts`, shown by `game-text.tsx`):
+
+- `\n` = one paragraph = one bullet in the game's item panel (some texts begin with `▪` or a space).
+- `#[k=b4]40%#l`: number or stat highlight (turquoise); `#[k=b5]…#l`: keyword colour (gold);
+  other `k=bNN`: item quality, element type; `#c2bfba4…#n`: colour (2bfba4 turquoise, d1356a red);
+  `#7#+5%#7#`, `#12#…#12#`: highlight between two equal marks.
+- `#[u]#[k=b5]#E(KEYWORD:{param})Shrapnel#e#l#[/u]`: keyword (gold, underlined, with an explanation
+  in the game). `{param}` is filled by the game; the tag name is translated (`STICHWORT`,
+  `SCHLÜSSELWORT` …). The app finds the keyword by its name. A few texts have `#E(…)#l` without `#e`
+  and the German text has the variant name "Brand" for Burn.
+- `[Reverb]` / `【残响】`: a status the trait defines itself (plain text in brackets).
+- Panel title and description of the keyword: `buff_tag_data[keyword_status_id]` (`is_keyword` 1):
+  `chs_name`, `simp_desc` ("Deals DMG to extra parts of the enemy."), `buff` (keyword buff, its
+  `buff_desc` is the explanation in the tooltip).
+- Armor set effects (`suit_data.affix_suit_value_list`) have no markup, the numbers are plain text.
+
 ### Assumptions and open points
 
 - The formulas follow the internal descriptions and the community model; the damage code

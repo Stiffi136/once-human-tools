@@ -96,6 +96,7 @@ import {
 import { BuildBar, BuildsDialog, type BuildRow } from "./builds-ui";
 import { COMPARE_CURRENT, CompareDialog } from "./compare-dialog";
 import { fieldClass } from "./effect-controls";
+import { SectionHeading } from "./game-text";
 import { InventoryButton } from "./inventory-button";
 import { InventoryDialog, type InventoryView } from "./inventory-dialog";
 import { ModPanel } from "./mod-panel";
@@ -154,12 +155,22 @@ const NumberField = component$<{
   </div>
 ));
 
-/** A base value of the weapon in the value grid. */
-const Stat = component$<{ label: string; value: string }>(
+/** The main numbers of the weapon, large and centred (like the game's "Basic Stats"). */
+const BigStat = component$<{ label: string; value: string }>(
   ({ label, value }) => (
-    <div class="bg-background flex flex-col px-3 py-1.5">
-      <dt class="text-muted-foreground truncate text-xs">{label}</dt>
-      <dd class="text-sm font-medium tabular-nums">{value}</dd>
+    <div class="flex flex-col items-center gap-0.5 px-3 py-2.5">
+      <dt class="text-muted-foreground text-xs font-medium">{label}</dt>
+      <dd class="text-xl font-semibold tabular-nums">{value}</dd>
+    </div>
+  ),
+);
+
+/** A smaller value of the weapon: label left, value right. */
+const StatRow = component$<{ label: string; value: string }>(
+  ({ label, value }) => (
+    <div class="flex items-baseline justify-between gap-3 border-b border-dashed py-1.5 text-sm">
+      <dt class="text-muted-foreground">{label}</dt>
+      <dd class="font-medium tabular-nums">{value}</dd>
     </div>
   ),
 );
@@ -289,9 +300,11 @@ export const Calculator = component$(() => {
       })();
       void (async () => {
         try {
-          armorCtx.value = noSerialize(
-            armorContext(await loadArmor(tableByKey, ev), tr),
-          );
+          const [data, keywords] = await Promise.all([
+            loadArmor(tableByKey, ev),
+            keywordsLoaded,
+          ]);
+          armorCtx.value = noSerialize(armorContext(data, tr, keywords));
           armorStatus.value = "ready";
         } catch {
           armorStatus.value = "error";
@@ -851,48 +864,55 @@ export const Calculator = component$(() => {
                   </div>
                 </div>
 
-                <dl class="bg-border grid grid-cols-4 gap-px overflow-hidden rounded-md border xl:grid-cols-8">
-                  <Stat
-                    label={t("calc.damage@@Damage")}
-                    value={
-                      w.pellets > 1
-                        ? `${n0(res.attack)} × ${w.pellets}`
-                        : n0(res.attack)
-                    }
-                  />
-                  <Stat
-                    label={t("calc.fireRate@@Fire rate")}
-                    value={`${w.rpm} RPM`}
-                  />
-                  <Stat
-                    label={t("calc.magazine@@Magazine")}
-                    value={String(w.magazine)}
-                  />
-                  <Stat
-                    label={t("calc.reload@@Reload")}
-                    value={`${n1(w.reloadSeconds)} s`}
-                  />
-                  <Stat
-                    label={t("calc.critRate@@Crit rate")}
-                    value={p1(res.base.critRate)}
-                  />
-                  <Stat
-                    label={t("calc.critDmg@@Crit DMG")}
-                    value={p1(res.base.critDmg)}
-                  />
-                  <Stat
-                    label={t("calc.weakspotDmg@@Weakspot DMG")}
-                    value={p1(res.base.weakspotDmg)}
-                  />
-                  <Stat
-                    label={t("calc.range@@Range")}
-                    value={
-                      w.falloff
-                        ? `${n1(w.falloff.fullRange)} m`
-                        : String(w.range)
-                    }
-                  />
-                </dl>
+                <div class="flex flex-col gap-2">
+                  <SectionHeading>
+                    {t("calc.basicStats@@Basic stats")}
+                  </SectionHeading>
+                  <dl class="bg-background/60 grid grid-cols-3 divide-x divide-dashed rounded-md border">
+                    <BigStat
+                      label={t("calc.damage@@Damage")}
+                      value={
+                        w.pellets > 1
+                          ? `${n0(res.attack)} × ${w.pellets}`
+                          : n0(res.attack)
+                      }
+                    />
+                    <BigStat
+                      label={t("calc.fireRate@@Fire rate")}
+                      value={`${w.rpm} RPM`}
+                    />
+                    <BigStat
+                      label={t("calc.magazine@@Magazine")}
+                      value={String(w.magazine)}
+                    />
+                  </dl>
+                  <dl class="grid grid-cols-2 gap-x-6 px-1">
+                    <StatRow
+                      label={t("calc.critRate@@Crit rate")}
+                      value={p1(res.base.critRate)}
+                    />
+                    <StatRow
+                      label={t("calc.reload@@Reload")}
+                      value={`${n1(w.reloadSeconds)} s`}
+                    />
+                    <StatRow
+                      label={t("calc.critDmg@@Crit DMG")}
+                      value={p1(res.base.critDmg)}
+                    />
+                    <StatRow
+                      label={t("calc.range@@Range")}
+                      value={
+                        w.falloff
+                          ? `${n1(w.falloff.fullRange)} m`
+                          : String(w.range)
+                      }
+                    />
+                    <StatRow
+                      label={t("calc.weakspotDmg@@Weakspot DMG")}
+                      value={p1(res.base.weakspotDmg)}
+                    />
+                  </dl>
+                </div>
 
                 {traitView.value && (
                   <div class="border-t pt-3">

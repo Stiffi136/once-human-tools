@@ -7,7 +7,7 @@
 import type { BuffEvaluator } from "../../lib/buff-effects";
 import type { Bonuses, BuildData } from "../../lib/builds";
 import { computeDamage, type DamageResult } from "../../lib/damage";
-import { gameText, localize, tableByKey, type Translate } from "../../lib/data";
+import { gameText, tableByKey, type Translate } from "../../lib/data";
 import {
   keywordBonusesOf,
   keywordOfStatus,
@@ -18,12 +18,7 @@ import {
   type KeywordParams,
   type KeywordTrigger,
 } from "../../lib/keywords";
-import {
-  formatDesc,
-  sumBuckets,
-  type BucketValue,
-  type ModelBucket,
-} from "../../lib/mods";
+import { sumBuckets, type BucketValue, type ModelBucket } from "../../lib/mods";
 import type { GetTable, Weapon } from "../../lib/weapons";
 import {
   armorResult,
@@ -33,12 +28,15 @@ import {
   type ArmorResult,
 } from "./armor-view";
 import { slotBonuses, slotView, type ModContext } from "./mod-view";
+import { EMPTY_RICH, richLookup, richView, type RichView } from "./rich-view";
 
 /** The keyword of a weapon (plain data, serializable). */
 export interface TraitView {
-  /** Trait name and text (translated). */
+  /** Trait name (translated) and its text with structure and keyword explanations. */
   traitName: string;
-  traitText: string;
+  traitText: RichView;
+  /** Keyword title of the trait text ("Shrapnel" and its one-line description), if any. */
+  feature: { name: string; short: string } | null;
   /** Keyword (null: the trait has no keyword the calculator knows). */
   keyword: KeywordId | null;
   keywordName: string;
@@ -77,6 +75,7 @@ export async function traitViewOf(
     trait.buffId ? traitText(getTable, trait.buffId) : null,
   ]);
   const tx = (v: Parameters<typeof gameText>[0]) => gameText(v, c.tr);
+  const lookup = richLookup(c.data, c.tr);
   // the trait's own attribute changes: static ones count, conditional ones are listed
   const own = trait.buffId ? await c.ev.evaluate(trait.buffId, 1) : null;
   const bonuses: TraitView["bonuses"] = [];
@@ -96,9 +95,8 @@ export async function traitViewOf(
   }
   return {
     traitName: traitName || trait.code,
-    traitText: txt
-      ? formatDesc(String(localize(txt.desc, c.tr)), txt.values)
-      : "",
+    traitText: txt ? richView(lookup, txt.desc, txt.values, c.tr) : EMPTY_RICH,
+    feature: lookup.keyword(trait.keywordStatus),
     keyword: k?.spec.id ?? null,
     keywordName: k ? tx(k.name) : "",
     params: k ? { ...k.params } : null,

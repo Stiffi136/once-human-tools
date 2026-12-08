@@ -19,6 +19,13 @@ import type { ArmorSlotState, ArmorState } from "../../lib/builds";
 import { gameText, localize, type Translate } from "../../lib/data";
 import { type BucketValue, sumBuckets } from "../../lib/mods";
 import { customValue } from "./mod-view";
+import {
+  richLookup,
+  richView,
+  type RichLookup,
+  type RichView,
+} from "./rich-view";
+import type { KeywordData } from "../../lib/keywords";
 
 // the armor state is part of a build: see lib/builds.ts
 export {
@@ -45,11 +52,14 @@ export interface ArmorContext {
   tr: Translate | null;
   items: ArmorItem[];
   setNames: Map<number, string>;
+  /** Keyword names and explanations for the texts. */
+  rich: RichLookup;
 }
 
 export function armorContext(
   data: ArmorData,
   tr: Translate | null,
+  keywords: KeywordData | null = null,
 ): ArmorContext {
   const setNames = new Map<number, string>(
     data.sets.map((s) => [s.id, gameText(s.name, tr)]),
@@ -68,7 +78,7 @@ export function armorContext(
     };
   });
   items.sort((a, b) => a.name.localeCompare(b.name));
-  return { data, tr, items, setNames };
+  return { data, tr, items, setNames, rich: richLookup(keywords, tr) };
 }
 
 /** Effects of a source for display: the instances with the name of the attribute. */
@@ -80,6 +90,7 @@ export interface BonusView {
   pieces: number;
   active: boolean;
   text: string;
+  rich: RichView;
   /** "auto": the calculator reads at least one effect; "text": nothing is calculated. */
   kind: "auto" | "text";
   /** Instances of the effects (empty while the bonus is not active). */
@@ -112,6 +123,7 @@ export interface PartView {
   skill: {
     name: string;
     text: string;
+    rich: RichView;
     kind: "auto" | "text";
     effects: EffectView[];
     source: string;
@@ -193,6 +205,12 @@ export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
               String(localize(part.skill.text, ctx.tr)),
               part.skill.descValues,
             ),
+            rich: richView(
+              ctx.rich,
+              part.skill.text,
+              part.skill.descValues,
+              ctx.tr,
+            ),
             kind: part.skill.effect.kind,
             effects: effectViews(source),
             source,
@@ -217,6 +235,7 @@ export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
           pieces: b.pieces,
           active,
           text: describe(String(localize(b.text, ctx.tr)), b.descValues),
+          rich: richView(ctx.rich, b.text, b.descValues, ctx.tr),
           kind: b.effect.kind,
           effects: active ? effectViews(source) : [],
           source,
