@@ -1,0 +1,668 @@
+/**
+ * Builds, saved builds and the inventory: the data, how it is kept in localStorage, the
+ * migration of older settings, and the export / import as JSON.
+ *
+ * A build is everything the calculator needs: the weapon (tier, stars), the mods of the 7
+ * slots, the 6 armor parts, the effect settings and the manual bonuses. It is plain JSON.
+ *
+ * localStorage keys (the number is the format version of that key):
+ *   oh-current-v2    the build in the calculator, the saved build it belongs to, the comparison
+ *   oh-builds-v1     the saved builds
+ *   oh-inventory-v1  the player's own items (weapons, mods, armor parts)
+ * Older keys, read once when oh-current-v2 does not exist yet (they are not changed):
+ *   oh-calculator-v1 weapon, tier, stars, bonuses, mod slots
+ *   oh-armor-v1      armor slots, effect settings, own bonuses
+ *
+ * No framework code here. The functions take the storage as a parameter (tests use a Map).
+ */
+import { ARMOR_SLOTS, type ArmorSlot } from "./armor";
+import type { EffectSetting } from "./buff-effects";
+import { MOD_SLOTS, type ModelBucket, type ModSlot } from "./mods";
+
+// ---------------------------------------------------------------- build data
+
+/** A bonus the user assigns to a text effect (percent as typed). */
+export interface CustomBonus {
+  bucket: ModelBucket;
+  value: string;
+}
+
+export interface ModSlotState {
+  slot: ModSlot;
+  code: string | null;
+  level: number;
+  shiny: boolean;
+  /** Per effect key ("core:0", "sub2:1", "shiny:0"). Missing = default (on, all stacks). */
+  effects: Record<string, EffectSetting>;
+  custom: CustomBonus[];
+}
+
+export const MAX_MOD_LEVEL = 17;
+
+export const defaultSlots = (): ModSlotState[] =>
+  MOD_SLOTS.map((slot) => ({ slot, code: null, level: MAX_MOD_LEVEL, shiny: false, effects: {}, custom: [] }));
+
+const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+
+const clampInt = (x: unknown, min: number, max: number, fallback: number): number =>
+  typeof x === "number" && Number.isFinite(x) ? Math.min(max, Math.max(min, Math.round(x))) : fallback;
+
+function restoreCustom(raw: unknown): CustomBonus[] {
+  if (!Array.isArray(raw)) return [];
+  return (raw as Partial<CustomBonus>[])
+    .filter((c) => c && typeof c.value === "string" && typeof c.bucket === "string")
+    .map((c) => ({ bucket: c.bucket as ModelBucket, value: c.value as string }));
+}
+
+function restoreEffects(raw: unknown): Record<string, EffectSetting> {
+  const out: Record<string, EffectSetting> = {};
+  if (!isObject(raw)) return out;
+  for (const k in raw) {
+    const e = raw[k];
+    if (!isObject(e) || typeof e.stacks !== "number" || !Number.isFinite(e.stacks)) continue;
+    out[k] = {
+      on: e.on !== false,
+      stacks: e.stacks,
+      uptime: typeof e.uptime === "number" && Number.isFinite(e.uptime) ? Math.min(1, Math.max(0, e.uptime)) : 1,
+    };
+  }
+  return out;
+}
+
+/** Restore mod slot settings from stored data (unknown or broken entries are dropped). */
+export function restoreSlots(raw: unknown): ModSlotState[] {
+  const out = defaultSlots();
+  if (!Array.isArray(raw)) return out;
+  for (const r of raw as Partial<ModSlotState>[]) {
+    const s = out.find((x) => x.slot === r?.slot);
+    if (!s) continue;
+    s.code = typeof r.code === "string" ? r.code : null;
+    s.level = clampInt(r.level, 1, MAX_MOD_LEVEL, MAX_MOD_LEVEL);
+    s.shiny = !!r.shiny;
+    s.effects = restoreEffects(r.effects);
+    s.custom = restoreCustom(r.custom);
+  }
+  return out;
+}
+
+export interface ArmorSlotState {
+  slot: ArmorSlot;
+  /** ArmorPart.id (item number of tier 1), null = empty. */
+  id: string | null;
+  tier: number;
+  star: number;
+}
+
+export interface ArmorState {
+  slots: ArmorSlotState[];
+  /** Settings per effect key ("set:1007:3:0", "part:top:0"). Missing = default (on, all stacks, always). */
+  effects: Record<string, EffectSetting>;
+  /** Own bonuses for effects the calculator cannot read, per source key ("set:1007:4", "part:top"). */
+  custom: Record<string, CustomBonus[]>;
+}
+
+export const defaultArmorState = (): ArmorState => ({
+  slots: ARMOR_SLOTS.map((slot) => ({ slot, id: null, tier: 5, star: 1 })),
+  effects: {},
+  custom: {},
+});
+
+/** Restore the armor state from stored data (unknown or broken entries are dropped). */
+export function restoreArmorState(raw: unknown): ArmorState {
+  const out = defaultArmorState();
+  if (!isObject(raw)) return out;
+  if (Array.isArray(raw.slots)) {
+    for (const x of raw.slots as Partial<ArmorSlotState>[]) {
+      const s = out.slots.find((y) => y.slot === x?.slot);
+      if (!s) continue;
+      s.id = typeof x.id === "string" ? x.id : null;
+      s.tier = clampInt(x.tier, 1, 9, 5);
+      s.star = clampInt(x.star, 1, 9, 1);
+    }
+  }
+  out.effects = restoreEffects(raw.effects);
+  if (isObject(raw.custom)) {
+    for (const k in raw.custom) {
+      const l = restoreCustom(raw.custom[k]);
+      if (l.length) out.custom[k] = l;
+    }
+  }
+  return out;
+}
+
+/** Manual bonus inputs of the calculator (strings, as typed; percent, metres or plain numbers). */
+export interface Bonuses {
+  weaponDmg: string;
+  critRate: string;
+  critDmg: string;
+  weakspotDmg: string;
+  enemyDmg: string;
+  vulnerability: string;
+  weakspotHitRate: string;
+  /** Distance to the target in m, empty = no falloff. */
+  distance: string;
+  /** More Psi Intensity (flat) besides armor and mods: weapon, character, buffs. */
+  psi: string;
+  statusDmg: string;
+  /** Elemental DMG of the keyword's element. */
+  elementalDmg: string;
+  /** DMG bonus of the weapon's keyword (Burn DMG, Shrapnel DMG, ...). */
+  keywordDmg: string;
+  /** Trigger chance per shot in %, empty = from the game data. */
+  trigger: string;
+}
+
+export const DEFAULT_BONUSES: Bonuses = {
+  weaponDmg: "0",
+  critRate: "0",
+  critDmg: "0",
+  weakspotDmg: "0",
+  enemyDmg: "0",
+  vulnerability: "0",
+  weakspotHitRate: "0",
+  distance: "",
+  psi: "0",
+  statusDmg: "0",
+  elementalDmg: "0",
+  keywordDmg: "0",
+  trigger: "",
+};
+
+export function restoreBonuses(raw: unknown): Bonuses {
+  const out = { ...DEFAULT_BONUSES };
+  if (!isObject(raw)) return out;
+  for (const k of Object.keys(out) as (keyof Bonuses)[]) {
+    const v = raw[k];
+    if (typeof v === "string") out[k] = v;
+    else if (typeof v === "number" && Number.isFinite(v)) out[k] = String(v);
+  }
+  return out;
+}
+
+/** Everything of one build. Plain JSON. */
+export interface BuildData {
+  /** Weapon blueprint number, null = no weapon. */
+  weaponId: string | null;
+  tier: number;
+  star: number;
+  bonuses: Bonuses;
+  /** The 7 mod slots (weapon + armor). */
+  mods: ModSlotState[];
+  armor: ArmorState;
+}
+
+export const defaultBuild = (): BuildData => ({
+  weaponId: null,
+  tier: 5,
+  star: 1,
+  bonuses: { ...DEFAULT_BONUSES },
+  mods: defaultSlots(),
+  armor: defaultArmorState(),
+});
+
+/** A complete, independent build from stored or imported data (broken parts get defaults). */
+export function restoreBuild(raw: unknown): BuildData {
+  const out = defaultBuild();
+  if (!isObject(raw)) return out;
+  out.weaponId = typeof raw.weaponId === "string" ? raw.weaponId : null;
+  out.tier = clampInt(raw.tier, 1, 9, 5);
+  out.star = clampInt(raw.star, 1, 9, 1);
+  out.bonuses = restoreBonuses(raw.bonuses);
+  out.mods = restoreSlots(raw.mods);
+  out.armor = restoreArmorState(raw.armor);
+  return out;
+}
+
+/** A deep copy without references to the source (also of a reactive store). */
+export const cloneBuild = (b: BuildData): BuildData => restoreBuild(JSON.parse(JSON.stringify(b)));
+
+/** Whether two builds are the same in every setting. */
+export const sameBuild = (a: BuildData, b: BuildData): boolean =>
+  JSON.stringify(cloneBuild(a)) === JSON.stringify(cloneBuild(b));
+
+/** Whether a build has no weapon, no mod and no armor part (bonuses do not count). */
+export const isEmptyBuild = (b: BuildData): boolean =>
+  !b.weaponId && b.mods.every((m) => !m.code) && b.armor.slots.every((s) => !s.id);
+
+// ---------------------------------------------------------------- saved builds
+
+export interface SavedBuild {
+  id: string;
+  name: string;
+  /** Time of the last save (ms since 1970). */
+  updatedAt: number;
+  build: BuildData;
+}
+
+export type IdSource = () => string;
+
+/** A random id (not a secret: it only has to be unique in the lists). */
+export const newId: IdSource = () =>
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** An id from the source that no entry of the list has. */
+function freshId(id: IdSource, list: { id: string }[]): string {
+  for (;;) {
+    const x = id();
+    if (!list.some((e) => e.id === x)) return x;
+  }
+}
+
+/** "Name", or "Name (2)", "Name (3)" … if the name is taken. */
+export function uniqueName(name: string, taken: string[]): string {
+  const base = name.trim() || "Build";
+  if (!taken.includes(base)) return base;
+  const stem = base.replace(/ \(\d+\)$/, "");
+  for (let i = 2; ; i++) {
+    const n = `${stem} (${i})`;
+    if (!taken.includes(n)) return n;
+  }
+}
+
+function restoreSaved(raw: unknown, id: IdSource = newId): SavedBuild[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SavedBuild[] = [];
+  const ids = new Set<string>();
+  for (const r of raw as unknown[]) {
+    if (!isObject(r) || !isObject(r.build)) continue;
+    let bid = typeof r.id === "string" && r.id ? r.id : id();
+    if (ids.has(bid)) bid = id();
+    ids.add(bid);
+    out.push({
+      id: bid,
+      name: typeof r.name === "string" && r.name.trim() ? r.name.trim() : "Build",
+      updatedAt: typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt) ? r.updatedAt : 0,
+      build: restoreBuild(r.build),
+    });
+  }
+  return out;
+}
+
+/** Save a build as a new entry (the name is made unique). Returns the new list and the id. */
+export function addBuild(
+  list: SavedBuild[],
+  name: string,
+  build: BuildData,
+  now = Date.now(),
+  id: IdSource = newId,
+): { list: SavedBuild[]; id: string } {
+  const entry: SavedBuild = {
+    id: freshId(id, list),
+    name: uniqueName(
+      name,
+      list.map((b) => b.name),
+    ),
+    updatedAt: now,
+    build: cloneBuild(build),
+  };
+  return { list: [...list, entry], id: entry.id };
+}
+
+/** Overwrite a saved build (and its name, if given). An unknown id changes nothing. */
+export function updateBuild(
+  list: SavedBuild[],
+  id: string,
+  build: BuildData,
+  name?: string,
+  now = Date.now(),
+): SavedBuild[] {
+  return list.map((b) => {
+    if (b.id !== id) return b;
+    const others = list.filter((x) => x.id !== id).map((x) => x.name);
+    return {
+      id,
+      name: name !== undefined && name.trim() ? uniqueName(name, others) : b.name,
+      updatedAt: now,
+      build: cloneBuild(build),
+    };
+  });
+}
+
+export function renameBuild(list: SavedBuild[], id: string, name: string): SavedBuild[] {
+  if (!name.trim()) return list;
+  const others = list.filter((x) => x.id !== id).map((x) => x.name);
+  return list.map((b) => (b.id === id ? { ...b, name: uniqueName(name, others) } : b));
+}
+
+/** Copy a saved build; the copy comes right after the original. */
+export function duplicateBuild(
+  list: SavedBuild[],
+  id: string,
+  now = Date.now(),
+  newIdOf: IdSource = newId,
+): { list: SavedBuild[]; id: string | null } {
+  const i = list.findIndex((b) => b.id === id);
+  if (i < 0) return { list, id: null };
+  const copy: SavedBuild = {
+    id: freshId(newIdOf, list),
+    name: uniqueName(
+      list[i].name,
+      list.map((b) => b.name),
+    ),
+    updatedAt: now,
+    build: cloneBuild(list[i].build),
+  };
+  return { list: [...list.slice(0, i + 1), copy, ...list.slice(i + 1)], id: copy.id };
+}
+
+export const removeBuild = (list: SavedBuild[], id: string): SavedBuild[] => list.filter((b) => b.id !== id);
+
+// ---------------------------------------------------------------- inventory
+
+interface InventoryBase {
+  id: string;
+  /** The player's own name or note for the item ("crit roll", "for boss build"). */
+  note: string;
+}
+
+export interface WeaponItem extends InventoryBase {
+  kind: "weapon";
+  weaponId: string;
+  tier: number;
+  star: number;
+}
+
+export interface ModItem extends InventoryBase {
+  kind: "mod";
+  code: string;
+  level: number;
+  shiny: boolean;
+}
+
+export interface ArmorItem extends InventoryBase {
+  kind: "armor";
+  /** ArmorPart.id. */
+  partId: string;
+  tier: number;
+  star: number;
+}
+
+export type InventoryItem = WeaponItem | ModItem | ArmorItem;
+
+/** An item without id and note: what is added to the inventory. */
+export type NewInventoryItem =
+  | Omit<WeaponItem, "id" | "note">
+  | Omit<ModItem, "id" | "note">
+  | Omit<ArmorItem, "id" | "note">;
+
+/** Key of the game item with its upgrade state: two inventory entries with the same key are the same item. */
+export function inventoryKey(i: NewInventoryItem): string {
+  switch (i.kind) {
+    case "weapon":
+      return `weapon:${i.weaponId}:${i.tier}:${i.star}`;
+    case "mod":
+      return `mod:${i.code}:${i.level}:${i.shiny ? 1 : 0}`;
+    case "armor":
+      return `armor:${i.partId}:${i.tier}:${i.star}`;
+  }
+}
+
+function restoreItem(r: unknown, id: IdSource): InventoryItem | null {
+  if (!isObject(r)) return null;
+  const base = { id: typeof r.id === "string" && r.id ? r.id : id(), note: typeof r.note === "string" ? r.note : "" };
+  if (r.kind === "weapon" && typeof r.weaponId === "string")
+    return {
+      ...base,
+      kind: "weapon",
+      weaponId: r.weaponId,
+      tier: clampInt(r.tier, 1, 9, 5),
+      star: clampInt(r.star, 1, 9, 1),
+    };
+  if (r.kind === "mod" && typeof r.code === "string")
+    return {
+      ...base,
+      kind: "mod",
+      code: r.code,
+      level: clampInt(r.level, 1, MAX_MOD_LEVEL, MAX_MOD_LEVEL),
+      shiny: !!r.shiny,
+    };
+  if (r.kind === "armor" && typeof r.partId === "string")
+    return {
+      ...base,
+      kind: "armor",
+      partId: r.partId,
+      tier: clampInt(r.tier, 1, 9, 5),
+      star: clampInt(r.star, 1, 9, 1),
+    };
+  return null;
+}
+
+function restoreInventory(raw: unknown, id: IdSource = newId): InventoryItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: InventoryItem[] = [];
+  const ids = new Set<string>();
+  for (const r of raw as unknown[]) {
+    const item = restoreItem(r, id);
+    if (!item) continue;
+    if (ids.has(item.id)) item.id = id();
+    ids.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
+
+/** Whether the inventory has this item in this upgrade state. */
+export const inInventory = (list: InventoryItem[], item: NewInventoryItem): boolean => {
+  const key = inventoryKey(item);
+  return list.some((x) => inventoryKey(x) === key);
+};
+
+/** Add an item unless the same item (same upgrade state) is already there. */
+export function addInventoryItem(
+  list: InventoryItem[],
+  item: NewInventoryItem,
+  id: IdSource = newId,
+): { list: InventoryItem[]; added: boolean } {
+  if (inInventory(list, item)) return { list, added: false };
+  return { list: [...list, { ...item, id: freshId(id, list), note: "" } as InventoryItem], added: true };
+}
+
+/** The weapon, the mods and the armor parts of a build as inventory items. */
+export function buildItems(b: BuildData): NewInventoryItem[] {
+  const out: NewInventoryItem[] = [];
+  if (b.weaponId) out.push({ kind: "weapon", weaponId: b.weaponId, tier: b.tier, star: b.star });
+  for (const m of b.mods) if (m.code) out.push({ kind: "mod", code: m.code, level: m.level, shiny: m.shiny });
+  for (const s of b.armor.slots) if (s.id) out.push({ kind: "armor", partId: s.id, tier: s.tier, star: s.star });
+  return out;
+}
+
+/** Add every item of a build that is not in the inventory yet. Returns the number of new items. */
+export function addBuildItems(
+  list: InventoryItem[],
+  b: BuildData,
+  id: IdSource = newId,
+): { list: InventoryItem[]; added: number } {
+  let added = 0;
+  for (const item of buildItems(b)) {
+    const r = addInventoryItem(list, item, id);
+    list = r.list;
+    if (r.added) added++;
+  }
+  return { list, added };
+}
+
+export const removeInventoryItem = (list: InventoryItem[], id: string): InventoryItem[] =>
+  list.filter((x) => x.id !== id);
+
+// ---------------------------------------------------------------- storage
+
+/** What the functions need of localStorage. */
+export interface KeyValueStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export const STORAGE_KEYS = {
+  current: "oh-current-v2",
+  builds: "oh-builds-v1",
+  inventory: "oh-inventory-v1",
+  /** Older formats: read for the migration, never written. */
+  legacyCalculator: "oh-calculator-v1",
+  legacyArmor: "oh-armor-v1",
+} as const;
+
+/** B of the comparison is this copy of a build ("snapshot") … */
+export const COMPARE_SNAPSHOT = "snapshot";
+
+export interface CurrentState {
+  /** The build in the calculator. */
+  build: BuildData;
+  /** The name in the name field (of the saved build, or typed for the next save). */
+  name: string;
+  /** The saved build that it was loaded from or saved to, null = not saved yet. */
+  activeId: string | null;
+  /** B of the comparison: COMPARE_SNAPSHOT, the id of a saved build, or null = no comparison. */
+  compare: string | null;
+  /** A copy of a build to compare with ("take the current build as B, change one thing"). */
+  snapshot: { name: string; build: BuildData } | null;
+}
+
+export const defaultCurrent = (): CurrentState => ({
+  build: defaultBuild(),
+  name: "",
+  activeId: null,
+  compare: null,
+  snapshot: null,
+});
+
+function parse(text: string | null): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The build from the older keys (oh-calculator-v1: weapon, bonuses, mods; oh-armor-v1: armor),
+ * or null if neither has usable data.
+ */
+export function migrateLegacy(calculator: string | null, armor: string | null): BuildData | null {
+  const c = parse(calculator);
+  const a = parse(armor);
+  if (!isObject(c) && !isObject(a)) return null;
+  return restoreBuild({ ...(isObject(c) ? c : {}), armor: isObject(a) ? a : undefined });
+}
+
+/** The calculator state. Without oh-current-v2 the older settings are taken over. */
+export function loadCurrent(store: KeyValueStore): CurrentState {
+  const out = defaultCurrent();
+  const raw = parse(store.getItem(STORAGE_KEYS.current));
+  if (isObject(raw)) {
+    out.build = restoreBuild(raw.build);
+    out.name = typeof raw.name === "string" ? raw.name : "";
+    out.activeId = typeof raw.activeId === "string" ? raw.activeId : null;
+    out.compare = typeof raw.compare === "string" ? raw.compare : null;
+    if (isObject(raw.snapshot) && isObject(raw.snapshot.build))
+      out.snapshot = {
+        name: typeof raw.snapshot.name === "string" ? raw.snapshot.name : "",
+        build: restoreBuild(raw.snapshot.build),
+      };
+    if (out.compare === COMPARE_SNAPSHOT && !out.snapshot) out.compare = null;
+    return out;
+  }
+  const old = migrateLegacy(store.getItem(STORAGE_KEYS.legacyCalculator), store.getItem(STORAGE_KEYS.legacyArmor));
+  if (old) out.build = old;
+  return out;
+}
+
+export function saveCurrent(store: KeyValueStore, state: CurrentState): void {
+  store.setItem(STORAGE_KEYS.current, JSON.stringify(state));
+}
+
+export const loadBuilds = (store: KeyValueStore): SavedBuild[] => restoreSaved(parse(store.getItem(STORAGE_KEYS.builds)));
+
+export function saveBuilds(store: KeyValueStore, list: SavedBuild[]): void {
+  store.setItem(STORAGE_KEYS.builds, JSON.stringify(list));
+}
+
+export const loadInventory = (store: KeyValueStore): InventoryItem[] =>
+  restoreInventory(parse(store.getItem(STORAGE_KEYS.inventory)));
+
+export function saveInventory(store: KeyValueStore, list: InventoryItem[]): void {
+  store.setItem(STORAGE_KEYS.inventory, JSON.stringify(list));
+}
+
+// ---------------------------------------------------------------- export / import
+
+export const EXPORT_FORMAT = "once-human-tools";
+export const EXPORT_VERSION = 1;
+
+export interface ExportFile {
+  format: typeof EXPORT_FORMAT;
+  version: number;
+  exportedAt: string;
+  builds: SavedBuild[];
+  inventory: InventoryItem[];
+}
+
+/** Builds and inventory as the text of a JSON file (to share with friends or as a backup). */
+export function exportJson(builds: SavedBuild[], inventory: InventoryItem[], now = new Date()): string {
+  const file: ExportFile = {
+    format: EXPORT_FORMAT,
+    version: EXPORT_VERSION,
+    exportedAt: now.toISOString(),
+    builds,
+    inventory,
+  };
+  return JSON.stringify(file, null, 1);
+}
+
+export class ImportError extends Error {
+  constructor(public code: "not-json" | "wrong-format" | "newer-version") {
+    super(code);
+  }
+}
+
+/** Read the text of an export file. Throws ImportError if it is not one. */
+export function parseImport(text: string): { builds: SavedBuild[]; inventory: InventoryItem[] } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ImportError("not-json");
+  }
+  if (!isObject(raw) || raw.format !== EXPORT_FORMAT) throw new ImportError("wrong-format");
+  if (typeof raw.version !== "number" || raw.version > EXPORT_VERSION) throw new ImportError("newer-version");
+  return { builds: restoreSaved(raw.builds), inventory: restoreInventory(raw.inventory) };
+}
+
+/**
+ * Add imported builds and items to the own lists. Nothing is overwritten: an imported build
+ * always becomes a new entry (new id, unique name) unless the same build with the same name
+ * exists; an item is added unless the inventory has it.
+ */
+export function mergeImport(
+  builds: SavedBuild[],
+  inventory: InventoryItem[],
+  imported: { builds: SavedBuild[]; inventory: InventoryItem[] },
+  id: IdSource = newId,
+): { builds: SavedBuild[]; inventory: InventoryItem[]; addedBuilds: number; addedItems: number } {
+  let addedBuilds = 0;
+  let addedItems = 0;
+  let outBuilds = builds;
+  for (const b of imported.builds) {
+    if (outBuilds.some((x) => x.name === b.name && sameBuild(x.build, b.build))) continue;
+    const entry: SavedBuild = {
+      id: freshId(id, outBuilds),
+      name: uniqueName(
+        b.name,
+        outBuilds.map((x) => x.name),
+      ),
+      updatedAt: b.updatedAt,
+      build: cloneBuild(b.build),
+    };
+    outBuilds = [...outBuilds, entry];
+    addedBuilds++;
+  }
+  let outInventory = inventory;
+  for (const item of imported.inventory) {
+    if (inInventory(outInventory, item)) continue;
+    outInventory = [...outInventory, { ...item, id: freshId(id, outInventory) }];
+    addedItems++;
+  }
+  return { builds: outBuilds, inventory: outInventory, addedBuilds, addedItems };
+}
