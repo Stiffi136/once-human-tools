@@ -1,0 +1,721 @@
+/**
+ * Combat simulation: a fight shot by shot over a time span (e.g. 60 s), with the logic trees
+ * of the weapon trait, the mods and the armor (sim-tree.ts) and the damage model of
+ * damage.ts. Effects that depend on the course of the fight (stacks, durations, the last
+ * bullet of the magazine, "until the next reload", "every n-th hit", cooldowns, extra
+ * triggers) come from the trees.
+ *
+ * Course of a shot (see docs/research.md, section "Simulation"):
+ *   1. the magazine loses a bullet: event "cur_clip_left changed", then "shot fired";
+ *   2. hit or miss (hit rate), weakspot (weakspot rate), crit (crit rate);
+ *   3. weapon damage with the values of this moment (damage.ts), then the event "hit"
+ *      (keyword procs and other effects of the trees happen here);
+ *   4. with an empty magazine: reload (interval + reload time), event "reload".
+ * Keyword procs (a tree casts the keyword buff) deal the keyword damage of damage.ts at once
+ * (Shrapnel, Bounce, Power Surge, Unstable Bomber) or start stacks / traps with their own
+ * duration that tick (Burn, Frost Vortex). Buff keywords (mark, Fortress Warfare, Fast
+ * Gunner) are on while their duration runs.
+ *
+ * Modes: "expected" (default) uses evenly spread outcomes for chances (a Weyl sequence per
+ * random source: reproducible, the same share as the chance) and the expected crit and
+ * weakspot share for the damage of a hit; "random" draws every outcome with a seeded
+ * generator (Monte Carlo, several runs).
+ *
+ * No framework code here; the input is plain JSON (it can go to a web worker).
+ */
+import type { Value } from "./bindict";
+import {
+  computeDamage,
+  keywordHit,
+  type DamageInput,
+  type DamageResult,
+  type KeywordBuffValues,
+} from "./damage";
+import { FAST_GUNNER_ATTACK_PER_STACK, type KeywordId } from "./keywords";
+import {
+  bucketOf,
+  bucketOfBase,
+  isAbsoluteBucket,
+  KEYWORD_STATS,
+  keywordBucket,
+  parseKeywordBucket,
+  type BucketTotals,
+  type ModelBucket,
+} from "./mods";
+import { buffKey, TreeRuntime, type RuntimeHost, type SimProgram, type Unit } from "./sim-tree";
+
+export type SimMode = "expected" | "random";
+
+export interface SimSettings {
+  /** Seconds. */
+  duration: number;
+  /** Share of shots that hit, 0..1. */
+  hitRate: number;
+  /** Share of hits on a weakspot, 0..1. */
+  weakspotRate: number;
+  mode: SimMode;
+  /** Runs in the random mode. */
+  runs: number;
+  seed: number;
+}
+
+export const DEFAULT_SIM_SETTINGS: SimSettings = {
+  duration: 60,
+  hitRate: 1,
+  weakspotRate: 0,
+  mode: "expected",
+  runs: 50,
+  seed: 1,
+};
+
+/** A buff that runs from the start (weapon trait, mod effect, armor effect). */
+export interface SimRoot {
+  buffId: number;
+  level: number;
+}
+
+/** A buff whose stacks the result follows over time. */
+export interface SimTrack {
+  /** Buff key ("id:level") or "kw" for the stacks / traps of the keyword. */
+  key: string;
+  id: number;
+}
+
+export interface SimInput {
+  /** The damage model input with the static values (effects that the trees run are left out). */
+  base: DamageInput;
+  /** Static bucket totals of the build (for the attributes that the trees read). */
+  totals: BucketTotals;
+  /** keyword_status_id of the weapon's keyword (0 = none). */
+  keywordStatus: number;
+  /** The keyword buff (110100000 Shrapnel, ...), 0 = none. */
+  keywordBuffId: number;
+  /**
+   * "tree": keyword procs come from the trees (a cast of the keyword buff); "chance": a proc
+   * with the chance per shot of the average model (the tree cannot be run, or the user set
+   * the chance).
+   */
+  trigger: "tree" | "chance";
+  program: SimProgram;
+  roots: SimRoot[];
+  track: SimTrack[];
+  weaponType: number;
+}
+
+/** Damage by source. */
+export interface SourceSplit {
+  weapon: number;
+  /** Keyword hits of the normal procs (one proc = the base count of hits). */
+  keyword: number;
+  /** Ticks of Burn / Frost Vortex. */
+  dot: number;
+  /** Extra keyword hits from the trees (more triggers or parts than the base). */
+  extra: number;
+}
+
+export interface SimResult {
+  settings: SimSettings;
+  /** Mean over the runs. */
+  total: number;
+  dps: number;
+  split: SourceSplit;
+  /** Damage per second, per second of the fight (index = second). */
+  timeline: SourceSplit[];
+  /** Mean stacks per second of the tracked buffs. */
+  stacks: { key: string; id: number; values: number[]; max: number }[];
+  shots: number;
+  hits: number;
+  reloads: number;
+  procs: number;
+  /** Extra keyword hits (beyond the base count per proc). */
+  extraHits: number;
+  /** Random mode: spread of the DPS over the runs (0 in the expected mode). */
+  runs: number;
+  dpsStd: number;
+  dpsMin: number;
+  dpsMax: number;
+  /** Node types and checkers that the trees reached but the interpreter did not run. */
+  missing: string[];
+  /** Milliseconds of computing time. */
+  ms: number;
+}
+
+// ---------------------------------------------------------------- random streams
+
+const PHI = 0.6180339887498949;
+
+function hash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967296;
+}
+
+/** mulberry32: small seeded generator. */
+export function seededRandom(seed: number): () => number {
+  let a = seed >>> 0 || 1;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Random numbers per source. Expected mode: u_n = frac(offset + n·φ) per stream (a
+ * low-discrepancy sequence: the share of hits equals the chance, evenly spread, the same in
+ * every run). Random mode: a seeded generator.
+ */
+class Streams {
+  private counters = new Map<string, number>();
+  private rng: (() => number) | null;
+  constructor(mode: SimMode, seed: number) {
+    this.rng = mode === "random" ? seededRandom(seed) : null;
+  }
+  next(stream: string): number {
+    if (this.rng) return this.rng();
+    const n = (this.counters.get(stream) ?? 0) + 1;
+    this.counters.set(stream, n);
+    const x = hash(stream) + n * PHI;
+    return x - Math.floor(x);
+  }
+  chance(stream: string, p: number): boolean {
+    if (p >= 1) return true;
+    if (p <= 0) return false;
+    return this.next(stream) < p;
+  }
+  pick(stream: string, weights: number[]): number {
+    const sum = weights.reduce((a, b) => a + Math.max(0, b), 0);
+    if (sum <= 0) return 0;
+    let u = this.next(stream) * sum;
+    for (let i = 0; i < weights.length; i++) {
+      u -= Math.max(0, weights[i]);
+      if (u < 0) return i;
+    }
+    return weights.length - 1;
+  }
+}
+
+// ---------------------------------------------------------------- timers
+
+/** Timers in time order (equal times in the order they were added). */
+class Timers {
+  private items: { at: number; seq: number; fn: () => void }[] = [];
+  private seq = 0;
+  add(at: number, fn: () => void) {
+    const item = { at, seq: this.seq++, fn };
+    // binary insert: the list stays sorted
+    let lo = 0;
+    let hi = this.items.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const m = this.items[mid];
+      if (m.at < at || (m.at === at && m.seq < item.seq)) lo = mid + 1;
+      else hi = mid;
+    }
+    this.items.splice(lo, 0, item);
+  }
+  peek(): number {
+    return this.items.length ? this.items[0].at : Infinity;
+  }
+  pop(): { at: number; fn: () => void } | undefined {
+    return this.items.shift();
+  }
+}
+
+// ---------------------------------------------------------------- one run
+
+const KEYWORD_EVENT_BASE = 110000000;
+
+/** Keyword event id of the game for a proc of a keyword buff (110100000 -> 1001000). */
+export const keywordEventId = (keywordBuffId: number): number =>
+  1000000 + Math.round((keywordBuffId - KEYWORD_EVENT_BASE) / 100000) * 1000;
+
+const emptySplit = (): SourceSplit => ({ weapon: 0, keyword: 0, dot: 0, extra: 0 });
+
+interface RunOut {
+  total: number;
+  split: SourceSplit;
+  timeline: SourceSplit[];
+  stacks: number[][];
+  shots: number;
+  hits: number;
+  reloads: number;
+  procs: number;
+  extraHits: number;
+  missing: Set<string>;
+}
+
+/** Bucket changes from the live attribute changes of the trees. */
+function bucketDeltas(
+  rt: TreeRuntime,
+  init: Record<string, number>,
+  weaponHit: boolean,
+): Partial<Record<ModelBucket, number>> {
+  const d: Partial<Record<ModelBucket, number>> = {};
+  const add = (b: ModelBucket, v: number) => (d[b] = (d[b] ?? 0) + v);
+  for (const c of rt.attrChanges("self", weaponHit)) {
+    if (c.flat) {
+      const b = bucketOf(c.attr);
+      if (b !== "other") {
+        // a few rates are stored in percent units (as in buff-effects.ts)
+        add(b, !isAbsoluteBucket(b) && Math.abs(c.flat) >= 10 ? c.flat / 100 : c.flat);
+      }
+    }
+    if (c.pct) {
+      const base = bucketOfBase(c.attr);
+      if (base !== "other") add(base, c.pct / 100);
+      else {
+        const b = bucketOf(c.attr);
+        // percent of a base multiplier (Kumawink: Bounce base +75 %)
+        if (parseKeywordBucket(b)?.stat === "base") add(b as ModelBucket, ((init[c.attr] ?? 0) * c.pct) / 100);
+        else if (b !== "other") add(b, c.pct / 100);
+      }
+    }
+  }
+  // a vulnerability debuff on the target
+  for (const c of rt.attrChanges("enemy", weaponHit)) {
+    if (c.attr === "hurt_deepen_rate" && c.flat) add("vulnerability", Math.abs(c.flat) >= 10 ? c.flat / 100 : c.flat);
+  }
+  return d;
+}
+
+/** The damage input with bucket changes and the state of a buff keyword. */
+function inputWith(
+  base: DamageInput,
+  d: Partial<Record<ModelBucket, number>>,
+  buff: KeywordBuffValues | null,
+): DamageInput {
+  const g = (b: ModelBucket) => d[b] ?? 0;
+  const kw = base.keyword;
+  let keyword = kw;
+  if (kw) {
+    const bonuses = { ...kw.bonuses };
+    for (const stat of KEYWORD_STATS)
+      bonuses[stat] += g(keywordBucket(kw.params.id, stat)) + g(keywordBucket("all", stat));
+    keyword = { ...kw, bonuses };
+  }
+  const el = base.elementalDmg ?? {};
+  return {
+    ...base,
+    weaponDmg: base.weaponDmg + g("weaponDmg"),
+    critRate: base.critRate + g("critRate"),
+    critDmg: base.critDmg + g("critDmg"),
+    weakspotDmg: base.weakspotDmg + g("weakspotDmg"),
+    enemyDmg: base.enemyDmg + g("enemyDmg"),
+    vulnerability: base.vulnerability + g("vulnerability"),
+    attackPct: (base.attackPct ?? 0) + g("attackPct"),
+    fireRate: (base.fireRate ?? 0) + g("fireRate"),
+    magazinePct: (base.magazinePct ?? 0) + g("magazinePct"),
+    psiIntensity: (base.psiIntensity ?? 0) + g("psiIntensity"),
+    psiPct: (base.psiPct ?? 0) + g("psiPct"),
+    statusDmg: (base.statusDmg ?? 0) + g("statusDmg"),
+    elementalDmg: {
+      blaze: (el.blaze ?? 0) + g("blazeDmg"),
+      frost: (el.frost ?? 0) + g("frostDmg"),
+      shock: (el.shock ?? 0) + g("shockDmg"),
+      blast: (el.blast ?? 0) + g("blastDmg"),
+    },
+    keyword,
+    keywordBuff: buff,
+  };
+}
+
+/** Attribute of the player for the trees: init value + build + changes of the trees. */
+function attrValue(input: SimInput, rt: TreeRuntime, unit: Unit, attr: string): number {
+  const init = input.program.attrInit[attr] ?? 0;
+  let stat = 0;
+  if (unit === "self") {
+    const b = bucketOf(attr);
+    if (b !== "other" && b !== "enemyDmg") {
+      stat = input.totals[b] ?? 0;
+      const k = parseKeywordBucket(b);
+      if (k && k.id !== "all") stat += input.totals[keywordBucket("all", k.stat)] ?? 0;
+    }
+  }
+  const d = rt.attrDelta(unit, attr);
+  return (init + stat + d.flat) * (1 + d.pct / 100);
+}
+
+function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
+  const duration = Math.max(1, s.duration);
+  const bins = Math.ceil(duration);
+  const timeline = Array.from({ length: bins }, emptySplit);
+  const split = emptySplit();
+  const streams = new Streams(s.mode, seed);
+  const timers = new Timers();
+  let now = 0;
+  const kwp = input.base.keyword?.params ?? null;
+  const out: RunOut = {
+    total: 0,
+    split,
+    timeline,
+    stacks: input.track.map(() => new Array<number>(bins).fill(0)),
+    shots: 0,
+    hits: 0,
+    reloads: 0,
+    procs: 0,
+    extraHits: 0,
+    missing: new Set(),
+  };
+
+  // keyword state: stacks / traps (expiry times), buff keyword expiry
+  let kwStacks: number[] = [];
+  let kwBuffUntil = -Infinity;
+  let kwTickNext = Infinity;
+  let kwVersion = 0;
+
+  // ammunition
+  let clip = 0;
+  let magazine = 1;
+
+  const deal = (source: keyof SourceSplit, dmg: number) => {
+    if (!(dmg > 0) || now >= duration) return;
+    split[source] += dmg;
+    timeline[Math.min(bins - 1, Math.floor(now))][source] += dmg;
+    out.total += dmg;
+  };
+
+  let rt: TreeRuntime;
+  const host: RuntimeHost = {
+    now: () => now,
+    chance: (stream, p) => streams.chance(stream, p),
+    pick: (stream, w) => streams.pick(stream, w),
+    attr: (unit, attr) => attrValue(input, rt, unit, attr),
+    property: (name) =>
+      name === "cur_clip_left"
+        ? clip
+        : name === "weapon_magazine_size" || name === "magazine"
+          ? magazine
+          : undefined,
+    addAmmo: (n, ignoreLimit) => {
+      const before = clip;
+      clip = Math.max(0, ignoreLimit ? clip + n : Math.min(magazine, clip + n));
+      if (clip !== before) rt.emit({ kind: "property", name: "cur_clip_left" });
+    },
+    keywordProc: (_kw, target) => {
+      if (input.trigger === "tree") proc(target);
+    },
+    schedule: (at, fn) => timers.add(at, fn),
+    weaponType: input.weaponType,
+  };
+  rt = new TreeRuntime(input.program, host);
+
+  // damage values: recomputed when the trees or the keyword buff change something
+  let cache: {
+    key: string;
+    weapon: DamageResult;
+    other: DamageResult;
+    critRate: number;
+    count: number;
+  } | null = null;
+  const values = () => {
+    const key = `${rt.version}/${kwVersion}`;
+    if (cache?.key === key) return cache;
+    const buff = buffValues();
+    const dw = bucketDeltas(rt, input.program.attrInit, true);
+    const wIn = inputWith(input.base, dw, buff);
+    const weapon = computeDamage(wIn);
+    const hasWeaponOnly = rt.attrChanges("self", true).length !== rt.attrChanges("self", false).length;
+    const oIn = hasWeaponOnly ? inputWith(input.base, bucketDeltas(rt, input.program.attrInit, false), buff) : wIn;
+    const other = hasWeaponOnly ? computeDamage(oIn) : weapon;
+    const count = oIn.keyword ? Math.max(1, Math.round(oIn.keyword.params.count + oIn.keyword.bonuses.count)) : 1;
+    cache = { key, weapon, other, critRate: Math.min(1, Math.max(0, wIn.critRate)), count };
+    return cache;
+  };
+
+  /** Values of a buff keyword at this moment (null without one: no change). */
+  const buffValues = (): KeywordBuffValues | null => {
+    if (!kwp || kwp.kind !== "buff") return null;
+    const v = { weaponDmg: 0, vulnerability: 0, fireRate: 0, attackPct: 0 };
+    const b = input.base.keyword!.bonuses;
+    const base = Math.max(0, kwp.base + b.base);
+    if (kwp.id === "fastGunner") {
+      const n = kwStacks.filter((t) => t > now).length;
+      v.fireRate = base * n;
+      v.attackPct = FAST_GUNNER_ATTACK_PER_STACK * n;
+    } else if (kwBuffUntil > now) {
+      if (kwp.id === "bullseye") v.vulnerability = base;
+      else if (kwp.id === "fortress") v.weaponDmg = base;
+    }
+    return v;
+  };
+
+  const kwRates = () => values().other.keyword!;
+
+  /** One proc of the keyword (a cast of the keyword buff, or the chance of the average model). */
+  const proc = (target: Unit) => {
+    if (!kwp) return;
+    out.procs++;
+    const v = values();
+    const k = v.other.keyword!;
+    const b = v.other;
+    const baseCount = Math.max(1, Math.round(kwp.count + input.base.keyword!.bonuses.count));
+    const count = v.count;
+    // the keyword buff on its holder (for checks of the trees: buff exists, target status)
+    const def = rt.def(input.keywordBuffId);
+    if (def) rt.addBuff(def, target, "self", 1, k.duration > 0 ? k.duration : def.life);
+    rt.emit({ kind: "keyword", id: keywordEventId(input.keywordBuffId), unit: "self" });
+    if (kwp.kind === "hit" || kwp.kind === "burst") {
+      // Shrapnel: hit parts (NodeCreateHitInfoEx select_count) × repeats (keyword_proc_time)
+      const parts =
+        kwp.id === "shrapnel" ? Math.max(1, Math.floor(attrValue(input, rt, "self", "tag_bullet_body_type_num_shrap"))) : 1;
+      const hits = count * parts;
+      const baseHits = Math.min(hits, baseCount);
+      for (let i = 0; i < hits; i++) {
+        const crit = k.hit.critRate > 0 && streams.chance("kwcrit", k.hit.critRate);
+        const weak = kwp.kind === "hit" && streams.chance("kwweak", s.weakspotRate);
+        const dmg = s.mode === "random" ? keywordHit(k.hit, crit, weak) : k.perTick;
+        deal(i < baseHits ? "keyword" : "extra", dmg);
+        rt.emit({
+          kind: "attack",
+          attacker: "self",
+          victim: "enemy",
+          weak,
+          crit,
+          keyword: input.keywordStatus,
+          formula: kwp.kind === "hit" ? 2 : 4,
+          damage: dmg,
+          falloff: b.falloffFactor,
+        });
+      }
+      if (hits > baseHits) out.extraHits += hits - baseHits;
+    } else if (kwp.kind === "dot") {
+      // stacks / traps with their own duration; at the limit the oldest one is replaced
+      for (let i = 0; i < count; i++) {
+        kwStacks = kwStacks.filter((t) => t > now);
+        if (kwStacks.length >= k.maxStacks) kwStacks.shift();
+        kwStacks.push(now + k.duration);
+      }
+      if (kwTickNext === Infinity && k.tick > 0) {
+        kwTickNext = now + k.tick;
+        timers.add(kwTickNext, dotTick);
+      }
+    } else {
+      if (kwp.id === "fastGunner") {
+        for (let i = 0; i < count; i++) {
+          kwStacks = kwStacks.filter((t) => t > now);
+          if (kwStacks.length >= k.maxStacks) kwStacks.shift();
+          kwStacks.push(now + k.duration);
+        }
+        timers.add(now + k.duration, () => kwVersion++);
+      } else {
+        kwBuffUntil = now + k.duration;
+        const until = kwBuffUntil;
+        timers.add(until, () => {
+          if (kwBuffUntil === until) kwVersion++;
+        });
+      }
+      kwVersion++;
+    }
+  };
+
+  const dotTick = () => {
+    const k = kwRates();
+    kwStacks = kwStacks.filter((t) => t > now + 1e-9);
+    if (!kwStacks.length) {
+      kwTickNext = Infinity;
+      return;
+    }
+    let dmg = 0;
+    for (let i = 0; i < kwStacks.length; i++) {
+      const crit = s.mode === "random" && k.hit.critRate > 0 && streams.chance("dotcrit", k.hit.critRate);
+      dmg += s.mode === "random" ? keywordHit(k.hit, crit, false) : k.perTick;
+    }
+    deal("dot", dmg);
+    kwTickNext = now + k.tick;
+    timers.add(kwTickNext, dotTick);
+  };
+
+  // stacks over time: samples every 0.1 s
+  const sampleStep = 0.1;
+  const perBin = Math.round(1 / sampleStep);
+  const sample = () => {
+    const bin = Math.min(bins - 1, Math.floor(now + 1e-9));
+    input.track.forEach((tr, i) => {
+      let v = 0;
+      if (tr.key === "kw") {
+        v =
+          kwp?.kind === "dot" || kwp?.id === "fastGunner"
+            ? kwStacks.filter((t) => t > now).length
+            : kwBuffUntil > now
+              ? 1
+              : 0;
+      } else v = rt.stacks("self", tr.id) || rt.stacks("enemy", tr.id);
+      out.stacks[i][bin] += v / perBin;
+    });
+  };
+  for (let i = 0; i < bins * perBin; i++) timers.add(i * sampleStep + sampleStep / 2, sample);
+
+  // start: the magazine is full, the root buffs run on the player
+  magazine = values().weapon.magazine;
+  clip = magazine;
+  for (const r of input.roots) {
+    const def = rt.def(r.buffId, r.level);
+    if (def) rt.addBuff(def, "self", "self", 1, def.life);
+  }
+
+  let nextShot = 0;
+  let reloading = false;
+  const shoot = () => {
+    const v = values();
+    const w = v.weapon;
+    out.shots++;
+    clip = Math.max(0, clip - 1);
+    rt.emit({ kind: "property", name: "cur_clip_left" });
+    rt.emit({ kind: "shoot" });
+    const hit = streams.chance("hit", s.hitRate);
+    if (hit) {
+      out.hits++;
+      const cur = values().weapon; // the shot events may have changed values
+      const weak = streams.chance("weak", s.weakspotRate);
+      const critRate = values().critRate;
+      let crit = false;
+      let dmg = 0;
+      const pellets = Math.max(1, input.base.pellets);
+      if (s.mode === "random") {
+        for (let i = 0; i < pellets; i++) {
+          const c = streams.chance("crit", critRate);
+          crit ||= c;
+          dmg += c ? (weak ? cur.critWeakspot : cur.crit) : weak ? cur.weakspot : cur.normal;
+        }
+      } else {
+        crit = streams.chance("crit", critRate);
+        dmg = cur.averageShot;
+      }
+      deal("weapon", dmg);
+      rt.emit({
+        kind: "attack",
+        attacker: "self",
+        victim: "enemy",
+        weak,
+        crit,
+        keyword: 0,
+        formula: 2,
+        damage: dmg,
+        falloff: cur.falloffFactor,
+      });
+      rt.consumeWeaponEffects();
+      if (input.trigger === "chance" && kwp) {
+        const k = values().other.keyword;
+        if (k && streams.chance("kw", k.chancePerShot)) proc("enemy");
+      }
+    } else rt.emit({ kind: "miss" });
+    const interval = 60 / Math.max(1, values().weapon.rpm || w.rpm);
+    if (clip <= 0) {
+      reloading = true;
+      const done = now + interval + Math.max(0, input.base.reloadSeconds);
+      nextShot = done;
+      timers.add(done, () => {
+        reloading = false;
+        out.reloads++;
+        magazine = values().weapon.magazine;
+        clip = magazine;
+        rt.emit({ kind: "reload" });
+        rt.emit({ kind: "property", name: "cur_clip_left" });
+      });
+    } else nextShot = now + interval;
+  };
+
+  for (let guard = 0; guard < 2_000_000; guard++) {
+    const tTimer = timers.peek();
+    const tShot = reloading ? Infinity : nextShot;
+    const t = Math.min(tTimer, tShot);
+    // a small margin: sums of intervals have rounding errors
+    if (!(t < duration - 1e-9)) break;
+    now = t;
+    if (tTimer <= tShot) timers.pop()!.fn();
+    else if (clip > 0) shoot();
+    else {
+      // empty magazine without a reload (ammunition taken by a tree): reload now
+      reloading = true;
+      const done = now + Math.max(0, input.base.reloadSeconds);
+      nextShot = done;
+      timers.add(done, () => {
+        reloading = false;
+        out.reloads++;
+        magazine = values().weapon.magazine;
+        clip = magazine;
+        rt.emit({ kind: "reload" });
+        rt.emit({ kind: "property", name: "cur_clip_left" });
+      });
+    }
+  }
+  for (const m of rt.missing) out.missing.add(m);
+  return out;
+}
+
+// ---------------------------------------------------------------- runs
+
+/** Run the simulation (one run in the expected mode, `runs` runs in the random mode). */
+export function simulate(input: SimInput, settings: SimSettings): SimResult {
+  const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const s: SimSettings = {
+    ...settings,
+    duration: Math.min(600, Math.max(1, settings.duration)),
+    hitRate: Math.min(1, Math.max(0, settings.hitRate)),
+    weakspotRate: Math.min(1, Math.max(0, settings.weakspotRate)),
+    runs: settings.mode === "random" ? Math.min(1000, Math.max(1, Math.round(settings.runs))) : 1,
+  };
+  // the weakspot rate of the simulation is also the share in the expected damage of a hit
+  const inp: SimInput = { ...input, base: { ...input.base, weakspotHitRate: s.weakspotRate } };
+  const outs: RunOut[] = [];
+  for (let i = 0; i < s.runs; i++) outs.push(runOnce(inp, s, s.seed + i * 7919));
+  const n = outs.length;
+  const bins = outs[0].timeline.length;
+  const mean = (f: (o: RunOut) => number) => outs.reduce((a, o) => a + f(o), 0) / n;
+  const dpsList = outs.map((o) => o.total / s.duration);
+  const dps = mean((o) => o.total) / s.duration;
+  const variance = n > 1 ? dpsList.reduce((a, x) => a + (x - dps) ** 2, 0) / (n - 1) : 0;
+  const split = emptySplit();
+  const timeline = Array.from({ length: bins }, emptySplit);
+  for (const o of outs) {
+    for (const k of Object.keys(split) as (keyof SourceSplit)[]) {
+      split[k] += o.split[k] / n;
+      o.timeline.forEach((b, i) => (timeline[i][k] += b[k] / n));
+    }
+  }
+  // the last bin can be shorter than a second
+  const lastLen = s.duration - (bins - 1);
+  if (lastLen > 0 && lastLen < 1)
+    for (const k of Object.keys(split) as (keyof SourceSplit)[]) timeline[bins - 1][k] /= lastLen;
+  const missing = new Set<string>();
+  for (const o of outs) for (const m of o.missing) missing.add(m);
+  const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  return {
+    settings: s,
+    total: mean((o) => o.total),
+    dps,
+    split,
+    timeline,
+    stacks: input.track.map((tr, i) => {
+      const values = Array.from({ length: bins }, (_, b) => outs.reduce((a, o) => a + o.stacks[i][b], 0) / n);
+      return { key: tr.key, id: tr.id, values, max: Math.max(0, ...values) };
+    }),
+    shots: mean((o) => o.shots),
+    hits: mean((o) => o.hits),
+    reloads: mean((o) => o.reloads),
+    procs: mean((o) => o.procs),
+    extraHits: mean((o) => o.extraHits),
+    runs: n,
+    dpsStd: Math.sqrt(variance),
+    dpsMin: Math.min(...dpsList),
+    dpsMax: Math.max(...dpsList),
+    missing: [...missing].sort(),
+    ms: t1 - t0,
+  };
+}
+
+/** Keyword buff ids of the keywords (the casts that are keyword procs). */
+export function keywordBuffMap(list: { buffId: number; id: KeywordId }[]): Map<number, string> {
+  return new Map(list.map((k) => [k.buffId, k.id]));
+}
+
+/** Buff keys of a list of roots (for tests and the effect list). */
+export const rootKeys = (roots: SimRoot[]): string[] => roots.map((r) => buffKey(r.buffId, r.level));
+
+export type { Value };

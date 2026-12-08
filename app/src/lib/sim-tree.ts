@@ -1,0 +1,1428 @@
+/**
+ * Logic trees for the combat simulation: a small, event-driven interpreter for the buff
+ * trees of the game (weapon traits, mod and armor effects).
+ *
+ * The trees are graphs of nodes (see docs/research.md, section "Simulation"):
+ *   - flow nodes run at once and pass the flow on (NodeBuffNone, NodeBuffIfTask,
+ *     NodeBuffCheckerTask, NodeBuffProbabilityTask, NodeBuffRandomTask);
+ *   - task nodes register when the flow reaches them and run their outputs later: on an
+ *     event (NodeAttackEvent, NodeChecker, NodeReloadSucEvent, NodeCustomEvent, ...) or on
+ *     a timer (NodeBuffDelayTask, NodeBuffLoopTask);
+ *   - effect nodes change the state (NodeChangeAttr, NodeCastBuffToTarget, NodeDispelBuff,
+ *     NodeChangeBuffStack, blackboard nodes, ...);
+ *   - utility nodes compute values on demand through the data pins (constants, attributes,
+ *     buff stacks, blackboard values, arithmetic, comparisons).
+ *
+ * Effects belong to the task that triggered them. A task with reset_last_effect removes the
+ * effects of its last run before it runs again; a NodeChecker removes them on its reset
+ * checkers (or when its condition fails, with auto_reset_trigger). Effects of a buff end
+ * with the buff. Semantics come from the editor docs of the node classes
+ * (dcs_extend/command/logic_tree); details that the docs leave open are assumptions.
+ *
+ * No framework code; the program (trees and buff records) is plain JSON, so it can go to a
+ * web worker.
+ */
+import type { Value } from "./bindict";
+import type { BuffEvaluator } from "./buff-effects";
+
+type Obj = Record<string, Value>;
+
+/** The player and the target (a training dummy: one enemy, no other units). */
+export type Unit = "self" | "enemy";
+
+export interface SimNode {
+  type: string;
+  params: Obj;
+  /** Flow outputs: port -> node ids. */
+  out: Record<string, number[]>;
+  /** Data pins: name -> [source node, port, field]. */
+  pins: Record<string, Value[]>;
+  /** Fixed values of data pins without a link. */
+  args: Obj;
+}
+
+export interface SimTree {
+  entry: number;
+  nodes: Record<string, SimNode>;
+}
+
+/** A buff record with its tree (one buff level). */
+export interface SimBuffDef {
+  key: string;
+  id: number;
+  level: number;
+  /** Seconds; 0 = permanent. */
+  life: number;
+  /** buff_max_stack; 0 or less = no stacks (1). */
+  maxStack: number;
+  /** multi_buff_limit: independent copies. */
+  multi: number;
+  /** Stacks lost when the life time ends (0 = the buff ends). */
+  degradeStack: number;
+  /** buff_tag: keyword status ids (301 Burn, ...). */
+  tags: number[];
+  tree: SimTree | null;
+  /** Keyword buffs (Shrapnel, Burn, ...) are not interpreted: the damage model does them. */
+  keyword: string | null;
+  /** A sub-buff of a keyword (e.g. 110305000): keyword logic that the simulation does not run. */
+  keywordSub?: boolean;
+}
+
+/** Everything the interpreter needs: plain JSON. */
+export interface SimProgram {
+  buffs: Record<string, SimBuffDef>;
+  /** init_val of the attributes the trees read (char_property_data). */
+  attrInit: Record<string, number>;
+}
+
+export const buffKey = (id: number, level: number): string => `${id}:${level}`;
+
+const num = (v: Value | undefined, d = 0): number => {
+  if (typeof v === "number") return v;
+  if (typeof v === "boolean") return v ? 1 : 0;
+  const n = Number(v ?? d);
+  return Number.isFinite(n) ? n : d;
+};
+
+const list = (v: Value | undefined): Value[] => (Array.isArray(v) ? v : []);
+const objOf = (v: Value | undefined): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
+
+// ---------------------------------------------------------------- node classes
+
+/** Flow nodes: they run at once. */
+const FLOW = new Set([
+  "NodeBuffNone",
+  "NodeBuffIfTask",
+  "NodeBuffCheckerTask",
+  "NodeBuffProbabilityTask",
+  "NodeBuffRandomTask",
+]);
+
+/** Task nodes: they register and run their outputs on an event or a timer. */
+const TASK = new Set([
+  "NodeAttackEvent",
+  "NodeAttackEventWithCount",
+  "NodeAttackEmptyEvent",
+  "NodeKillEvent",
+  "NodeReloadSucEvent",
+  "NodeCustomEvent",
+  "NodeKeywordEvent",
+  "NodeChecker",
+  "NodeBuffDelayTask",
+  "NodeBuffLoopTask",
+]);
+
+/** Effect nodes the interpreter runs. */
+const EFFECT = new Set([
+  "NodeChangeAttr",
+  "NodeChangeAttrInputValue",
+  "NodeWeaponEffect",
+  "NodeCastBuffToTarget",
+  "NodeDispelBuff",
+  "NodeChangeBuffStack",
+  "NodeSetBuffStack",
+  "NodeExtendBuffTime",
+  "NodeBBSaveFloatData",
+  "NodeBBSaveIntData",
+  "NodeBBSaveIdData",
+  "NodeBBChangeIntData",
+  "NodeBBChangeFloatData",
+  "NodeTriggerCustomEvent",
+  "NodeTriggerKeywordEvent",
+  "NodeAddAmmunition",
+]);
+
+/** Utility nodes (values through data pins). */
+const UTILITY = new Set([
+  "NodeConstFloat",
+  "NodeConstInt",
+  "NodeConstBool",
+  "NodeConstStr",
+  "NodeGetHolderUid",
+  "NodeGetCasterID",
+  "NodeGetHoldItemAttr",
+  "NodeGetFloatAttr",
+  "NodeGetIntAttr",
+  "NodeGetTargetFloatAttr",
+  "NodeIntToFloat",
+  "NodeCast",
+  "NodeMathFloor",
+  "NodeBBFloatCalculation",
+  "NodeBBIntCalculation",
+  "NodeCompareInt",
+  "NodeCompareFloat",
+  "NodeCompareId",
+  "NodeGetBuffStack",
+  "NodeGetTargetBuffStack",
+  "NodeBBLoadFloatData",
+  "NodeBBLoadIntData",
+  "NodeBBLoadIdData",
+  "NodeGetTargetBBFloatData",
+  "NodePackParams",
+  "NodeUnpackParams",
+]);
+
+/**
+ * Nodes without an effect on the damage: pictures, sounds, UI hints, positions, healing,
+ * counters of the weapon plaque. They are skipped.
+ */
+const COSMETIC = new Set([
+  "NodeCreateSfx",
+  "NodeMaterial",
+  "NodeMaterialClient",
+  "NodeFrozeMaterial",
+  "NodeCreateMount",
+  "NodeCreateMountSfx",
+  "NodeDelMount",
+  "NodeUpdateShootPerf",
+  "NodeUpdateShootMerge",
+  "NodeUpdateBulletPath",
+  "NodeTriggerAimShootHint",
+  "NodePlaySoundEvent",
+  "NodeAddWeaponPlaqueCount",
+  "NodeDebugPrint",
+  "NodeMultiTarBendingSfx",
+  "NodeMultiTarBendingSfxReset",
+  "NodeCreateGuideBendingSfx",
+  "NodeGetTargetPos",
+  "NodeGetCasterPos",
+  "NodeGetDirection",
+  "NodeCalDirection",
+  "NodeCalculateOffsetPos",
+  "NodeCalculateRelativeOffsetPos",
+  "NodeRandomPos",
+  "NodeConstVector",
+  "NodeBBSaveVectorData",
+  "NodeBBLoadVectorData",
+  "NodeBBVectorCalculation",
+  "NodeGetTargetInfo",
+  "NodeHeal",
+  "NodeShowBuffLifeCountDown",
+  "NodeTriggerSkillTips",
+  "NodeSwitchSkillTips",
+  // physics on the target, defence and UI: no change of the damage dealt
+  "NodeExtraVelocity",
+  "NodeForcedPull",
+  "NodeSpellImmunity",
+  "NodeBlockHpDangerEffect",
+]);
+
+/** Sub-buffs of the keywords (1101xxxxx … 1109xxxxx): keyword logic, not interpreted. */
+export const isKeywordFamily = (id: number): boolean => id >= 110000000 && id < 111000000;
+
+/** Checkers that are true only at their event (the others describe a state). */
+const EVENT_CHECKERS = new Set([
+  "attack_checker",
+  "attacked_checker",
+  "kill_checker",
+  "shoot_once_checker",
+  "reload_once_suc_checker",
+  "attack_empty_checker",
+  "change_buff_checker",
+  "keyword_event_checker",
+  "custom_event_checker",
+  "enter_state_checker",
+]);
+
+const SUPPORTED_CHECKERS = new Set([
+  ...EVENT_CHECKERS,
+  "attr_value_checker",
+  "attr_percent_comp_checker",
+  "define_property_value_checker",
+  "buff_checker",
+  "attacker_buff_checker",
+  "buff_stack_checker",
+  "bb_data_checker",
+  "unit_prototype_checker",
+  "target_buff_tag_checker",
+  "buff_tag_type_checker",
+  "state_checker",
+]);
+
+/** Checkers that never fire in the simulation (one target that does not die, no states). */
+const NEVER = new Set(["kill_checker", "enter_state_checker"]);
+
+/**
+ * The character in the simulation: full health, stamina, sanity, food and water, no shield,
+ * no disease (attr_value_checker, attr_percent_comp_checker). Values in percent of the
+ * maximum, or absolute values that are "large" for a full bar. Assumption.
+ */
+const CHARACTER_PERCENT: Record<string, number> = { hp: 100, sp: 100, san: 100, food: 100, water: 100 };
+const CHARACTER_VALUE: Record<string, number> = {
+  hp: 1e9,
+  sp: 1e9,
+  san: 100,
+  field: 0,
+  sum_field: 0,
+  heatstroke_disease: 0,
+  hypothermia_disease: 0,
+  digestive_disease: 0,
+};
+
+/** Properties the simulation knows (define_property_value_checker). */
+const PROPERTIES = new Set(["cur_clip_left"]);
+
+/** Prototype (target_type) of the enemy: not a player (0) and not 98. Assumption. */
+export const ENEMY_PROTOTYPE = 1;
+
+// ---------------------------------------------------------------- loading
+
+/** Node of a tree from BuffEvaluator.treeOf in a compact form. */
+function simNode(raw: Obj): SimNode {
+  const ep = objOf(raw.effect_params);
+  const out: Record<string, number[]> = {};
+  const ea = objOf(raw.event_action);
+  for (const k in ea) out[k] = list(ea[k]).map((x) => num(x));
+  return {
+    type: String(ep.type ?? ""),
+    params: objOf(ep.params),
+    out,
+    pins: objOf(raw.in_data_pin) as Record<string, Value[]>,
+    args: objOf(raw.in_data_args),
+  };
+}
+
+/** Attributes the nodes read, by node type. */
+const READS_ATTR = new Set(["NodeGetFloatAttr", "NodeGetIntAttr", "NodeGetTargetFloatAttr"]);
+
+/**
+ * Load the buffs a simulation needs: the roots (weapon trait, mod and armor buffs) and every
+ * buff their trees cast, with the trees at their level. Keyword buffs get a record without a
+ * tree. `attrInit` gives the init_val of an attribute.
+ */
+export async function loadSimProgram(
+  ev: BuffEvaluator,
+  roots: { buffId: number; level: number }[],
+  keywordBuffs: Map<number, string>,
+  attrInit: (attr: string) => number,
+): Promise<SimProgram> {
+  const buffs: Record<string, SimBuffDef> = {};
+  const attrs: Record<string, number> = {};
+  const queue = roots.map((r) => [r.buffId, Math.max(1, r.level)] as [number, number]);
+  while (queue.length) {
+    const [id, level] = queue.shift()!;
+    const key = buffKey(id, level);
+    if (buffs[key] || !id) continue;
+    const kw = keywordBuffs.get(id) ?? null;
+    const sub = !kw && isKeywordFamily(id);
+    const [info, raw] = await Promise.all([ev.infoOf(id, level), kw || sub ? null : ev.treeOf(id, level)]);
+    const bp = objOf(info?.buff_params);
+    let tree: SimTree | null = null;
+    if (raw) {
+      const nodes: Record<string, SimNode> = {};
+      for (const k in raw.nodes) nodes[k] = simNode(raw.nodes[k]);
+      tree = { entry: raw.entry, nodes };
+      for (const k in nodes) {
+        const n = nodes[k];
+        if (n.type === "NodeCastBuffToTarget") {
+          const sub = num(n.params.buff_id);
+          const lv = n.params.mapping_buff ? level : num(n.params.buff_lv, 1) || 1;
+          if (sub) queue.push([sub, lv]);
+        }
+        if (READS_ATTR.has(n.type)) {
+          const a = String(n.params.attr_name ?? "");
+          if (a && !(a in attrs)) attrs[a] = attrInit(a);
+        }
+        for (const c of list(n.params.change_attr ?? n.params.attribute_list)) {
+          const a = String(objOf(c).attribute ?? "");
+          if (a && !(a in attrs)) attrs[a] = attrInit(a);
+        }
+      }
+    }
+    const life = num(bp.life_time, -1);
+    buffs[key] = {
+      key,
+      id,
+      level,
+      life: life > 0 ? life : 0,
+      maxStack: num(bp.buff_max_stack, -1),
+      multi: Math.max(1, num(bp.multi_buff_limit, 1)),
+      degradeStack: Math.max(0, num(bp.degrade_stack)),
+      tags: list(bp.buff_tag).map((x) => num(x)),
+      tree,
+      keyword: kw,
+      ...(sub ? { keywordSub: true } : {}),
+    };
+  }
+  return { buffs, attrInit: attrs };
+}
+
+// ---------------------------------------------------------------- static analysis
+
+/** What a buff's trees need that the simulation does not have. */
+export interface TreeSupport {
+  /** Node types and checkers ("checker:<type>") the interpreter does not run. */
+  unsupported: string[];
+  /** Events that never happen in the simulation: "kill", "state". */
+  never: string[];
+  /** Keyword buffs the trees cast on a path of supported nodes. */
+  castsKeyword: boolean;
+  /** Buff keys in the closure (the root and the buffs it casts). */
+  buffs: string[];
+}
+
+/**
+ * Walk the nodes a buff can reach (flow outputs and data pins), also in the buffs it casts,
+ * and list what the interpreter cannot run.
+ */
+export function analyzeBuff(program: SimProgram, rootKey: string): TreeSupport {
+  const unsupported = new Set<string>();
+  const never = new Set<string>();
+  const seenBuffs = new Set<string>();
+  let castsKeyword = false;
+  const visitBuff = (key: string) => {
+    if (seenBuffs.has(key)) return;
+    seenBuffs.add(key);
+    const def = program.buffs[key];
+    const tree = def?.tree;
+    if (!tree) return;
+    const seen = new Set<number>();
+    const checkers = (cs: Value | undefined) => {
+      for (const c of list(cs)) {
+        const o = objOf(c);
+        const t = String(o.type ?? "");
+        const p = objOf(o.params);
+        if (!SUPPORTED_CHECKERS.has(t)) unsupported.add("checker:" + t);
+        else if (NEVER.has(t)) never.add(t === "kill_checker" ? "kill" : "state");
+        else if (t === "define_property_value_checker" && !PROPERTIES.has(String(p.check_property)))
+          unsupported.add("property:" + String(p.check_property));
+        else if (t === "state_checker" && p.in_state) never.add("state");
+        else if (t === "attr_value_checker" || t === "attr_percent_comp_checker") {
+          const a = String(t === "attr_value_checker" ? p.attribute : p.attribute_l);
+          if (!(a in (t === "attr_value_checker" ? CHARACTER_VALUE : CHARACTER_PERCENT)))
+            unsupported.add(`attribute ${a}`);
+          else never.add("assume");
+        }
+      }
+    };
+    const visitData = (id: number, depth: number) => {
+      const n = tree.nodes[String(id)];
+      if (!n || depth > 20) return;
+      if (!UTILITY.has(n.type) && !COSMETIC.has(n.type) && !TASK.has(n.type)) unsupported.add(n.type);
+      for (const k in n.pins) {
+        const l = n.pins[k];
+        if (Array.isArray(l) && l.length >= 2 && l[1] === "utility") visitData(num(l[0]), depth + 1);
+      }
+    };
+    const visit = (id: number, supportedPath: boolean) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const n = tree.nodes[String(id)];
+      if (!n) return;
+      let ok = supportedPath;
+      if (COSMETIC.has(n.type)) return;
+      if (!FLOW.has(n.type) && !TASK.has(n.type) && !EFFECT.has(n.type)) {
+        unsupported.add(n.type);
+        ok = false;
+      }
+      if (n.type === "NodeKillEvent") never.add("kill");
+      if (n.type === "NodeWeaponEffect" && (n.params.override_attack_type || list(n.params.trigger_checker).length))
+        unsupported.add("NodeWeaponEffect (damage type)");
+      checkers(n.params.trigger_checker);
+      checkers(n.params.condition);
+      checkers(n.params.reset_checker);
+      if (n.params.check_args) {
+        const a = objOf(n.params.check_args);
+        if (list(a.hit_part).length) unsupported.add("hit part");
+      }
+      for (const k in n.pins) {
+        const l = n.pins[k];
+        if (Array.isArray(l) && l.length >= 2 && l[1] === "utility") visitData(num(l[0]), 0);
+      }
+      if (n.type === "NodeCastBuffToTarget") {
+        const sub = num(n.params.buff_id);
+        const lv = n.params.mapping_buff ? def.level : num(n.params.buff_lv, 1) || 1;
+        const subKey = program.buffs[buffKey(sub, lv)] ? buffKey(sub, lv) : buffKey(sub, 1);
+        const subDef = program.buffs[subKey];
+        if (subDef?.keyword) castsKeyword ||= ok;
+        else if (subDef?.keywordSub) unsupported.add(`keyword effect ${sub}`);
+        else visitBuff(subKey);
+      }
+      for (const port in n.out) for (const x of n.out[port]) visit(x, ok);
+    };
+    visit(tree.entry, true);
+  };
+  visitBuff(rootKey);
+  return {
+    unsupported: [...unsupported].sort(),
+    never: [...never].sort(),
+    castsKeyword,
+    buffs: [...seenBuffs],
+  };
+}
+
+// ---------------------------------------------------------------- runtime
+
+/** Events of the simulation. */
+export type SimEvent =
+  | {
+      kind: "attack";
+      attacker: Unit;
+      victim: Unit;
+      weak: boolean;
+      crit: boolean;
+      /** keyword_status_id of a keyword hit (312 Shrapnel, ...), 0 for a weapon hit. */
+      keyword: number;
+      /** formula_attack_type: 2 weapon, 4 status. */
+      formula: number;
+      damage: number;
+      falloff: number;
+    }
+  | { kind: "miss" }
+  | { kind: "shoot" }
+  | { kind: "reload" }
+  | { kind: "kill" }
+  | { kind: "property"; name: string }
+  | { kind: "custom"; name: string; unit: Unit; data: Value }
+  | { kind: "keyword"; id: number; unit: Unit }
+  | { kind: "buff"; id: number; unit: Unit; added: boolean | null; tags: number[] }
+  | { kind: "stack"; inst: BuffInst }
+  | { kind: "bb"; inst: BuffInst; key: string };
+
+/** What the interpreter needs from the combat simulation. */
+export interface RuntimeHost {
+  now(): number;
+  /** A trial with probability p (0..1) of a random stream (deterministic or random). */
+  chance(stream: string, p: number): boolean;
+  /** Index of a weighted choice. */
+  pick(stream: string, weights: number[]): number;
+  /** Current value of an attribute of a unit (base, build, effects). */
+  attr(unit: Unit, attr: string): number;
+  /** cur_clip_left and other properties; undefined if unknown. */
+  property(name: string): number | undefined;
+  addAmmo(n: number, ignoreLimit: boolean): void;
+  /** A keyword buff was cast: one proc of the keyword. */
+  keywordProc(keyword: string, target: Unit, source: string): void;
+  schedule(at: number, fn: () => void): void;
+  /** weapon_type of the weapon (2 shotgun, 5 sniper rifle, ... for NodeWeaponEffect). */
+  weaponType: number;
+}
+
+/** One attribute change: flat value and percent of the base (value_type 2, 1.0 = 1 %). */
+export interface AttrChange {
+  attr: string;
+  flat: number;
+  pct: number;
+}
+
+interface AttrRecord {
+  kind: "attr";
+  unit: Unit;
+  changes: AttrChange[];
+  /** Weapon hits only (NodeWeaponEffect); left = remaining hits. */
+  weapon: { left: number } | null;
+  source: string;
+}
+
+type Effect = AttrRecord | { kind: "cast"; inst: BuffInst } | { kind: "task"; task: Task };
+
+export class BuffInst {
+  alive = true;
+  stacks = 1;
+  expires = Infinity;
+  bb = new Map<string, Value>();
+  tasks: Task[] = [];
+  /** Effects of the entry flow (until the buff ends). */
+  effects: Effect[] = [];
+  constructor(
+    readonly uid: number,
+    readonly def: SimBuffDef,
+    readonly unit: Unit,
+    readonly caster: Unit,
+  ) {}
+}
+
+interface Task {
+  inst: BuffInst;
+  id: number;
+  node: SimNode;
+  effects: Effect[];
+  alive: boolean;
+  fired: number;
+  last: number;
+  /** trigger_once: may trigger. */
+  armed: boolean;
+  /** NodeAttackEventWithCount. */
+  counter: number;
+  payload: Payload;
+}
+
+type Payload = Record<number, Record<string, Value>>;
+
+interface Ctx {
+  owner: Task | null;
+  payload: Payload;
+}
+
+/** OpType of the game: GE, LE, GREATER, LESS, EQUAL, NE. */
+export function compare(op: number, a: number, b: number): boolean {
+  switch (op) {
+    case 0:
+      return a >= b - 1e-9;
+    case 1:
+      return a <= b + 1e-9;
+    case 2:
+      return a > b + 1e-9;
+    case 3:
+      return a < b - 1e-9;
+    case 4:
+      return Math.abs(a - b) < 1e-9;
+    case 5:
+      return Math.abs(a - b) >= 1e-9;
+    default:
+      return false;
+  }
+}
+
+/** CalculateOpType: add, multiply, subtract, divide (a divisor below 0.01 gives 0). */
+export function calculate(op: number, a: number, b: number): number {
+  switch (op) {
+    case 0:
+      return a + b;
+    case 1:
+      return a * b;
+    case 2:
+      return a - b;
+    case 3:
+      return Math.abs(b) < 0.01 ? 0 : a / b;
+    default:
+      return a;
+  }
+}
+
+/** Does an attack event match the check_args of an attack, kill or hit checker? */
+export function matchAttack(args: Obj, ev: Extract<SimEvent, { kind: "attack" }>): boolean {
+  const inList = (key: string, v: number) => list(args[key]).some((x) => num(x) === v);
+  if (list(args.keyword).length && inList("keyword", ev.keyword) === !!args.keyword_negate) return false;
+  const formulas = list(args.formula_attack_type);
+  if (formulas.length && inList("formula_attack_type", ev.formula) === !!args.formula_negate) return false;
+  const types = list(args.attack_type).map((x) => num(x));
+  if (types.length) {
+    // AttackDamageType: 0 normal, 1 weakspot, 2 crit
+    const hit = types.some((x) => (x === 1 && ev.weak) || (x === 2 && ev.crit) || (x === 0 && !ev.weak && !ev.crit));
+    if (hit === !!args.attack_negate) return false;
+  }
+  if (args.crit_attack && !ev.crit) return false;
+  if (args.weak_attack && !ev.weak) return false;
+  const targets = list(args.target_type);
+  if (targets.length && inList("target_type", ENEMY_PROTOTYPE) === !!args.target_negate) return false;
+  const elements = list(args.element_type);
+  if (elements.length && inList("element_type", 0) === !!args.element_negate) return false;
+  if (list(args.hit_part).length) return false;
+  if (list(args.unit_species).length && !args.unit_species_negate) return false;
+  return true;
+}
+
+/** Limits against loops of events and flows. */
+const EMIT_LIMIT = 16;
+const RUN_LIMIT = 400;
+
+/**
+ * The interpreter: buffs on the player and the target, their tasks and effects. The host
+ * (the combat simulation) sends the events and reads the attribute changes.
+ */
+export class TreeRuntime {
+  private uid = 0;
+  private units: Record<Unit, BuffInst[]> = { self: [], enemy: [] };
+  private tasks: Task[] = [];
+  private attrs: Record<Unit, Set<AttrRecord>> = { self: new Set(), enemy: new Set() };
+  private emitDepth = 0;
+  private runDepth = 0;
+  /** Changes when an attribute change starts or ends (the host recomputes its values). */
+  version = 0;
+  /** Node types and checkers that were reached but not run. */
+  readonly missing = new Set<string>();
+  /** Casts per buff id (for the statistics). */
+  readonly casts = new Map<number, number>();
+
+  constructor(
+    readonly program: SimProgram,
+    readonly host: RuntimeHost,
+  ) {}
+
+  // ------------------------------------------------------------ buffs
+
+  /** Buff record of a buff id at a level (or level 1). */
+  def(id: number, level = 1): SimBuffDef | null {
+    return this.program.buffs[buffKey(id, level)] ?? this.program.buffs[buffKey(id, 1)] ?? null;
+  }
+
+  instances(unit: Unit, id: number): BuffInst[] {
+    return this.units[unit].filter((b) => b.def.id === id);
+  }
+
+  /** Total stacks of a buff on a unit (0 = none). */
+  stacks(unit: Unit, id: number): number {
+    let n = 0;
+    for (const b of this.units[unit]) if (b.def.id === id) n += b.stacks;
+    return n;
+  }
+
+  /** Total stacks of the buffs with a tag (keyword status id) on a unit. */
+  tagStacks(unit: Unit, tag: number): number {
+    let n = 0;
+    for (const b of this.units[unit]) if (b.def.tags.includes(tag)) n += b.stacks;
+    return n;
+  }
+
+  /** Add a buff (or stacks of it) to a unit. Returns the instance. */
+  addBuff(def: SimBuffDef, unit: Unit, caster: Unit, n = 1, life = def.life, bb?: Map<string, Value>): BuffInst {
+    const now = this.host.now();
+    const cap = def.maxStack > 0 ? def.maxStack : 1;
+    const existing = this.instances(unit, def.id);
+    if (def.multi <= 1 && existing.length) {
+      const inst = existing[0];
+      const before = inst.stacks;
+      inst.stacks = Math.min(cap, inst.stacks + Math.max(1, n));
+      if (life > 0) this.setExpiry(inst, now + life);
+      if (bb) for (const [k, v] of bb) inst.bb.set(k, v);
+      if (inst.stacks !== before) {
+        this.emit({ kind: "stack", inst });
+        this.emit({ kind: "buff", id: def.id, unit, added: null, tags: def.tags });
+      }
+      return inst;
+    }
+    if (existing.length >= def.multi) this.removeBuff(existing[0]);
+    const inst = new BuffInst(++this.uid, def, unit, caster);
+    inst.stacks = Math.min(cap, Math.max(1, n));
+    if (bb) for (const [k, v] of bb) inst.bb.set(k, v);
+    this.units[unit].push(inst);
+    if (life > 0) this.setExpiry(inst, now + life);
+    if (def.tree) this.run(inst, def.tree.entry, { owner: null, payload: {} });
+    if (inst.alive) {
+      this.emit({ kind: "buff", id: def.id, unit, added: true, tags: def.tags });
+      this.emit({ kind: "stack", inst });
+    }
+    return inst;
+  }
+
+  private setExpiry(inst: BuffInst, at: number) {
+    inst.expires = at;
+    this.host.schedule(at, () => {
+      if (inst.alive && inst.expires === at) this.expire(inst);
+    });
+  }
+
+  private expire(inst: BuffInst) {
+    const d = inst.def.degradeStack;
+    if (d > 0 && inst.stacks > d && inst.def.life > 0) {
+      // degrade_stack: lose stacks and start the life time again (assumption)
+      inst.stacks -= d;
+      this.setExpiry(inst, this.host.now() + inst.def.life);
+      this.emit({ kind: "stack", inst });
+      this.emit({ kind: "buff", id: inst.def.id, unit: inst.unit, added: null, tags: inst.def.tags });
+      return;
+    }
+    this.removeBuff(inst);
+  }
+
+  removeBuff(inst: BuffInst): void {
+    if (!inst.alive) return;
+    inst.alive = false;
+    for (const t of [...inst.tasks]) this.killTask(t);
+    this.clear(inst.effects);
+    this.units[inst.unit] = this.units[inst.unit].filter((b) => b !== inst);
+    this.emit({ kind: "buff", id: inst.def.id, unit: inst.unit, added: false, tags: inst.def.tags });
+  }
+
+  private setStacks(inst: BuffInst, n: number) {
+    if (!inst.alive) return;
+    const cap = inst.def.maxStack > 0 ? inst.def.maxStack : Infinity;
+    const v = Math.max(0, Math.min(cap, Math.round(n)));
+    if (v === inst.stacks) return;
+    // a buff without stacks ends at 0 (assumption)
+    if (v <= 0) {
+      this.removeBuff(inst);
+      return;
+    }
+    inst.stacks = v;
+    this.emit({ kind: "stack", inst });
+    this.emit({ kind: "buff", id: inst.def.id, unit: inst.unit, added: null, tags: inst.def.tags });
+  }
+
+  // ------------------------------------------------------------ attributes
+
+  /** Live attribute changes of a unit (weapon-only ones only for weapon hits). */
+  attrChanges(unit: Unit, weaponHit = true): AttrChange[] {
+    const out: AttrChange[] = [];
+    for (const r of this.attrs[unit]) if (weaponHit || !r.weapon) out.push(...r.changes);
+    return out;
+  }
+
+  /** Sum of the live changes of one attribute. */
+  attrDelta(unit: Unit, attr: string, weaponHit = false): { flat: number; pct: number } {
+    let flat = 0;
+    let pct = 0;
+    for (const r of this.attrs[unit]) {
+      if (r.weapon && !weaponHit) continue;
+      for (const c of r.changes) {
+        if (c.attr !== attr) continue;
+        flat += c.flat;
+        pct += c.pct;
+      }
+    }
+    return { flat, pct };
+  }
+
+  /** A weapon hit used the weapon-only changes: count them down. */
+  consumeWeaponEffects(): void {
+    for (const r of [...this.attrs.self]) {
+      if (!r.weapon || !Number.isFinite(r.weapon.left)) continue;
+      r.weapon.left--;
+      if (r.weapon.left <= 0) {
+        this.attrs.self.delete(r);
+        this.version++;
+      }
+    }
+  }
+
+  /** Sources ("buff:node") of the live attribute changes of the player. */
+  attrSources(): string[] {
+    return [...this.attrs.self].map((r) => r.source);
+  }
+
+  // ------------------------------------------------------------ effects and tasks
+
+  private record(ctx: Ctx, inst: BuffInst, e: Effect) {
+    (ctx.owner ? ctx.owner.effects : inst.effects).push(e);
+  }
+
+  private clear(effects: Effect[]) {
+    const list = effects.splice(0);
+    for (const e of list) {
+      if (e.kind === "attr") {
+        if (this.attrs[e.unit].delete(e)) this.version++;
+      } else if (e.kind === "cast") this.removeBuff(e.inst);
+      else this.killTask(e.task);
+    }
+  }
+
+  private killTask(t: Task) {
+    if (!t.alive) return;
+    t.alive = false;
+    this.clear(t.effects);
+    t.inst.tasks = t.inst.tasks.filter((x) => x !== t);
+    this.tasks = this.tasks.filter((x) => x !== t);
+  }
+
+  private addTask(inst: BuffInst, id: number, node: SimNode, ctx: Ctx): Task {
+    const t: Task = {
+      inst,
+      id,
+      node,
+      effects: [],
+      alive: true,
+      fired: 0,
+      last: -Infinity,
+      armed: true,
+      counter: 0,
+      payload: ctx.payload,
+    };
+    inst.tasks.push(t);
+    this.tasks.push(t);
+    this.record(ctx, inst, { kind: "task", task: t });
+    return t;
+  }
+
+  /** Run the outputs of a task (its effects of the last run end first, if so configured). */
+  private trigger(t: Task, port: string, payload?: Record<string, Value>) {
+    if (!t.alive || !t.inst.alive) return;
+    const p = t.node.params;
+    const now = this.host.now();
+    const cd = num(p.cd);
+    if (cd > 0 && now - t.last < cd - 1e-9) return;
+    const max = num(p.max_effect_times);
+    if (max > 0 && t.fired >= max) return;
+    t.fired++;
+    t.last = now;
+    if (p.reset_last_effect !== false) this.clear(t.effects);
+    const pl = payload ? { ...t.payload, [t.id]: payload } : t.payload;
+    this.fire(t.inst, t.node, port, { owner: t, payload: pl });
+  }
+
+  private fire(inst: BuffInst, node: SimNode, port: string, ctx: Ctx) {
+    for (const id of node.out[port] ?? []) {
+      if (!inst.alive) return;
+      this.run(inst, id, ctx);
+    }
+  }
+
+  // ------------------------------------------------------------ values
+
+  private unitOf(v: Value | undefined): Unit | null {
+    return v === "self" || v === "enemy" ? v : null;
+  }
+
+  /** Value of a data pin of a node (link or fixed value); undefined if it cannot be computed. */
+  private val(inst: BuffInst, node: SimNode, pin: string, ctx: Ctx, depth = 0): Value | undefined {
+    const link = node.pins[pin];
+    if (Array.isArray(link) && link.length >= 3) {
+      const src = num(link[0]);
+      const port = String(link[1]);
+      const field = String(link[2]);
+      if (port !== "utility") return ctx.payload[src]?.[field];
+      return this.util(inst, src, field, ctx, depth + 1);
+    }
+    const a = node.args[pin];
+    return a === undefined ? undefined : a;
+  }
+
+  private numVal(inst: BuffInst, node: SimNode, pin: string, ctx: Ctx, depth = 0): number | undefined {
+    const v = this.val(inst, node, pin, ctx, depth);
+    return v === undefined || v === null ? undefined : num(v);
+  }
+
+  private util(inst: BuffInst, id: number, field: string, ctx: Ctx, depth: number): Value | undefined {
+    if (depth > 30) return undefined;
+    const n = inst.def.tree?.nodes[String(id)];
+    if (!n) return undefined;
+    const p = n.params;
+    const v = (pin: string) => this.numVal(inst, n, pin, ctx, depth);
+    switch (n.type) {
+      case "NodeConstFloat":
+      case "NodeConstInt":
+        return num(p.value);
+      case "NodeConstBool":
+      case "NodeConstStr":
+        return p.value ?? null;
+      case "NodeGetHolderUid":
+        return inst.unit;
+      case "NodeGetCasterID":
+        return inst.caster;
+      case "NodeGetHoldItemAttr":
+        return "weapon";
+      case "NodeGetFloatAttr":
+      case "NodeGetIntAttr":
+      case "NodeGetTargetFloatAttr": {
+        const unit =
+          n.type === "NodeGetTargetFloatAttr"
+            ? (this.unitOf(this.val(inst, n, "target_id", ctx, depth)) ?? inst.unit)
+            : inst.unit;
+        const name = String(p.attr_name ?? "");
+        const prop = unit === "self" ? this.host.property(name) : undefined;
+        const raw = prop ?? this.host.attr(unit, name);
+        const x = raw * (num(p.percent, 100) / 100);
+        return n.type === "NodeGetIntAttr" ? Math.trunc(x) : x;
+      }
+      case "NodeIntToFloat":
+        return v("data");
+      case "NodeCast":
+        return v("value");
+      case "NodeMathFloor": {
+        const x = v("data");
+        return x === undefined ? undefined : Math.floor(x + 1e-9);
+      }
+      case "NodeBBFloatCalculation":
+      case "NodeBBIntCalculation": {
+        const a = v("data1");
+        const b = v("data2");
+        if (a === undefined || b === undefined) return undefined;
+        const r = calculate(num(p.operation), a, b);
+        return n.type === "NodeBBIntCalculation" ? Math.trunc(r) : r;
+      }
+      case "NodeCompareInt":
+      case "NodeCompareFloat": {
+        const a = v("data1");
+        const b = v("data2");
+        return a === undefined || b === undefined ? undefined : compare(num(p.operation), a, b);
+      }
+      case "NodeCompareId":
+        return this.val(inst, n, "data1", ctx, depth) === this.val(inst, n, "data2", ctx, depth);
+      case "NodeGetBuffStack":
+        return inst.alive ? inst.stacks : undefined;
+      case "NodeGetTargetBuffStack": {
+        const unit = this.unitOf(this.val(inst, n, "target_id", ctx, depth)) ?? inst.unit;
+        const s = this.stacks(unit, num(p.buff_id));
+        // "if it fails, the following nodes do not take effect"
+        return s > 0 ? s : undefined;
+      }
+      case "NodeBBLoadFloatData":
+      case "NodeBBLoadIntData":
+        return num(inst.bb.get(String(p.bb_key ?? "")));
+      case "NodeBBLoadIdData":
+        return inst.bb.get(String(p.bb_key ?? "")) ?? null;
+      case "NodeGetTargetBBFloatData": {
+        const unit = this.unitOf(this.val(inst, n, "target_id", ctx, depth)) ?? inst.unit;
+        const b = this.instances(unit, num(p.buff_id))[0];
+        return b ? num(b.bb.get(String(p.bb_key ?? ""))) : undefined;
+      }
+      case "NodePackParams": {
+        const out: Obj = {};
+        for (const k in objOf(p.any_param_dict)) out[k] = this.val(inst, n, "arg_" + k, ctx, depth) ?? null;
+        return out;
+      }
+      case "NodeUnpackParams": {
+        const data = objOf(this.val(inst, n, "data", ctx, depth));
+        return data[field.replace(/^arg_/, "")] ?? null;
+      }
+      default:
+        if (!COSMETIC.has(n.type)) this.missing.add(n.type);
+        return undefined;
+    }
+  }
+
+  // ------------------------------------------------------------ checkers
+
+  private checkOne(c: Obj, ev: SimEvent | null, inst: BuffInst, unit: Unit): boolean {
+    const type = String(c.type ?? "");
+    const p = objOf(c.params);
+    const args = objOf(p.check_args);
+    switch (type) {
+      case "attack_checker":
+        return ev?.kind === "attack" && ev.attacker === unit && matchAttack(args, ev);
+      case "attacked_checker":
+        return ev?.kind === "attack" && ev.victim === unit && matchAttack(args, ev);
+      case "kill_checker":
+      case "enter_state_checker":
+        return false;
+      case "shoot_once_checker":
+        return ev?.kind === "shoot" && unit === "self" && p.is_fire !== false;
+      case "reload_once_suc_checker":
+        return ev?.kind === "reload" && unit === "self";
+      case "attack_empty_checker":
+        return ev?.kind === "miss" && unit === "self";
+      case "define_property_value_checker": {
+        const x = unit === "self" ? this.host.property(String(p.check_property)) : undefined;
+        return x !== undefined && compare(num(p.op), x, num(p.value));
+      }
+      case "buff_checker":
+      case "attacker_buff_checker": {
+        const has = this.stacks(unit, num(p.buff_id)) > 0;
+        return has === (p.exist !== false);
+      }
+      case "change_buff_checker":
+        return ev?.kind === "buff" && ev.unit === unit && ev.id === num(p.buff_id) && ev.added === !!p.add_buff;
+      case "buff_stack_checker":
+        return inst.alive && compare(num(p.op), inst.stacks, num(p.value));
+      case "bb_data_checker":
+        return compare(num(p.op), num(inst.bb.get(String(p.key ?? ""))), num(p.value));
+      case "unit_prototype_checker": {
+        const proto = unit === "self" ? 0 : ENEMY_PROTOTYPE;
+        return list(p.target_type).some((x) => num(x) === proto) !== !!p.target_negate;
+      }
+      case "keyword_event_checker":
+        return ev?.kind === "keyword" && list(p.keyword_event_list).some((x) => num(x) === ev.id);
+      case "custom_event_checker":
+        return ev?.kind === "custom" && ev.unit === unit && ev.name === String(p.custom_event_name ?? "");
+      case "target_buff_tag_checker":
+      case "buff_tag_type_checker": {
+        const who = type === "target_buff_tag_checker" ? (ev?.kind === "attack" ? ev.victim : "enemy") : unit;
+        const n = this.tagStacks(who, num(p.check_buff_tag));
+        return p.check_exist === false ? n === 0 : n > 0 && compare(num(p.op), n, num(p.check_num));
+      }
+      case "state_checker":
+        // no character states in the simulation (aiming, sprinting, weapon switch, ...)
+        return !p.in_state;
+      case "attr_value_checker": {
+        const x = CHARACTER_VALUE[String(p.attribute)];
+        if (x === undefined) break;
+        return compare(num(p.op), x, num(p.value));
+      }
+      case "attr_percent_comp_checker": {
+        const x = CHARACTER_PERCENT[String(p.attribute_l)];
+        if (x === undefined) break;
+        return compare(num(p.op), x, num(p.value));
+      }
+      default:
+        break;
+    }
+    this.missing.add("checker:" + type);
+    return false;
+  }
+
+  /** Is the event one that a checker reacts to? */
+  private listens(c: Obj, ev: SimEvent, inst: BuffInst): boolean {
+    const type = String(c.type ?? "");
+    const p = objOf(c.params);
+    switch (type) {
+      case "attack_checker":
+      case "attacked_checker":
+        return ev.kind === "attack";
+      case "shoot_once_checker":
+        return ev.kind === "shoot";
+      case "reload_once_suc_checker":
+        return ev.kind === "reload";
+      case "attack_empty_checker":
+        return ev.kind === "miss";
+      case "define_property_value_checker":
+        return ev.kind === "property" && ev.name === String(p.check_property);
+      case "buff_checker":
+      case "attacker_buff_checker":
+      case "change_buff_checker":
+        return ev.kind === "buff" && ev.id === num(p.buff_id);
+      case "buff_stack_checker":
+        return ev.kind === "stack" && ev.inst === inst;
+      case "bb_data_checker":
+        return ev.kind === "bb" && ev.inst === inst && ev.key === String(p.key ?? "");
+      case "keyword_event_checker":
+        return ev.kind === "keyword";
+      case "custom_event_checker":
+        return ev.kind === "custom";
+      case "target_buff_tag_checker":
+        return ev.kind === "attack" || (ev.kind === "buff" && ev.tags.includes(num(p.check_buff_tag)));
+      case "buff_tag_type_checker":
+        return ev.kind === "buff" && ev.tags.includes(num(p.check_buff_tag));
+      default:
+        return false;
+    }
+  }
+
+  /** Several checkers with trigger_op / condition_op: 1 = all (AND), else any (OR). */
+  private checkAll(cs: Value[], op: number, ev: SimEvent | null, inst: BuffInst, unit: Unit): boolean {
+    if (!cs.length) return true;
+    const r = cs.map((c) => this.checkOne(objOf(c), ev, inst, unit));
+    return op === 1 ? r.every(Boolean) : r.some(Boolean);
+  }
+
+  // ------------------------------------------------------------ events
+
+  /** Send an event to the tasks that listen to it. */
+  emit(ev: SimEvent): void {
+    if (this.emitDepth > EMIT_LIMIT) return; // a loop of events: stop
+    this.emitDepth++;
+    try {
+      for (const t of [...this.tasks]) {
+        if (!t.alive || !t.inst.alive) continue;
+        this.onEvent(t, ev);
+      }
+    } finally {
+      this.emitDepth--;
+    }
+  }
+
+  private onEvent(t: Task, ev: SimEvent) {
+    const n = t.node;
+    const p = n.params;
+    const unit = t.inst.unit;
+    switch (n.type) {
+      case "NodeAttackEvent":
+      case "NodeAttackEventWithCount": {
+        if (ev.kind !== "attack" || ev.attacker !== unit) return;
+        const args = objOf(p.check_args);
+        if (!matchAttack(args, ev)) return;
+        if (!this.checkAll(list(p.trigger_checker), 1, ev, t.inst, unit)) return;
+        if (n.type === "NodeAttackEventWithCount") {
+          const add = ev.weak
+            ? num(args.weak_attack_add_cnt, 1)
+            : ev.crit
+              ? num(args.crit_attack_add_cnt, 1)
+              : num(args.normal_attack_add_cnt, 1);
+          t.counter += add;
+          if (t.counter < num(args.attack_cnt_limit, 1)) return;
+          t.counter = 0;
+        }
+        this.trigger(t, "trigger", {
+          damage: ev.damage,
+          attacker: ev.attacker,
+          victim: ev.victim,
+          hit_pos: null,
+          dis_dam_rate: ev.falloff,
+          part_name: ev.weak ? "weak" : "body",
+          bone_name: "",
+          fire_pos: null,
+          pre_buff_effect: null,
+          merge_count: 1,
+        });
+        return;
+      }
+      case "NodeAttackEmptyEvent":
+        if (ev.kind === "miss" && unit === "self") this.trigger(t, "trigger", { attacker: "self" });
+        return;
+      case "NodeKillEvent":
+        return; // the target does not die
+      case "NodeReloadSucEvent":
+        if (ev.kind === "reload" && unit === "self")
+          this.trigger(t, "trigger", { cur_clip_left: this.host.property("cur_clip_left") ?? 0 });
+        return;
+      case "NodeCustomEvent":
+        if (ev.kind === "custom" && ev.unit === unit && ev.name === String(p.custom_event ?? ""))
+          this.trigger(t, "trigger", { data: ev.data });
+        return;
+      case "NodeKeywordEvent":
+        if (ev.kind === "keyword" && ev.unit === unit && list(p.keyword_event_list).some((x) => num(x) === ev.id))
+          this.trigger(t, "trigger", { sender: "enemy", receiver: unit, task_merge_cnt: 1, merge_cnt: 1, data: null });
+        return;
+      case "NodeChecker":
+        this.onChecker(t, ev);
+        return;
+    }
+  }
+
+  private onChecker(t: Task, ev: SimEvent | null) {
+    const p = t.node.params;
+    const unit = t.inst.unit;
+    const trig = list(p.trigger_checker);
+    const reset = list(p.reset_checker);
+    if (ev && reset.length && reset.some((c) => this.listens(objOf(c), ev, t.inst))) {
+      if (this.checkAll(reset, num(p.reset_op, 1), ev, t.inst, unit)) {
+        this.clear(t.effects);
+        t.armed = true;
+      }
+    }
+    if (ev && !trig.some((c) => this.listens(objOf(c), ev, t.inst))) return;
+    const ok = this.checkAll(trig, num(p.trigger_op, 1), ev, t.inst, unit);
+    if (ok) {
+      if (p.trigger_once !== false && !t.armed) return;
+      t.armed = false;
+      this.trigger(t, "trigger", {});
+    } else if (p.auto_reset_trigger) {
+      this.clear(t.effects);
+      t.armed = true;
+    }
+  }
+
+  // ------------------------------------------------------------ nodes
+
+  private run(inst: BuffInst, id: number, ctx: Ctx): void {
+    if (!inst.alive || this.runDepth > RUN_LIMIT) return;
+    const n = inst.def.tree?.nodes[String(id)];
+    if (!n) return;
+    const p = n.params;
+    const now = this.host.now();
+    const stream = `${inst.def.key}#${id}`;
+    this.runDepth++;
+    try {
+      switch (n.type) {
+        // flow
+        case "NodeBuffNone":
+          this.fire(inst, n, "none_task_out", ctx);
+          return;
+        case "NodeBuffIfTask":
+          this.fire(inst, n, this.val(inst, n, "Condition", ctx) ? "True" : "False", ctx);
+          return;
+        case "NodeBuffCheckerTask": {
+          const unit = this.unitOf(this.val(inst, n, "target_id", ctx)) ?? inst.unit;
+          const ok = this.checkAll(list(p.condition), num(p.condition_op, 1), null, inst, unit);
+          this.fire(inst, n, ok ? "True" : "False", ctx);
+          return;
+        }
+        case "NodeBuffProbabilityTask": {
+          const base = p.use_input
+            ? (this.numVal(inst, n, "input_rate", ctx) ?? 1) * num(p.input_factor, 100)
+            : num(p.probability);
+          if (this.host.chance(stream, Math.max(0, Math.min(1, base / 100)))) this.fire(inst, n, "process", ctx);
+          return;
+        }
+        case "NodeBuffRandomTask": {
+          const dict = objOf(p.probability_dict);
+          const keys = Object.keys(dict);
+          if (!keys.length) return;
+          const i = this.host.pick(
+            stream,
+            keys.map((k) => num(dict[k])),
+          );
+          this.fire(inst, n, `process_${keys[i]}`, ctx);
+          return;
+        }
+
+        // tasks
+        case "NodeAttackEvent":
+        case "NodeAttackEventWithCount":
+        case "NodeAttackEmptyEvent":
+        case "NodeKillEvent":
+        case "NodeReloadSucEvent":
+        case "NodeCustomEvent":
+        case "NodeKeywordEvent":
+          this.addTask(inst, id, n, ctx);
+          return;
+        case "NodeChecker": {
+          const t = this.addTask(inst, id, n, ctx);
+          // a checker of states only: check at once
+          const trig = list(p.trigger_checker);
+          if (trig.length && trig.every((c) => !EVENT_CHECKERS.has(String(objOf(c).type)))) this.onChecker(t, null);
+          return;
+        }
+        case "NodeBuffDelayTask": {
+          const t = this.addTask(inst, id, n, ctx);
+          const d = this.numVal(inst, n, "delay_time", ctx) ?? num(p.delay_time, 0.1);
+          this.host.schedule(now + Math.max(0, d), () => this.trigger(t, "time_trigger"));
+          return;
+        }
+        case "NodeBuffLoopTask": {
+          const t = this.addTask(inst, id, n, ctx);
+          const every = Math.max(0.05, this.numVal(inst, n, "loop_time", ctx) ?? num(p.loop_time, 0.5));
+          const max = num(p.loop_max_times);
+          let count = 0;
+          const tick = () => {
+            if (!t.alive || !t.inst.alive) return;
+            count++;
+            this.trigger(t, "loop_trigger");
+            if (!max || count < max) this.host.schedule(this.host.now() + every, tick);
+          };
+          if (p.start_trigger) tick();
+          else this.host.schedule(now + every, tick);
+          return;
+        }
+
+        // effects
+        case "NodeChangeAttr":
+        case "NodeWeaponEffect": {
+          let level = 0;
+          if (n.pins.extra_level || n.args.extra_level !== undefined) {
+            const l = this.numVal(inst, n, "extra_level", ctx);
+            if (l === undefined) return; // the value could not be read: no effect
+            level = Math.max(0, l);
+          }
+          const maxLevel = num(p.max_level);
+          if (maxLevel > 0) level = Math.min(level, maxLevel);
+          const items = list(n.type === "NodeChangeAttr" ? p.change_attr : p.attribute_list);
+          const changes: AttrChange[] = items.map((x) => {
+            const c = objOf(x);
+            const amount = num(c.value) + num(c.extra_value) * level;
+            return num(c.value_type, 1) === 2
+              ? { attr: String(c.attribute), flat: 0, pct: amount }
+              : { attr: String(c.attribute), flat: amount, pct: 0 };
+          });
+          let weapon: AttrRecord["weapon"] = null;
+          if (n.type === "NodeWeaponEffect") {
+            if (p.override_attack_type || list(p.trigger_checker).length) {
+              this.missing.add("NodeWeaponEffect (damage type)");
+              return;
+            }
+            const times = objOf(p.weapon_max_times);
+            const left = num(times[String(this.host.weaponType)] ?? times["0"], -1);
+            const pct = num(p.times_type, 1) === 2;
+            weapon = {
+              left:
+                left < 0
+                  ? Infinity
+                  : pct
+                    ? Math.max(1, Math.ceil(((this.host.property("magazine") ?? 1) * left) / 100))
+                    : left,
+            };
+          }
+          this.addAttr(ctx, inst, id, changes, weapon);
+          return;
+        }
+        case "NodeChangeAttrInputValue": {
+          const v = this.numVal(inst, n, "value", ctx);
+          if (v === undefined) return;
+          const attr = String(p.attribute ?? "");
+          const change =
+            num(p.value_type, 1) === 2 ? { attr, flat: 0, pct: v } : { attr, flat: v, pct: 0 };
+          this.addAttr(ctx, inst, id, [change], null);
+          return;
+        }
+        case "NodeCastBuffToTarget": {
+          const target = this.unitOf(this.val(inst, n, "target_uid", ctx)) ?? inst.unit;
+          const caster = this.unitOf(this.val(inst, n, "caster_uid", ctx)) ?? inst.unit;
+          const bid = this.numVal(inst, n, "buff_id", ctx) ?? num(p.buff_id);
+          const level = p.mapping_buff ? inst.def.level : num(p.buff_lv, 1) || 1;
+          const def = this.def(bid, level);
+          this.casts.set(bid, (this.casts.get(bid) ?? 0) + 1);
+          if (!def) {
+            this.missing.add(`buff ${bid}`);
+            return;
+          }
+          if (def.keyword) this.host.keywordProc(def.keyword, target, inst.def.key);
+          const stacks = this.numVal(inst, n, "buff_stack", ctx);
+          if ((n.pins.buff_stack || n.args.buff_stack !== undefined) && stacks === undefined) return;
+          const life = this.numVal(inst, n, "buff_life_time", ctx) ?? def.life;
+          const bb = new Map<string, Value>();
+          for (const k of ["int_param_dict", "float_param_dict", "bool_param_dict", "str_param_dict"])
+            for (const [key, v] of Object.entries(objOf(p[k]))) bb.set(key, v);
+          for (const pin in n.pins)
+            if (pin.startsWith("arg_")) bb.set(pin.slice(4), this.val(inst, n, pin, ctx) ?? null);
+          const created = this.addBuff(def, target, caster, stacks ?? 1, life, bb);
+          if (p.reset) this.record(ctx, inst, { kind: "cast", inst: created });
+          return;
+        }
+        case "NodeDispelBuff": {
+          const target = this.unitOf(this.val(inst, n, "target_uid", ctx)) ?? inst.unit;
+          const type = num(p.dispel_type);
+          let victims: BuffInst[] = [];
+          if (type === 2) victims = [inst];
+          else if (type === 0) {
+            const ids = list(p.dispel_id_list).map((x) => num(x));
+            const extra = this.numVal(inst, n, "dispel_id", ctx);
+            if (extra) ids.push(extra);
+            victims = this.units[target].filter((b) => ids.includes(b.def.id));
+          } else {
+            this.missing.add("NodeDispelBuff (by tag)");
+            return;
+          }
+          for (const b of victims) {
+            if (p.degrade) this.setStacks(b, b.stacks - 1);
+            else this.removeBuff(b);
+          }
+          return;
+        }
+        case "NodeChangeBuffStack":
+        case "NodeSetBuffStack": {
+          const d = this.numVal(inst, n, "data", ctx);
+          if (d === undefined) return;
+          this.setStacks(inst, n.type === "NodeSetBuffStack" ? d : calculate(num(p.operation), inst.stacks, d));
+          return;
+        }
+        case "NodeExtendBuffTime": {
+          const target = this.unitOf(this.val(inst, n, "target_uid", ctx)) ?? inst.unit;
+          const ids = list(p.buff_id_list).map((x) => num(x));
+          const time = this.numVal(inst, n, "extend_time", ctx) ?? num(p.extend_time);
+          const pct = this.numVal(inst, n, "extend_percent", ctx) ?? num(p.extend_percent);
+          for (const b of this.units[target]) {
+            if (!ids.includes(b.def.id) || !Number.isFinite(b.expires)) continue;
+            const at = num(p.extend_type) === 1 ? now + time : b.expires + time + (b.def.life * pct) / 100;
+            if (at <= now) this.removeBuff(b);
+            else this.setExpiry(b, at);
+          }
+          return;
+        }
+        case "NodeBBSaveFloatData":
+        case "NodeBBSaveIntData":
+        case "NodeBBSaveIdData":
+        case "NodeBBChangeIntData":
+        case "NodeBBChangeFloatData": {
+          const key = String(p.bb_key ?? "");
+          const data = this.val(inst, n, "data", ctx);
+          if (data === undefined) return;
+          let v: Value = data;
+          if (n.type === "NodeBBChangeIntData" || n.type === "NodeBBChangeFloatData") {
+            v = calculate(num(p.operation), num(inst.bb.get(key)), num(data));
+            if (n.type === "NodeBBChangeIntData") v = Math.trunc(v);
+          } else if (n.type === "NodeBBSaveIntData") v = Math.trunc(num(data));
+          inst.bb.set(key, v);
+          this.emit({ kind: "bb", inst, key });
+          return;
+        }
+        case "NodeTriggerCustomEvent": {
+          const name = String(this.val(inst, n, "input_custom_event", ctx) ?? p.custom_event ?? "");
+          const to = this.val(inst, n, "entity_id_or_list", ctx);
+          const units = (Array.isArray(to) ? to : [to]).map((x) => this.unitOf(x)).filter((x): x is Unit => !!x);
+          const data = this.val(inst, n, "data", ctx) ?? null;
+          for (const u of units) this.emit({ kind: "custom", name, unit: u, data });
+          return;
+        }
+        case "NodeTriggerKeywordEvent": {
+          const to = this.unitOf(this.val(inst, n, "receiver", ctx)) ?? inst.unit;
+          this.emit({ kind: "keyword", id: num(p.keyword_event_id), unit: to });
+          return;
+        }
+        case "NodeAddAmmunition": {
+          // type true: into the magazine; false: the ammunition in the bag (unlimited here)
+          if (!p.type) return;
+          const v = this.numVal(inst, n, "value", ctx) ?? num(p.value);
+          if (num(p.value_type, 1) !== 1) {
+            this.missing.add("NodeAddAmmunition (percent)");
+            return;
+          }
+          this.host.addAmmo(v, !!p.ignore_magazine_limit);
+          return;
+        }
+        default:
+          if (!COSMETIC.has(n.type)) this.missing.add(n.type);
+          return;
+      }
+    } finally {
+      this.runDepth--;
+    }
+  }
+
+  private addAttr(ctx: Ctx, inst: BuffInst, id: number, changes: AttrChange[], weapon: AttrRecord["weapon"]) {
+    const live = changes.filter((c) => c.flat || c.pct);
+    if (!live.length) return;
+    const rec: AttrRecord = { kind: "attr", unit: inst.unit, changes: live, weapon, source: `${inst.def.id}:${id}` };
+    this.attrs[inst.unit].add(rec);
+    this.version++;
+    this.record(ctx, inst, rec);
+  }
+}

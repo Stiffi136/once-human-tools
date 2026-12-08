@@ -95,6 +95,33 @@ export interface DamageInput {
   elementalDmg?: Partial<Record<Element, number>>;
   /** Keyword of the weapon trait (null = none). */
   keyword?: KeywordInput | null;
+  /**
+   * Values of a buff keyword (mark, Fortress Warfare, Fast Gunner) as they are at one moment
+   * (the simulation); without it the averages over time are used.
+   */
+  keywordBuff?: KeywordBuffValues | null;
+}
+
+/** What a buff keyword adds to the weapon damage. */
+export interface KeywordBuffValues {
+  weaponDmg: number;
+  vulnerability: number;
+  fireRate: number;
+  attackPct: number;
+}
+
+/** Parts of one keyword hit, to compute a hit with or without crit and weakspot. */
+export interface KeywordHitParts {
+  /** Damage without the crit / weakspot bucket. */
+  base: number;
+  /** Crit rate of the keyword (0 if it cannot crit). */
+  critRate: number;
+  critDmg: number;
+  /** Weakspot DMG (0 for status damage: no weakspot). */
+  weakspotDmg: number;
+  vulnerability: number;
+  /** Vulnerability is a separate factor (status damage) instead of a part of the bucket. */
+  separateVulnerability: boolean;
 }
 
 export interface KeywordResult {
@@ -114,6 +141,8 @@ export interface KeywordResult {
   maxStacks: number;
   /** Seconds (with bonus); 0 = instant. */
   duration: number;
+  /** Seconds between ticks (DoT, with the frequency bonus); 0 otherwise. */
+  tick: number;
   /** Share of time a buff keyword is active while firing (mark, Fortress Warfare). */
   uptime: number;
   /** Values that a buff keyword adds to the weapon damage. */
@@ -121,6 +150,8 @@ export interface KeywordResult {
   /** Keyword DPS while firing and over magazine + reload cycles. */
   burstDps: number;
   sustainedDps: number;
+  /** Parts of one hit / tick (for hits with and without crit, see keywordHit). */
+  hit: KeywordHitParts;
 }
 
 export interface DamageResult {
@@ -170,7 +201,9 @@ export function computeDamage(i: DamageInput): DamageResult {
   // buff keywords (mark, Fortress Warfare, Fast Gunner) change the weapon values first;
   // their trigger rate uses the fire rate without their own bonus
   const kwPre = i.keyword ? keywordRates(i.keyword, baseRpm) : null;
-  const buff = kwPre ? buffEffect(kwPre.k, kwPre.rate) : { weaponDmg: 0, vulnerability: 0, fireRate: 0, attackPct: 0 };
+  const buff =
+    i.keywordBuff ??
+    (kwPre ? buffEffect(kwPre.k, kwPre.rate) : { weaponDmg: 0, vulnerability: 0, fireRate: 0, attackPct: 0 });
 
   const rpm = baseRpm * (1 + buff.fireRate);
   const attack = i.attack * (1 + (i.attackPct ?? 0) + buff.attackPct);
@@ -298,28 +331,32 @@ function keywordResult(i: DamageInput, kw: KeywordInput, w: WeaponState): Keywor
   const critFactor = (weak: number) => 1 + cr * (i.critDmg + b.critDmg) + weak;
 
   let perTick = 0;
+  const hit: KeywordHitParts = {
+    base: 0,
+    critRate: cr,
+    critDmg: i.critDmg + b.critDmg,
+    weakspotDmg: 0,
+    vulnerability: w.vulnerability,
+    separateVulnerability: false,
+  };
   if (k.p.kind === "hit") {
     const ws = clamp01(i.weakspotHitRate) * (i.weakspotDmg + b.weakspotDmg);
-    perTick =
-      w.attack *
-      k.base *
-      w.falloff *
-      (1 + w.weaponDmg) *
-      (1 + i.enemyDmg) *
-      (1 + b.dmg) *
-      (critFactor(ws) + w.vulnerability);
+    hit.base = w.attack * k.base * w.falloff * (1 + w.weaponDmg) * (1 + i.enemyDmg) * (1 + b.dmg);
+    hit.weakspotDmg = i.weakspotDmg + b.weakspotDmg;
+    perTick = hit.base * (critFactor(ws) + w.vulnerability);
   } else if (k.p.kind === "dot" || k.p.kind === "burst") {
     const psi = Math.max(0, (i.psiIntensity ?? 0) * (1 + (i.psiPct ?? 0)));
     const elem = k.p.element ? (i.elementalDmg?.[k.p.element] ?? 0) : 0;
-    perTick =
+    hit.base =
       psi *
       k.base *
       (1 + (i.statusDmg ?? 0)) *
       (1 + elem) *
       (1 + b.dmg) *
       (1 + i.enemyDmg) *
-      (1 + w.vulnerability) *
-      critFactor(0);
+      (1 + w.vulnerability);
+    hit.separateVulnerability = true;
+    perTick = hit.base * critFactor(0);
   }
 
   let perProc = perTick;
@@ -352,9 +389,17 @@ function keywordResult(i: DamageInput, kw: KeywordInput, w: WeaponState): Keywor
     stacks,
     maxStacks: k.maxStacks,
     duration: k.duration,
+    tick: k.tick,
     uptime,
     buff: w.buff,
     burstDps,
     sustainedDps,
+    hit,
   };
+}
+
+/** Damage of one keyword hit or tick with or without crit and weakspot (see KeywordHitParts). */
+export function keywordHit(h: KeywordHitParts, crit: boolean, weak: boolean): number {
+  const bucket = 1 + (crit && h.critRate > 0 ? h.critDmg : 0) + (weak ? h.weakspotDmg : 0);
+  return h.base * (h.separateVulnerability ? bucket : bucket + h.vulnerability);
 }
