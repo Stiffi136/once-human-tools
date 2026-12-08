@@ -45,9 +45,13 @@ desktop PC.
 The calculator page goes from left to right: weapon, mods, armor and manual bonuses in the
 left column, the result in the right column (always in view). A build can be saved under a
 name, and two builds can be compared (the result shows the difference to build B). The
-inventory holds the player's own weapons, mods and armor parts: when a slot is filled, the
-picker shows them first. Builds and inventory stay in the browser (`localStorage`); they can
-be exported to a JSON file and imported from one.
+result shows the averages or a combat simulation: a fight shot by shot (default 60 s) that
+runs the logic trees of the weapon trait, the mods and the armor (stacks, durations, last
+bullet, reloads, counters), with DPS over time and the damage by source (see
+[research notes](docs/research.md#simulation)). The inventory holds the player's own
+weapons, mods and armor parts: when a slot is filled, the picker shows them first. Builds and
+inventory stay in the browser (`localStorage`); they can be exported to a JSON file and
+imported from one.
 
 The data code in `app/src/lib/` has no framework dependency:
 
@@ -61,6 +65,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `icons.ts` | weapon and mod icons from the resource archives (PVR/DXT5 to PNG) |
 | `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets |
 | `damage.ts` | damage model: hits, keyword damage, averages, burst and sustained DPS |
+| `sim-tree.ts`, `simulation.ts`, `run-sim.ts`, `sim.worker.ts` | combat simulation: logic tree interpreter, a fight shot by shot, Monte Carlo runs in a worker |
 | `mods.ts` | mods: slots, levels, sub-attributes, core effects, shiny effects |
 | `buff-effects.ts` | mod effects evaluated from the buff logic trees |
 | `keywords.ts` | weapon trait keywords (Shrapnel, Burn, ...): base values, triggers |

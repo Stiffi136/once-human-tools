@@ -436,9 +436,178 @@ Structure in the raw text (parsed by `lib/rich-text.ts`, shown by `game-text.tsx
 - Keyword attributes in linked keyword trees count for the player (the holder of a keyword
   sub-buff is not always clear from the tree, e.g. Unstable Bomber).
 
+## Simulation
+
+Code: `app/src/lib/sim-tree.ts` (logic tree interpreter), `app/src/lib/simulation.ts` (fight,
+damage, random modes), `app/src/lib/run-sim.ts` + `sim.worker.ts` (many random runs in a web
+worker), `app/src/components/calculator/sim-calc.ts` (which buffs of a build run, static
+input without them, effect list), `sim-result.tsx` (UI), tests in `app/tests/simulation.test.ts`.
+
+The average model (above) gives values per shot. The simulation plays a fight shot by shot
+over a time span (default 60 s) and runs the logic trees of the weapon trait, the mods and
+the armor. Effects that depend on the course of the fight come from the trees: stacks and
+their limits, durations, "last bullet in the magazine", "until the next reload", "every n-th
+hit", cooldowns, "a weakspot hit always triggers", extra triggers.
+
+### Course of the fight
+
+1. Start: full magazine (`computeDamage` magazine with bonuses); the root buffs (trait buff,
+   mod and armor buffs) are added to the player and run their entry flow.
+2. Shot: the magazine loses a bullet (event `cur_clip_left` changed), then "shot fired"
+   (`shoot_once_checker`). Hit or miss (hit rate), weakspot (weakspot rate), crit.
+3. Weapon damage of the shot with the values of this moment (`computeDamage` with the bucket
+   changes of the trees), then the hit event (`NodeAttackEvent`, `attack_checker`): on-hit
+   effects count from the next shot. Changes made by the magazine or shot events count for
+   this shot (Finale B.P. delays its last-bullet bonus by 0.2 s for this reason).
+4. Next shot after 60 / RPM (with the fire rate of this moment). After the last bullet: the
+   interval and the reload time, then "reload done" (`NodeReloadSucEvent`) and a full magazine.
+5. Timers (delays, loops, end of buff durations, DoT ticks) run in time order between shots.
+
+Keyword procs: a tree casts the keyword buff (`NodeCastBuffToTarget` with 110100000 …). The
+damage comes from the average model (`damage.ts`, values of this moment): Shrapnel and Bounce
+hits, Power Surge and Unstable Bomber at once; Shrapnel hits = `keyword_proc_time_shrap` ×
+`tag_bullet_body_type_num_shrap` (the keyword tree: `NodeCreateHitInfoEx` `repeat_times` ×
+`select_count`). Burn stacks and Frost Vortex traps: each has its own duration (as in the
+average model), ticks every `tick` s with the damage per tick of this moment. Mark, Fortress
+Warfare and Fast Gunner: active while their duration runs (Fast Gunner: stacks). Each keyword
+hit is a hit event with its keyword id (Finale: "removed on the next Shrapnel hit"); DoT ticks
+are not. A proc also sends the keyword event `1000000 + n·1000` (110**n**00000; e.g. 1003000
+Power Surge) and adds the keyword buff to its holder (checks "target has Burn"). If the trait
+tree cannot cast the keyword on a supported path, or the user typed a trigger chance, the
+procs use the chance per shot of the average model ("average" in the effect list).
+
+Hits beyond the base count per proc (more parts or more triggers from the trees) are "extra
+triggers" in the split by source.
+
+### Interpreter
+
+Node classes (semantics from the editor docs in `dcs_extend/command/logic_tree/**`, constants
+of the code objects; the bytecode was not decompiled):
+
+| Class | Nodes |
+|---|---|
+| flow (run at once) | `NodeBuffNone`, `NodeBuffIfTask` (Condition pin), `NodeBuffCheckerTask` (`condition`, `condition_op`), `NodeBuffProbabilityTask` (`probability` %, or `use_input`: `input_rate` × `input_factor`), `NodeBuffRandomTask` (weights → `process_<k>`) |
+| task (register, run later) | `NodeAttackEvent`, `NodeAttackEventWithCount` (`attack_cnt_limit`, `*_add_cnt`), `NodeAttackEmptyEvent`, `NodeKillEvent`, `NodeReloadSucEvent`, `NodeCustomEvent`, `NodeKeywordEvent`, `NodeChecker`, `NodeBuffDelayTask`, `NodeBuffLoopTask` (`start_trigger`, `loop_max_times`) |
+| effect | `NodeChangeAttr` (`value` + `extra_value` × `extra_level`, up to `max_level`; `value_type` 2 = percent of the base), `NodeChangeAttrInputValue`, `NodeWeaponEffect` (weapon hits only, `weapon_max_times`), `NodeCastBuffToTarget` (target, caster, `buff_stack`, `buff_life_time`, blackboard params, `reset`), `NodeDispelBuff` (`dispel_type` 0 by id, 2 itself; `degrade`), `NodeChangeBuffStack`, `NodeSetBuffStack`, `NodeExtendBuffTime`, `NodeBB*` (blackboard of the buff), `NodeTriggerCustomEvent`, `NodeTriggerKeywordEvent`, `NodeAddAmmunition` |
+| utility (data pins) | constants, `NodeGetHolderUid`, `NodeGetCasterID`, `NodeGet(Target)FloatAttr`, `NodeGetIntAttr`, `NodeIntToFloat`, `NodeCast`, `NodeMathFloor`, `NodeBB{Float,Int}Calculation`, `NodeCompare{Int,Float,Id}`, `NodeGetBuffStack`, `NodeGetTargetBuffStack`, `NodeBBLoad*`, `NodeGetTargetBBFloatData`, `NodePack/UnpackParams` |
+| skipped (no damage) | effects, materials, mounts, sounds, UI hints, positions and vectors, healing, physics on the target (`NodeExtraVelocity`, `NodeForcedPull`) |
+
+Checkers: `attack_checker` and the hit nodes (`check_args`: `keyword` + `keyword_negate`,
+`formula_attack_type` 2 weapon / 4 status, `attack_type` with `AttackDamageType` 0 normal,
+1 weakspot, 2 crit (`dcs_extend/const/shoot_const`), `crit_attack`, `weak_attack`,
+`target_type`), `shoot_once_checker`, `reload_once_suc_checker`, `define_property_value_checker`
+(`cur_clip_left`), `buff_checker`, `attacker_buff_checker`, `change_buff_checker` (`add_buff`),
+`buff_stack_checker`, `bb_data_checker`, `keyword_event_checker`, `custom_event_checker`,
+`unit_prototype_checker`, `target_buff_tag_checker`, `buff_tag_type_checker`, `state_checker`,
+`attr_value_checker` / `attr_percent_comp_checker` (assumed character state, see below);
+`kill_checker` and `enter_state_checker` never fire.
+
+Enums from the scripts: `OpType` (`dcs_extend/checker/common`) GE 0, LE 1, GREATER 2, LESS 3,
+EQUAL 4, NE 5 (Finale: `cur_clip_left` LESS 1 = the last bullet was fired, EQUAL 1 = one
+bullet left; `NodeCompareInt` GE 3). `CalculateOpType` 0 add, 1 multiply, 2 subtract, 3
+divide. `trigger_op` / `condition_op` 1 = all (AND), 0 = any (OR).
+
+Runtime rules:
+
+- Effects belong to the task that ran them. With `reset_last_effect` (default true) a task
+  removes the effects of its last run before it runs again; a `NodeChecker` removes them on
+  its `reset_checker`, or when its condition fails with `auto_reset_trigger`. `trigger_once`:
+  once until a reset. A checker of states only (no event checker) is checked when it
+  registers. Effects of the entry flow last as long as the buff; casts with `reset` end with
+  the effect that made them.
+- A `NodeChecker` reacts to the events of its checkers (`on_define_property_changed`,
+  `on_buff_change`, `on_buff_stack_change`, `on_save_data_to_bb`, shots, hits, reloads, ...);
+  event checkers are true only at their event, state checkers are evaluated.
+- Buffs: a second cast adds `buff_stack` (default 1) up to `buff_max_stack` (≤ 0: 1) and
+  restarts the life time; `multi_buff_limit` > 1 gives independent copies (the oldest one
+  ends). At the end of the life time a buff with `degrade_stack` loses that many stacks and
+  starts again (assumption), else it ends. 0 stacks end a buff (assumption).
+- `NodeGetTargetBuffStack` without the buff "fails": the nodes that need the value do nothing.
+- Random sources are per node (`buff:level#node`), so evenly spread outcomes do not interfere.
+
+Attributes: the trees' changes go into the same buckets as the static values (`bucketOf`,
+`bucketOfBase`; `value_type` 2 of a keyword base multiplier: percent of its `init_val`, e.g.
+Kumawink Bounce base 0.4 × 1.75). `hurt_deepen_rate` on the target = vulnerability. The
+trees read attributes as `init_val` + build bucket + changes; `cur_clip_left` and
+`weapon_magazine_size` come from the fight.
+
+### What runs, what stays an average
+
+- Weapon trait: its tree always runs (the supported branches); the static trait bonuses of
+  the average model are left out (the entry flow adds them again).
+- Mod entries and armor set bonuses / part effects with a buff and a conditional effect (a
+  condition, a duration or stacks): the tree runs if every reachable node is supported and
+  not all its effects are switched off; then their averages (stacks and uptime settings) are
+  left out of the static values. Else the averages stay ("average" in the effect list).
+- Weapon mod branches inside the keyword trees (`evaluateLinked`) and keyword sub-buffs
+  (`1101xxxxx` … `1109xxxxx`, e.g. 110305000) are not run: averages / "keyword effect".
+
+Result (game version svn 2464723, test "runs most weapon traits completely"):
+
+| | completely | partly | note |
+|---|---|---|---|
+| weapon traits with a tree | 27 of 58 | 31 | 48 of 56 keyword traits trigger their keyword in the tree (the rest: chance of the average model) |
+| mod core effects with a conditional effect, own tree | weapon 6 of 10, armor 23 of 30 | 4, 7 | weapon core effects in the keyword trees stay averages |
+| armor set bonuses with a buff and a conditional effect | 15 of 27 | 12 | temperature, shields, turrets, ... |
+
+Most traits that run only partly have own damage nodes (`NodeAttack`, `NodeAttackBox`:
+explosions, chain lightning) or areas and traps (`NodeBuffCreateTrap`: Fortress Warfare
+traits trigger their keyword there, so they use the chance of the average model), or orbs to
+pick up (`NodeCreateEngineBall`).
+
+Example SN700 - Finale (tier 5, star 1, magazine 5, 40 RPM, reload 3.6 s, no mods or armor,
+30 % weakspot hits, 60 s, expected values): average model 692 sustained DPS (40 % per shot,
+1 Shrapnel hit); simulation 1,197 DPS: weapon 589, Shrapnel 216, extra triggers 393. Procs
+58 % of the shots (40 % + weakspot hits always), Reverb 0–4 per magazine (reset by the
+reload), more hit parts per Reverb stack, +5 % Attack per stack on the last bullet, and on
+the last bullet with Reverb ≥ 3 (1 + Reverb) triggers × (1 + Reverb) parts. Random mode (50
+runs): 1,349 ± 311 DPS. With every hit on a weakspot: 4,005 DPS (25 Shrapnel hits on each last
+bullet).
+
+Tests (`app/tests/simulation.test.ts`): interpreter cases with hand-made trees (stacks up to
+the limit and removed by the reload, last-bullet bonus, every 3rd hit with the blackboard,
+delay and cooldown, seeded random runs); Finale (procs, extra hits, Reverb limit and reset);
+Bullet Siphon (Weapon DMG per missing rounds, against a formula, 0.1 %); Pyroclasm Starter
+(weapon 1 %, Burn 3 % of the average model over 60 full cycles); KAM - Pioneer without special
+mechanics (total within 1 % of the average model over 30 full cycles); 60 s of Finale in less
+than 50 ms (about 5 ms in Node).
+
+### Modes
+
+- Expected values (default): chances use a low-discrepancy sequence per random source
+  (u = frac(offset + n·φ)): the share equals the chance, evenly spread, the same every time.
+  The damage of a hit is its expected value (crit rate, weakspot share). Reproducible.
+- Random (Monte Carlo): every hit, weakspot, crit and chance is drawn (seeded mulberry32),
+  N runs give mean, standard deviation, min and max. In the browser, more than 600 run-seconds
+  go to a web worker.
+
+### Assumptions and open points
+
+- A training dummy: one target that does not die (no kill events), no character states
+  (aiming, weapon switch), full health / stamina / sanity, no shield, no diseases.
+- The evenly spread outcomes of the expected mode are not the mean of random fights when an
+  effect needs several triggers in a row: Finale 1,197 (expected) vs 1,349 (random mean).
+  Use the random mode for such traits.
+- `use_expect_rate` of `NodeBuffProbabilityTask` is a pseudo-random rule of the game
+  (`speed_factor`); its rule is not in the scripts: the random mode draws plain chances.
+- Burn stacks / Frost Vortex traps have their own duration (as the average model). The Burn
+  buff data has `refresh_buff_stack` 1 and `degrade_stack` 1, which suggests "refresh on
+  each proc, lose one stack per 6 s"; not used, not verified.
+- Shrapnel: all parts × repeats hit (`merge_same_part_threshold` 3 is ignored); the weakspot
+  share of the weapon is used for every Shrapnel hit.
+- DoT ticks are not hit events; only the keyword event `100n000` of a proc is sent (Burn has
+  more: 1002002, 1002011).
+- Own damage nodes of trait trees (`NodeAttack`), traps, summons, orbs and keyword sub-buffs
+  are not simulated; the effect list shows them.
+- A 60 s fight is not a whole number of magazine cycles: the simulation counts the shots in
+  the window (Finale: 28 shots instead of 27.0 on average).
+- `NodeWeaponEffect` counts per weapon type (`weapon_max_times` keys 0, 2, 5) with the
+  weapon's `weapon_type`; the mapping is not checked.
+
 ## Next steps
 
 1. Connect the armor panel (Psi Intensity, set bonuses) to the calculator.
-2. Calibrations, deviations from the game data instead of manual bonuses; conditional
-   trait effects and special triggers (counters, reloads, cooldowns).
-3. Look for the damage formula parameters (`formula_*`, `specific_formula*`).
+2. Calibrations, deviations from the game data instead of manual bonuses.
+3. Simulation: own damage nodes of the traits (`NodeAttack`), traps (Fortress Warfare),
+   kills and target switches as options.
+4. Look for the damage formula parameters (`formula_*`, `specific_formula*`).
