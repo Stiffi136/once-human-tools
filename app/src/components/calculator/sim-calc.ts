@@ -1,0 +1,572 @@
+/**
+ * The combat simulation of a build: which buffs run as logic trees (weapon trait, mod and
+ * armor effects), the damage model input without the effects that the trees run, and the
+ * list of the effects with their status (simulated, average, not modelled).
+ * No Qwik code here, so the logic can be tested.
+ */
+import type { BuffEvaluator } from "../../lib/buff-effects";
+import type { BuildData, SimSettingsState } from "../../lib/builds";
+import { gameText, tableByKey } from "../../lib/data";
+import { modDetails, type BucketValue } from "../../lib/mods";
+import {
+  analyzeBuff,
+  buffKey,
+  loadSimProgram,
+  type SimProgram,
+  type TreeSupport,
+} from "../../lib/sim-tree";
+import {
+  DEFAULT_SIM_SETTINGS,
+  type SimInput,
+  type SimResult,
+  type SimRoot,
+  type SimSettings,
+  type SimTrack,
+} from "../../lib/simulation";
+import type { GetTable, Weapon } from "../../lib/weapons";
+import { runSimulation } from "../../lib/run-sim";
+import { PSI_INTENSITY } from "../../lib/armor";
+import { computeArmor, type ArmorResult, type ArmorView } from "./armor-view";
+import {
+  computeBuild,
+  traitViewOf,
+  typedNumber,
+  type BuildEval,
+  type GameContext,
+  type KeywordContext,
+  type TraitView,
+} from "./build-calc";
+import {
+  customValue,
+  isModelEffect,
+  slotView,
+  type ModContext,
+  type SlotView,
+} from "./mod-view";
+
+/** Status of an effect in the simulation. */
+export type SimStatus = "simulated" | "partial" | "average" | "missing";
+
+export interface SimEffect {
+  source: "trait" | "keyword" | "mod" | "armor";
+  name: string;
+  status: SimStatus;
+  /** What is not simulated: node types, "kill", "state", "chance". */
+  notes: string[];
+}
+
+/** Everything the simulation of a build needs (plain data, serializable). */
+export interface SimPlan {
+  input: SimInput;
+  effects: SimEffect[];
+  /** Names of the tracked buffs by key ("kw" = the keyword). */
+  trackNames: Record<string, string>;
+}
+
+export interface SimContext {
+  keywords: KeywordContext;
+  mods: ModContext | null;
+  getTable?: GetTable;
+}
+
+type Rows = Record<string, Record<string, unknown>>;
+
+/** Settings of a build as numbers (empty fields: defaults; weakspot rate: the build's value). */
+export function simSettingsOf(b: BuildData): SimSettings {
+  const s: SimSettingsState = b.sim;
+  const n = (x: string, d: number) => {
+    const v = typedNumber(x);
+    return x.trim() && Number.isFinite(v) ? v : d;
+  };
+  return {
+    duration: Math.min(
+      600,
+      Math.max(5, n(s.duration, DEFAULT_SIM_SETTINGS.duration)),
+    ),
+    hitRate: Math.min(1, Math.max(0, n(s.hitRate, 100) / 100)),
+    weakspotRate: Math.min(
+      1,
+      Math.max(
+        0,
+        n(s.weakspotRate, typedNumber(b.bonuses.weakspotHitRate)) / 100,
+      ),
+    ),
+    mode: s.mode,
+    runs: Math.min(
+      500,
+      Math.max(1, Math.round(n(s.runs, DEFAULT_SIM_SETTINGS.runs))),
+    ),
+    seed: 1,
+  };
+}
+
+/** A program per evaluator and set of roots (the trees are the same for every build). */
+const programs = new WeakMap<BuffEvaluator, Map<string, Promise<SimProgram>>>();
+
+async function programOf(
+  ev: BuffEvaluator,
+  roots: SimRoot[],
+  keywordBuffs: Map<number, string>,
+  getTable: GetTable,
+): Promise<SimProgram> {
+  let m = programs.get(ev);
+  if (!m) programs.set(ev, (m = new Map()));
+  const key = roots.map((r) => buffKey(r.buffId, r.level)).join(",");
+  let p = m.get(key);
+  if (!p) {
+    p = (async () => {
+      const props = ((await getTable("data/char_property_data").catch(
+        () => ({}),
+      )) ?? {}) as Rows;
+      const init = (attr: string) => {
+        const v = props[attr]?.init_val;
+        return typeof v === "number" ? v : 0;
+      };
+      return loadSimProgram(ev, roots, keywordBuffs, init);
+    })();
+    m.set(key, p);
+  }
+  return p;
+}
+
+/** A root runs completely, partly (some branches are not run) or not at all. */
+function statusOf(s: TreeSupport): SimStatus {
+  return s.unsupported.length ? "partial" : "simulated";
+}
+
+const notesOf = (s: TreeSupport): string[] => [...s.unsupported, ...s.never];
+
+/** Buff ids of the closure of a root (to tell its effects from linked ones). */
+const idsOf = (s: TreeSupport): Set<number> =>
+  new Set(s.buffs.map((k) => Number(k.split(":")[0])));
+
+const sourceBuff = (source: string | undefined): number =>
+  Number((source ?? "").split(":")[0]) || 0;
+
+/** An effect that the average model counts with a condition, a duration or stacks. */
+const conditional = (e: {
+  conditions: unknown[];
+  duration: number;
+  perStack: number;
+}) => e.conditions.length > 0 || e.duration > 0 || e.perStack !== 0;
+
+/**
+ * The simulation plan of a build: the roots, the static input without the simulated effects,
+ * the tracked buffs and the list of effects.
+ */
+export async function simPlan(
+  c: SimContext,
+  w: Weapon,
+  b: BuildData,
+  tv: TraitView | null,
+  views: (SlotView | null)[],
+  armor: { view: ArmorView; result: ArmorResult } | null,
+): Promise<SimPlan> {
+  const getTable = c.getTable ?? tableByKey;
+  const kwData = c.keywords.data;
+  const keywordBuffs = new Map<number, string>(
+    kwData.list.map((k) => [k.buffId, k.spec.id]),
+  );
+  const effects: SimEffect[] = [];
+
+  // ---- roots: weapon trait, mod entries with a buff, armor buffs
+  type Candidate = {
+    root: SimRoot;
+    source: SimEffect["source"];
+    name: string;
+    skip: () => boolean;
+  };
+  const candidates: Candidate[] = [];
+  if (w.trait?.buffId) {
+    candidates.push({
+      root: { buffId: w.trait.buffId, level: 1 },
+      source: "trait",
+      name: tv?.traitName ?? w.trait.code,
+      skip: () => false,
+    });
+  }
+  // mods: entries with a buff (core effects, a few sub-attributes, shiny effects)
+  const modEntries: {
+    slot: string;
+    key: string;
+    root: SimRoot;
+    view: SlotView;
+  }[] = [];
+  if (c.mods) {
+    for (const v of views) {
+      if (!v) continue;
+      const s = b.mods.find((x) => x.slot === v.slot);
+      const mod = c.mods.byCode.get(v.code);
+      if (!s || !mod) continue;
+      const d = modDetails(c.mods.data, mod, s.level, v.shiny);
+      const entries: [string, typeof d.core][] = [
+        ["core", d.core],
+        ...d.subs.map((e, i) => [`sub${i}`, e] as [string, typeof d.core]),
+        ["shiny", d.shiny],
+      ];
+      for (const [key, e] of entries) {
+        if (!e?.buffId || e.attrs.length) continue;
+        const ev = v.entries.find((x) => x.key === key);
+        if (!ev || !ev.effects.some((x) => isModelEffect(x) && conditional(x)))
+          continue;
+        // effects the user switched off stay off
+        const anyOn = ev.effects.some((x) => s.effects[x.key]?.on !== false);
+        const root = { buffId: e.buffId, level: e.level };
+        modEntries.push({ slot: v.slot, key, root, view: v });
+        candidates.push({
+          root,
+          source: "mod",
+          name: ev.title || v.name,
+          skip: () => !anyOn,
+        });
+      }
+    }
+  }
+  // armor: set bonuses and part effects with a buff
+  const armorEntries: { source: string; root: SimRoot }[] = [];
+  if (armor) {
+    const [suits, skills] = (await Promise.all(
+      ["data/suit_data", "data/passive_skill_data"].map((n) =>
+        getTable(n).catch(() => ({})),
+      ),
+    )) as Rows[];
+    for (const set of armor.view.sets) {
+      const s = suits[String(set.id)];
+      const need = (s?.affix_need_num_list as number[] | undefined) ?? [];
+      const buffs = (s?.buff_info_list as number[][] | undefined) ?? [];
+      for (const bonus of set.bonuses) {
+        if (
+          !bonus.active ||
+          !bonus.effects.some((x) => x.inModel && conditional(x.effect))
+        )
+          continue;
+        const i = need.findIndex(
+          (p, j) => p === bonus.pieces && (buffs[j]?.[0] ?? 0) > 0,
+        );
+        if (i < 0) continue;
+        const [buffId, level = 1] = buffs[i];
+        armorEntries.push({
+          source: bonus.source,
+          root: { buffId, level: level || 1 },
+        });
+        candidates.push({
+          root: { buffId, level: level || 1 },
+          source: "armor",
+          name: `${set.name} (${bonus.pieces})`,
+          skip: () => bonus.effects.every((x) => !x.setting.on),
+        });
+      }
+    }
+    for (const p of armor.view.parts) {
+      if (
+        !p?.skill ||
+        !p.skill.effects.some((x) => x.inModel && conditional(x.effect))
+      )
+        continue;
+      const part = await partSkill(getTable, p.id, skills);
+      if (!part) continue;
+      armorEntries.push({
+        source: p.skill.source,
+        root: { buffId: part, level: 1 },
+      });
+      candidates.push({
+        root: { buffId: part, level: 1 },
+        source: "armor",
+        name: p.skill.name || p.name,
+        skip: () => p.skill!.effects.every((x) => !x.setting.on),
+      });
+    }
+  }
+
+  const allRoots = candidates.map((x) => x.root);
+  const program = await programOf(
+    c.keywords.ev,
+    allRoots,
+    keywordBuffs,
+    getTable,
+  );
+
+  // ---- which roots run: the trait always (its supported branches); mods and armor only completely
+  const roots: SimRoot[] = [];
+  const simulatedIds = new Set<number>();
+  let traitSupport: TreeSupport | null = null;
+  for (const cand of candidates) {
+    const support = analyzeBuff(
+      program,
+      buffKey(cand.root.buffId, cand.root.level),
+    );
+    const runs =
+      cand.source === "trait"
+        ? !!program.buffs[buffKey(cand.root.buffId, 1)]?.tree
+        : !support.unsupported.length && !cand.skip();
+    if (cand.source === "trait") traitSupport = support;
+    if (runs) {
+      roots.push(cand.root);
+      for (const id of idsOf(support)) simulatedIds.add(id);
+      effects.push({
+        source: cand.source,
+        name: cand.name,
+        status: statusOf(support),
+        notes: notesOf(support),
+      });
+    } else {
+      effects.push({
+        source: cand.source,
+        name: cand.name,
+        status: cand.skip() ? "missing" : "average",
+        notes: cand.skip() ? ["off"] : notesOf(support),
+      });
+    }
+  }
+
+  // ---- static values without the simulated effects
+  const traitRuns = roots.some((r) => r.buffId === w.trait?.buffId);
+  const tvStatic: TraitView | null =
+    tv && traitRuns ? { ...tv, bonuses: [] } : tv;
+  const modValues: BucketValue[] = [];
+  for (const v of views) {
+    if (!v) continue;
+    const s = b.mods.find((x) => x.slot === v.slot);
+    for (const e of v.entries) {
+      for (const x of e.effects) {
+        if (!isModelEffect(x)) continue;
+        if (
+          x.source &&
+          simulatedIds.has(sourceBuff(x.source)) &&
+          roots.some((r) =>
+            modEntries.some(
+              (m) => m.root === r && m.view === v && m.key === e.key,
+            ),
+          )
+        )
+          continue;
+        const set = s?.effects[x.key];
+        const on = set ? set.on : true;
+        const stacks = set ? set.stacks : x.maxStacks;
+        const uptime = set ? set.uptime : 1;
+        if (!on) continue;
+        modValues.push({
+          bucket: x.bucket,
+          attr: x.attr,
+          value:
+            (x.value +
+              x.perStack *
+                Math.max(0, Math.min(x.maxStacks, Math.round(stacks)))) *
+            Math.max(0, Math.min(1, uptime)),
+        });
+      }
+    }
+  }
+  for (const s of b.mods) {
+    if (!s.code) continue;
+    for (const cb of s.custom)
+      modValues.push({
+        bucket: cb.bucket,
+        attr: "custom",
+        value: customValue(cb),
+      });
+  }
+  let armorStatic: ArmorResult | null = armor?.result ?? null;
+  if (armor) {
+    const runSources = new Set(
+      armorEntries
+        .filter((a) => roots.some((r) => r === a.root))
+        .map((a) => a.source),
+    );
+    const bonuses: BucketValue[] = [];
+    const push = (
+      source: string,
+      list: {
+        inModel: boolean;
+        value: number;
+        effect: { bucket: string; attr: string; source?: string };
+      }[],
+    ) => {
+      for (const x of list) {
+        if (!x.inModel) continue;
+        if (
+          runSources.has(source) &&
+          x.effect.source &&
+          simulatedIds.has(sourceBuff(x.effect.source))
+        )
+          continue;
+        bonuses.push({
+          bucket: x.effect.bucket as BucketValue["bucket"],
+          attr: x.effect.attr,
+          value: x.value,
+        });
+      }
+    };
+    for (const p of armor.view.parts)
+      if (p?.skill) push(p.skill.source, p.skill.effects);
+    for (const set of armor.view.sets)
+      for (const bo of set.bonuses) if (bo.active) push(bo.source, bo.effects);
+    const active = new Set<string>();
+    for (const p of armor.view.parts) if (p?.skill) active.add(p.skill.source);
+    for (const set of armor.view.sets)
+      for (const bo of set.bonuses) if (bo.active) active.add(bo.source);
+    for (const key in b.armor.custom) {
+      if (!active.has(key)) continue;
+      for (const cb of b.armor.custom[key])
+        bonuses.push({
+          bucket: cb.bucket,
+          attr: "custom",
+          value: customValue(cb),
+        });
+    }
+    armorStatic = {
+      ...armor.result,
+      bonuses,
+      psiIntensity:
+        armor.view.stats[PSI_INTENSITY] ?? armor.result.psiIntensity,
+    };
+  }
+  const numbers = computeBuild(
+    w,
+    b,
+    tvStatic,
+    modValues,
+    armorStatic ?? {
+      bonuses: [],
+      totals: armor?.result.totals ?? ({} as ArmorResult["totals"]),
+      psiIntensity: 0,
+      stats: {},
+    },
+  );
+
+  // ---- keyword trigger
+  const kw = tv?.keyword ? kwData.byId.get(tv.keyword) : null;
+  const treeTrigger =
+    !!kw &&
+    traitRuns &&
+    !!traitSupport?.castsKeyword &&
+    numbers.override === null;
+  if (kw) {
+    effects.unshift({
+      source: "keyword",
+      name: tv?.keywordName || kw.spec.id,
+      status: treeTrigger ? "simulated" : "average",
+      notes: treeTrigger ? [] : ["chance"],
+    });
+  }
+
+  // ---- tracked buffs: stacks of the simulated buffs, and the keyword
+  const track: SimTrack[] = [];
+  const names = (await getTable("data/buff_level_data").catch(
+    () => ({}),
+  )) as Rows;
+  const trackNames: Record<string, string> = {};
+  const tr = c.keywords.tr;
+  const seen = new Set<number>();
+  for (const r of roots) {
+    for (const k of analyzeBuff(program, buffKey(r.buffId, r.level)).buffs) {
+      const def = program.buffs[k];
+      if (!def || def.keyword || def.maxStack <= 1 || seen.has(def.id))
+        continue;
+      seen.add(def.id);
+      track.push({ key: k, id: def.id });
+      const row = names[`(${def.id}, 1)`];
+      trackNames[k] = row?.buff_name
+        ? gameText(row.buff_name as never, tr)
+        : String(def.id);
+    }
+  }
+  const p = kw?.params;
+  if (p && (p.kind === "dot" || p.kind === "buff")) {
+    track.push({ key: "kw", id: kw!.buffId });
+    trackNames.kw = tv?.keywordName || kw!.spec.id;
+  }
+
+  const input: SimInput = {
+    base: numbers.input,
+    totals: numbers.totals,
+    keywordStatus: kw?.spec.status ?? 0,
+    keywordBuffId: kw?.buffId ?? 0,
+    trigger: treeTrigger ? "tree" : "chance",
+    program,
+    roots,
+    track: track.slice(0, 6),
+    weaponType: w.weaponType,
+  };
+  return { input, effects, trackNames };
+}
+
+/** passive_skill_data buff of a legendary armor part (by its item). */
+async function partSkill(
+  getTable: GetTable,
+  partId: string,
+  skills: Rows,
+): Promise<number> {
+  const [bpAttr] = (await Promise.all(
+    ["data/equip_blueprint_attr_data"].map((n) =>
+      getTable(n).catch(() => ({})),
+    ),
+  )) as Rows[];
+  const equip = (await getTable("data/equip_data").catch(() => ({}))) as Rows;
+  const bp = String(equip[partId]?.blueprint_no ?? "");
+  const row = bpAttr[`(${bp}, 1)`];
+  const code = row?.fixed_skill_code;
+  const buff = typeof code === "string" ? skills[code]?.buff_id : undefined;
+  return typeof buff === "number" ? buff : 0;
+}
+
+/** The result of a simulation for display (plain data, serializable). */
+export interface SimView extends SimResult {
+  effects: SimEffect[];
+  trackNames: Record<string, string>;
+}
+
+/** A build of the comparison with its simulation (null: not simulated). */
+export type BuildEvalSim = BuildEval & { sim: SimView | null };
+
+/** Run a plan: in a web worker for many random runs (browser), else at once. */
+export async function runPlan(
+  plan: SimPlan,
+  settings: SimSettings,
+  run: (input: SimInput, s: SimSettings) => Promise<SimResult> = runSimulation,
+): Promise<SimView> {
+  const r = await run(plan.input, settings);
+  return { ...r, effects: plan.effects, trackNames: plan.trackNames };
+}
+
+/** The simulation of a build on screen (the views are already there). */
+export async function simulateView(
+  c: SimContext,
+  w: Weapon,
+  b: BuildData,
+  tv: TraitView | null,
+  views: (SlotView | null)[],
+  armor: { view: ArmorView; result: ArmorResult } | null,
+): Promise<SimView> {
+  const plan = await simPlan(c, w, b, tv, views, armor);
+  return runPlan(plan, simSettingsOf(b));
+}
+
+/** The simulation of a stored build (null without a weapon or without keyword data). */
+export async function simOfBuild(
+  g: GameContext,
+  b: BuildData,
+): Promise<SimView | null> {
+  const w = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
+  if (!w || !g.keywords) return null;
+  const getTable = g.getTable ?? tableByKey;
+  const tv = await traitViewOf(
+    w,
+    g.keywords,
+    g.traitNames.get(w.id) ?? "",
+    getTable,
+  );
+  const mods = g.mods;
+  const views = mods
+    ? await Promise.all(b.mods.map((s) => slotView(mods, s)))
+    : [];
+  const armor = g.armor ? computeArmor(g.armor, b.armor) : null;
+  return simulateView(
+    { keywords: g.keywords, mods: g.mods, getTable },
+    w,
+    b,
+    tv,
+    views,
+    armor,
+  );
+}

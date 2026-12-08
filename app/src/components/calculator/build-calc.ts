@@ -6,7 +6,11 @@
  */
 import type { BuffEvaluator } from "../../lib/buff-effects";
 import type { Bonuses, BuildData } from "../../lib/builds";
-import { computeDamage, type DamageResult } from "../../lib/damage";
+import {
+  computeDamage,
+  type DamageInput,
+  type DamageResult,
+} from "../../lib/damage";
 import { gameText, tableByKey, type Translate } from "../../lib/data";
 import {
   keywordBonusesOf,
@@ -18,7 +22,12 @@ import {
   type KeywordParams,
   type KeywordTrigger,
 } from "../../lib/keywords";
-import { sumBuckets, type BucketValue, type ModelBucket } from "../../lib/mods";
+import {
+  sumBuckets,
+  type BucketTotals,
+  type BucketValue,
+  type ModelBucket,
+} from "../../lib/mods";
 import type { GetTable, Weapon } from "../../lib/weapons";
 import {
   armorResult,
@@ -148,6 +157,9 @@ export interface BuildNumbers {
   /** Psi Intensity used (with percent bonuses). */
   psi: number;
   eff: EffectiveValues;
+  /** The input of the damage model and the bucket totals (for the simulation). */
+  input: DamageInput;
+  totals: BucketTotals;
 }
 
 /**
@@ -225,7 +237,7 @@ export function computeBuild(
     statusDmg: pct(bonuses.statusDmg) + m.statusDmg,
     elementalDmg,
     keyword,
-  };
+  } satisfies DamageInput;
   const r = computeDamage(input);
   const psi = psiFlat * (1 + m.psiPct);
   return {
@@ -256,6 +268,8 @@ export function computeBuild(
       elementalDmg: kwElem ? elementalDmg[kwElem] : 0,
       keywordDmg,
     },
+    input,
+    totals: m,
   };
 }
 

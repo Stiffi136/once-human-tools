@@ -179,6 +179,45 @@ export function restoreBonuses(raw: unknown): Bonuses {
   return out;
 }
 
+/** Settings of the combat simulation of a build (numbers as typed; see lib/simulation.ts). */
+export interface SimSettingsState {
+  /** Which numbers the result shows: the averages or the simulation. */
+  view: "average" | "sim";
+  /** Seconds. */
+  duration: string;
+  /** Hit rate in %. */
+  hitRate: string;
+  /** Weakspot rate in %, empty = the build's "weakspot hit rate". */
+  weakspotRate: string;
+  /** expected: evenly spread outcomes (one run, reproducible); random: Monte Carlo. */
+  mode: "expected" | "random";
+  /** Runs in the random mode. */
+  runs: string;
+}
+
+export const DEFAULT_SIM: SimSettingsState = {
+  view: "average",
+  duration: "60",
+  hitRate: "100",
+  weakspotRate: "",
+  mode: "expected",
+  runs: "50",
+};
+
+/** Restore the simulation settings (missing in builds of older versions: defaults). */
+export function restoreSim(raw: unknown): SimSettingsState {
+  const out = { ...DEFAULT_SIM };
+  if (!isObject(raw)) return out;
+  if (raw.view === "sim" || raw.view === "average") out.view = raw.view;
+  if (raw.mode === "random" || raw.mode === "expected") out.mode = raw.mode;
+  for (const k of ["duration", "hitRate", "weakspotRate", "runs"] as const) {
+    const v = raw[k];
+    if (typeof v === "string") out[k] = v;
+    else if (typeof v === "number" && Number.isFinite(v)) out[k] = String(v);
+  }
+  return out;
+}
+
 /** Everything of one build. Plain JSON. */
 export interface BuildData {
   /** Weapon blueprint number, null = no weapon. */
@@ -189,6 +228,8 @@ export interface BuildData {
   /** The 7 mod slots (weapon + armor). */
   mods: ModSlotState[];
   armor: ArmorState;
+  /** Combat simulation (added later: older builds get the defaults). */
+  sim: SimSettingsState;
 }
 
 export const defaultBuild = (): BuildData => ({
@@ -198,6 +239,7 @@ export const defaultBuild = (): BuildData => ({
   bonuses: { ...DEFAULT_BONUSES },
   mods: defaultSlots(),
   armor: defaultArmorState(),
+  sim: { ...DEFAULT_SIM },
 });
 
 /** A complete, independent build from stored or imported data (broken parts get defaults). */
@@ -210,6 +252,7 @@ export function restoreBuild(raw: unknown): BuildData {
   out.bonuses = restoreBonuses(raw.bonuses);
   out.mods = restoreSlots(raw.mods);
   out.armor = restoreArmorState(raw.armor);
+  out.sim = restoreSim(raw.sim);
   return out;
 }
 
