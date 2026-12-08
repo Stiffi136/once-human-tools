@@ -1,0 +1,80 @@
+import { component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
+import { cn } from "@qwik-ui/utils";
+import { iconUrl } from "../../lib/data";
+
+export interface GameIconProps {
+  /**
+   * Icon file name from the game tables, e.g. "icon_source_sniper_m82.png" or
+   * "icon_mods_cbt2_bl2.png". A list gives fallbacks: the first icon that exists is shown.
+   */
+  name?: string | string[];
+  /** Size and layout, e.g. "h-12 w-28". The icon is scaled into this box (aspect ratio is kept). */
+  class?: string;
+  /**
+   * Colour for mod icons, which are white silhouettes with alpha: any CSS colour,
+   * e.g. "var(--color-primary)" or "#e5a50a". Without it the picture is shown as it is.
+   */
+  tint?: string;
+  /** Text for screen readers; empty (default) marks the icon as decoration. */
+  alt?: string;
+}
+
+/**
+ * A weapon or mod icon read from the player's game folder (see lib/icons.ts). Shows a
+ * placeholder until the icon is loaded (it loads when it scrolls into view) and keeps the
+ * placeholder, dimmed, if the game folder has no such icon.
+ */
+export const GameIcon = component$<GameIconProps>(
+  ({ name, class: cls, tint, alt = "" }) => {
+    const url = useSignal<string | null>(null);
+    const loaded = useSignal(false); // looked up (url may still be null)
+
+    // eslint-disable-next-line qwik/no-use-visible-task -- IndexedDB and object URLs: browser only; also lazy loading
+    useVisibleTask$(async ({ track }) => {
+      const names = track(() =>
+        Array.isArray(name) ? name.join("|") : (name ?? ""),
+      ).split("|");
+      loaded.value = false;
+      let found: string | null = null;
+      for (const n of names) {
+        if (n && (found = await iconUrl(n))) break;
+      }
+      url.value = found;
+      loaded.value = true;
+    });
+
+    const src = url.value;
+    return (
+      <span
+        class={cn("relative inline-block shrink-0 align-middle", cls)}
+        role={alt ? "img" : undefined}
+        aria-label={alt || undefined}
+        aria-hidden={alt ? undefined : "true"}
+      >
+        {src && !tint && (
+          // eslint-disable-next-line qwik/jsx-img -- the box (class) sets the size
+          <img
+            src={src}
+            alt=""
+            draggable={false}
+            class="block size-full object-contain"
+          />
+        )}
+        {src && tint && (
+          <span
+            class="block size-full"
+            style={`background-color:${tint};-webkit-mask:url(${src}) center/contain no-repeat;mask:url(${src}) center/contain no-repeat`}
+          />
+        )}
+        {!src && (
+          <span
+            class={cn(
+              "bg-muted block size-full rounded-sm",
+              loaded.value ? "opacity-40" : "animate-pulse",
+            )}
+          />
+        )}
+      </span>
+    );
+  },
+);

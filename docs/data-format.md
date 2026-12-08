@@ -13,6 +13,7 @@ December 2026). Nothing needs decryption or decompilation.
 | 3. Module | `.pyc` (CPython 3.11 marshal) | the code is irrelevant; the data is a bytes constant |
 | 4. Data | `bindict` blob | NetEase binary dict format, decoded here |
 | 5. Text | `lan_translate("<Chinese text>")` | translated with `translate/translate_data_<lang>.pyc` |
+| 6. Icons | `.pvr` textures in the `res_*.npk` archives | PVR v3, DXT5; see "Icons" |
 
 ## Input files
 
@@ -25,6 +26,7 @@ Paths relative to the game folder (`steamapps/common/Once Human`):
 | `Documents/patch.npk` | patch overlay |
 | `ONCE_HUMAN.exe` | holds the zstd dictionaries |
 | `package__npk__version__bin` | zlib-compressed JSON with the version (`svn_no`) |
+| `res_normal_pack_N.npk`, `res_global-normal_pack_N.npk` | resources; only the icons are used (see "Icons") |
 
 Later archives override earlier ones (same path).
 
@@ -143,6 +145,64 @@ Names and descriptions are calls like
 without the `_$S@...` suffix) to the translation. `translate_data_<lang>_v1` ... `_v4`
 override the base file. Languages: `en`, `de`, `fr`, `ru`, `pt`, `la_es`, `jp`, `kr`,
 `hk_zh`, `cn_zh`.
+
+## 6. Icons
+
+Weapon and mod pictures are not in `script.npk` but in the resource archives next to
+it: `res_normal_pack_N.npk` and `res_global-normal_pack_N.npk` (519 files, more than
+100 GB in total). The other `res_*` archives (`shadercache`, `mtlgen`, `unwpk`, `video`)
+hold no icons. The archives have the same NPK layout as in section 1; an icon search
+needs only the indexes (about 215 MB for all archives), not the 100 GB.
+
+**Names.** The tables hold file names, not paths:
+
+| Table | Field | Icon |
+|---|---|---|
+| `item_data[item]` (item = `gun_blueprint_data[bp].gun_item_no`) | `icon` | picture, e.g. `icon_source_sniper_m82.png` |
+| | `icon_equip` | HUD silhouette, e.g. `icon_memory_pipe_wp.png` |
+| | `forge_icon` | forge list, e.g. `icon_pipe_new.png` |
+| `new_mod_property_data[mod_code]` | `icon_path` | mod, e.g. `icon_mods_cbt2_bl2.png` (only about 35 different ones) |
+
+The tier items of a weapon share the icons of the blueprint's first item (one exception
+in 1,157 items). The archive entry for `<name>.png` is `<folder>/<name>.pvr` (path with
+backslashes in the `NXFN` block) plus `<name>.pvr.meta`. The game maps names to folders
+with `client_data/ui/texture_map`; the app does not need it: it looks for the name in a
+fixed list of folders below `ui/dynamic_texpack/`, best first:
+
+```
+all_icon_res/weapon_icon_v3/      all_icon_res/item_icon_new/
+all_icon_res/weapon_icon_v2/      all_icon_res/mods_icon_cbt2/ (and sub folders)
+all_icon_res/weapon_icon/         gun_skin/gun_skin/
+hud_main_ui/hud_firearms_silhouette_icon/
+```
+
+**Compression.** All icon entries have `flags` 3 (zstd without a dictionary).
+
+**PVR v3.** Header of 52 bytes (little endian): `u32` version `0x03525650`, `u32` flags,
+`u64` pixel format (11 = DXT5/BC3), `u32` colour space, `u32` channel type, `u32` height,
+`u32` width, `u32` depth, `u32` surfaces, `u32` faces, `u32` mipmaps, `u32` meta data size
+(0). Then the DXT5 blocks of the first mipmap: `ceil(w/4) * ceil(h/4)` blocks of 16 bytes
+(8 bytes alpha: two end points and 16 3-bit indices; 8 bytes colour: two RGB565 end points
+and 16 2-bit indices).
+
+**Border.** The cooked texture has a border (e.g. 520x220 for a picture of 518x216). The
+`.pvr.meta` file (XML) gives the real size in `<Origin Width Height>` and the border in
+`<Cook BorderHLeft BorderVUp ...>`. The picture is the rectangle that starts at
+(`BorderHLeft`, `BorderVUp`).
+
+**Kinds.** Weapon icons are normal pictures (for example 518x216 px, transparent
+background, dark grey weapons). Mod icons are white silhouettes with alpha: the UI colours
+them (`GameIcon` with `tint`).
+
+**In the app.** `app/src/lib/icons.ts` collects the names from the tables (281 names for
+the current game), reads the archive indexes (a few at a time, only entries in the icon
+folders with a wanted name), unpacks and decodes the icons, and encodes PNG (own encoder,
+no canvas needed). The PNG bytes go into the IndexedDB store `icons` under `icon/<name
+without extension>`, e.g. `icon/icon_source_sniper_m82`. All icons together are about
+4 MB. A new extraction replaces the stored icons; without resource archives in the
+chosen folder the old icons stay. The fingerprint of the input files contains the number,
+total size and newest modification time of the resource archives (not every archive one by
+one).
 
 ## Implementations
 

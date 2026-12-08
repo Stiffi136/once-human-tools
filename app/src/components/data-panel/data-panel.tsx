@@ -10,6 +10,7 @@ import {
 import { inlineTranslate, useFormatDate, useFormatNumber } from "qwik-speak";
 import {
   fingerprint,
+  resArchives,
   type Progress as ExtractProgress,
 } from "../../lib/extract";
 import {
@@ -59,7 +60,8 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
       if (
         !force &&
         meta.value &&
-        meta.value.fingerprint === fingerprint((p) => files[p] ?? null)
+        meta.value.fingerprint ===
+          fingerprint((p) => files[p] ?? null, resArchives(files))
       ) {
         status.value = { kind: "current" };
         return;
@@ -159,6 +161,11 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
     // plain values for the translation params (the inline plugin wants simple expressions)
     const megabytes = m ? fn(Math.round(m.bytes / 1e6)) : "";
     const tableCount = m ? fn(m.tables) : "";
+    const iconCount = m ? fn(m.icons ?? 0) : "";
+    const iconsWanted = m ? fn(m.iconsWanted ?? 0) : "";
+    const iconMegabytes = m
+      ? fn((m.iconBytes ?? 0) / 1e6, { maximumFractionDigits: 1 })
+      : "";
     const seconds = m ? fn(m.seconds, { maximumFractionDigits: 1 }) : "";
 
     return (
@@ -250,6 +257,19 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
                   },
                 )}
               </dd>
+              <dt class="text-muted-foreground">{t("data.icons@@Icons")}</dt>
+              <dd class={(m.icons ?? 0) > 0 ? "" : "text-alert"}>
+                {(m.icons ?? 0) > 0
+                  ? t(
+                      "data.iconsInfo@@{{n}} of {{wanted}} weapon and mod icons, {{mb}} MB",
+                      { n: iconCount, wanted: iconsWanted, mb: iconMegabytes },
+                    )
+                  : (m.resArchives ?? 0) > 0
+                    ? t("data.iconsNone@@None of the icons was found.")
+                    : t(
+                        "data.iconsNoRes@@None: the folder has no resource archives (res_normal_pack_N.npk), so the app shows no pictures.",
+                      )}
+              </dd>
               {m.failed.length > 0 && (
                 <>
                   <dt class="text-muted-foreground">
@@ -272,8 +292,10 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
                     "data.stepExe@@Looking for the dictionary in ONCE_HUMAN.exe",
                   )}
                 {step === "tables" && t("data.stepTables@@Unpacking tables")}
-                {step === "save" &&
-                  t("data.stepSave@@Saving in the browser")} … {percent} %
+                {step === "icons" &&
+                  t("data.stepIcons@@Reading weapon and mod icons")}
+                {step === "save" && t("data.stepSave@@Saving in the browser")} …{" "}
+                {percent} %
               </span>
             </div>
           )}

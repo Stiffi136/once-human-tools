@@ -47,7 +47,8 @@ Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 | `extract.ts`, `extract.worker.ts`, `run-extract.ts` | extraction in a web worker |
 | `store.ts` | IndexedDB cache with a fingerprint of the game files |
 | `folder.ts` | folder access (File System Access API or `webkitdirectory`) |
-| `data.ts` | `table(name)`, `translator(lang)`, `localize()` for the UI |
+| `data.ts` | `table(name)`, `translator(lang)`, `localize()`, `iconUrl(name)` for the UI |
+| `icons.ts` | weapon and mod icons from the resource archives (PVR/DXT5 to PNG) |
 | `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets |
 | `damage.ts` | damage model: hits, averages, burst and sustained DPS |
 
