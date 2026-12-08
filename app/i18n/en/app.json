@@ -1,0 +1,12 @@
+{
+  "app": {
+    "footer": "Fan project. Not affiliated with Starry Studio or NetEase.",
+    "head": {
+      "description": "Reads Once Human game data from your own installation.",
+      "title": "Once Human – Game Data"
+    },
+    "intro": "Reads the data directly from your game installation. Everything stays in your browser; nothing is uploaded.",
+    "language": "Language",
+    "title": "Once Human – Game Data"
+  }
+}

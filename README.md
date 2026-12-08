@@ -29,10 +29,26 @@ Languages: English (default) and German. Game texts follow the app language.
 ```bash
 cd app
 npm install
-npm run dev        # development server
-npm run build      # static site in app/dist
-npm test           # unit tests (the data tests need gamefiles/, see below)
+npm run dev            # development server
+npm run build          # static site in app/dist (BASE_PATH=/repo-name/ for GitHub Pages)
+npm test               # unit tests (the data test needs gamefiles/, see below)
+npm run i18n.extract   # update the translation files in app/i18n
 ```
+
+Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
+[qwik-speak](https://github.com/robisim74/qwik-speak) for i18n. English is served at
+`/`, German at `/de/`. The data code in `app/src/lib/` has no framework dependency:
+
+| File | Purpose |
+|---|---|
+| `npk.ts`, `zstd.ts`, `marshal.ts`, `bindict.ts` | file formats |
+| `extract.ts`, `extract.worker.ts`, `run-extract.ts` | extraction in a web worker |
+| `store.ts` | IndexedDB cache with a fingerprint of the game files |
+| `folder.ts` | folder access (File System Access API or `webkitdirectory`) |
+| `data.ts` | `table(name)`, `translator(lang)`, `localize()` for the UI |
+
+Deployment: `.github/workflows/deploy.yml` builds and publishes the site on every push
+to `main` (repository settings: Pages, source "GitHub Actions").
 
 ## Python tools
 

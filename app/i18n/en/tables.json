@@ -1,0 +1,13 @@
+{
+  "tables": {
+    "entries": "{{n}} entries",
+    "filter": "Filter by key or text",
+    "firstShown": "the first {{n}} are shown",
+    "heading": "Tables",
+    "hits": "{{n}} matches",
+    "loading": "Loading …",
+    "more": "… {{n}} more, refine the search",
+    "original": "Original game texts (Chinese)",
+    "search": "Search a table, e.g. gun_base"
+  }
+}

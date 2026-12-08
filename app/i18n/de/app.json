@@ -1,0 +1,12 @@
+{
+  "app": {
+    "footer": "Fan-Projekt. Nicht mit Starry Studio oder NetEase verbunden.",
+    "head": {
+      "description": "Liest die Spieldaten von Once Human aus deiner eigenen Installation.",
+      "title": "Once Human – Spieldaten"
+    },
+    "intro": "Liest die Daten direkt aus deiner Spielinstallation. Alles bleibt in deinem Browser, nichts wird hochgeladen.",
+    "language": "Sprache",
+    "title": "Once Human – Spieldaten"
+  }
+}

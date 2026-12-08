@@ -1,0 +1,43 @@
+{
+  "name": "once-human-tools-app",
+  "description": "Once Human game data in the browser (static site)",
+  "engines": {
+    "node": "^18.17.0 || ^20.3.0 || >=21.0.0"
+  },
+  "engines-annotation": "Mostly required by sharp which needs a Node-API v9 compatible runtime",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "qwik build",
+    "build.client": "vite build",
+    "build.preview": "vite build --ssr src/entry.preview.tsx",
+    "build.server": "qwik check-client src dist && vite build -c adapters/static/vite.config.ts",
+    "build.types": "tsc --incremental --noEmit",
+    "dev": "vite --mode ssr",
+    "fmt": "prettier --write .",
+    "fmt.check": "prettier --check .",
+    "lint": "eslint \"src/**/*.ts*\"",
+    "preview": "qwik build preview && vite preview",
+    "qwik": "qwik",
+    "test": "vitest run",
+    "i18n.extract": "qwik-speak-extract --supportedLangs=en,de --assetsPath=i18n"
+  },
+  "devDependencies": {
+    "@builder.io/qwik": "^1.20.5",
+    "@builder.io/qwik-city": "^1.20.5",
+    "@eslint/js": "^9",
+    "@types/node": "^24.19.4",
+    "eslint": "9.32.0",
+    "eslint-plugin-qwik": "^1.20.5",
+    "globals": "16.4.0",
+    "prettier": "3.6.2",
+    "qwik-speak": "^0.24.0",
+    "typescript": "5.4.5",
+    "typescript-eslint": "8.38.0",
+    "typescript-plugin-css-modules": "latest",
+    "undici": "*",
+    "vite": "7.3.7",
+    "vite-tsconfig-paths": "^4.2.1",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,98 @@
+/**
+ * Runs the browser extraction code on the local game files (repo/gamefiles) and
+ * compares every decoded table with the Python reference output (gamefiles/json,
+ * written by tools/dump_json.py). Skipped when the game files are missing.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { extract, NEEDED_FILES, type InputFile } from "../src/lib/extract";
+import { decode, type Value } from "../src/lib/bindict";
+
+const GF = path.resolve(__dirname, "../../gamefiles");
+const WASM = path.resolve(__dirname, "../public/zstd.wasm");
+const haveGame = fs.existsSync(path.join(GF, "script.npk"));
+
+function same(a: unknown, b: unknown, where: string): string | null {
+  if (typeof a === "number" && typeof b === "number") {
+    return a === b || Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b))
+      ? null
+      : `${where}: ${a} != ${b}`;
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length)
+      return `${where}: length ${a.length} != ${b.length}`;
+    for (let i = 0; i < a.length; i++) {
+      const d = same(a[i], b[i], `${where}[${i}]`);
+      if (d) return d;
+    }
+    return null;
+  }
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    if (ka.length !== kb.length)
+      return `${where}: ${ka.length} keys != ${kb.length}`;
+    for (const k of kb) {
+      if (!(k in a)) return `${where}: missing key ${k}`;
+      const d = same(
+        (a as Record<string, unknown>)[k],
+        (b as Record<string, unknown>)[k],
+        `${where}.${k}`,
+      );
+      if (d) return d;
+    }
+    return null;
+  }
+  return a === b
+    ? null
+    : `${where}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`;
+}
+
+describe.skipIf(!haveGame)("extraction from the game files", () => {
+  it("extracts and decodes all tables like the Python tools", async () => {
+    const files = new Map<string, InputFile>();
+    for (const rel of NEEDED_FILES) {
+      const p = path.join(GF, rel);
+      if (!fs.existsSync(p)) continue;
+      const blob = await fs.openAsBlob(p);
+      files.set(rel, {
+        size: blob.size,
+        lastModified: fs.statSync(p).mtimeMs,
+        slice: (a, b) => blob.slice(a, b),
+      });
+    }
+    const { meta, items } = await extract({
+      getFile: (p) => files.get(p) ?? null,
+      wasm: fs.readFileSync(WASM),
+    });
+    expect(meta.failed).toEqual([]);
+    expect(meta.tables).toBeGreaterThan(1800);
+    expect(meta.svn).toBeTypeOf("number");
+
+    const diffs: string[] = [];
+    let compared = 0;
+    for (const [key, blob] of items) {
+      const [kind, name] = key.split("/");
+      const ref = path.join(
+        GF,
+        "json",
+        kind === "data" ? "game_common/data" : "translate",
+        name + ".json",
+      );
+      if (!fs.existsSync(ref)) continue; // the Python tools could not decode it either
+      let got: Value;
+      try {
+        got = decode(blob, { exactFloat32: true });
+      } catch (e) {
+        diffs.push(`${key}: ${(e as Error).message}`);
+        continue;
+      }
+      const d = same(got, JSON.parse(fs.readFileSync(ref, "utf8")), key);
+      if (d) diffs.push(d.slice(0, 300));
+      compared++;
+    }
+    expect(diffs).toEqual([]);
+    expect(compared).toBeGreaterThan(1800);
+  });
+});
