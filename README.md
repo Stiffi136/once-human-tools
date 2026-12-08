@@ -51,6 +51,8 @@ Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 | `icons.ts` | weapon and mod icons from the resource archives (PVR/DXT5 to PNG) |
 | `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets |
 | `damage.ts` | damage model: hits, averages, burst and sustained DPS |
+| `mods.ts` | mods: slots, levels, sub-attributes, core effects, shiny effects |
+| `buff-effects.ts` | mod effects evaluated from the buff logic trees |
 
 Deployment: `.github/workflows/deploy.yml` builds and publishes the site on every push
 to `main` (repository settings: Pages, source "GitHub Actions").

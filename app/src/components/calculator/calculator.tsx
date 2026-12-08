@@ -12,12 +12,24 @@ import {
 import { Link } from "@builder.io/qwik-city";
 import { cn } from "@qwik-ui/utils";
 import { inlineTranslate, useFormatNumber, useSpeakLocale } from "qwik-speak";
+import { BuffEvaluator } from "../../lib/buff-effects";
 import { computeDamage } from "../../lib/damage";
 import { localize, tableByKey, translator } from "../../lib/data";
 import { loadMeta } from "../../lib/store";
+import { loadMods } from "../../lib/mods";
 import { cleanText, loadWeapons, type Weapon } from "../../lib/weapons";
 import { gameLang, routePath } from "../../speak-config";
 import { Badge, Button, Card, Input, Label } from "../ui";
+import { ModPanel } from "./mod-panel";
+import {
+  defaultSlots,
+  modContext,
+  modTotals,
+  restoreSlots,
+  type ModContext,
+  type ModSlotState,
+  type SlotView,
+} from "./mod-view";
 
 const LIST_MAX = 60;
 const SETTINGS_KEY = "oh-calculator-v1";
@@ -57,6 +69,8 @@ interface Settings {
   tier: number;
   star: number;
   bonuses: Bonuses;
+  /** Mod slots (weapon + armor); missing in settings from before the mods. */
+  mods?: ModSlotState[];
 }
 
 const pct = (s: string) => (Number.parseFloat(s.replace(",", ".")) || 0) / 100;
@@ -126,6 +140,10 @@ export const Calculator = component$(() => {
   const star = useSignal(1);
   const bonuses = useStore<Bonuses>({ ...DEFAULT_BONUSES });
   const restored = useSignal(false);
+  const modCtx = useSignal<NoSerialize<ModContext>>();
+  const modStatus = useSignal<"loading" | "ready" | "error">("loading");
+  const modSlots = useStore<{ list: ModSlotState[] }>({ list: defaultSlots() });
+  const modViews = useSignal<(SlotView | null)[]>([]);
 
   // eslint-disable-next-line qwik/no-use-visible-task -- IndexedDB and localStorage are browser-only
   useVisibleTask$(async () => {
@@ -137,6 +155,7 @@ export const Calculator = component$(() => {
         tier.value = s.tier;
         star.value = s.star;
         Object.assign(bonuses, { ...DEFAULT_BONUSES, ...s.bonuses });
+        modSlots.list = restoreSlots(s.mods);
       }
     } catch {
       /* ignore broken settings */
@@ -164,6 +183,18 @@ export const Calculator = component$(() => {
       list.sort((a, b) => names.get(a.id)!.localeCompare(names.get(b.id)!));
       weapons.value = noSerialize({ list, names, kinds, traits });
       state.value = "ready";
+      // mods load in the background: the weapon part works without them
+      void (async () => {
+        try {
+          const data = await loadMods(tableByKey);
+          modCtx.value = noSerialize(
+            modContext(data, new BuffEvaluator(tableByKey), tr),
+          );
+          modStatus.value = "ready";
+        } catch {
+          modStatus.value = "error";
+        }
+      })();
     } catch (e) {
       error.value = String((e as Error).message);
       state.value = "error";
@@ -173,12 +204,14 @@ export const Calculator = component$(() => {
   // keep the settings for the next visit
   useTask$(({ track }) => {
     track(() => [weaponId.value, tier.value, star.value, { ...bonuses }]);
+    track(() => JSON.stringify(modSlots.list));
     if (!restored.value || typeof localStorage === "undefined") return;
     const s: Settings = {
       weaponId: weaponId.value,
       tier: tier.value,
       star: star.value,
       bonuses: { ...bonuses },
+      mods: JSON.parse(JSON.stringify(modSlots.list)) as ModSlotState[],
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
   });
@@ -222,18 +255,20 @@ export const Calculator = component$(() => {
     const distance = bonuses.distance.trim()
       ? Number.parseFloat(bonuses.distance.replace(",", "."))
       : undefined;
+    const m = modTotals(modViews.value, modSlots.list);
     const r = computeDamage({
       attack,
       pellets: w.pellets,
       rpm: w.rpm,
       magazine: w.magazine,
       reloadSeconds: w.reloadSeconds,
-      critRate: starRow.critRate + pct(bonuses.critRate),
-      critDmg: starRow.critDmg + pct(bonuses.critDmg),
-      weakspotDmg: starRow.weakspotDmg + pct(bonuses.weakspotDmg),
-      weaponDmg: pct(bonuses.weaponDmg),
-      enemyDmg: pct(bonuses.enemyDmg),
-      vulnerability: pct(bonuses.vulnerability),
+      critRate: starRow.critRate + pct(bonuses.critRate) + m.critRate,
+      critDmg: starRow.critDmg + pct(bonuses.critDmg) + m.critDmg,
+      weakspotDmg:
+        starRow.weakspotDmg + pct(bonuses.weakspotDmg) + m.weakspotDmg,
+      weaponDmg: pct(bonuses.weaponDmg) + m.weaponDmg,
+      enemyDmg: pct(bonuses.enemyDmg) + m.enemyDmg,
+      vulnerability: pct(bonuses.vulnerability) + m.vulnerability,
       weakspotHitRate: pct(bonuses.weakspotHitRate),
       distance: Number.isFinite(distance) ? distance : undefined,
       falloff: w.falloff,
@@ -474,7 +509,7 @@ export const Calculator = component$(() => {
         <Card.Content class="flex flex-col gap-4">
           <p class="text-muted-foreground text-xs">
             {t(
-              "calc.bonusHint@@Add your bonuses from mods, calibrations, armor and buffs. Crit and weakspot values add to the weapon's own values.",
+              "calc.bonusHint@@Add your bonuses from calibrations, armor sets, buffs and mod effects the calculator cannot read. They add to the weapon's own values and to the mods below.",
             )}
           </p>
           <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -537,6 +572,13 @@ export const Calculator = component$(() => {
           </div>
         </Card.Content>
       </Card.Root>
+
+      <ModPanel
+        ctx={modCtx}
+        status={modStatus}
+        slots={modSlots}
+        views={modViews}
+      />
 
       {w && res && (
         <Card.Root class="lg:col-span-2">
@@ -607,7 +649,7 @@ export const Calculator = component$(() => {
             </div>
             <p class="text-muted-foreground text-xs">
               {t(
-                "calc.model@@Model: Damage × (1 + Weapon DMG) × (1 + DMG vs enemy type) × (1 + Crit DMG + Weakspot DMG + Vulnerability). Crit and weakspot are additive. The model is based on community tests, not on the game code. Weapon traits, mods and status effects are not included yet.",
+                "calc.model@@Model: Damage × (1 + Weapon DMG) × (1 + DMG vs enemy type) × (1 + Crit DMG + Weakspot DMG + Vulnerability). Crit and weakspot are additive. The model is based on community tests, not on the game code. Mods are included (see above); weapon traits and status effects are not included yet.",
               )}
             </p>
           </Card.Content>
