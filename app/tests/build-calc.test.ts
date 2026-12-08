@@ -1,0 +1,116 @@
+/**
+ * The numbers of a whole build from the game data (needs gamefiles/, else skipped).
+ * The expected values are the ones the calculator showed for this build before builds could
+ * be saved: a stored build must give the same result as the build on screen.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  armorContext,
+  emptyArmorResult,
+} from "../src/components/calculator/armor-view";
+import {
+  computeBuild,
+  evaluateBuild,
+  type GameContext,
+} from "../src/components/calculator/build-calc";
+import { modContext } from "../src/components/calculator/mod-view";
+import { loadArmor } from "../src/lib/armor";
+import { BuffEvaluator } from "../src/lib/buff-effects";
+import { defaultBuild, migrateLegacy } from "../src/lib/builds";
+import { loadKeywords } from "../src/lib/keywords";
+import { loadMods } from "../src/lib/mods";
+import { loadWeapons } from "../src/lib/weapons";
+import { getTable, haveGameData } from "./game-tables";
+
+// settings of the older app version: ACS12 - Pyroclasm Starter, Blaze Blessing (Burn),
+// four Bastille parts and the Lonewolf pants
+const CALCULATOR = JSON.stringify({
+  weaponId: "13234301",
+  tier: 5,
+  star: 1,
+  bonuses: {},
+  mods: [{ slot: "weapon", code: "2400314", level: 17, shiny: false }],
+});
+const ARMOR = JSON.stringify({
+  slots: [
+    { slot: "helmet", id: "21001201", tier: 5, star: 1 },
+    { slot: "mask", id: "26001201", tier: 5, star: 1 },
+    { slot: "top", id: "22001201", tier: 5, star: 1 },
+    { slot: "gloves", id: "25001201", tier: 5, star: 1 },
+    { slot: "bottoms", id: "23000701", tier: 5, star: 1 },
+  ],
+});
+
+describe.skipIf(!haveGameData)("numbers of a build", () => {
+  let g: GameContext;
+
+  it("loads the game data", async () => {
+    const ev = new BuffEvaluator(getTable);
+    const [weapons, keywords, mods, armor] = await Promise.all([
+      loadWeapons(getTable),
+      loadKeywords(getTable),
+      loadMods(getTable),
+      loadArmor(getTable, ev),
+    ]);
+    g = {
+      weapons: new Map(weapons.map((w) => [w.id, w])),
+      weaponNames: new Map(),
+      traitNames: new Map(),
+      keywords: { data: keywords, ev, tr: null },
+      mods: modContext(mods, ev, null, keywords),
+      armor: armorContext(armor, null),
+      getTable,
+    };
+    expect(g.weapons.has("13234301")).toBe(true);
+  });
+
+  it("evaluates a migrated build like the calculator did", async () => {
+    const build = migrateLegacy(CALCULATOR, ARMOR)!;
+    const e = (await evaluateBuild(g, build))!;
+    const r = e.numbers.r;
+    expect(e.pellets).toBe(5);
+    expect(e.mods).toHaveLength(1);
+    expect(e.armor).toHaveLength(2); // two sets: 4 pieces and 1 piece
+    expect(Math.round(r.normal)).toBe(281);
+    expect(Math.round(r.crit)).toBe(357);
+    expect(Math.round(r.weakspot)).toBe(323);
+    expect(Math.round(r.critWeakspot)).toBe(399);
+    expect(Math.round(r.averageHit)).toBe(287);
+    expect(Math.round(r.magazineDamage)).toBe(11491);
+    expect(Math.round(r.burstDps)).toBe(4309);
+    expect(Math.round(r.sustainedDps)).toBe(2268);
+    expect(Math.round(r.keyword!.burstDps)).toBe(888);
+    expect(Math.round(r.keyword!.sustainedDps)).toBe(523);
+    expect(Math.round(r.totalBurstDps)).toBe(5197);
+    expect(Math.round(r.totalSustainedDps)).toBe(2791);
+    expect(Math.round(e.numbers.psi)).toBe(414);
+    // the values that go into the model: 30 % Weapon DMG from the Bastille set
+    expect(e.numbers.eff.weaponDmg).toBeCloseTo(0.3, 6);
+    expect(e.numbers.eff.statusDmg).toBeCloseTo(0.3, 6);
+  });
+
+  it("uses the manual bonuses and the upgrade state", async () => {
+    const build = migrateLegacy(CALCULATOR, ARMOR)!;
+    const base = (await evaluateBuild(g, build))!.numbers;
+    build.bonuses.weaponDmg = "10";
+    build.star = 6;
+    const more = (await evaluateBuild(g, build))!.numbers;
+    expect(more.star).toBe(6);
+    expect(more.attack).toBeGreaterThan(base.attack);
+    expect(more.eff.weaponDmg).toBeCloseTo(base.eff.weaponDmg + 0.1, 6);
+    expect(more.r.totalBurstDps).toBeGreaterThan(base.r.totalBurstDps);
+  });
+
+  it("gives null without a weapon, and the bare weapon without equipment", async () => {
+    expect(await evaluateBuild(g, defaultBuild())).toBeNull();
+    const build = defaultBuild();
+    build.weaponId = "13234301";
+    const e = (await evaluateBuild(g, build))!;
+    const w = g.weapons.get("13234301")!;
+    // the same as the weapon alone, with its trait
+    const plain = computeBuild(w, build, null, [], emptyArmorResult());
+    expect(e.numbers.r.normal).toBeCloseTo(plain.r.normal, 6);
+    expect(e.mods).toEqual([]);
+    expect(e.armor).toEqual([]);
+  });
+});

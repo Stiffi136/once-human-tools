@@ -1,0 +1,327 @@
+/**
+ * The numbers of a build: the weapon trait with its keyword, the bonuses of the mods, the
+ * armor and the manual inputs, and the damage model. The calculator uses it for the build on
+ * screen; the comparison uses it for saved builds.
+ * No Qwik code here, so the logic can be tested.
+ */
+import type { BuffEvaluator } from "../../lib/buff-effects";
+import type { Bonuses, BuildData } from "../../lib/builds";
+import { computeDamage, type DamageResult } from "../../lib/damage";
+import { gameText, localize, tableByKey, type Translate } from "../../lib/data";
+import {
+  keywordBonusesOf,
+  keywordOfStatus,
+  traitText,
+  traitTrigger,
+  type KeywordData,
+  type KeywordId,
+  type KeywordParams,
+  type KeywordTrigger,
+} from "../../lib/keywords";
+import {
+  formatDesc,
+  sumBuckets,
+  type BucketValue,
+  type ModelBucket,
+} from "../../lib/mods";
+import type { GetTable, Weapon } from "../../lib/weapons";
+import {
+  armorResult,
+  armorView,
+  emptyArmorResult,
+  type ArmorContext,
+  type ArmorResult,
+} from "./armor-view";
+import { slotBonuses, slotView, type ModContext } from "./mod-view";
+
+/** The keyword of a weapon (plain data, serializable). */
+export interface TraitView {
+  /** Trait name and text (translated). */
+  traitName: string;
+  traitText: string;
+  /** Keyword (null: the trait has no keyword the calculator knows). */
+  keyword: KeywordId | null;
+  keywordName: string;
+  params: KeywordParams | null;
+  trigger: KeywordTrigger;
+  /** Static bonuses of the trait in the model (no condition, no duration). */
+  bonuses: { bucket: ModelBucket; attr: string; value: number; name: string }[];
+  /** Names of the trait's other effects (conditional or outside the model). */
+  notIncluded: string[];
+}
+
+export interface KeywordContext {
+  data: KeywordData;
+  ev: BuffEvaluator;
+  tr: Translate | null;
+}
+
+/** Trait of a weapon: text, keyword values, trigger, own bonuses (null without a trait). */
+export async function traitViewOf(
+  w: Weapon,
+  c: KeywordContext,
+  traitName: string,
+  getTable: GetTable = tableByKey,
+): Promise<TraitView | null> {
+  if (!w.trait) return null;
+  const trait = w.trait;
+  const k = keywordOfStatus(c.data, trait.keywordStatus);
+  const [trigger, txt] = await Promise.all([
+    k && trait.buffId
+      ? traitTrigger(c.ev, trait.buffId, k.buffId)
+      : Promise.resolve({
+          kind: "none" as const,
+          chance: 0,
+          usesChanceBonus: false,
+        }),
+    trait.buffId ? traitText(getTable, trait.buffId) : null,
+  ]);
+  const tx = (v: Parameters<typeof gameText>[0]) => gameText(v, c.tr);
+  // the trait's own attribute changes: static ones count, conditional ones are listed
+  const own = trait.buffId ? await c.ev.evaluate(trait.buffId, 1) : null;
+  const bonuses: TraitView["bonuses"] = [];
+  const notIncluded: string[] = [];
+  for (const e of own?.effects ?? []) {
+    const name = tx(c.data.attrName(e.attr));
+    const static_ = !e.conditions.length && !e.duration && e.target === "self";
+    if (e.bucket !== "other" && static_)
+      bonuses.push({
+        bucket: e.bucket,
+        attr: e.attr,
+        value: e.value + e.perStack * e.maxStacks,
+        name,
+      });
+    else if (e.bucket !== "other" && !notIncluded.includes(name))
+      notIncluded.push(name);
+  }
+  return {
+    traitName: traitName || trait.code,
+    traitText: txt
+      ? formatDesc(String(localize(txt.desc, c.tr)), txt.values)
+      : "",
+    keyword: k?.spec.id ?? null,
+    keywordName: k ? tx(k.name) : "",
+    params: k ? { ...k.params } : null,
+    trigger: { ...trigger },
+    bonuses,
+    notIncluded,
+  };
+}
+
+/** A typed number: "12,5" and "12.5" are both 12.5; anything else is 0. */
+export const typedNumber = (s: string): number =>
+  Number.parseFloat(s.replace(",", ".")) || 0;
+
+const pct = (s: string) => typedNumber(s) / 100;
+
+/** The values that go into the damage model: weapon + mods + armor + trait + manual bonuses. */
+export interface EffectiveValues {
+  /** Damage per bullet after tier, stars and Attack %. */
+  attack: number;
+  weaponDmg: number;
+  critRate: number;
+  critDmg: number;
+  weakspotDmg: number;
+  enemyDmg: number;
+  vulnerability: number;
+  weakspotHitRate: number;
+  fireRate: number;
+  magazinePct: number;
+  /** Psi Intensity with the percent bonuses. */
+  psi: number;
+  statusDmg: number;
+  /** Elemental DMG of the keyword's element (0 without such a keyword). */
+  elementalDmg: number;
+  /** DMG bonus of the weapon's keyword (0 without a keyword). */
+  keywordDmg: number;
+}
+
+/** The numbers of a build (plain data, serializable). */
+export interface BuildNumbers {
+  /** Damage per bullet after tier and stars (without Attack %). */
+  attack: number;
+  tier: number;
+  star: number;
+  /** Values of the weapon at this star level (fractions). */
+  base: { critRate: number; critDmg: number; weakspotDmg: number };
+  r: DamageResult;
+  /** The user's trigger chance per shot (fraction), null = from the game data. */
+  override: number | null;
+  /** Psi Intensity used (with percent bonuses). */
+  psi: number;
+  eff: EffectiveValues;
+}
+
+/**
+ * The damage of a weapon with the bonuses of the build. `bonusValues`: bucket values of the
+ * mods (slotBonuses); `armor`: result of the armor; `tv`: trait of the weapon.
+ */
+export function computeBuild(
+  w: Weapon,
+  b: { tier: number; star: number; bonuses: Bonuses },
+  tv: TraitView | null,
+  bonusValues: BucketValue[],
+  armor: ArmorResult,
+): BuildNumbers {
+  const bonuses = b.bonuses;
+  const tierRow =
+    w.tiers.find((x) => x.tier === b.tier) ?? w.tiers[w.tiers.length - 1];
+  const starRow = w.stars.find((x) => x.star === b.star) ?? w.stars[0];
+  const attack = tierRow.attack * starRow.attackRatio;
+  const distance = bonuses.distance.trim()
+    ? Number.parseFloat(bonuses.distance.replace(",", "."))
+    : undefined;
+  // mods, armor and the weapon's own trait: one sum (DMG vs enemy class counts once)
+  const m = sumBuckets([
+    ...bonusValues,
+    ...armor.bonuses,
+    ...(tv?.bonuses ?? []),
+  ]);
+  const psiFlat =
+    typedNumber(bonuses.psi) + armor.psiIntensity + m.psiIntensity;
+  const kp = tv?.params ?? null;
+  const override = bonuses.trigger.trim() ? pct(bonuses.trigger) : null;
+  let keyword = null;
+  let keywordDmg = 0;
+  if (kp && tv) {
+    const kb = keywordBonusesOf(m, kp.id);
+    kb.dmg += pct(bonuses.keywordDmg);
+    keywordDmg = kb.dmg;
+    keyword = {
+      params: kp,
+      bonuses: kb,
+      chance: override ?? tv.trigger.chance,
+      usesChanceBonus:
+        tv.trigger.usesChanceBonus ||
+        (override !== null && tv.trigger.kind !== "hit"),
+    };
+  }
+  const elem = pct(bonuses.elementalDmg);
+  const kwElem = kp?.element;
+  const elementalDmg = {
+    blaze: m.blazeDmg + (kwElem === "blaze" ? elem : 0),
+    frost: m.frostDmg + (kwElem === "frost" ? elem : 0),
+    shock: m.shockDmg + (kwElem === "shock" ? elem : 0),
+    blast: m.blastDmg + (kwElem === "blast" ? elem : 0),
+  };
+  const input = {
+    attack,
+    pellets: w.pellets,
+    rpm: w.rpm,
+    magazine: w.magazine,
+    reloadSeconds: w.reloadSeconds,
+    critRate: starRow.critRate + pct(bonuses.critRate) + m.critRate,
+    critDmg: starRow.critDmg + pct(bonuses.critDmg) + m.critDmg,
+    weakspotDmg: starRow.weakspotDmg + pct(bonuses.weakspotDmg) + m.weakspotDmg,
+    weaponDmg: pct(bonuses.weaponDmg) + m.weaponDmg,
+    enemyDmg: pct(bonuses.enemyDmg) + m.enemyDmg,
+    vulnerability: pct(bonuses.vulnerability) + m.vulnerability,
+    weakspotHitRate: pct(bonuses.weakspotHitRate),
+    distance: Number.isFinite(distance) ? distance : undefined,
+    falloff: w.falloff,
+    attackPct: m.attackPct,
+    fireRate: m.fireRate,
+    magazinePct: m.magazinePct,
+    psiIntensity: psiFlat,
+    psiPct: m.psiPct,
+    statusDmg: pct(bonuses.statusDmg) + m.statusDmg,
+    elementalDmg,
+    keyword,
+  };
+  const r = computeDamage(input);
+  const psi = psiFlat * (1 + m.psiPct);
+  return {
+    attack,
+    tier: tierRow.tier,
+    star: starRow.star,
+    base: {
+      critRate: starRow.critRate,
+      critDmg: starRow.critDmg,
+      weakspotDmg: starRow.weakspotDmg,
+    },
+    r,
+    override,
+    psi,
+    eff: {
+      attack: attack * (1 + m.attackPct),
+      weaponDmg: input.weaponDmg,
+      critRate: input.critRate,
+      critDmg: input.critDmg,
+      weakspotDmg: input.weakspotDmg,
+      enemyDmg: input.enemyDmg,
+      vulnerability: input.vulnerability,
+      weakspotHitRate: input.weakspotHitRate,
+      fireRate: m.fireRate,
+      magazinePct: m.magazinePct,
+      psi,
+      statusDmg: input.statusDmg,
+      elementalDmg: kwElem ? elementalDmg[kwElem] : 0,
+      keywordDmg,
+    },
+  };
+}
+
+/** The game data that a build needs (parts that are not loaded are null). */
+export interface GameContext {
+  weapons: Map<string, Weapon>;
+  /** Translated names by weapon id. */
+  weaponNames: Map<string, string>;
+  traitNames: Map<string, string>;
+  keywords: KeywordContext | null;
+  mods: ModContext | null;
+  armor: ArmorContext | null;
+  /** Table access for the trait texts (default: the tables in the browser). */
+  getTable?: GetTable;
+}
+
+/** A build with its numbers and the names for display (plain data, serializable). */
+export interface BuildEval {
+  weaponId: string;
+  weaponName: string;
+  quality: number;
+  pellets: number;
+  reloadSeconds: number;
+  keywordName: string;
+  numbers: BuildNumbers;
+  /** Names of the mods, in slot order (empty slots are left out). */
+  mods: string[];
+  /** Sets with the number of worn pieces, e.g. "Bastille Set (4)"; parts without a set by name. */
+  armor: string[];
+}
+
+/** Everything of a stored build, from the game data. Null without a weapon (or an unknown one). */
+export async function evaluateBuild(
+  g: GameContext,
+  b: BuildData,
+): Promise<BuildEval | null> {
+  const w = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
+  if (!w) return null;
+  const tv = g.keywords
+    ? await traitViewOf(w, g.keywords, g.traitNames.get(w.id) ?? "", g.getTable)
+    : null;
+  const mods = g.mods;
+  const views = mods
+    ? await Promise.all(b.mods.map((s) => slotView(mods, s)))
+    : [];
+  const av = g.armor ? armorView(g.armor, b.armor) : null;
+  const armor = av ? armorResult(av, b.armor) : emptyArmorResult();
+  const numbers = computeBuild(w, b, tv, slotBonuses(views, b.mods), armor);
+  const armorNames: string[] = [];
+  if (av) {
+    for (const s of av.sets) armorNames.push(`${s.name} (${s.count})`);
+    for (const p of av.parts) if (p && !p.setName) armorNames.push(p.name);
+  }
+  return {
+    weaponId: w.id,
+    weaponName: g.weaponNames.get(w.id) ?? w.id,
+    quality: w.quality,
+    pellets: w.pellets,
+    reloadSeconds: w.reloadSeconds,
+    keywordName: tv?.keyword ? tv.keywordName : "",
+    numbers,
+    mods: views
+      .filter((v): v is NonNullable<typeof v> => !!v)
+      .map((v) => (v.shiny ? `${v.name} ✦` : v.name)),
+    armor: armorNames,
+  };
+}
