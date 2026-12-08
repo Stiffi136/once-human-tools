@@ -207,13 +207,3 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
   }
   return [...byName.values()];
 }
-
-/** Remove the game's text markup, e.g. "#t(武器)SN700" -> "SN700" or "#[k=b7]5 minutes#[k]". */
-export function cleanText(s: string): string {
-  return s
-    .replace(/#t\([^)]*\)/g, "")
-    .replace(/#\[[^\]]*\]/g, "")
-    .replace(/#c[0-9a-fA-F]{6,8}/g, "")
-    .replace(/#[lnr]/g, "")
-    .trim();
-}

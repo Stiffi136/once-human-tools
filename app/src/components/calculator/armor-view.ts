@@ -12,16 +12,14 @@ import {
   type ArmorSlot,
   PSI_INTENSITY,
   armorBonuses,
-  armorText,
   describe,
   partStats,
   sourceKey,
 } from "../../lib/armor";
 import type { EffectSetting } from "../../lib/buff-effects";
-import { localize, type Translate } from "../../lib/data";
+import { gameText, localize, type Translate } from "../../lib/data";
 import { type BucketValue, sumBuckets } from "../../lib/mods";
-import { type GameText } from "../../lib/weapons";
-import type { CustomBonus } from "./mod-view";
+import { customValue, type CustomBonus } from "./mod-view";
 
 /** localStorage key of the armor state (ArmorState as JSON; the panel reads and writes it). */
 export const ARMOR_STORAGE_KEY = "oh-armor-v1";
@@ -97,10 +95,6 @@ export interface ArmorContext {
   items: ArmorItem[];
   setNames: Map<number, string>;
 }
-
-/** Game text -> plain display text. */
-export const gameText = (v: GameText, tr: Translate | null): string =>
-  armorText(String(localize(v, tr)));
 
 export function armorContext(
   data: ArmorData,
@@ -283,8 +277,6 @@ export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
   return { parts, sets, bonuses: calc.bonuses, stats: calc.stats };
 }
 
-const pct = (s: string) => (Number.parseFloat(s.replace(",", ".")) || 0) / 100;
-
 /** Result of the armor for the damage calculation. */
 export interface ArmorResult {
   /** Bucket values (fractions) of all effects, the own bonuses included: give them to sumBuckets. */
@@ -314,7 +306,7 @@ export function armorResult(view: ArmorView, state: ArmorState): ArmorResult {
   for (const key in state.custom) {
     if (!active.has(key)) continue;
     for (const c of state.custom[key])
-      bonuses.push({ bucket: c.bucket, attr: "custom", value: pct(c.value) });
+      bonuses.push({ bucket: c.bucket, attr: "custom", value: customValue(c) });
   }
   return {
     bonuses,

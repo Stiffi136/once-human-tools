@@ -10,20 +10,15 @@ import { cn } from "@qwik-ui/utils";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import { defaultSetting, type Condition } from "../../lib/buff-effects";
 import {
-  GENERAL_BUCKETS,
-  KEYWORD_IDS,
   MODEL_BUCKETS,
   isAbsoluteBucket,
-  keywordBucket,
   parseKeywordBucket,
   type Bucket,
-  type GeneralBucket,
-  type KeywordStat,
   type ModSlot,
-  type ModelBucket,
 } from "../../lib/mods";
 import { GameIcon } from "../game-icon/game-icon";
 import { Badge, Button, Card, Checkbox, Input } from "../ui";
+import { CUSTOM_BUCKETS, MAIN_ATTR, bucketLabeler } from "./bucket-labels";
 import {
   isModelEffect,
   modTotals,
@@ -44,32 +39,6 @@ const QUALITY_CLASS: Record<number, string> = {
   4: "text-violet-400",
   5: "text-amber-400",
 };
-
-/** The plain attribute of each bucket; other attributes (enemy class, target status) are named. */
-const MAIN_ATTR = new Set([
-  "attack_type_dam_add_rate_remote",
-  "crit_rate",
-  "crit_dam_rate",
-  "weak_dam_rate",
-  "attack",
-  "weapon_rpm_add_rate",
-  "weapon_magazine_size",
-  "skill_power",
-  "attack_type_dam_add_rate_dot",
-  "element_type_dam_add_rate_fire",
-  "element_type_dam_add_rate_ice",
-  "element_type_dam_add_rate_lightning",
-  "element_type_dam_add_rate_explode",
-]);
-
-/** Buckets for own bonuses: the general ones and DMG / trigger chance per keyword. */
-const CUSTOM_BUCKETS: ModelBucket[] = [
-  ...GENERAL_BUCKETS,
-  ...KEYWORD_IDS.flatMap((id) => [
-    keywordBucket(id, "dmg"),
-    keywordBucket(id, "chance"),
-  ]),
-];
 
 const selectClass =
   "border-input bg-background rounded-base h-9 border px-2 text-sm focus-visible:outline-none focus-visible:ring-2";
@@ -128,45 +97,7 @@ export const ModPanel = component$<ModPanelProps>(
       bottoms: t("calc.mod.slot.bottoms@@Bottoms"),
       shoes: t("calc.mod.slot.shoes@@Shoes"),
     };
-    const generalLabel: Record<GeneralBucket, string> = {
-      weaponDmg: t("calc.weaponDmg@@Weapon DMG"),
-      critRate: t("calc.critRate@@Crit rate"),
-      critDmg: t("calc.critDmg@@Crit DMG"),
-      weakspotDmg: t("calc.weakspotDmg@@Weakspot DMG"),
-      enemyDmg: t("calc.enemyDmg@@DMG vs enemy type"),
-      vulnerability: t("calc.vulnerability@@Vulnerability"),
-      attackPct: t("calc.bucket.attackPct@@Attack"),
-      fireRate: t("calc.fireRate@@Fire rate"),
-      magazinePct: t("calc.magazine@@Magazine"),
-      psiIntensity: t("calc.kw.psi@@Psi Intensity"),
-      psiPct: t("calc.bucket.psiPct@@Psi Intensity %"),
-      statusDmg: t("calc.kw.statusDmg@@Status DMG"),
-      blazeDmg: t("calc.bucket.blazeDmg@@Blaze DMG"),
-      frostDmg: t("calc.bucket.frostDmg@@Frost DMG"),
-      shockDmg: t("calc.bucket.shockDmg@@Shock DMG"),
-      blastDmg: t("calc.bucket.blastDmg@@Blast DMG"),
-    };
-    const statLabel: Record<KeywordStat, string> = {
-      dmg: t("calc.kwStat.dmg@@DMG"),
-      chance: t("calc.kwStat.chance@@trigger chance"),
-      critRate: t("calc.kwStat.critRate@@crit rate"),
-      critDmg: t("calc.kwStat.critDmg@@crit DMG"),
-      weakspotDmg: t("calc.kwStat.weakspotDmg@@weakspot DMG"),
-      base: t("calc.kwStat.base@@base multiplier"),
-      stacks: t("calc.kwStat.stacks@@max stacks"),
-      duration: t("calc.kwStat.duration@@duration"),
-      frequency: t("calc.kwStat.frequency@@tick rate"),
-      critEnable: t("calc.kwStat.critEnable@@can crit"),
-      count: t("calc.kwStat.count@@trigger count"),
-    };
-    const allKeywords = t("calc.kw.all@@All keywords");
-    const bucketLabel = (b: ModelBucket): string => {
-      const k = parseKeywordBucket(b);
-      if (!k) return generalLabel[b as GeneralBucket] ?? b;
-      const name =
-        k.id === "all" ? allKeywords : (ctx.value?.keywordNames[k.id] ?? k.id);
-      return `${name} ${statLabel[k.stat]}`;
-    };
+    const bucketLabel = bucketLabeler(ctx.value?.keywordNames);
     const condLabel = (c: Condition): string => {
       switch (c.id) {
         case "hit":
@@ -244,7 +175,7 @@ export const ModPanel = component$<ModPanelProps>(
               <span class="font-medium">
                 {parseKeywordBucket(e.bucket)
                   ? e.attrName
-                  : bucketLabel(e.bucket as ModelBucket)}
+                  : bucketLabel(e.bucket)}
                 {!parseKeywordBucket(e.bucket) &&
                   !MAIN_ATTR.has(e.attr) &&
                   ` (${e.attrName})`}{" "}
@@ -617,7 +548,9 @@ export const ModPanel = component$<ModPanelProps>(
                           value={x.value}
                           onInput$={(_, el) => (x.value = el.value)}
                         />
-                        <span class="text-muted-foreground text-xs">%</span>
+                        <span class="text-muted-foreground w-4 text-xs">
+                          {isAbsoluteBucket(x.bucket) ? "" : "%"}
+                        </span>
                         <Button
                           size="sm"
                           look="ghost"

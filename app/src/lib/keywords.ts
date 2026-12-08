@@ -376,8 +376,3 @@ export async function traitText(
   const values = Array.isArray(r.desc_value) ? (r.desc_value as Value[]).map((v) => String(v ?? "")) : [];
   return { desc: r.buff_desc ?? "", values };
 }
-
-/** Remove the keyword link markup of trait texts ("#E(KEYWORD:{param})Burn#e"). */
-export function cleanKeywordMarkup(s: string): string {
-  return s.replace(/[#＃]E\([^)]*\)/g, "").replace(/[#＃]e/g, "");
-}

@@ -15,6 +15,7 @@ import { inlineTranslate, useFormatNumber, useSpeakLocale } from "qwik-speak";
 import { BuffEvaluator } from "../../lib/buff-effects";
 import { computeDamage } from "../../lib/damage";
 import {
+  gameText,
   localize,
   tableByKey,
   translator,
@@ -22,7 +23,6 @@ import {
   type Translate,
 } from "../../lib/data";
 import {
-  cleanKeywordMarkup,
   keywordBonusesOf,
   keywordOfStatus,
   loadKeywords,
@@ -33,10 +33,19 @@ import {
 import { loadMeta } from "../../lib/store";
 import type { WeaponIconNames } from "../../lib/icons";
 import { formatDesc, loadMods, sumBuckets } from "../../lib/mods";
-import { cleanText, loadWeapons, type Weapon } from "../../lib/weapons";
+import { loadWeapons, type Weapon } from "../../lib/weapons";
+import { loadArmor } from "../../lib/armor";
 import { gameLang, routePath } from "../../speak-config";
 import { Badge, Button, Card, Input, Label } from "../ui";
 import { GameIcon } from "../game-icon/game-icon";
+import { ArmorPanel } from "./armor-panel";
+import {
+  armorContext,
+  emptyArmorResult,
+  type ArmorContext,
+  type ArmorResult,
+} from "./armor-view";
+import { bucketLabeler, bucketLabels } from "./bucket-labels";
 import { KeywordPanel, type TraitView } from "./keyword-panel";
 import { ModPanel } from "./mod-panel";
 import {
@@ -69,7 +78,7 @@ interface Bonuses {
   vulnerability: string;
   weakspotHitRate: string;
   distance: string;
-  /** Psi Intensity (flat), the base of status damage. */
+  /** More Psi Intensity (flat) besides armor and mods: weapon, character, buffs. */
   psi: string;
   statusDmg: string;
   /** Elemental DMG of the keyword's element. */
@@ -184,6 +193,9 @@ export const Calculator = component$(() => {
   const modStatus = useSignal<"loading" | "ready" | "error">("loading");
   const modSlots = useStore<{ list: ModSlotState[] }>({ list: defaultSlots() });
   const modViews = useSignal<(SlotView | null)[]>([]);
+  const armorCtx = useSignal<NoSerialize<ArmorContext>>();
+  const armorStatus = useSignal<"loading" | "ready" | "error">("loading");
+  const armorResult = useSignal<ArmorResult>(emptyArmorResult());
   const kwCtx = useSignal<
     NoSerialize<{
       data: KeywordData;
@@ -223,9 +235,8 @@ export const Calculator = component$(() => {
       const kinds = new Map<string, string>();
       const traits = new Map<string, string>();
       for (const w of list) {
-        if (w.trait)
-          traits.set(w.id, cleanText(String(localize(w.trait.name, tr))));
-        names.set(w.id, cleanText(String(localize(w.name, tr))));
+        if (w.trait) traits.set(w.id, gameText(w.trait.name, tr));
+        names.set(w.id, gameText(w.name, tr));
         kinds.set(w.id, String(localize(w.kind, tr)));
       }
       list.sort((a, b) => names.get(a.id)!.localeCompare(names.get(b.id)!));
@@ -235,22 +246,38 @@ export const Calculator = component$(() => {
       void weaponIcons()
         .then((x) => (icons.value = x))
         .catch(() => {});
-      // keywords and mods load in the background: the weapon part works without them
+      // keywords, mods and armor load in the background: the weapon part works without them
       const ev = new BuffEvaluator(tableByKey);
-      void (async () => {
-        let keywords: KeywordData | null = null;
+      const keywordsLoaded = (async () => {
         try {
-          keywords = await loadKeywords(tableByKey);
+          const keywords = await loadKeywords(tableByKey);
           kwCtx.value = noSerialize({ data: keywords, ev, tr });
+          return keywords;
         } catch {
-          // without keywords the weapon traits are not calculated
+          return null; // without keywords the weapon traits are not calculated
         }
+      })();
+      // the mods need the keywords (weapon mod effects), the armor is independent
+      void (async () => {
         try {
-          const data = await loadMods(tableByKey);
+          const [data, keywords] = await Promise.all([
+            loadMods(tableByKey),
+            keywordsLoaded,
+          ]);
           modCtx.value = noSerialize(modContext(data, ev, tr, keywords));
           modStatus.value = "ready";
         } catch {
           modStatus.value = "error";
+        }
+      })();
+      void (async () => {
+        try {
+          armorCtx.value = noSerialize(
+            armorContext(await loadArmor(tableByKey, ev), tr),
+          );
+          armorStatus.value = "ready";
+        } catch {
+          armorStatus.value = "error";
         }
       })();
     } catch (e) {
@@ -323,8 +350,7 @@ export const Calculator = component$(() => {
           }),
       trait.buffId ? traitText(tableByKey, trait.buffId) : null,
     ]);
-    const tx = (v: Parameters<typeof localize>[0]) =>
-      cleanText(String(localize(v, c.tr)));
+    const tx = (v: Parameters<typeof gameText>[0]) => gameText(v, c.tr);
     // the trait's own attribute changes: static ones count, conditional ones are listed
     const own = trait.buffId ? await c.ev.evaluate(trait.buffId, 1) : null;
     const bonuses: TraitView["bonuses"] = [];
@@ -346,9 +372,7 @@ export const Calculator = component$(() => {
     traitView.value = {
       traitName: weapons.value?.traits.get(w.id) ?? trait.code,
       traitText: txt
-        ? cleanKeywordMarkup(
-            formatDesc(String(localize(txt.desc, c.tr)), txt.values),
-          )
+        ? formatDesc(String(localize(txt.desc, c.tr)), txt.values)
         : "",
       keyword: k?.spec.id ?? null,
       keywordName: k ? tx(k.name) : "",
@@ -370,10 +394,16 @@ export const Calculator = component$(() => {
       ? Number.parseFloat(bonuses.distance.replace(",", "."))
       : undefined;
     const tv = traitView.value;
+    // mods, armor and the weapon's own trait: one sum (DMG vs enemy class counts once)
     const m = sumBuckets([
       ...slotBonuses(modViews.value, modSlots.list),
+      ...armorResult.value.bonuses,
       ...(tv?.bonuses ?? []),
     ]);
+    const psiFlat =
+      (Number.parseFloat(bonuses.psi.replace(",", ".")) || 0) +
+      armorResult.value.psiIntensity +
+      m.psiIntensity;
     const kp = tv?.params ?? null;
     const override = bonuses.trigger.trim() ? pct(bonuses.trigger) : null;
     let keyword = null;
@@ -410,9 +440,7 @@ export const Calculator = component$(() => {
       attackPct: m.attackPct,
       fireRate: m.fireRate,
       magazinePct: m.magazinePct,
-      psiIntensity:
-        (Number.parseFloat(bonuses.psi.replace(",", ".")) || 0) +
-        m.psiIntensity,
+      psiIntensity: psiFlat,
       psiPct: m.psiPct,
       statusDmg: pct(bonuses.statusDmg) + m.statusDmg,
       elementalDmg: {
@@ -423,11 +451,15 @@ export const Calculator = component$(() => {
       },
       keyword,
     });
-    const psi =
-      ((Number.parseFloat(bonuses.psi.replace(",", ".")) || 0) +
-        m.psiIntensity) *
-      (1 + m.psiPct);
-    return { attack, tier: tierRow.tier, starRow, r, override, psi };
+    const psi = psiFlat * (1 + m.psiPct);
+    return {
+      attack,
+      tier: tierRow.tier,
+      starRow,
+      r,
+      override,
+      psi,
+    };
   });
 
   const choose = $((id: string) => {
@@ -445,6 +477,7 @@ export const Calculator = component$(() => {
     Object.assign(bonuses, DEFAULT_BONUSES);
   });
 
+  const bucketLabel = bucketLabeler(modCtx.value?.keywordNames);
   const n0 = (x: number) => fn(Math.round(x));
   const n1 = (x: number) => fn(x, { maximumFractionDigits: 1 });
   const p1 = (x: number) => `${fn(x * 100, { maximumFractionDigits: 1 })} %`;
@@ -492,6 +525,8 @@ export const Calculator = component$(() => {
   const kinds = weapons.value?.kinds;
   const res = result.value;
   const list = filtered.value;
+  const psiArmor = n0(armorResult.value.psiIntensity);
+  const psiTotal = n0(res?.psi ?? armorResult.value.psiIntensity);
   const kwName = traitView.value?.keyword ? traitView.value.keywordName : "";
 
   return (
@@ -744,7 +779,7 @@ export const Calculator = component$(() => {
           <div class="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <NumberField
               id="b-psi"
-              label={t("calc.kw.psi@@Psi Intensity")}
+              label={t("calc.kw.psiMore@@More Psi Intensity")}
               unit=""
               store={bonuses}
               field="psi"
@@ -784,7 +819,8 @@ export const Calculator = component$(() => {
           </div>
           <p class="text-muted-foreground text-xs">
             {t(
-              "calc.kw.inputHint@@Psi Intensity comes from your armor. Elemental DMG counts for the element of the weapon's keyword (Burn: Blaze, Power Surge: Shock, Frost Vortex: Frost, Unstable Bomber: Blast). Leave the trigger chance empty to use the value from the game data.",
+              "calc.kw.inputHint@@Psi Intensity from your armor ({{armor}}) is added automatically, as are mod effects. Enter other sources (weapon, character, buffs) in the field. In total, with percent bonuses, the calculation uses {{total}}. Elemental DMG counts for the element of the weapon's keyword (Burn: Blaze, Power Surge: Shock, Frost Vortex: Frost, Unstable Bomber: Blast). Leave the trigger chance empty to use the value from the game data.",
+              { armor: psiArmor, total: psiTotal },
             )}
           </p>
         </Card.Content>
@@ -808,6 +844,13 @@ export const Calculator = component$(() => {
         status={modStatus}
         slots={modSlots}
         views={modViews}
+      />
+
+      <ArmorPanel
+        ctx={armorCtx}
+        status={armorStatus}
+        result={armorResult}
+        labels={bucketLabels(bucketLabel)}
       />
 
       {w && res && (

@@ -12,8 +12,10 @@ import { cn } from "@qwik-ui/utils";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import { defaultSetting, type Condition } from "../../lib/buff-effects";
 import { PSI_INTENSITY, type ArmorSlot } from "../../lib/armor";
+import { isAbsoluteBucket, type Bucket } from "../../lib/mods";
 import { GameIcon } from "../game-icon/game-icon";
 import { Badge, Button, Card, Checkbox, Input } from "../ui";
+import { CUSTOM_BUCKETS, MAIN_ATTR } from "./bucket-labels";
 import {
   ARMOR_STORAGE_KEY,
   armorResult,
@@ -37,29 +39,8 @@ const QUALITY_CLASS: Record<number, string> = {
   4: "text-amber-400",
 };
 
-/** The plain attribute of each bucket; other attributes (enemy class, target status) are named. */
-const MAIN_ATTR = new Set([
-  "attack_type_dam_add_rate_remote",
-  "crit_rate",
-  "crit_dam_rate",
-  "weak_dam_rate",
-]);
-
-/** Buckets for own bonuses (the general damage buckets). */
-const CUSTOM_BUCKETS = [
-  "weaponDmg",
-  "critRate",
-  "critDmg",
-  "weakspotDmg",
-  "enemyDmg",
-  "vulnerability",
-] as const;
-
-/** Value of an effect for display: a percentage for rates, a plain number for flat values. */
-const absolute = (bucket: string, v: number) =>
-  bucket === "psiIntensity" ||
-  /\.(stacks|count|critEnable)$/.test(bucket) ||
-  Math.abs(v) >= 5;
+/** Flat values (Psi Intensity, stacks) are shown as numbers, the rest as percent. */
+const isAbsolute = (bucket: string) => isAbsoluteBucket(bucket as Bucket);
 
 const selectClass =
   "border-input bg-background rounded-base h-9 border px-2 text-sm focus-visible:outline-none focus-visible:ring-2";
@@ -75,8 +56,8 @@ export interface ArmorPanelProps {
    */
   result: Signal<ArmorResult>;
   /**
-   * Optional display names of buckets (key = bucket id, e.g. "statusDmg"). The panel knows the
-   * six general damage buckets; other buckets show their id without a name here.
+   * Display names of the buckets (key = bucket id, e.g. "statusDmg", "kw.burn.dmg"), see
+   * bucketLabels in bucket-labels.ts. A bucket without a name shows its id.
    */
   labels?: Record<string, string>;
 }
@@ -138,7 +119,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const n0 = (x: number) => fn(Math.round(x));
     /** Effect value: percent for rates, number for flat values. */
     const pv = (bucket: string, x: number) =>
-      absolute(bucket, x)
+      isAbsolute(bucket)
         ? `${x > 0 ? "+" : ""}${fn(x, { maximumFractionDigits: 1 })}`
         : p1(x);
 
@@ -150,16 +131,8 @@ export const ArmorPanel = component$<ArmorPanelProps>(
       bottoms: t("armor.slot.bottoms@@Bottoms"),
       shoes: t("armor.slot.shoes@@Shoes"),
     };
-    const bucketNames: Record<string, string> = {
-      weaponDmg: t("armor.weaponDmg@@Weapon DMG"),
-      critRate: t("armor.critRate@@Crit rate"),
-      critDmg: t("armor.critDmg@@Crit DMG"),
-      weakspotDmg: t("armor.weakspotDmg@@Weakspot DMG"),
-      enemyDmg: t("armor.enemyDmg@@DMG vs enemy type"),
-      vulnerability: t("armor.vulnerability@@Vulnerability"),
-    };
-    /** Name of a bucket; buckets added later fall back to their id. */
-    const bucketLabel = (b: string) => labels?.[b] ?? bucketNames[b] ?? b;
+    /** Name of a bucket (from the calculator); without a name the id is shown. */
+    const bucketLabel = (b: string) => labels?.[b] ?? b;
     const condLabel = (c: Condition): string => {
       switch (c.id) {
         case "hit":
@@ -377,7 +350,9 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                 value={x.value}
                 onInput$={(_, el) => (x.value = el.value)}
               />
-              <span class="text-muted-foreground text-xs">%</span>
+              <span class="text-muted-foreground w-4 text-xs">
+                {isAbsoluteBucket(x.bucket) ? "" : "%"}
+              </span>
               <Button
                 size="sm"
                 look="ghost"
@@ -728,7 +703,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
             )}
             {psi > 0 && (
               <span class="text-primary ml-auto tabular-nums">
-                {t("armor.psi@@Psi Intensity")} {n0(psi)}
+                {t("armor.psi@@Psi Intensity of the parts")} {n0(psi)}
               </span>
             )}
           </div>

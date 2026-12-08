@@ -31,7 +31,7 @@ import {
   entryEffect,
 } from "./buff-effects";
 import { type BucketValue, type ModSlot, bucketOf, formatDesc } from "./mods";
-import { cleanText, type GameText, type GetTable } from "./weapons";
+import type { GameText, GetTable } from "./weapons";
 
 type Row = Record<string, Value>;
 type Table = Record<string, Row>;
@@ -133,24 +133,9 @@ export interface ArmorData {
 const num = (v: Value | undefined, d = 0): number => (typeof v === "number" ? v : Number(v ?? d) || d);
 const str = (v: Value | undefined): string => (v === null || v === undefined ? "" : String(v));
 
-/** Remove game markup that cleanText does not know: "#E(KEYWORD:{param})Shrapnel#e#l". */
-export function armorText(s: string): string {
-  return cleanText(
-    s
-      .replace(/#E\([^)]*\)/g, "")
-      .replace(/#[eEpbBsSzFgiQODR]/g, "")
-      .replace(/#\d+#/g, ""),
-  )
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/** Fill a description template and clean it (see formatDesc, armorText). */
+/** Fill a description template and clean it (see formatDesc, cleanText). */
 export function describe(template: string, values: string[]): string {
-  return armorText(formatDesc(template, values));
+  return formatDesc(template, values);
 }
 
 export async function loadArmor(getTable: GetTable, ev: BuffEvaluator = new BuffEvaluator(getTable)): Promise<ArmorData> {

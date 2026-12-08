@@ -31,10 +31,7 @@
       "targetStatus": "Statuseffekt",
       "weaponType": "Waffentyp"
     },
-    "critDmg": "Krit. SDN",
-    "critRate": "Krit. Rate",
     "empty": "Kein Teil in diesem Platz.",
-    "enemyDmg": "SDN gegen Gegnertyp",
     "heading": "Rüstung",
     "hint": "Wähle die Rüstungsteile. Set-Boni ergeben sich aus der Anzahl der Teile je Set. Effekte, die der Rechner aus den Spieldaten lesen kann, kommen zu den Boni dazu; bedingte Effekte sind zu Beginn mit allen Stapeln aktiv: Stelle sie auf deine Situation ein.",
     "loadError": "Die Rüstung konnte nicht gelesen werden.",
@@ -47,7 +44,7 @@
     "perStack": "{{v}} pro Stapel, max. {{n}}",
     "pieces": "{{n}} von {{m}} Teilen",
     "piecesBadge": "{{n}} Teile",
-    "psi": "Psi-Intensität",
+    "psi": "Psi-Intensität der Teile",
     "remove": "Entfernen",
     "search": "Teil- oder Set-Name suchen",
     "sets": "Set-Boni",
@@ -65,9 +62,6 @@
     "textOnly": "nicht berechnet",
     "tier": "Stufe",
     "total": "Gesamte Rüstung:",
-    "uptime": "Aktiv-Anteil",
-    "vulnerability": "Verwundbarkeit",
-    "weakspotDmg": "Schwachstellen-SDN",
-    "weaponDmg": "Waffen-SDN"
+    "uptime": "Aktiv-Anteil"
   }
 }

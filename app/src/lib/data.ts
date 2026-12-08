@@ -3,6 +3,7 @@
  */
 import { getBlob, getBlobs, getIcons, loadMeta } from "./store";
 import { decode, isCall, type Value } from "./bindict";
+import { cleanText } from "./text";
 import { iconKey, modIconNames, weaponIconNames, type WeaponIconNames } from "./icons";
 
 type Rows = Record<string, Record<string, Value>>;
@@ -81,6 +82,11 @@ export function localize(value: Value, t: Translate | null): Value {
     return out;
   }
   return value;
+}
+
+/** Game text for display: translated and without the game markup (see cleanText). */
+export function gameText(value: Value, t: Translate | null): string {
+  return cleanText(String(localize(value, t)));
 }
 
 /** Read the queued icons in one IndexedDB transaction. */

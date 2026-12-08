@@ -191,7 +191,7 @@ export const KeywordPanel = component$<KeywordPanelProps>((props) => {
             {isStatus && props.psi <= 0 && (
               <p class="text-alert text-xs">
                 {t(
-                  "calc.kw.needPsi@@Status DMG needs Psi Intensity: enter it under Bonuses.",
+                  "calc.kw.needPsi@@Status DMG needs Psi Intensity: choose armor parts with Psi Intensity or enter it under Bonuses.",
                 )}
               </p>
             )}

@@ -11,7 +11,7 @@ import {
   effectValue,
   entryEffect,
 } from "../../lib/buff-effects";
-import { localize, type Translate } from "../../lib/data";
+import { gameText, localize, type Translate } from "../../lib/data";
 import { modHost, type KeywordData } from "../../lib/keywords";
 import {
   type BucketValue,
@@ -24,11 +24,11 @@ import {
   type ModSlot,
   coreLevelOf,
   formatDesc,
+  isAbsoluteBucket,
   modDetails,
   splitModName,
   sumBuckets,
 } from "../../lib/mods";
-import { cleanText, type GameText } from "../../lib/weapons";
 
 /** A bonus the user assigns to a text effect (percent as typed). */
 export interface CustomBonus {
@@ -132,12 +132,6 @@ export interface SlotView {
   entries: EntryView[];
 }
 
-const text = (v: GameText, tr: Translate | null): string =>
-  cleanText(String(localize(v, tr)).replace(/#\d+#/g, ""))
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
-
 export function modContext(
   data: ModData,
   ev: BuffEvaluator,
@@ -145,9 +139,9 @@ export function modContext(
   keywords: KeywordData | null = null,
 ): ModContext {
   const items: ModItem[] = data.mods.map((m) => {
-    const { name, variant: suffix } = splitModName(text(m.name, tr));
+    const { name, variant: suffix } = splitModName(gameText(m.name, tr));
     // the frame name is translated more consistently than the suffix of the mod name
-    const variant = text(m.frameName, tr) || suffix;
+    const variant = gameText(m.frameName, tr) || suffix;
     return {
       code: m.code,
       slot: m.slot,
@@ -164,7 +158,7 @@ export function modContext(
   );
   const keywordNames: Partial<Record<KeywordId, string>> = {};
   for (const k of keywords?.list ?? [])
-    keywordNames[k.spec.id] = text(k.name, tr);
+    keywordNames[k.spec.id] = gameText(k.name, tr);
   return {
     data,
     ev,
@@ -196,14 +190,14 @@ async function entryView(
   const desc = formatDesc(String(localize(e.desc, ctx.tr)), e.descValues);
   return {
     key,
-    title: text(e.name, ctx.tr),
+    title: gameText(e.name, ctx.tr),
     text: desc,
     kind: r.kind,
     unresolved: r.unresolved,
     effects: r.effects.map((x, i) => ({
       ...x,
       key: `${key}:${i}`,
-      attrName: text(ctx.data.attrName(x.attr), ctx.tr),
+      attrName: gameText(ctx.data.attrName(x.attr), ctx.tr),
     })),
     locked: false,
   };
@@ -228,8 +222,8 @@ export async function slotView(
     ...d.subs.map((e, i) => entryView(ctx, `sub${i}`, e)),
     ...(d.shiny ? [entryView(ctx, "shiny", d.shiny)] : []),
   ]);
-  const { name, variant: suffix } = splitModName(text(mod.name, ctx.tr));
-  const frameName = text(mod.frameName, ctx.tr);
+  const { name, variant: suffix } = splitModName(gameText(mod.name, ctx.tr));
+  const frameName = gameText(mod.frameName, ctx.tr);
   return {
     slot: mod.slot,
     code: mod.code,
@@ -250,7 +244,14 @@ export async function slotView(
 export const isModelEffect = (e: AttrEffect): boolean =>
   e.bucket !== "other" && e.target === "self";
 
-const pct = (s: string) => (Number.parseFloat(s.replace(",", ".")) || 0) / 100;
+/**
+ * Value of an own bonus as typed: percent for most buckets (10 -> 0.1), a plain number for
+ * absolute ones (Psi Intensity, stacks).
+ */
+export function customValue(c: CustomBonus): number {
+  const n = Number.parseFloat(c.value.replace(",", ".")) || 0;
+  return isAbsoluteBucket(c.bucket) ? n : n / 100;
+}
 
 /** Bucket values of all slots with their effect settings and custom bonuses. */
 export function slotBonuses(
@@ -276,7 +277,7 @@ export function slotBonuses(
   for (const s of slots) {
     if (!s.code) continue;
     for (const c of s.custom)
-      out.push({ bucket: c.bucket, attr: "custom", value: pct(c.value) });
+      out.push({ bucket: c.bucket, attr: "custom", value: customValue(c) });
   }
   return out;
 }

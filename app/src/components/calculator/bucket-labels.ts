@@ -1,0 +1,98 @@
+/**
+ * Names of the damage model buckets, shared by the mod panel, the armor panel and the
+ * calculator, so each name exists once (and in one translation).
+ */
+import { inlineTranslate } from "qwik-speak";
+import {
+  GENERAL_BUCKETS,
+  KEYWORD_IDS,
+  MODEL_BUCKETS,
+  keywordBucket,
+  parseKeywordBucket,
+  type GeneralBucket,
+  type KeywordId,
+  type KeywordStat,
+  type ModelBucket,
+} from "../../lib/mods";
+
+/** The plain attribute of each bucket; other attributes (enemy class, target status) are named. */
+export const MAIN_ATTR = new Set([
+  "attack_type_dam_add_rate_remote",
+  "crit_rate",
+  "crit_dam_rate",
+  "weak_dam_rate",
+  "attack",
+  "weapon_rpm_add_rate",
+  "weapon_magazine_size",
+  "skill_power",
+  "attack_type_dam_add_rate_dot",
+  "element_type_dam_add_rate_fire",
+  "element_type_dam_add_rate_ice",
+  "element_type_dam_add_rate_lightning",
+  "element_type_dam_add_rate_explode",
+]);
+
+/** Buckets for own bonuses: the general ones and DMG / trigger chance per keyword. */
+export const CUSTOM_BUCKETS: ModelBucket[] = [
+  ...GENERAL_BUCKETS,
+  ...KEYWORD_IDS.flatMap((id) => [
+    keywordBucket(id, "dmg"),
+    keywordBucket(id, "chance"),
+  ]),
+];
+
+/** Display name of a bucket ("Weapon DMG", "Burn DMG", "All keywords crit rate"). */
+export type BucketLabel = (b: string) => string;
+
+/**
+ * Names of the buckets in the current language. Call it in a component (it uses
+ * inlineTranslate, so the texts are inlined at build time: pass no t function around).
+ */
+export function bucketLabeler(
+  keywordNames: Partial<Record<KeywordId, string>> = {},
+): BucketLabel {
+  const t = inlineTranslate();
+  const general: Record<GeneralBucket, string> = {
+    weaponDmg: t("calc.weaponDmg@@Weapon DMG"),
+    critRate: t("calc.critRate@@Crit rate"),
+    critDmg: t("calc.critDmg@@Crit DMG"),
+    weakspotDmg: t("calc.weakspotDmg@@Weakspot DMG"),
+    enemyDmg: t("calc.enemyDmg@@DMG vs enemy type"),
+    vulnerability: t("calc.vulnerability@@Vulnerability"),
+    attackPct: t("calc.bucket.attackPct@@Attack"),
+    fireRate: t("calc.fireRate@@Fire rate"),
+    magazinePct: t("calc.magazine@@Magazine"),
+    psiIntensity: t("calc.kw.psi@@Psi Intensity"),
+    psiPct: t("calc.bucket.psiPct@@Psi Intensity %"),
+    statusDmg: t("calc.kw.statusDmg@@Status DMG"),
+    blazeDmg: t("calc.bucket.blazeDmg@@Blaze DMG"),
+    frostDmg: t("calc.bucket.frostDmg@@Frost DMG"),
+    shockDmg: t("calc.bucket.shockDmg@@Shock DMG"),
+    blastDmg: t("calc.bucket.blastDmg@@Blast DMG"),
+  };
+  const stat: Record<KeywordStat, string> = {
+    dmg: t("calc.kwStat.dmg@@DMG"),
+    chance: t("calc.kwStat.chance@@trigger chance"),
+    critRate: t("calc.kwStat.critRate@@crit rate"),
+    critDmg: t("calc.kwStat.critDmg@@crit DMG"),
+    weakspotDmg: t("calc.kwStat.weakspotDmg@@weakspot DMG"),
+    base: t("calc.kwStat.base@@base multiplier"),
+    stacks: t("calc.kwStat.stacks@@max stacks"),
+    duration: t("calc.kwStat.duration@@duration"),
+    frequency: t("calc.kwStat.frequency@@tick rate"),
+    critEnable: t("calc.kwStat.critEnable@@can crit"),
+    count: t("calc.kwStat.count@@trigger count"),
+  };
+  const allKeywords = t("calc.kw.all@@All keywords");
+  return (b) => {
+    const k = parseKeywordBucket(b as ModelBucket);
+    if (!k) return general[b as GeneralBucket] ?? b;
+    const name = k.id === "all" ? allKeywords : (keywordNames[k.id] ?? k.id);
+    return `${name} ${stat[k.stat]}`;
+  };
+}
+
+/** Names of all model buckets as a plain record (for components that get them as a prop). */
+export function bucketLabels(label: BucketLabel): Record<string, string> {
+  return Object.fromEntries(MODEL_BUCKETS.map((b) => [b, label(b)]));
+}

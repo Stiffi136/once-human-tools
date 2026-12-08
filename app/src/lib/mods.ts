@@ -16,7 +16,8 @@
  * which reads new_mod_level_data[total].mod_quality.
  */
 import type { Value } from "./bindict";
-import { cleanText, type GameText, type GetTable } from "./weapons";
+import { cleanText } from "./text";
+import type { GameText, GetTable } from "./weapons";
 
 type Row = Record<string, Value>;
 type Table = Record<string, Row>;
@@ -495,12 +496,11 @@ export function splitModName(s: string): { name: string; variant: string } {
 }
 
 /**
- * Fill a description template: "{1}" -> values[0], remove the game markup ("#7#…#7#",
- * colours, links). Missing values stay as "?".
+ * Fill a description template: "{1}" -> values[0], remove the game markup (see cleanText). Missing values stay as "?".
  */
 export function formatDesc(template: string, values: string[]): string {
   const filled = template.replace(/\{(\d+)\}/g, (_, i: string) => fmtValue(values[Number(i) - 1]));
-  return cleanText(filled.replace(/#\d+#/g, "")).replace(/\s+/g, " ");
+  return cleanText(filled);
 }
 
 function fmtValue(v: string | undefined): string {

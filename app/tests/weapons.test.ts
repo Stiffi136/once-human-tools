@@ -6,12 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Value } from "../src/lib/bindict";
-import {
-  cleanText,
-  loadWeapons,
-  rawText,
-  type Weapon,
-} from "../src/lib/weapons";
+import { loadWeapons, rawText, type Weapon } from "../src/lib/weapons";
 
 const JSON_DIR = path.resolve(__dirname, "../../gamefiles/json");
 const have = fs.existsSync(
@@ -72,12 +67,5 @@ describe.skipIf(!have)("weapons", () => {
     expect(w.pellets).toBe(5);
     expect(w.tiers.map((t) => t.attack)).toEqual([36, 55, 88, 138, 210]);
     expect([w.rpm, w.magazine]).toEqual([180, 8]);
-  });
-});
-
-describe("cleanText", () => {
-  it("removes text markup", () => {
-    expect(cleanText("#t(武器)SN700")).toBe("SN700");
-    expect(cleanText("for #[k=b7]5 minutes#[k].")).toBe("for 5 minutes.");
   });
 });

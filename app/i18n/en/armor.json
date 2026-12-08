@@ -31,10 +31,7 @@
       "targetStatus": "status effect",
       "weaponType": "weapon type"
     },
-    "critDmg": "Crit DMG",
-    "critRate": "Crit rate",
     "empty": "No part in this slot.",
-    "enemyDmg": "DMG vs enemy type",
     "heading": "Armor",
     "hint": "Choose the armor parts. Set bonuses follow from the number of pieces of each set. Effects that the calculator can read from the game data are added to the bonuses; conditional effects are on by default with all stacks: set them to your situation.",
     "loadError": "The armor could not be read.",
@@ -47,7 +44,7 @@
     "perStack": "{{v}} per stack, max. {{n}}",
     "pieces": "{{n}} of {{m}} pieces",
     "piecesBadge": "{{n}} pcs",
-    "psi": "Psi Intensity",
+    "psi": "Psi Intensity of the parts",
     "remove": "Remove",
     "search": "Search part or set name",
     "sets": "Set bonuses",
@@ -65,9 +62,6 @@
     "textOnly": "not calculated",
     "tier": "Tier",
     "total": "All armor:",
-    "uptime": "Uptime",
-    "vulnerability": "Vulnerability",
-    "weakspotDmg": "Weakspot DMG",
-    "weaponDmg": "Weapon DMG"
+    "uptime": "Uptime"
   }
 }

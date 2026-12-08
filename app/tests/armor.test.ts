@@ -11,7 +11,6 @@ import {
   type ArmorSet,
   type ArmorSlot,
   armorBonuses,
-  armorText,
   dedupeAlternatives,
   describe as describeText,
   loadArmor,
@@ -133,12 +132,7 @@ function synthetic(): ArmorData {
 }
 
 describe("armor helpers", () => {
-  it("removes the game markup of descriptions", () => {
-    expect(
-      armorText(
-        "When triggering #[u]#[k=b5]#E(KEYWORD:{param})Shrapnel#e#l#[/u], triggers #[k=b4]1#l times.",
-      ),
-    ).toBe("When triggering Shrapnel, triggers 1 times.");
+  it("fills and cleans descriptions", () => {
     expect(describeText("Weapon DMG #7#+{1}%#7#.", ["8"])).toBe(
       "Weapon DMG +8%.",
     );

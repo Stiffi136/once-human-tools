@@ -20,6 +20,7 @@ import {
   defaultSlots,
   modContext,
   modTotals,
+  customValue,
   restoreSlots,
   slotView,
 } from "../src/components/calculator/mod-view";
@@ -94,6 +95,16 @@ describe("mod helpers", () => {
     expect(t.weaponDmg).toBeCloseTo(0.15);
     expect(t.enemyDmg).toBeCloseTo(0.06); // boss 0.05 + custom 0.01
     expect(t.critRate).toBe(0);
+  });
+
+  it("reads own bonuses as percent, or as a number for absolute buckets", () => {
+    expect(customValue({ bucket: "weaponDmg", value: "10" })).toBeCloseTo(0.1);
+    expect(customValue({ bucket: "critRate", value: "2,5" })).toBeCloseTo(
+      0.025,
+    );
+    expect(customValue({ bucket: "psiIntensity", value: "120" })).toBe(120);
+    expect(customValue({ bucket: "kw.burn.stacks", value: "2" })).toBe(2);
+    expect(customValue({ bucket: "weaponDmg", value: "x" })).toBe(0);
   });
 
   it("restores slot settings defensively", () => {
@@ -206,5 +217,20 @@ describe.skipIf(!haveGameData)("mods from the game data", () => {
     });
     expect(r.normal).toBeCloseTo(100 * 1.15 * 1.03);
     expect(r.crit).toBeCloseTo(100 * 1.15 * 1.03 * 1.15);
+  });
+
+  it("leaves no game markup in the mod texts", () => {
+    const bad: string[] = [];
+    for (const m of data.mods) {
+      for (const lv of data.levels.map((l) => l.level)) {
+        const d = modDetails(data, m, lv, !!m.shinyCode);
+        for (const e of [d.core, ...d.subs, d.shiny]) {
+          if (!e) continue;
+          const txt = formatDesc(T(e.desc), e.descValues);
+          if (/[#＃]|&[a-z]+;/.test(txt)) bad.push(`${m.code}: ${txt}`);
+        }
+      }
+    }
+    expect(bad.slice(0, 5)).toEqual([]);
   });
 });
