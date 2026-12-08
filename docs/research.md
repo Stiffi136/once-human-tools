@@ -215,6 +215,89 @@ Crescent, Mirror, Rhythm, Aero.
 - The calculator has one slot per equipment piece (weapon + 6 armor). A second weapon
   mod slot and the deviation/cradle bonuses are not covered.
 
+## Armor
+
+Code: `app/src/lib/armor.ts` (data, calculation), `app/src/components/calculator/armor-view.ts`
+(state, view model, result), `armor-panel.tsx` (UI). Armor effects use the same evaluation as
+the mod effects (`BuffEvaluator`, `AttrEffect`, `EffectSetting`, `bucketOf`).
+
+### Table chain
+
+| Value | Source |
+|---|---|
+| list of parts | `equip_blueprint_data` with `blueprint_template_no` = 10 (20 = low-level copies of sets, 30/40 = variants, e.g. level-locked or renamed; 90 = one Falcon variant); `equip_type` of `equip_data`: 21 helmet, 27 mask, 22 top, 25 gloves, 23 bottoms, 24 shoes |
+| tier 1–5 | `corr_forge_lv`; the item of a tier is the item of `equip_data` with the blueprint, the suit and `art_lv` = tier (lowest item number: "Customize" skins have the same stats). `art_lv` 0 and 6 exist but cannot be crafted |
+| set of a part | `equip_data[item].suit_id` (not `suit_no` of the blueprint: it is wrong for Dark Resonance, 1038 instead of 1037). One blueprint can have several suits (Blackstone: base, Heat, Cold; Rustic: Rustic, Snowland Rustic): a part is one (blueprint, suit) |
+| name, quality, icons | `item_data[item]`: `name`, `quality` (1–4), `icon`, `forge_icon`, `icon_female` |
+| base stats | `equip_origin_data[equip_origin_id]`: `base_attr_name_list` / `base_attr_val_list` at star 1, e.g. Lonewolf Pants tier 5: `A0200` HP 1776, `R3600` pollution resistance 12, `D4100` Psi Intensity 74 |
+| stars 1–6 | `equip_blueprint_attr_data["(blueprint, star)"]`: `base_attr_name{i}` + `base_attr_radio{i}` = multiplier of that stat (HP and Psi Intensity ×1.0, 1.05, 1.1, 1.15, 1.2, 1.25; resistances ×1) |
+| legendary single part | `fixed_skill_code` of the blueprint (same for all stars) → `passive_skill_data[code]` (`name`, `buff_id`) → `buff_level_data["(buff, 1)"]` text and tree. all 41 normal blueprints without a set have one (more rows exist for the template 20–40 copies) |
+| set bonuses | `suit_data[suit]`: lists with 5 slots: `affix_need_num_list` (1–4 pieces), `affix_name_list` + `affix_val_list` (direct attribute, e.g. `E0100` +5 %), `buff_info_list` ([buff, level]), `affix_suit_value_list` (text with the real numbers) |
+| attribute names | `affix_prototype_data[affix].affix_name`, `char_property_data[attr].attr_chs_name` (as for mods) |
+
+Set bonuses add up: with 4 pieces the bonuses of 1, 2, 3 and 4 pieces are active. The
+pieces are counted per set (suit), one part per slot. Texts: `affix_suit_value_list` has
+the real numbers; where it is empty or `"0"` (Snow Panther, parts of Gravity Tide and
+Dark Resonance) the `buff_desc` of the buff with its `desc_value` is used.
+
+Psi Intensity (`D4100`, the base of status damage) is the sum of the `D4100` of the worn
+parts (with tier and star); `armorBonuses().psiIntensity`. Flat set bonuses of base stats
+(e.g. Rustic Set 3 pieces: HP +600) are added to `stats`.
+
+### Evaluation
+
+Every set bonus and every part effect becomes a list of `AttrEffect`s: a direct attribute
+through `entryEffect`, a buff through `BuffEvaluator.evaluate`. The evaluator reports one
+effect per start path of a buff (e.g. Bastille: "after a reload" and "after using a
+syringe" give the same +10 %); `dedupeAlternatives` merges effects with the same numbers
+and the same non-trigger conditions, so they are not added up. Effect keys:
+`set:<suit>:<pieces>:<i>` and `part:<slot>:<i>`.
+
+Result (game version svn 2464723): 23 sets, 174 parts (157 with an icon in the folders
+below), 41 parts with an own effect. Of 132 effects (91 set bonuses + 41 part effects)
+54 are evaluated into the damage model (37 + 17, 41 %); the rest is text only (movement
+speed, stamina, resistances, melee, magazine and reload, elemental damage, keyword
+effects: not in the damage model yet). Checked against the English texts: Lonewolf (crit
+rate +5 %, Lone Shadow +6 % per stack, crit rate after reload), Renegade (weakspot DMG
++10 %, Archer's Focus +4 % × 10), Scout (weapon DMG +8 %, +20 % when not spotted), Falcon
+(crit DMG +12 %, stamina > 90 %: crit rate +5 %, crit DMG +20 %), Bastille, Drifter
+Gauntlets, Cage Helmet; stats against the raw tables (`tests/armor.test.ts`).
+
+### Icons
+
+Armor icons are in `ui/dynamic_texpack/all_icon_res/armor_icon/{male,female}/` and
+`fashion_icon/{male,female}/` (checked with the index collection `oh-npk-indexes.tar.gz`:
+all 157 blueprints with an item have `icon` or `forge_icon` in one of the four folders; 108
+in `armor_icon` alone). `icons.ts` has the folders in `ICON_FOLDERS` and reads
+`icon` and `forge_icon` of the first item of each blueprint (`armorIconNames`,
+`collectIconNames({ armorBlueprints })`; `extract.ts` passes `equip_blueprint_data`).
+The set logos (`common_v4_icon_suitlogo_*`) are in `equipment_pack_ui_v2/equipment_armor/`
+and `ui/texpack/equipment_pack_ui_v4/` (not read). Real images were not tested (only the
+index paths). An existing icon cache has no armor icons until the game data is read again
+(the fingerprint of the files does not change).
+
+### Assumptions and open points
+
+- Same as for mods: the bonuses go into the same additive buckets as the manual bonuses;
+  every effect is on with all stacks and 100 % uptime by default.
+- Data and text differ in a few effects; the calculator uses the data: Raid 3 pieces
+  (data Weapon DMG +20 %, text +15 %), Lonewolf 3 pieces (data 10 stacks and 30 s, text 8
+  stacks and 20 s: the 10 stacks belong to the 4-piece bonus), Lonewolf 4 pieces (data
+  crit rate +8 %, text +10 %), Savior 3 pieces (data Weapon DMG +5 % × 4 stacks, text only
+  mentions a shield), Gravity Tide 3 pieces, Treacherous Tides 3 pieces (scaling with HP:
+  both the minimum and the maximum are read).
+- Not in the model: effects that depend on temperature, on the position (allied
+  territory), on resources (Energy, Deviant Power) or that act on the target, the sanity
+  based HP reduction (`san_hp_ratio`), keyword effects of the legendary parts.
+- The sets 1900–1908 (template 20 copies with 2–4 piece bonuses, quality 1–3, tier 1 only)
+  and the template 30/40/90 variants are not read. Whether the 19xx sets are obtainable
+  is not known.
+- The "Customize" items (same stats as tier 5) and tier 0 / 6 are not offered.
+- Armor mods (the `ModSlot` slots) are separate (mods.ts); armor mods and armor parts share
+  the six slots only by name.
+- The legendary parts have only one fixed effect (stars do not change it); `star_buff_id`
+  of `passive_skill_data` is 0 for all parts.
+
 ## Next steps
 
 1. Weapon traits (keywords such as Shrapnel, Bounce, Burn) and status damage.
