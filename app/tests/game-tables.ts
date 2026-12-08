@@ -1,0 +1,81 @@
+/**
+ * Table access for tests that need the game data: the Python reference JSON
+ * (gamefiles/json) and the logic trees from gamefiles/scripts_out, decoded with the
+ * TypeScript bindict reader. Tests must skip themselves when haveGameData is false.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { decode, type Value } from "../src/lib/bindict";
+import { bindictBlob } from "../src/lib/marshal";
+
+const GF = path.resolve(__dirname, "../../gamefiles");
+const JSON_DIR = path.join(GF, "json");
+const TREE_DIR = path.join(GF, "scripts_out/game_common/data/logic_tree");
+
+export const haveGameData =
+  fs.existsSync(
+    path.join(JSON_DIR, "game_common/data/new_mod_property_data.json"),
+  ) &&
+  fs.existsSync(path.join(JSON_DIR, "game_common/data/buff/buff_data.json")) &&
+  fs.existsSync(TREE_DIR);
+
+const cache = new Map<string, Promise<Value>>();
+
+/** Same keys as the browser cache: "data/x", "client/x", "buff/x", "tree/x", "translate/x". */
+export function getTable(key: string): Promise<Value> {
+  let t = cache.get(key);
+  if (!t) {
+    t = (async () => {
+      const i = key.indexOf("/");
+      const kind = key.slice(0, i);
+      const name = key.slice(i + 1);
+      if (kind === "tree") {
+        const file = path.join(TREE_DIR, name + ".pyc");
+        if (!fs.existsSync(file)) throw new Error(`no tree ${name}`);
+        const blob = bindictBlob(new Uint8Array(fs.readFileSync(file)));
+        if (!blob) throw new Error(`no bindict in ${name}`);
+        return decode(blob);
+      }
+      const dir = {
+        data: "game_common/data",
+        buff: "game_common/data/buff",
+        client: "client_data",
+        translate: "translate",
+      }[kind];
+      if (!dir) throw new Error(`unknown key ${key}`);
+      const file = path.join(JSON_DIR, dir, name + ".json");
+      if (!fs.existsSync(file)) throw new Error(`no table ${key}`);
+      return JSON.parse(fs.readFileSync(file, "utf8")) as Value;
+    })();
+    cache.set(key, t);
+  }
+  return t;
+}
+
+/** English game text (lan_translate call -> text) from the reference JSON. */
+export function englishTranslator(): (v: Value) => string {
+  const map = new Map<string, string>();
+  for (const f of ["", "_v1", "_v2", "_v3", "_v4"]) {
+    const file = path.join(JSON_DIR, "translate", `translate_data_en${f}.json`);
+    if (!fs.existsSync(file)) continue;
+    const d = JSON.parse(fs.readFileSync(file, "utf8")) as Record<
+      string,
+      string
+    >;
+    for (const k in d) map.set(k, d[k]);
+  }
+  return (v: Value) => {
+    if (
+      v &&
+      typeof v === "object" &&
+      !Array.isArray(v) &&
+      (v as Record<string, Value>).__call__ === "lan_translate"
+    ) {
+      const s = String(
+        ((v as Record<string, Value[][]>).args?.[0] ?? [])[0] ?? "",
+      );
+      return map.get(s) ?? map.get(s.split("_$S@")[0]) ?? s.split("_$S@")[0];
+    }
+    return typeof v === "string" ? v : "";
+  };
+}

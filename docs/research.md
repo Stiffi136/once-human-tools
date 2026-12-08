@@ -117,8 +117,107 @@ Sources:
 - Google Sheet "Terminology / Formulas" (Meowzrz/Farmerzez, May 2025)
 - YouTube: Myelin Games, "Every Shrapnel Mod explained and tested"
 
+## Mods
+
+Mod system v2 (since 2.3.1). Code: `app/src/lib/mods.ts`, `app/src/lib/buff-effects.ts`,
+UI in `app/src/components/calculator/mod-panel.tsx`.
+
+### Table chain
+
+| Value | Source |
+|---|---|
+| list of mods | `new_mod_property_data[mod_code]`: 871 normal (`24000xx`–`24008xx`) + 871 shiny (`241xxxx`); key `"0"` holds `extra_map_shiny_to_base` |
+| name | `mod_name`, e.g. `Bullet Siphon <Violent>`; the suffix is the frame. German texts sometimes keep the English suffix or `&lt;…&gt;`: the UI shows the translated `frame_name` instead |
+| slot | `apply_range` → `mod_apply_range_data`: `mod_type` 1 = weapon (1401–1409, all "weapon general", one per keyword family), 2 = armor; `apply_list` 21 helmet, 22 top, 23 bottoms, 24 shoes, 25 gloves, 27 mask (2201–2206) |
+| keyword family | `genre_lib` 301 Burn, 302 Power Surge, 303 Frost Vortex, 304 The Bull's Eye, 305 Fortress Warfare, 306 Unstable Bomber, 307 Fast Gunner, 311 Bounce, 312 Shrapnel |
+| shiny | normal mod → `shiny_replace_mod_code`; the shiny mod is identical except `shiny_buff_id` (one extra effect, one level, e.g. "Weapon DMG +2%") |
+| level 1–17 | `new_mod_level_data[level]`: `mod_quality` 1–5, `frame_lv_1..4` = levels of the 4 sub-attributes (0 = locked; level 17 → 5/5/5/2, level 9 → 3/2/2/2) |
+| sub-attributes | `new_mod_frame_lib_data[frame].sub_entry_item_no` (4 entries) → `mod_entry_data["(entry, level)"]`: `attr_no_list` (affix codes) + `attr_value_list`, or `buff_id` |
+| affix → attribute | `affix_prototype_data[affix].attr_id` (e.g. `E4200` → `E42`) → `char_property_data` key with that `attr_id` (`attack_type_dam_add_rate_remote`); affix `type` 2 = percent of the base value (magazine, HP) |
+| core effect | `main_entry_no` → `mod_entry_data["(main, level)"].buff_id` → `buff_level_data["(buff, level)"]`: `buff_desc` with `{n}`, `desc_value` (display values), `params` |
+
+**Core effect level = mod quality of the mod level** (levels 1–2 → 1, 3–4 → 2, 5–6 → 3,
+7–8 → 4, 9–17 → 5). Source: the game function `generate_mod_detail_v2`
+(`game_common/Mod/ModDataHelper.pyc`) builds the main entry as
+`{entry_no: main_entry_no, entry_level: get_mod_v2_quality_by_total(total_level)}`, and
+`get_mod_v2_quality_by_total` reads `new_mod_level_data[total].mod_quality` (read from the
+constants and names of the code objects; the bytecode itself was not decompiled).
+`get_mod_v2_quality_by_code` returns 7 for shiny mods: a display rarity only.
+
+The buff level of an entry is the entry level. Single-level buffs (e.g. weapon core
+effect 580102000) only have level 1: use the highest level ≤ the entry level.
+
+### Buff behaviour
+
+| Value | Source |
+|---|---|
+| life time, stacks | `buff/buff_data["(buff, 1)"].buff_params`: `life_time` (−1 = permanent), `buff_max_stack`, `multi_buff_limit` (independent copies, e.g. "stacks 3 times" with 3 s each) |
+| tree of level L | buff `(B + L) × 100` (e.g. 589720000 level 5 → 58972000500) if it exists in `buff_data`, else B. A level variant has `base_tree_name` + `dynamic_node_list` (replaces nodes of the base tree, values baked in) |
+| level values | `tree_info.dynamic_params {node: [[field path, i]]}` → `buff_level_data["(B, L)"].params[i + 1]` |
+
+`buff_data` is the union of the shards `buff_data_0` … `buff_data_6`.
+
+Evaluation (no table per mod, only node types): walk the tree from `entry_node` along
+`event_action`. Attribute changes: `NodeChangeAttr` (`change_attr[]`: `value` fixed,
+`extra_value` per level, `max_level`; an `extra_level` input pin = stacks at runtime),
+`NodeChangeAttrInputValue` (value from a constant or `in_data_args`), `NodeRelateAttrChange`
+(grows with another attribute, e.g. lower HP, up to `tar_value_restriction`),
+`NodeDistanceDamage` (changes per metre between `distance` and `max_distance`),
+`NodeBuffTargetEffect`, `NodeWeaponEffect`. `NodeCastBuffToTarget` evaluates the cast
+buff (its life time = duration, its stack limit caps the stacks). The target pin tells
+whether the cast buff is on the player or on the enemy. The sub-buff level is the level
+of the casting buff when the sub-buff has data for it, else `buff_lv`. Checkers and event
+nodes on the path become conditions (`attack_checker` → on hit, `kill_checker` → on kill,
+`define_property_value_checker` on `cur_clip_left` → magazine, `NodeGetAoiEntity` →
+enemies within n m, `attacker_hit_angle_checker` → from behind, …).
+
+Attribute → calculator bucket: `attack_type_dam_add_rate_remote` (E42) → Weapon DMG;
+`crit_rate` (E01), `attack_type_crit_rate_add_rate_remote` → crit rate; `crit_dam_rate`
+(E02), `attack_type_crit_dam_add_rate_remote` → crit DMG; `weak_dam_rate` (E03) →
+weakspot DMG; `unit_prototype_dam_add_rate_*` (E99–E102), `species_dam_add_rate_*` →
+DMG vs enemy type (only the highest enemy class counts: one target is one class);
+`debuff_type_{crit_rate,crit_dam,weak_dam}_add_rate_*` (against targets with Burn, The
+Bull's Eye, ...) → crit rate / crit DMG / weakspot DMG with the condition "target status".
+Everything else (Status DMG, elemental DMG, keyword DMG, fire rate, magazine, DMG
+reduction, "Attack") is shown but not calculated.
+
+Result (game version svn 2464723), counted at core effect level 5:
+
+| | evaluated into the damage model | text only |
+|---|---|---|
+| core effects, armor | 25 of 66 | 41 |
+| core effects, weapon | 1 of 36 (Shooting Blitz) | 35 (keyword effects: Shrapnel, Burn, ... not in the model) |
+| sub-attribute entries | 32 of 88 | 56 (Status, elemental, keyword, magazine, HP, ...) |
+
+Checked against the English texts (tests in `app/tests/buff-effects.test.ts`, more by
+hand): Bullet Siphon, Precise Strike, First-Move Advantage, Fortune's Favor, Momentum Up,
+Three Strikes, Deadshot, Distant Strike, Critical Surge, Covered Advance, Rush Hour,
+Ferocious Charge, Secluded Strike, Slow and Steady, Against All Odds, Power of Striving,
+Explosive Barrage, Targeted Strike, Retrusion Explosion, Quick Toss, Head-on Conflict,
+the gloves (static) and the sub-attributes DMG Boost, DMG against Enemies, Lunar,
+Crescent, Mirror, Rhythm, Aero.
+
+### Assumptions and open points
+
+- Damage formula: mod bonuses go into the same buckets as the manual bonuses (additive).
+  Not verified in game.
+- Calculator defaults: every effect is on with all stacks and 100 % uptime; the user sets
+  stacks and uptime. Effects with a cooldown or a decay (Weapon Symphony: −10 %/s) are
+  not modelled.
+- Text and data differ sometimes; the calculator uses the data: Deadshot levels 1–3
+  (params 0.8/1.6/2.4 % per crit, text 4 %), Wild sub-attributes (level 5 data: +12 % at
+  ≤ 5 m, −0.8 %/m to 15 m; text: +4 % … +8 %), stack limits set at runtime (Resonance: tree
+  `max_level` 10, text 5).
+- Weapon mods: all fit every weapon (`apply_list` = all weapon types). The weapon's own
+  keyword is not linked to `genre_lib` yet, so the picker does not filter by weapon.
+- Not in the model: Status DMG, elemental and keyword DMG, "Attack +x %", fire rate and
+  magazine changes, final-DMG effects, vulnerability debuffs on the target.
+- The calculator has one slot per equipment piece (weapon + 6 armor). A second weapon
+  mod slot and the deviation/cradle bonuses are not covered.
+
 ## Next steps
 
 1. Weapon traits (keywords such as Shrapnel, Bounce, Burn) and status damage.
-2. Mods, calibrations, armor sets, deviations from the game data instead of manual bonuses.
+2. Calibrations, armor sets, deviations from the game data instead of manual bonuses;
+   status and keyword damage for the mod effects that are text only now.
 3. Look for the damage formula parameters (`formula_*`, `specific_formula*`).
