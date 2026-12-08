@@ -1,0 +1,60 @@
+# Once Human Tools
+
+Tools for [Once Human](https://www.oncehuman.game/) players. The goal is a damage
+calculator that uses the real game data.
+
+The game data is not shipped with this project. The web app reads it from your own
+game installation, directly in your browser: nothing is uploaded. When the game gets
+an update, the app reads the new data, so the tool stays current without changes.
+
+Fan project. Not affiliated with Starry Studio or NetEase.
+
+## Repository
+
+| Path | Content |
+|---|---|
+| `app/` | Web app (Qwik + TypeScript, static site for GitHub Pages) |
+| `tools/` | Python reference tools: extract the game data to JSON |
+| `wasm/` | Build of the zstd decoder (`zstd.wasm`) from the official zstd source |
+| `docs/` | [Data format](docs/data-format.md), [research notes](docs/research.md) |
+| `gamefiles/` | Local copy of game files for development (not in git) |
+
+## Web app
+
+Supported browsers: Chrome/Edge (the folder is remembered; updates are detected on the
+next visit) and Firefox (choose the folder again after a game update).
+
+Languages: English (default) and German. Game texts follow the app language.
+
+```bash
+cd app
+npm install
+npm run dev        # development server
+npm run build      # static site in app/dist
+npm test           # unit tests (the data tests need gamefiles/, see below)
+```
+
+## Python tools
+
+Needs Python 3.11 and `zstandard`:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install zstandard
+.venv/bin/python tools/extract_scripts.py   # gamefiles/*.npk -> gamefiles/scripts_out
+.venv/bin/python tools/dump_json.py         # bindict tables -> gamefiles/json
+```
+
+Copy these files from the game folder (`steamapps/common/Once Human`) to `gamefiles/`:
+`script.npk`, `Documents/script.npk`, `Documents/patch.npk`, `ONCE_HUMAN.exe`,
+`package__npk__version__bin`.
+
+## zstd decoder
+
+`app/public/zstd.wasm` is built from the official zstd release (checksum verified):
+
+```bash
+apt install clang lld     # Debian/Ubuntu
+wasm/build.sh
+```
+
+The build is reproducible: the same source gives the same file.

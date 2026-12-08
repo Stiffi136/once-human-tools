@@ -1,0 +1,17 @@
+# local game files and generated data (never commit game data)
+/gamefiles
+**/_testgame/
+
+# Python
+.venv/
+__pycache__/
+
+# third-party sources (downloaded and verified by wasm/build.sh)
+vendor/
+
+# Node / build output
+node_modules/
+dist/
+tmp/
+server/
+*.log
