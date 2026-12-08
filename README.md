@@ -54,6 +54,8 @@ Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 | `mods.ts` | mods: slots, levels, sub-attributes, core effects, shiny effects |
 | `buff-effects.ts` | mod effects evaluated from the buff logic trees |
 | `keywords.ts` | weapon trait keywords (Shrapnel, Burn, ...): base values, triggers |
+| `armor.ts` | armor parts, sets and their effects; Psi Intensity of the parts |
+| `text.ts` | `cleanText`: removes the game's text markup (all displayed game texts) |
 
 Deployment: `.github/workflows/deploy.yml` builds and publishes the site on every push
 to `main` (repository settings: Pages, source "GitHub Actions").

@@ -282,8 +282,25 @@ and `ui/texpack/equipment_pack_ui_v4/` (not read). Real images were not tested (
 index paths). An existing icon cache has no armor icons until the game data is read again
 (the fingerprint of the files does not change).
 
+### In the calculator
+
+`calculator.tsx` loads keywords, mods and armor in the background (the armor in parallel
+to the mods, with the same `BuffEvaluator`) and adds the armor bonuses (`ArmorResult.bonuses`,
+own bonuses included) to the mod bonuses and the weapon trait in one `sumBuckets` call, so
+"DMG vs enemy type" counts only the highest class over all sources. The Psi Intensity
+of the parts (`ArmorResult.psiIntensity`) is added to the Psi Intensity from effects and to
+the field "More Psi Intensity" (weapon, character, buffs); the percent bonus applies to
+the sum. Bucket names come from one place (`bucket-labels.ts`); the own bonuses of mods and
+armor offer the same buckets. Own bonuses of absolute buckets (Psi Intensity, stacks) are
+plain numbers, all others percent (`customValue`). Settings: `oh-calculator-v1` (weapon,
+bonuses, mods), `oh-armor-v1` (armor). Checked in the browser with the ACS12 - Pyroclasm
+Starter (Burn): 4 pieces of the Blackstone Set (Heat) give Psi Intensity 340; the keyword
+DPS rises from 0 to 793 (burst).
+
 ### Assumptions and open points
 
+- The 2-piece text of the Blackstone sets has a placeholder without a value in the game
+  data ("gain {1} stack(s)"); it is shown as "?".
 - Same as for mods: the bonuses go into the same additive buckets as the manual bonuses;
   every effect is on with all stacks and 100 % uptime by default.
 - Data and text differ in a few effects; the calculator uses the data: Raid 3 pieces
