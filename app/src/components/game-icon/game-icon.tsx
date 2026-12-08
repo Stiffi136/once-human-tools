@@ -1,4 +1,4 @@
-import { component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
+import { component$, Slot, useSignal, useVisibleTask$ } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
 import { iconUrl } from "../../lib/data";
 
@@ -23,15 +23,20 @@ export interface GameIconProps {
   tint?: string;
   /** Text for screen readers; empty (default) marks the icon as decoration. */
   alt?: string;
+  /**
+   * Classes for the box only while a picture is shown, e.g. the light background that the
+   * dark weapon pictures need. The placeholder keeps the dark look of the app.
+   */
+  frame?: string;
 }
 
 /**
  * A weapon or mod icon read from the player's game folder (see lib/icons.ts). Shows a
- * placeholder until the icon is loaded (it loads when it scrolls into view) and keeps the
- * placeholder, dimmed, if the game folder has no such icon.
+ * placeholder until the icon is loaded (it loads when it scrolls into view). If the game
+ * folder has no such icon, the placeholder stays and shows the children (a small glyph).
  */
 export const GameIcon = component$<GameIconProps>(
-  ({ name, class: cls, tint, alt = "" }) => {
+  ({ name, class: cls, tint, alt = "", frame }) => {
     const url = useSignal<string | null>(null);
     const loaded = useSignal(false); // looked up (url may still be null)
 
@@ -52,7 +57,11 @@ export const GameIcon = component$<GameIconProps>(
     const src = url.value;
     return (
       <span
-        class={cn("relative inline-block shrink-0 align-middle", cls)}
+        class={cn(
+          "relative inline-block shrink-0 align-middle",
+          cls,
+          src && frame,
+        )}
         role={alt ? "img" : undefined}
         aria-label={alt || undefined}
         aria-hidden={alt ? undefined : "true"}
@@ -75,10 +84,12 @@ export const GameIcon = component$<GameIconProps>(
         {!src && (
           <span
             class={cn(
-              "bg-muted block size-full rounded-sm",
-              loaded.value ? "opacity-40" : "animate-pulse",
+              "text-muted-foreground/70 flex size-full items-center justify-center rounded-sm",
+              loaded.value ? "bg-muted/50" : "bg-muted animate-pulse",
             )}
-          />
+          >
+            {loaded.value && <Slot />}
+          </span>
         )}
       </span>
     );

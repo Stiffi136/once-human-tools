@@ -134,9 +134,18 @@
   box-shadow: --value(--shadow-*);
 }
 
+/* Thin scrollbar for lists and panels that scroll inside the page. */
+@utility scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-zinc-700) transparent;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
+  }
+  html {
+    scrollbar-color: var(--color-zinc-700) var(--color-zinc-950);
   }
   body {
     @apply bg-background text-foreground antialiased;
@@ -144,5 +153,24 @@
   code,
   kbd {
     @apply bg-muted rounded-xs px-1 py-0.5 text-[0.85em];
+  }
+  /* number fields without spin buttons: the values are typed */
+  input[type="number"] {
+    appearance: textfield;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+  input[type="search"]::-webkit-search-cancel-button {
+    filter: invert(0.6);
+  }
+  /* <details> with an own marker (a chevron in the summary) */
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
   }
 }
