@@ -8,10 +8,15 @@
  *   "buff/<table>"        game_common/data/buff/<table>.pyc (buff_data*: life time, stacks, logic tree)
  *   "tree/<name>"         game_common/data/logic_tree/buff_*.pyc (buff behaviour graphs)
  *   "translate/<file>"    translate/<file>.pyc (only the chosen languages)
+ *
+ * Besides, the icons of weapons and mods come from the resource archives
+ * (res_normal_pack_N.npk): PNG bytes by key "icon/<name>" (see icons.ts).
  */
 import { readIndex, type NpkEntry } from "./npk";
 import { Zstd } from "./zstd";
 import { bindictBlob } from "./marshal";
+import { decode, type Value } from "./bindict";
+import { collectIconNames, locateIcons, RES_ARCHIVE, unpackIcons } from "./icons";
 
 /** Later archives override earlier ones (patch overlays). */
 export const ARCHIVES = ["script.npk", "Documents/script.npk", "Documents/patch.npk"];
@@ -42,12 +47,18 @@ export interface ExtractMeta {
   translations: number;
   failed: [string, string][];
   bytes: number;
+  /** Resource archives found in the game folder (0: no icons were read). */
+  resArchives: number;
+  /** Icons that the weapon and mod tables reference, icons stored, their size in bytes. */
+  iconsWanted: number;
+  icons: number;
+  iconBytes: number;
   seconds: number;
   extractedAt: string;
 }
 
 export interface Progress {
-  step: "exe" | "tables" | "save";
+  step: "exe" | "tables" | "icons" | "save";
   done: number; // 0..1
 }
 
@@ -107,18 +118,35 @@ function wanted(path: string, langs: string[]): string | null {
   return null;
 }
 
-/** Fingerprint of the input files: changes after every game update. */
-export function fingerprint(getFile: GetFile): string {
-  return NEEDED_FILES.map((p) => {
+/** The resource archives among the given files (key = path relative to the game folder). */
+export function resArchives<T>(files: Record<string, T>): [string, T][] {
+  const naturalOrder = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
+  return Object.keys(files)
+    .filter((k) => RES_ARCHIVE.test(k))
+    .sort(naturalOrder)
+    .map((k) => [k, files[k]]);
+}
+
+/**
+ * Fingerprint of the input files: changes after every game update. The 500+ resource
+ * archives are not listed one by one: count, total size and newest modification time.
+ */
+export function fingerprint(getFile: GetFile, res: [string, InputFile][] = []): string {
+  const main = NEEDED_FILES.map((p) => {
     const f = getFile(p);
     return f ? `${p}:${f.size}:${f.lastModified ?? ""}` : `${p}:-`;
-  }).join("|");
+  });
+  const size = res.reduce((s, [, f]) => s + f.size, 0);
+  const newest = res.reduce((m, [, f]) => Math.max(m, f.lastModified ?? 0), 0);
+  return [...main, `res:${res.length}:${size}:${newest}`].join("|");
 }
 
 export interface ExtractOptions {
   getFile: GetFile;
   wasm: BufferSource;
   langs?: string[];
+  /** Resource archives with the icons (see `resArchives`); none: no icons. */
+  res?: [string, InputFile][];
   onProgress?: (p: Progress) => void;
 }
 
@@ -126,8 +154,14 @@ export async function extract({
   getFile,
   wasm,
   langs = GAME_LANGS,
+  res = [],
   onProgress = () => {},
-}: ExtractOptions): Promise<{ meta: ExtractMeta; items: [string, Uint8Array][] }> {
+}: ExtractOptions): Promise<{
+  meta: ExtractMeta;
+  items: [string, Uint8Array][];
+  /** PNG bytes by key "icon/<name>"; null if there were no resource archives. */
+  icons: [string, Uint8Array][] | null;
+}> {
   const t0 = Date.now();
   const exe = getFile(EXE);
   if (!getFile(ARCHIVES[0])) throw new ExtractError("missing-npk", "script.npk not found");
@@ -196,8 +230,33 @@ export async function extract({
     onProgress({ step: "tables", done: i / jobs.length });
   }
 
+  // icons of weapons and mods
+  let icons: [string, Uint8Array][] | null = null;
+  let iconsWanted = 0;
+  if (res.length) {
+    const get = (key: string) => {
+      const blob = items.find(([k]) => k === key)?.[1];
+      try {
+        return blob ? (decode(blob) as Record<string, Record<string, Value>>) : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const wanted = collectIconNames({
+      blueprints: get("data/gun_blueprint_data"),
+      items: get("data/item_data"),
+      mods: get("data/new_mod_property_data"),
+    });
+    iconsWanted = wanted.size;
+    onProgress({ step: "icons", done: 0 });
+    const lost: [string, string][] = [];
+    const found = await locateIcons(res, wanted, (d) => onProgress({ step: "icons", done: d * 0.8 }), lost);
+    icons = await unpackIcons(found, zstd, (d) => onProgress({ step: "icons", done: 0.8 + d * 0.2 }), lost);
+    failed.push(...lost);
+  }
+
   const meta: ExtractMeta = {
-    fingerprint: fingerprint(getFile),
+    fingerprint: fingerprint(getFile, res),
     svn: version?.svn_no ?? null,
     packageType: version?.package_type ?? null,
     langs,
@@ -205,8 +264,12 @@ export async function extract({
     translations: items.filter(([k]) => k.startsWith("translate/")).length,
     failed,
     bytes: items.reduce((s, [, b]) => s + b.length, 0),
+    resArchives: res.length,
+    iconsWanted,
+    icons: icons?.length ?? 0,
+    iconBytes: icons?.reduce((s, [, b]) => s + b.length, 0) ?? 0,
     seconds: (Date.now() - t0) / 1000,
     extractedAt: new Date().toISOString(),
   };
-  return { meta, items };
+  return { meta, items, icons };
 }
