@@ -1,12 +1,17 @@
 {
   "tables": {
+    "count": "{{n}} of {{m}} tables",
+    "emptyText": "The list on the left has every table of the game data. Examples: gun_blueprint_data (weapons), new_mod_property_data (mods), suit_data (armor sets).",
+    "emptyTitle": "Choose a table",
     "entries": "{{n}} entries",
     "filter": "Filter by key or text",
     "firstShown": "the first {{n}} are shown",
     "heading": "Tables",
+    "hint": "All tables of the game data, as the game stores them. Choose a table on the left; filter its entries by key or text.",
     "hits": "{{n}} matches",
     "loading": "Loading …",
     "more": "… {{n}} more, refine the search",
+    "none": "No table with this name.",
     "original": "Original game texts (Chinese)",
     "search": "Search a table, e.g. gun_base"
   }

@@ -10,9 +10,11 @@ import { TableBrowser } from "../../../components/table-browser/table-browser";
 import type { StoredMeta } from "../../../lib/store";
 
 export default component$(() => {
+  const t = inlineTranslate();
   const meta = useSignal<StoredMeta | null>(null);
   return (
     <>
+      <h1 class="sr-only">{t("data.heading@@Game data")}</h1>
       <DataPanel meta={meta} />
       {meta.value && <TableBrowser meta={meta} />}
     </>

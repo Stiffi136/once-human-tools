@@ -1,6 +1,7 @@
 import { component$, Slot } from "@builder.io/qwik";
 import { Link, useLocation } from "@builder.io/qwik-city";
 import { cn } from "@qwik-ui/utils";
+import { LuCalculator, LuDatabase } from "@qwikest/icons/lucide";
 import { inlineTranslate, localizePath, useSpeakLocale } from "qwik-speak";
 import { routePath } from "../speak-config";
 
@@ -16,30 +17,52 @@ export default component$(() => {
   const here = loc.url.pathname;
   const navClass = (active: boolean) =>
     cn(
-      "rounded-sm px-3 py-1.5 text-sm transition-colors",
+      "flex h-full items-center gap-2 border-b-2 px-1 text-sm transition-colors",
       active
-        ? "bg-accent text-foreground"
-        : "text-muted-foreground hover:text-foreground",
+        ? "border-primary text-foreground font-medium"
+        : "text-muted-foreground hover:text-foreground border-transparent",
     );
 
   return (
-    <div class="mx-auto flex min-h-screen max-w-5xl flex-col gap-4 px-4 py-5">
-      <header class="flex flex-col gap-3">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <h1 class="text-xl font-semibold tracking-tight">
-            {t("app.title@@Once Human Tools")}
-          </h1>
-          <nav class="flex gap-1" aria-label={t("app.language@@Language")}>
+    <div class="flex min-h-screen min-w-[60rem] flex-col">
+      <header class="bg-card/60 border-b">
+        <div class="mx-auto flex h-12 max-w-[96rem] items-center gap-8 px-5">
+          <Link href={calcPath} class="flex items-center gap-2.5">
+            <span class="bg-primary text-primary-foreground flex size-6 items-center justify-center rounded-sm text-[11px] font-bold tracking-tighter">
+              OH
+            </span>
+            <span class="text-sm font-semibold tracking-tight">
+              {t("app.title@@Once Human Tools")}
+            </span>
+          </Link>
+          <nav
+            class="flex h-full gap-5"
+            aria-label={t("app.sections@@Sections")}
+          >
+            <Link href={calcPath} class={navClass(here === calcPath)}>
+              <LuCalculator class="size-4" />
+              {t("app.navCalculator@@Calculator")}
+            </Link>
+            <Link href={dataPath} class={navClass(here === dataPath)}>
+              <LuDatabase class="size-4" />
+              {t("app.navData@@Game data")}
+            </Link>
+          </nav>
+          <nav
+            class="bg-background ml-auto flex rounded-md border p-0.5"
+            aria-label={t("app.language@@Language")}
+          >
             {Object.entries(LANG_NAMES).map(([lang, name]) => (
               // a full page load is needed to change the language
               <a
                 key={lang}
                 href={getPath(here, lang)}
                 hreflang={lang}
+                aria-current={locale.lang === lang ? "true" : undefined}
                 class={cn(
-                  "rounded-sm border px-2 py-1 text-xs",
+                  "rounded-sm px-2 py-0.5 text-xs transition-colors",
                   locale.lang === lang
-                    ? "border-primary text-foreground"
+                    ? "bg-accent text-foreground"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -48,19 +71,11 @@ export default component$(() => {
             ))}
           </nav>
         </div>
-        <nav class="flex gap-1" aria-label={t("app.sections@@Sections")}>
-          <Link href={calcPath} class={navClass(here === calcPath)}>
-            {t("app.navCalculator@@Calculator")}
-          </Link>
-          <Link href={dataPath} class={navClass(here === dataPath)}>
-            {t("app.navData@@Game data")}
-          </Link>
-        </nav>
       </header>
-      <main class="flex flex-1 flex-col gap-4">
+      <main class="mx-auto flex w-full max-w-[96rem] flex-1 flex-col gap-4 px-5 py-4">
         <Slot />
       </main>
-      <footer class="text-muted-foreground text-xs">
+      <footer class="text-muted-foreground mx-auto w-full max-w-[96rem] px-5 pb-4 text-xs">
         {t(
           "app.footer@@Fan project. Not affiliated with Starry Studio or NetEase.",
         )}

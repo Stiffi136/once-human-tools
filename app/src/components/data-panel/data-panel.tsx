@@ -7,7 +7,23 @@ import {
   type NoSerialize,
   type Signal,
 } from "@builder.io/qwik";
-import { inlineTranslate, useFormatDate, useFormatNumber } from "qwik-speak";
+import { Link } from "@builder.io/qwik-city";
+import { cn } from "@qwik-ui/utils";
+import {
+  LuArrowRight,
+  LuCheck,
+  LuChevronRight,
+  LuFolderOpen,
+  LuFolderSearch,
+  LuRefreshCw,
+  LuTrash2,
+} from "@qwikest/icons/lucide";
+import {
+  inlineTranslate,
+  useFormatDate,
+  useFormatNumber,
+  useSpeakLocale,
+} from "qwik-speak";
 import {
   fingerprint,
   resArchives,
@@ -23,7 +39,10 @@ import {
   type GameFiles,
 } from "../../lib/folder";
 import { runExtraction, RunError } from "../../lib/run-extract";
-import { Alert, Button, Card, Progress } from "../ui";
+import { routePath } from "../../speak-config";
+import { EmptyState } from "../common/empty-state";
+import { Section } from "../common/section";
+import { Alert, Button, Progress, Skeleton, buttonVariants } from "../ui";
 import { clearAll, loadMeta, type StoredMeta } from "../../lib/store";
 
 const WINDOWS_PATH = String.raw`C:\Program Files (x86)\Steam\steamapps\common\Once Human`;
@@ -45,6 +64,8 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
     const t = inlineTranslate();
     const fd = useFormatDate();
     const fn = useFormatNumber();
+    const locale = useSpeakLocale();
+    const calcPath = routePath(locale.lang, "/");
 
     const status = useSignal<Status>({ kind: "loading" });
     const progress = useSignal<ExtractProgress | null>(null);
@@ -168,224 +189,383 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
       : "";
     const seconds = m ? fn(m.seconds, { maximumFractionDigits: 1 }) : "";
 
-    return (
-      <Card.Root>
-        <Card.Header>
-          <Card.Title class="text-lg">
-            {t("data.heading@@Game data")}
-          </Card.Title>
-          <Card.Description>
+    const STEPS = ["exe", "tables", "icons", "save"] as const;
+    const stepIndex = step ? STEPS.indexOf(step) : -1;
+    const stepNumber = stepIndex + 1;
+    const stepCount = STEPS.length;
+    // one bar for the whole run: each step is a quarter
+    const overall = p
+      ? Math.round(((stepIndex + Math.min(1, p.done)) / stepCount) * 100)
+      : 0;
+    const stepLabel: Record<(typeof STEPS)[number], string> = {
+      exe: t("data.stepExe@@Looking for the dictionary in ONCE_HUMAN.exe"),
+      tables: t("data.stepTables@@Unpacking tables"),
+      icons: t("data.stepIcons@@Reading weapon and mod icons"),
+      save: t("data.stepSave@@Saving in the browser"),
+    };
+    const stepShort: Record<(typeof STEPS)[number], string> = {
+      exe: t("data.shortExe@@Dictionary"),
+      tables: t("data.shortTables@@Tables"),
+      icons: t("data.shortIcons@@Icons"),
+      save: t("data.shortSave@@Save"),
+    };
+
+    const pill = busy
+      ? { tone: "busy", text: t("data.pillBusy@@Reading …") }
+      : s.kind === "loading"
+        ? { tone: "idle", text: t("data.loading@@Loading …") }
+        : s.kind === "error" ||
+            s.kind === "missing-files" ||
+            s.kind === "no-permission"
+          ? { tone: "error", text: t("data.pillError@@Not read") }
+          : s.kind === "ask-rescan"
+            ? { tone: "busy", text: t("data.pillCheck@@Update check needed") }
+            : m
+              ? { tone: "ok", text: t("data.pillOk@@Data ready") }
+              : { tone: "idle", text: t("data.pillNone@@No data") };
+
+    const folderHelp = (
+      <div class="text-muted-foreground flex flex-col gap-2 text-sm">
+        <p>
+          {t(
+            "data.whichFolder@@The “Once Human” folder that contains ONCE_HUMAN.exe and script.npk.",
+          )}
+        </p>
+        <ul class="flex list-disc flex-col gap-1 pl-5">
+          <li>
             {t(
-              "app.intro@@Reads the data directly from your game installation. Everything stays in your browser; nothing is uploaded.",
+              "data.whichSteam@@Steam: right-click Once Human → Manage → Browse local files.",
             )}
-          </Card.Description>
-        </Card.Header>
-        <Card.Content class="flex flex-col gap-4">
-          {s.kind === "loading" && (
-            <p class="text-muted-foreground">{t("data.loading@@Loading …")}</p>
+          </li>
+          <li>
+            {t("data.whichWindows@@Windows (default):")}{" "}
+            <code>{WINDOWS_PATH}</code>
+          </li>
+          <li>
+            {t("data.whichLinux@@Linux (default):")} <code>{LINUX_PATH}</code>.{" "}
+            {t(
+              "data.whichHidden@@In the file dialog, Ctrl+H shows hidden folders such as .local.",
+            )}
+          </li>
+        </ul>
+        {picker.value === true && (
+          <p>
+            {t(
+              "data.hintChrome@@Chrome and Edge remember the folder. After a game update, “Read again” is enough.",
+            )}
+          </p>
+        )}
+        {picker.value === false && (
+          <p>
+            {t(
+              "data.hintFirefox@@In this browser (e.g. Firefox), choose the folder again after a game update. If nothing changed, nothing is read again.",
+            )}
+          </p>
+        )}
+      </div>
+    );
+
+    return (
+      <Section
+        title={t("data.heading@@Game data")}
+        hint={t(
+          "app.intro@@Reads the data directly from your game installation. Everything stays in your browser; nothing is uploaded.",
+        )}
+        contentClass="flex flex-col gap-4"
+      >
+        <span
+          q:slot="actions"
+          role="status"
+          class={cn(
+            "flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium",
+            pill.tone === "ok" && "bg-emerald-500/10 text-emerald-300",
+            pill.tone === "busy" && "bg-primary/10 text-primary",
+            pill.tone === "error" && "bg-red-500/10 text-red-300",
+            pill.tone === "idle" && "bg-muted text-muted-foreground",
           )}
-          {s.kind === "empty" && (
-            <p>{t("data.empty@@No data yet. Choose your game folder.")}</p>
-          )}
-          {s.kind === "current" && m && (
-            <p class="text-success">
-              {t("data.current@@The data is up to date.")}
-            </p>
-          )}
-          {s.kind === "done" && (
-            <p class="text-success">
-              {t("data.done@@Done: {{n}} tables read.", { n: s.tables })}
-            </p>
-          )}
-          {s.kind === "cleared" && (
-            <p>{t("data.cleared@@The data was deleted from this browser.")}</p>
-          )}
-          {s.kind === "ask-rescan" && (
-            <p>
+        >
+          <span
+            class={cn(
+              "size-1.5 rounded-full bg-current",
+              pill.tone === "busy" && "animate-pulse",
+            )}
+          />
+          {pill.text}
+        </span>
+
+        {s.kind === "loading" && !p && (
+          <div class="flex flex-col gap-2" aria-busy="true">
+            <Skeleton class="h-14 w-full" />
+            <Skeleton class="h-8 w-64" />
+          </div>
+        )}
+
+        {/* first use: no data yet */}
+        {!m && !p && s.kind !== "loading" && (
+          <EmptyState
+            class="py-6"
+            title={
+              s.kind === "cleared"
+                ? t("data.cleared@@The data was deleted from this browser.")
+                : t("data.emptyTitle@@No game data yet")
+            }
+            text={t(
+              "data.emptyText@@Choose your “Once Human” folder. The app reads the game tables and icons from it; this takes a few seconds. Everything stays in your browser.",
+            )}
+          >
+            <span q:slot="icon">
+              <LuFolderSearch />
+            </span>
+            <Button
+              size="sm"
+              class="h-9 gap-2 px-4"
+              disabled={busy}
+              onClick$={pick}
+            >
+              <LuFolderOpen class="size-4" />
+              {t("data.pick@@Choose game folder")}
+            </Button>
+          </EmptyState>
+        )}
+
+        {s.kind === "missing-files" && (
+          <Alert.Root look="alert">
+            <Alert.Description>
               {t(
-                "data.askRescan@@Click “Read again” to check for a game update.",
+                "data.missingFiles@@This folder does not contain script.npk and ONCE_HUMAN.exe. Choose the “Once Human” folder itself (see “Which folder?”).",
               )}
-            </p>
-          )}
-          {s.kind === "missing-files" && (
-            <Alert.Root look="alert">
-              <Alert.Description>
-                {t(
-                  "data.missingFiles@@This folder does not contain script.npk and ONCE_HUMAN.exe. Choose the “Once Human” folder itself (see “Which folder?”).",
-                )}
-              </Alert.Description>
-            </Alert.Root>
-          )}
-          {s.kind === "no-permission" && (
-            <Alert.Root look="alert">
-              <Alert.Description>
-                {t("data.noPermission@@Access to the folder was not allowed.")}
-              </Alert.Description>
-            </Alert.Root>
-          )}
-          {s.kind === "error" && (
-            <Alert.Root look="alert">
-              <Alert.Description>
-                {t("data.error@@Error while reading: {{message}}", {
-                  message: s.message,
-                })}
-              </Alert.Description>
-            </Alert.Root>
-          )}
+            </Alert.Description>
+          </Alert.Root>
+        )}
+        {s.kind === "no-permission" && (
+          <Alert.Root look="alert">
+            <Alert.Description>
+              {t("data.noPermission@@Access to the folder was not allowed.")}
+            </Alert.Description>
+          </Alert.Root>
+        )}
+        {s.kind === "error" && (
+          <Alert.Root look="alert">
+            <Alert.Description>
+              {t("data.error@@Error while reading: {{message}}", {
+                message: s.message,
+              })}
+            </Alert.Description>
+          </Alert.Root>
+        )}
 
-          {m && (
-            <dl class="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-              <dt class="text-muted-foreground">
-                {t("data.version@@Game version")}
-              </dt>
-              <dd class="break-all">
-                {m.svn ?? "?"} ({m.packageType ?? "?"})
-              </dd>
-              <dt class="text-muted-foreground">{t("data.readAt@@Read")}</dt>
-              <dd>
-                {fd(m.extractedAt, { dateStyle: "medium", timeStyle: "short" })}{" "}
-                · {t("data.seconds@@{{s}} s", { s: seconds })}
-              </dd>
-              <dt class="text-muted-foreground">{t("data.tables@@Tables")}</dt>
-              <dd>
-                {t(
-                  "data.tablesInfo@@{{tables}} (+ {{translations}} translation files, {{mb}} MB)",
-                  {
-                    tables: tableCount,
-                    translations: m.translations,
-                    mb: megabytes,
-                  },
-                )}
-              </dd>
-              <dt class="text-muted-foreground">{t("data.icons@@Icons")}</dt>
-              <dd class={(m.icons ?? 0) > 0 ? "" : "text-alert"}>
-                {(m.icons ?? 0) > 0
-                  ? t(
-                      "data.iconsInfo@@{{n}} of {{wanted}} weapon and mod icons, {{mb}} MB",
-                      { n: iconCount, wanted: iconsWanted, mb: iconMegabytes },
-                    )
-                  : (m.resArchives ?? 0) > 0
-                    ? t("data.iconsNone@@None of the icons was found.")
-                    : t(
-                        "data.iconsNoRes@@None: the folder has no resource archives (res_normal_pack_N.npk), so the app shows no pictures.",
-                      )}
-              </dd>
-              {m.failed.length > 0 && (
-                <>
-                  <dt class="text-muted-foreground">
-                    {t("data.failed@@Errors")}
-                  </dt>
-                  <dd class="text-alert">
-                    {t("data.failedFiles@@{{n}} files", { n: m.failed.length })}
-                  </dd>
-                </>
-              )}
-            </dl>
-          )}
-
-          {p && (
-            <div class="flex flex-col gap-1.5">
-              <Progress value={percent} max={100} />
-              <span class="text-muted-foreground text-xs">
-                {step === "exe" &&
-                  t(
-                    "data.stepExe@@Looking for the dictionary in ONCE_HUMAN.exe",
+        {/* reading: steps and one progress bar */}
+        {p && step && (
+          <div class="bg-background flex flex-col gap-3 rounded-md border px-4 py-3">
+            <ol class="flex items-center gap-2 text-xs">
+              {STEPS.map((x, i) => (
+                <li
+                  key={x}
+                  class={cn(
+                    "flex items-center gap-1.5",
+                    i > stepIndex && "text-muted-foreground/60",
+                    i === stepIndex && "text-foreground font-medium",
+                    i < stepIndex && "text-emerald-300",
                   )}
-                {step === "tables" && t("data.stepTables@@Unpacking tables")}
-                {step === "icons" &&
-                  t("data.stepIcons@@Reading weapon and mod icons")}
-                {step === "save" && t("data.stepSave@@Saving in the browser")} …{" "}
-                {percent} %
-              </span>
-            </div>
-          )}
+                >
+                  <span
+                    class={cn(
+                      "flex size-5 items-center justify-center rounded-full text-[11px] tabular-nums",
+                      i < stepIndex && "bg-emerald-500/15",
+                      i === stepIndex && "bg-primary text-primary-foreground",
+                      i > stepIndex && "bg-muted",
+                    )}
+                  >
+                    {i < stepIndex ? <LuCheck class="size-3" /> : i + 1}
+                  </span>
+                  {stepShort[x]}
+                  {i < stepCount - 1 && (
+                    <span class="bg-border mx-1 h-px w-6" aria-hidden="true" />
+                  )}
+                </li>
+              ))}
+            </ol>
+            <Progress value={overall} max={100} class="h-2" />
+            <span class="text-muted-foreground text-xs tabular-nums">
+              {t("data.stepOf@@Step {{n}} of {{m}}:", {
+                n: stepNumber,
+                m: stepCount,
+              })}{" "}
+              {stepLabel[step]} … {percent} %
+            </span>
+          </div>
+        )}
 
-          <div class="flex flex-wrap gap-2">
-            <Button size="sm" class="px-4" disabled={busy} onClick$={pick}>
-              {m
-                ? t("data.pickOther@@Choose another folder")
-                : t("data.pick@@Choose game folder")}
+        {m && (
+          <>
+            <dl class="bg-border grid grid-cols-4 gap-px overflow-hidden rounded-md border">
+              <div class="bg-background flex flex-col gap-0.5 px-3 py-2">
+                <dt class="text-muted-foreground text-xs">
+                  {t("data.version@@Game version")}
+                </dt>
+                <dd class="text-sm font-medium break-all tabular-nums">
+                  {m.svn ?? "?"}
+                </dd>
+                <dd class="text-muted-foreground text-xs break-all">
+                  {m.packageType ?? "?"}
+                </dd>
+              </div>
+              <div class="bg-background flex flex-col gap-0.5 px-3 py-2">
+                <dt class="text-muted-foreground text-xs">
+                  {t("data.readAt@@Read")}
+                </dt>
+                <dd class="text-sm font-medium">
+                  {fd(m.extractedAt, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}
+                </dd>
+                <dd class="text-muted-foreground text-xs tabular-nums">
+                  {t("data.duration@@in {{s}} s", { s: seconds })}
+                </dd>
+              </div>
+              <div class="bg-background flex flex-col gap-0.5 px-3 py-2">
+                <dt class="text-muted-foreground text-xs">
+                  {t("data.tables@@Tables")}
+                </dt>
+                <dd class="text-sm font-medium tabular-nums">{tableCount}</dd>
+                <dd class="text-muted-foreground text-xs tabular-nums">
+                  {t(
+                    "data.tablesMore@@+ {{translations}} translation files, {{mb}} MB",
+                    { translations: m.translations, mb: megabytes },
+                  )}
+                </dd>
+              </div>
+              <div class="bg-background flex flex-col gap-0.5 px-3 py-2">
+                <dt class="text-muted-foreground text-xs">
+                  {t("data.icons@@Icons")}
+                </dt>
+                {(m.icons ?? 0) > 0 ? (
+                  <>
+                    <dd class="text-sm font-medium tabular-nums">
+                      {t("data.iconsOf@@{{n}} of {{wanted}}", {
+                        n: iconCount,
+                        wanted: iconsWanted,
+                      })}
+                    </dd>
+                    <dd class="text-muted-foreground text-xs tabular-nums">
+                      {t("data.iconsSize@@weapons, mods, armor · {{mb}} MB", {
+                        mb: iconMegabytes,
+                      })}
+                    </dd>
+                  </>
+                ) : (
+                  <dd class="text-xs text-pretty text-amber-300">
+                    {(m.resArchives ?? 0) > 0
+                      ? t("data.iconsNone@@None of the icons was found.")
+                      : t(
+                          "data.iconsNoRes@@None: the folder has no resource archives (res_normal_pack_N.npk), so the app shows no pictures.",
+                        )}
+                  </dd>
+                )}
+              </div>
+            </dl>
+            {m.failed.length > 0 && (
+              <p class="text-alert text-xs">
+                {t("data.failed@@Errors")}:{" "}
+                {t("data.failedFiles@@{{n}} files", { n: m.failed.length })}
+              </p>
+            )}
+            {!p && (
+              <p class="text-muted-foreground text-xs">
+                {s.kind === "done" &&
+                  t("data.done@@Done: {{n}} tables read.", { n: s.tables })}
+                {s.kind === "current" &&
+                  t("data.current@@The data is up to date.")}
+                {s.kind === "ask-rescan" &&
+                  t(
+                    "data.askRescan@@Click “Read again” to check for a game update.",
+                  )}
+              </p>
+            )}
+          </>
+        )}
+
+        {m && (
+          <div class="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              look="outline"
+              class="h-8 gap-1.5 px-3 text-xs"
+              disabled={busy}
+              onClick$={pick}
+            >
+              <LuFolderOpen class="size-3.5" />
+              {t("data.pickOther@@Choose another folder")}
             </Button>
             {handle.value && (
               <Button
                 size="sm"
-                look="outline"
-                class="px-4"
+                look={s.kind === "ask-rescan" ? "primary" : "outline"}
+                class="h-8 gap-1.5 px-3 text-xs"
                 disabled={busy}
                 onClick$={rescan}
               >
+                <LuRefreshCw class="size-3.5" />
                 {t("data.rescan@@Read again")}
               </Button>
             )}
-            {m && (
-              <Button
-                size="sm"
-                look="ghost"
-                class="text-muted-foreground px-4"
-                disabled={busy}
-                onClick$={clear}
-              >
-                {t("data.clear@@Delete data")}
-              </Button>
-            )}
-            <input
-              type="file"
-              hidden
-              ref={inputRef}
-              onChange$={async (_, el) => {
-                const files = filesFromInput(el.files ?? []);
-                el.value = "";
-                await run(files);
-              }}
-            />
+            <Button
+              size="sm"
+              look="ghost"
+              class="text-muted-foreground h-8 gap-1.5 px-3 text-xs"
+              disabled={busy}
+              onClick$={clear}
+            >
+              <LuTrash2 class="size-3.5" />
+              {t("data.clear@@Delete data")}
+            </Button>
+            <Link
+              href={calcPath}
+              class={cn(
+                buttonVariants({
+                  size: "sm",
+                  look: busy || s.kind === "ask-rescan" ? "outline" : "primary",
+                }),
+                "ml-auto h-8 gap-1.5 px-3 text-xs",
+              )}
+            >
+              {t("data.toCalculator@@Open the calculator")}
+              <LuArrowRight class="size-3.5" />
+            </Link>
           </div>
+        )}
 
-          <details class="text-muted-foreground text-sm">
-            <summary class="cursor-pointer select-none">
+        <input
+          type="file"
+          hidden
+          ref={inputRef}
+          onChange$={async (_, el) => {
+            const files = filesFromInput(el.files ?? []);
+            el.value = "";
+            await run(files);
+          }}
+        />
+
+        {m ? (
+          <details class="group">
+            <summary class="text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs font-medium select-none">
+              <LuChevronRight class="size-3.5 transition-transform group-open:rotate-90" />
               {t("data.which@@Which folder?")}
             </summary>
-            <div class="mt-2 flex flex-col gap-2">
-              <p>
-                {t(
-                  "data.whichFolder@@The “Once Human” folder that contains ONCE_HUMAN.exe and script.npk.",
-                )}
-              </p>
-              <ul class="list-disc pl-5">
-                <li>
-                  {t(
-                    "data.whichSteam@@Steam: right-click Once Human → Manage → Browse local files.",
-                  )}
-                </li>
-                <li>
-                  {t("data.whichLinux@@Linux (default):")}{" "}
-                  <code>{LINUX_PATH}</code>.{" "}
-                  {t(
-                    "data.whichHidden@@In the file dialog, Ctrl+H shows hidden folders such as .local.",
-                  )}
-                </li>
-                <li>
-                  {t("data.whichWindows@@Windows (default):")}{" "}
-                  <code>{WINDOWS_PATH}</code>
-                </li>
-              </ul>
-              {picker.value === true && (
-                <p>
-                  {t(
-                    "data.hintChrome@@Chrome and Edge remember the folder. After a game update, “Read again” is enough.",
-                  )}
-                </p>
-              )}
-              {picker.value === false && (
-                <p>
-                  {t(
-                    "data.hintFirefox@@In this browser (e.g. Firefox), choose the folder again after a game update. If nothing changed, nothing is read again.",
-                  )}
-                </p>
-              )}
-            </div>
+            <div class="pt-2 pl-5">{folderHelp}</div>
           </details>
-        </Card.Content>
-      </Card.Root>
+        ) : (
+          s.kind !== "loading" && (
+            <div class="bg-background/60 flex flex-col gap-2 rounded-md border px-4 py-3">
+              <h3 class="text-sm font-medium">
+                {t("data.which@@Which folder?")}
+              </h3>
+              {folderHelp}
+            </div>
+          )
+        )}
+      </Section>
     );
   },
 );

@@ -1,12 +1,17 @@
 {
   "tables": {
+    "count": "{{n}} von {{m}} Tabellen",
+    "emptyText": "Die Liste links enthält alle Tabellen der Spieldaten. Beispiele: gun_blueprint_data (Waffen), new_mod_property_data (Mods), suit_data (Rüstungssets).",
+    "emptyTitle": "Wähle eine Tabelle",
     "entries": "{{n}} Einträge",
     "filter": "Nach Schlüssel oder Text filtern",
     "firstShown": "die ersten {{n}} werden angezeigt",
     "heading": "Tabellen",
+    "hint": "Alle Tabellen der Spieldaten, so wie das Spiel sie speichert. Wähle links eine Tabelle; filtere ihre Einträge nach Schlüssel oder Text.",
     "hits": "{{n}} Treffer",
     "loading": "Lade …",
     "more": "… {{n}} weitere, Suche verfeinern",
+    "none": "Keine Tabelle mit diesem Namen.",
     "original": "Original-Spieltexte (Chinesisch)",
     "search": "Tabelle suchen, z. B. gun_base"
   }
