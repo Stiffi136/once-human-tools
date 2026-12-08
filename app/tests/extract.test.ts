@@ -77,8 +77,10 @@ describe.skipIf(!haveGame)("extraction from the game files", () => {
       const dir = {
         data: "game_common/data",
         client: "client_data",
+        buff: "game_common/data/buff",
         translate: "translate",
-      }[kind]!;
+      }[kind];
+      if (!dir) continue; // logic trees have no JSON reference
       const ref = path.join(GF, "json", dir, name + ".json");
       if (!fs.existsSync(ref)) continue; // the Python tools could not decode it either
       let got: Value;

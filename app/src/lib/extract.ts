@@ -5,6 +5,8 @@
  * Output items (key -> bindict blob):
  *   "data/<table>"        game_common/data/<table>.pyc
  *   "client/<table>"      client_data/<table>.pyc (client-side tables, e.g. bullet patterns)
+ *   "buff/<table>"        game_common/data/buff/<table>.pyc (buff_data*: life time, stacks, logic tree)
+ *   "tree/<name>"         game_common/data/logic_tree/buff_*.pyc (buff behaviour graphs)
  *   "translate/<file>"    translate/<file>.pyc (only the chosen languages)
  */
 import { readIndex, type NpkEntry } from "./npk";
@@ -93,6 +95,12 @@ function wanted(path: string, langs: string[]): string | null {
   }
   if (path.startsWith("client_data/") && path.endsWith(".pyc") && path.split("/").length === 2) {
     return "client/" + path.slice(12, -4);
+  }
+  if (path.startsWith("game_common/data/buff/") && path.endsWith(".pyc") && path.split("/").length === 4) {
+    return "buff/" + path.slice(22, -4);
+  }
+  if (path.startsWith("game_common/data/logic_tree/buff_") && path.endsWith(".pyc") && path.split("/").length === 4) {
+    return "tree/" + path.slice(28, -4);
   }
   const m = /^translate\/(translate_data_([a-z_]+?)(?:_v\d+)?)\.pyc$/.exec(path);
   if (m && langs.includes(m[2])) return "translate/" + m[1];
@@ -193,7 +201,7 @@ export async function extract({
     svn: version?.svn_no ?? null,
     packageType: version?.package_type ?? null,
     langs,
-    tables: items.filter(([k]) => k.startsWith("data/") || k.startsWith("client/")).length,
+    tables: items.filter(([k]) => !k.startsWith("translate/")).length,
     translations: items.filter(([k]) => k.startsWith("translate/")).length,
     failed,
     bytes: items.reduce((s, [, b]) => s + b.length, 0),
