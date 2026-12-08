@@ -39,7 +39,17 @@ Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 [qwik-speak](https://github.com/robisim74/qwik-speak) for i18n, Tailwind CSS v4 and the
 [Qwik UI](https://qwikui.com/) styled kit (shadcn-style components in
 `app/src/components/ui`). Pages: calculator at `/`, game data at `/data/`; German at
-`/de/...`. The data code in `app/src/lib/` has no framework dependency:
+`/de/...`. The app is made for desktop screens (1024 px and wider): the game runs on a
+desktop PC.
+
+The calculator page goes from left to right: weapon, mods, armor and manual bonuses in the
+left column, the result in the right column (always in view). A build can be saved under a
+name, and two builds can be compared (the result shows the difference to build B). The
+inventory holds the player's own weapons, mods and armor parts: when a slot is filled, the
+picker shows them first. Builds and inventory stay in the browser (`localStorage`); they can
+be exported to a JSON file and imported from one.
+
+The data code in `app/src/lib/` has no framework dependency:
 
 | File | Purpose |
 |---|---|
@@ -56,6 +66,7 @@ Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 | `keywords.ts` | weapon trait keywords (Shrapnel, Burn, ...): base values, triggers |
 | `armor.ts` | armor parts, sets and their effects; Psi Intensity of the parts |
 | `text.ts` | `cleanText`: removes the game's text markup (all displayed game texts) |
+| `builds.ts` | builds, saved builds and inventory: data, `localStorage` (with migration), export / import |
 
 Deployment: `.github/workflows/deploy.yml` builds and publishes the site on every push
 to `main` (repository settings: Pages, source "GitHub Actions").

@@ -224,7 +224,7 @@ Crescent, Mirror, Rhythm, Aero.
 ## Armor
 
 Code: `app/src/lib/armor.ts` (data, calculation), `app/src/components/calculator/armor-view.ts`
-(state, view model, result), `armor-panel.tsx` (UI). Armor effects use the same evaluation as
+(view model, result), `app/src/lib/builds.ts` (state), `armor-panel.tsx` (UI). Armor effects use the same evaluation as
 the mod effects (`BuffEvaluator`, `AttrEffect`, `EffectSetting`, `bucketOf`).
 
 ### Table chain
@@ -292,8 +292,12 @@ of the parts (`ArmorResult.psiIntensity`) is added to the Psi Intensity from eff
 the field "More Psi Intensity" (weapon, character, buffs); the percent bonus applies to
 the sum. Bucket names come from one place (`bucket-labels.ts`); the own bonuses of mods and
 armor offer the same buckets. Own bonuses of absolute buckets (Psi Intensity, stacks) are
-plain numbers, all others percent (`customValue`). Settings: `oh-calculator-v1` (weapon,
-bonuses, mods), `oh-armor-v1` (armor). Checked in the browser with the ACS12 - Pyroclasm
+plain numbers, all others percent (`customValue`). The formula for a whole build is in one
+place, `build-calc.ts` (`computeBuild`; `evaluateBuild` for a stored build): the calculator
+and the comparison of builds use it. Settings: one build object (`lib/builds.ts`) in
+`oh-current-v2`; saved builds in `oh-builds-v1`, the inventory in `oh-inventory-v1`. The older
+keys `oh-calculator-v1` (weapon, bonuses, mods) and `oh-armor-v1` (armor) are read once and
+taken over. Checked in the browser with the ACS12 - Pyroclasm
 Starter (Burn): 4 pieces of the Blackstone Set (Heat) give Psi Intensity 340; the keyword
 DPS rises from 0 to 793 (burst).
 
@@ -324,7 +328,8 @@ DPS rises from 0 to 793 (burst).
 ## Keywords and status damage
 
 Code: `app/src/lib/keywords.ts` (data), `app/src/lib/damage.ts` (formulas),
-`app/src/components/calculator/keyword-panel.tsx` (UI).
+`app/src/components/calculator/build-calc.ts` (trait of a weapon), `trait-info.tsx` and
+`result-panel.tsx` (UI).
 
 ### Table chain
 
