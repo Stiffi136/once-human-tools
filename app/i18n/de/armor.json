@@ -1,9 +1,8 @@
 {
   "armor": {
-    "addBonus": "Eigenen Bonus hinzufügen",
-    "auto": "berechnet",
     "change": "Ändern",
     "choose": "Teil wählen",
+    "close": "Schließen",
     "cond": {
       "air": "in der Luft",
       "attribute": "Attributwert",
@@ -31,22 +30,29 @@
       "targetStatus": "Statuseffekt",
       "weaponType": "Waffentyp"
     },
-    "empty": "Kein Teil in diesem Platz.",
+    "emptyNamed": "Kein Teil im Platz „{{slot}}“.",
+    "emptySlot": "Leer",
     "heading": "Rüstung",
     "hint": "Wähle die Rüstungsteile. Set-Boni ergeben sich aus der Anzahl der Teile je Set. Effekte, die der Rechner aus den Spieldaten lesen kann, kommen zu den Boni dazu; bedingte Effekte sind zu Beginn mit allen Stapeln aktiv: Stelle sie auf deine Situation ein.",
     "loadError": "Die Rüstung konnte nicht gelesen werden.",
     "loading": "Lade die Rüstung …",
-    "more": "… {{n}} weitere, Suche verfeinern",
+    "matches": "Treffer: {{n}}",
     "noSet": "Kein Set",
     "none": "Kein Teil gefunden.",
     "notInModel": "Nicht im Schadensmodell:",
     "onTarget": "auf dem Ziel",
     "perStack": "{{v}} pro Stapel, max. {{n}}",
+    "pickAll": "Alle Rüstungsteile",
+    "pickOwned": "Dein Inventar",
+    "pickOwnedEmpty": "Noch kein Teil für diesen Platz in deinem Inventar. Wähle unten ein Teil und übernimm es mit dem Paket-Knopf.",
+    "pickTitle": "Rüstung wählen: {{slot}}",
     "pieces": "{{n}} von {{m}} Teilen",
     "piecesBadge": "{{n}} Teile",
     "psi": "Psi-Intensität der Teile",
     "remove": "Entfernen",
     "search": "Teil- oder Set-Name suchen",
+    "setAll": "Alle Sets",
+    "setFilter": "Set",
     "sets": "Set-Boni",
     "skill": "Teileffekt",
     "slot": {
@@ -57,11 +63,10 @@
       "shoes": "Schuhe",
       "top": "Oberteil"
     },
-    "stacks": "Stapel",
     "star": "Sterne",
-    "textOnly": "nicht berechnet",
+    "stats": "Grundwerte",
     "tier": "Stufe",
     "total": "Gesamte Rüstung:",
-    "uptime": "Aktiv-Anteil"
+    "totalNone": "noch keine Boni"
   }
 }

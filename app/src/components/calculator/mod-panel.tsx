@@ -1,4 +1,5 @@
 import {
+  $,
   component$,
   useComputed$,
   useSignal,
@@ -7,8 +8,19 @@ import {
   type Signal,
 } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
+import { LuLock, LuPlus, LuReplace, LuTrash2 } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
-import { defaultSetting, type Condition } from "../../lib/buff-effects";
+import {
+  defaultSetting,
+  type Condition,
+  type EffectSetting,
+} from "../../lib/buff-effects";
+import {
+  addInventoryItem,
+  inInventory,
+  type InventoryItem,
+  type ModItem as InventoryMod,
+} from "../../lib/builds";
 import {
   MODEL_BUCKETS,
   isAbsoluteBucket,
@@ -16,9 +28,24 @@ import {
   type Bucket,
   type ModSlot,
 } from "../../lib/mods";
+import {
+  PickerDialog,
+  PickerGroup,
+  UpgradeTag,
+  chipClass,
+  pickRowClass,
+} from "../common/picker-dialog";
+import { MOD_QUALITY, qualityOf } from "../common/quality";
+import { Section } from "../common/section";
 import { GameIcon } from "../game-icon/game-icon";
-import { Badge, Button, Card, Checkbox, Input } from "../ui";
-import { CUSTOM_BUCKETS, MAIN_ATTR, bucketLabeler } from "./bucket-labels";
+import { Button, Skeleton, Switch } from "../ui";
+import { MAIN_ATTR, bucketLabeler, bucketLabels } from "./bucket-labels";
+import {
+  CustomBonuses,
+  EffectRow,
+  KindBadge,
+  fieldClass,
+} from "./effect-controls";
 import {
   isModelEffect,
   modTotals,
@@ -28,57 +55,98 @@ import {
   type ModSlotState,
   type SlotView,
 } from "./mod-view";
+import { InventoryButton } from "./inventory-button";
+import { SlotGlyph } from "./slot-glyph";
 
-const LIST_MAX = 40;
-
-/** Colours of the mod quality (1 common … 5 legendary). */
-const QUALITY_CLASS: Record<number, string> = {
-  1: "text-foreground",
-  2: "text-emerald-400",
-  3: "text-sky-400",
-  4: "text-violet-400",
-  5: "text-amber-400",
-};
-
-const selectClass =
-  "border-input bg-background rounded-base h-9 border px-2 text-sm focus-visible:outline-none focus-visible:ring-2";
+const MOD_TINT = "var(--color-primary)";
 
 export interface ModPanelProps {
   ctx: Signal<NoSerialize<ModContext> | undefined>;
   status: Signal<"loading" | "ready" | "error">;
-  slots: { list: ModSlotState[] };
+  /** The build: the panel reads and changes its mod slots (`build.mods`). */
+  build: { mods: ModSlotState[] };
+  /** The player's own items: the picker offers the mods first; the panel adds mods. */
+  inventory: { list: InventoryItem[] };
   views: Signal<(SlotView | null)[]>;
 }
 
 export const ModPanel = component$<ModPanelProps>(
-  ({ ctx, status, slots, views }) => {
+  ({ ctx, status, build, inventory, views }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
     const active = useSignal(0);
     const search = useSignal("");
+    const variant = useSignal("");
     const picking = useSignal(false);
 
     // build the view models when the mod, level or shiny state of a slot changes
     useTask$(async ({ track }) => {
       const c = track(() => ctx.value);
       track(() =>
-        slots.list.map((s) => `${s.code}|${s.level}|${s.shiny}`).join(","),
+        build.mods.map((s) => `${s.code}|${s.level}|${s.shiny}`).join(","),
       );
       if (!c) return;
-      views.value = await Promise.all(slots.list.map((s) => slotView(c, s)));
+      views.value = await Promise.all(build.mods.map((s) => slotView(c, s)));
+    });
+
+    /** Mods of the active slot, and the variants (mod families) for the filter. */
+    const slotItems = useComputed$(() => {
+      const c = ctx.value;
+      const slot = build.mods[active.value]?.slot;
+      if (!c || !slot) return { items: [], variants: [] as string[] };
+      const items = c.items
+        .filter((x) => x.slot === slot)
+        .map((x) => ({ ...x }));
+      const variants = [
+        ...new Set(items.map((x) => x.variant).filter(Boolean)),
+      ].sort((a, b) => a.localeCompare(b));
+      return { items, variants };
     });
 
     const list = useComputed$(() => {
-      const c = ctx.value;
-      const slot = slots.list[active.value]?.slot;
-      if (!c || !slot) return [];
       const q = search.value.trim().toLowerCase();
-      return c.items
-        .filter((x) => x.slot === slot && (!q || x.search.includes(q)))
-        .map((x) => ({ ...x }));
+      const v = variant.value;
+      return slotItems.value.items.filter(
+        (x) => (!q || x.search.includes(q)) && (!v || x.variant === v),
+      );
     });
 
-    const totals = useComputed$(() => modTotals(views.value, slots.list));
+    /** Inventory mods for the active slot, with the display data of the mod. */
+    const owned = useComputed$(() => {
+      const c = ctx.value;
+      const slot = build.mods[active.value]?.slot;
+      if (!c || !slot) return [];
+      const q = search.value.trim().toLowerCase();
+      const v = variant.value;
+      const byCode = new Map(c.items.map((x) => [x.code, x]));
+      return inventory.list
+        .filter((x): x is InventoryMod => x.kind === "mod")
+        .map((x) => ({ item: { ...x }, mod: byCode.get(x.code) }))
+        .filter(
+          (x) =>
+            x.mod?.slot === slot &&
+            (!v || x.mod.variant === v) &&
+            (!q ||
+              x.mod.search.includes(q) ||
+              x.item.note.toLowerCase().includes(q)),
+        )
+        .map((x) => ({
+          ...x.item,
+          name: x.mod!.name,
+          variant: x.mod!.variant,
+          icon: x.mod!.icon,
+          slot: x.mod!.slot,
+        }));
+    });
+
+    const totals = useComputed$(() => modTotals(views.value, build.mods));
+
+    const openPicker = $((i: number) => {
+      active.value = i;
+      search.value = "";
+      variant.value = "";
+      picking.value = true;
+    });
 
     const p1 = (x: number, sign = true) =>
       `${sign && x > 0 ? "+" : ""}${fn(x * 100, { maximumFractionDigits: 1 })} %`;
@@ -98,7 +166,9 @@ export const ModPanel = component$<ModPanelProps>(
       shoes: t("calc.mod.slot.shoes@@Shoes"),
     };
     const bucketLabel = bucketLabeler(ctx.value?.keywordNames);
+    const labels = bucketLabels(bucketLabel);
     const condLabel = (c: Condition): string => {
+      const n = c.value ?? "?";
       switch (c.id) {
         case "hit":
           return t("calc.mod.cond.hit@@on hit");
@@ -131,13 +201,9 @@ export const ModPanel = component$<ModPanelProps>(
         case "item":
           return t("calc.mod.cond.item@@item use");
         case "nearby":
-          return t("calc.mod.cond.nearby@@enemies within {{n}} m", {
-            n: c.value ?? "?",
-          });
+          return t("calc.mod.cond.nearby@@enemies within {{n}} m", { n });
         case "distance":
-          return t("calc.mod.cond.distance@@distance up to {{n}} m", {
-            n: c.value ?? "?",
-          });
+          return t("calc.mod.cond.distance@@distance up to {{n}} m", { n });
         case "shield":
           return t("calc.mod.cond.shield@@shield");
         case "behind":
@@ -153,360 +219,304 @@ export const ModPanel = component$<ModPanelProps>(
       }
     };
 
-    const s = slots.list[active.value];
+    const s = build.mods[active.value];
     const v = views.value[active.value] ?? null;
     const c = ctx.value;
+    const activeSlotName = s ? slotLabel[s.slot] : "";
+    const count = list.value.length;
 
     const effectRow = (e: EffectView) => {
       const key = e.key;
       const set = s.effects[key] ?? defaultSetting(e);
-      const conditional = e.conditions.length > 0 || e.duration > 0;
+      const isKeyword = !!parseKeywordBucket(e.bucket);
+      const label = isKeyword
+        ? e.attrName
+        : bucketLabel(e.bucket) +
+          (MAIN_ATTR.has(e.attr) ? "" : ` (${e.attrName})`);
+      const perStack = bv(e.bucket, e.perStack);
+      const maxStacks = e.maxStacks;
+      const value = [
+        e.value !== 0 ? bv(e.bucket, e.value) : "",
+        e.perStack !== 0
+          ? t("calc.mod.perStack@@{{v}} per stack, max. {{n}}", {
+              v: perStack,
+              n: maxStacks,
+            })
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const conditions = e.conditions.map(condLabel);
+      if (e.duration > 0)
+        conditions.push(`${fn(e.duration, { maximumFractionDigits: 1 })} s`);
       return (
-        <li key={e.key} class="flex flex-col gap-1.5 py-1.5">
-          <label class="flex items-start gap-2">
-            <Checkbox
-              class="mt-0.5"
-              checked={set.on}
-              onInput$={(_, el) =>
-                (s.effects[key] = { ...set, on: el.checked })
-              }
-            />
-            <span class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <span class="font-medium">
-                {parseKeywordBucket(e.bucket)
-                  ? e.attrName
-                  : bucketLabel(e.bucket)}
-                {!parseKeywordBucket(e.bucket) &&
-                  !MAIN_ATTR.has(e.attr) &&
-                  ` (${e.attrName})`}{" "}
-                {e.value !== 0 && bv(e.bucket, e.value)}
-                {e.perStack !== 0 && (
-                  <>
-                    {e.value !== 0 && " "}
-                    {t("calc.mod.perStack@@{{v}} per stack, max. {{n}}", {
-                      v: bv(e.bucket, e.perStack),
-                      n: e.maxStacks,
-                    })}
-                  </>
-                )}
-              </span>
-              {e.conditions.map((x) => (
-                <Badge key={x.id} look="outline" class="text-xs font-normal">
-                  {condLabel(x)}
-                </Badge>
-              ))}
-              {e.duration > 0 && (
-                <Badge look="outline" class="text-xs font-normal">
-                  {fn(e.duration, { maximumFractionDigits: 1 })} s
-                </Badge>
-              )}
-            </span>
-          </label>
-          {set.on && (e.maxStacks > 1 || conditional) && (
-            <div class="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 pl-6 text-xs">
-              {e.maxStacks > 1 && (
-                <label class="flex items-center gap-2">
-                  {t("calc.mod.stacks@@Stacks")}
-                  <input
-                    type="range"
-                    min={0}
-                    max={e.maxStacks}
-                    step={1}
-                    value={set.stacks}
-                    class="accent-primary w-28"
-                    onInput$={(_, el) =>
-                      (s.effects[key] = { ...set, stacks: Number(el.value) })
-                    }
-                  />
-                  <span class="w-10 tabular-nums">
-                    {set.stacks}/{e.maxStacks}
-                  </span>
-                </label>
-              )}
-              {conditional && (
-                <label class="flex items-center gap-2">
-                  {t("calc.mod.uptime@@Uptime")}
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={5}
-                    value={Math.round(set.uptime * 100)}
-                    class="accent-primary w-28"
-                    onInput$={(_, el) =>
-                      (s.effects[key] = {
-                        ...set,
-                        uptime: Number(el.value) / 100,
-                      })
-                    }
-                  />
-                  <span class="w-10 tabular-nums">
-                    {Math.round(set.uptime * 100)} %
-                  </span>
-                </label>
-              )}
-            </div>
-          )}
-        </li>
+        <EffectRow
+          key={key}
+          label={label}
+          value={value}
+          conditions={conditions}
+          setting={{ on: set.on, stacks: set.stacks, uptime: set.uptime }}
+          maxStacks={e.maxStacks}
+          conditional={e.conditions.length > 0 || e.duration > 0}
+          onChange$={$((next: EffectSetting) => {
+            s.effects[key] = next;
+          })}
+        />
       );
     };
 
     return (
-      <Card.Root class="lg:col-span-2">
-        <Card.Header class="pb-3">
-          <Card.Title>{t("calc.mod.heading@@Mods")}</Card.Title>
-          <Card.Description>
-            {t(
-              "calc.mod.hint@@Effects that the calculator can read from the game data are added to the bonuses. Conditional effects are on by default with all stacks: set them to your situation.",
-            )}
-          </Card.Description>
-        </Card.Header>
-        <Card.Content class="flex flex-col gap-4">
-          {/* slot tabs */}
-          <div class="flex flex-wrap gap-1.5">
-            {slots.list.map((x, i) => {
-              const sv = views.value[i];
-              return (
-                <Button
-                  key={x.slot}
-                  size="sm"
-                  look={i === active.value ? "primary" : "outline"}
-                  class="h-auto gap-1.5 px-2.5 py-1"
-                  onClick$={() => {
-                    active.value = i;
-                    picking.value = false;
-                    search.value = "";
-                  }}
-                >
-                  {sv && (
-                    <GameIcon
-                      name={sv.icon}
-                      class="h-5 w-5"
-                      tint={
-                        i === active.value
-                          ? "currentColor"
-                          : "var(--color-primary)"
-                      }
-                    />
-                  )}
-                  <span>{slotLabel[x.slot]}</span>
-                </Button>
-              );
-            })}
-          </div>
+      <Section
+        step="2"
+        title={t("calc.mod.heading@@Mods")}
+        hint={t(
+          "calc.mod.hint@@Effects that the calculator can read from the game data are added to the bonuses. Conditional effects are on by default with all stacks: set them to your situation.",
+        )}
+        contentClass="flex flex-col gap-3"
+      >
+        {status.value === "error" && (
+          <p q:slot="actions" class="text-alert text-xs">
+            {t("calc.mod.loadError@@The mods could not be read.")}
+          </p>
+        )}
 
-          {status.value === "loading" && (
-            <p class="text-muted-foreground text-sm">
-              {t("calc.mod.loading@@Loading the mods …")}
-            </p>
-          )}
-          {status.value === "error" && (
-            <p class="text-alert text-sm">
-              {t("calc.mod.loadError@@The mods could not be read.")}
-            </p>
-          )}
-
-          {c && s && (
-            <div class="flex flex-col gap-3">
-              {/* selected mod */}
-              <div class="flex flex-wrap items-center gap-3">
-                {v ? (
-                  <>
-                    <GameIcon
-                      name={v.icon}
-                      class="h-10 w-10"
-                      tint="var(--color-primary)"
-                    />
-                    <div class="flex min-w-0 flex-col">
-                      <span
-                        class={cn(
-                          "font-semibold",
-                          QUALITY_CLASS[v.quality] ?? "",
-                        )}
-                      >
-                        {v.name}
-                        {v.shiny && " ✦"}
-                      </span>
-                      <span class="text-muted-foreground text-xs">
-                        {v.variant || v.frameName}
-                      </span>
-                    </div>
-                  </>
+        {/* slots: one tile per slot, the active one shows its details below */}
+        <div class="grid grid-cols-7 gap-1.5">
+          {build.mods.map((x, i) => {
+            const sv = views.value[i];
+            const isActive = i === active.value;
+            return (
+              <button
+                key={x.slot}
+                type="button"
+                title={sv ? `${sv.name} · ${sv.variant}` : undefined}
+                aria-pressed={isActive}
+                class={cn(
+                  "focus-visible:ring-ring flex min-w-0 flex-col items-center gap-1 rounded-md border px-1.5 pt-2 pb-1.5 text-center transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
+                  isActive
+                    ? "border-primary bg-primary/10"
+                    : "bg-background hover:border-zinc-600",
+                )}
+                onClick$={() => {
+                  if (!build.mods[i].code && ctx.value) return openPicker(i);
+                  active.value = i;
+                }}
+              >
+                {sv ? (
+                  <GameIcon name={sv.icon} class="size-8" tint={MOD_TINT}>
+                    <SlotGlyph slot={x.slot} class="size-4" />
+                  </GameIcon>
                 ) : (
-                  <span class="text-muted-foreground text-sm">
-                    {t("calc.mod.empty@@No mod in this slot.")}
+                  <span class="text-muted-foreground/60 flex size-8 items-center justify-center rounded-full border border-dashed border-zinc-600">
+                    {x.code && !c ? (
+                      <Skeleton class="size-4 rounded-full" />
+                    ) : (
+                      <SlotGlyph slot={x.slot} class="size-4" />
+                    )}
                   </span>
                 )}
-                <div class="ml-auto flex items-center gap-2">
+                <span class="text-muted-foreground text-[10px] leading-none font-medium tracking-wide uppercase">
+                  {slotLabel[x.slot]}
+                </span>
+                <span
+                  class={cn(
+                    "w-full truncate text-xs leading-tight",
+                    sv
+                      ? cn(
+                          "font-medium",
+                          qualityOf(MOD_QUALITY, sv.quality).text,
+                        )
+                      : "text-muted-foreground/70",
+                  )}
+                >
+                  {sv ? sv.name : t("calc.mod.emptySlot@@Empty")}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {status.value === "loading" && (
+          <div class="flex flex-col gap-2" aria-busy="true">
+            <span class="sr-only">
+              {t("calc.mod.loading@@Loading the mods …")}
+            </span>
+            <Skeleton class="h-10 w-full" />
+          </div>
+        )}
+
+        {c && s && !v && (
+          <div class="bg-background/60 flex items-center gap-3 rounded-md border border-dashed px-4 py-3">
+            <span class="text-muted-foreground text-sm">
+              {t("calc.mod.emptyNamed@@No mod in the slot “{{slot}}”.", {
+                slot: activeSlotName,
+              })}
+            </span>
+            <Button
+              size="sm"
+              look="outline"
+              class="ml-auto h-7 gap-1.5 px-2.5 text-xs"
+              onClick$={() => openPicker(active.value)}
+            >
+              <LuPlus class="size-3.5" />
+              {t("calc.mod.choose@@Choose mod")}
+            </Button>
+          </div>
+        )}
+
+        {c && s && v && (
+          <div class="bg-background/60 flex flex-col rounded-md border">
+            {/* selected mod */}
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-3 py-2.5">
+              <div class="flex min-w-0 items-center gap-3">
+                <GameIcon name={v.icon} class="size-9" tint={MOD_TINT}>
+                  <SlotGlyph slot={v.slot} class="size-5" />
+                </GameIcon>
+                <div class="flex min-w-0 flex-col">
+                  <span
+                    class={cn(
+                      "truncate text-sm leading-tight font-semibold",
+                      qualityOf(MOD_QUALITY, v.quality).text,
+                    )}
+                  >
+                    {v.name}
+                    {v.shiny && " ✦"}
+                  </span>
+                  <span class="text-muted-foreground text-xs">
+                    {activeSlotName}
+                    {(v.variant || v.frameName) &&
+                      ` · ${v.variant || v.frameName}`}
+                  </span>
+                </div>
+              </div>
+              <div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
+                <label class="text-muted-foreground flex items-center gap-2 text-xs">
+                  {t("calc.mod.level@@Mod level")}
+                  <select
+                    class={cn(fieldClass, "text-foreground tabular-nums")}
+                    value={String(s.level)}
+                    onChange$={(_, el) => (s.level = Number(el.value))}
+                  >
+                    {Array.from(
+                      { length: c.data.maxLevel },
+                      (_, i) => i + 1,
+                    ).map((l) => (
+                      <option
+                        key={l}
+                        value={String(l)}
+                        selected={l === s.level}
+                      >
+                        {String(l)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {v.hasShiny && (
+                  <label class="text-muted-foreground flex cursor-pointer items-center gap-2 text-xs">
+                    <Switch
+                      checked={s.shiny}
+                      onInput$={(_, el) => (s.shiny = el.checked)}
+                    />
+                    {t("calc.mod.shiny@@Shiny")}
+                  </label>
+                )}
+                <div class="flex items-center gap-1">
+                  <InventoryButton
+                    inInventory={inInventory(inventory.list, {
+                      kind: "mod",
+                      code: v.code,
+                      level: s.level,
+                      shiny: v.shiny,
+                    })}
+                    onAdd$={$(() => {
+                      const x = build.mods[active.value];
+                      if (!x.code) return;
+                      inventory.list = addInventoryItem(inventory.list, {
+                        kind: "mod",
+                        code: x.code,
+                        level: x.level,
+                        shiny: x.shiny,
+                      }).list;
+                    })}
+                  />
                   <Button
                     size="sm"
                     look="outline"
-                    class="px-3"
-                    onClick$={() => (picking.value = !picking.value)}
+                    class="h-7 gap-1.5 px-2.5 text-xs"
+                    onClick$={() => openPicker(active.value)}
                   >
-                    {v
-                      ? t("calc.mod.change@@Change")
-                      : t("calc.mod.choose@@Choose mod")}
+                    <LuReplace class="size-3.5" />
+                    {t("calc.mod.change@@Change")}
                   </Button>
-                  {v && (
-                    <Button
-                      size="sm"
-                      look="ghost"
-                      class="text-muted-foreground px-3"
-                      onClick$={() => {
-                        s.code = null;
-                        s.effects = {};
-                        s.custom = [];
-                      }}
-                    >
-                      {t("calc.mod.remove@@Remove")}
-                    </Button>
-                  )}
+                  <Button
+                    size="sm"
+                    look="ghost"
+                    class="text-muted-foreground size-7 p-0"
+                    aria-label={t("calc.mod.remove@@Remove")}
+                    title={t("calc.mod.remove@@Remove")}
+                    onClick$={() => {
+                      s.code = null;
+                      s.effects = {};
+                      s.custom = [];
+                    }}
+                  >
+                    <LuTrash2 class="size-3.5" />
+                  </Button>
                 </div>
               </div>
+            </div>
 
-              {/* picker */}
-              {(picking.value || !v) && (
-                <div class="flex flex-col gap-2">
-                  <Input
-                    type="search"
-                    class="h-9"
-                    placeholder={t(
-                      "calc.mod.search@@Search mod name or variant",
-                    )}
-                    autoComplete="off"
-                    bind:value={search}
-                  />
-                  <ul class="rounded-base max-h-64 overflow-auto border text-sm">
-                    {list.value.slice(0, LIST_MAX).map((x) => (
-                      <li
-                        key={x.code}
-                        class={cn(
-                          "hover:bg-accent flex cursor-pointer items-center gap-2 border-b px-3 py-1.5 last:border-b-0",
-                          x.code === s.code && "bg-accent",
-                        )}
-                        onClick$={() => {
-                          if (s.code !== x.code) {
-                            s.code = x.code;
-                            s.effects = {};
-                            s.custom = [];
-                          }
-                          picking.value = false;
-                        }}
-                      >
-                        <GameIcon
-                          name={x.icon}
-                          class="h-6 w-6"
-                          tint="var(--color-primary)"
-                        />
-                        <span>{x.name}</span>
-                        <span class="text-muted-foreground ml-auto shrink-0 text-xs">
-                          {x.variant}
-                        </span>
-                      </li>
-                    ))}
-                    {list.value.length > LIST_MAX && (
-                      <li class="text-muted-foreground px-3 py-1.5">
-                        {t("calc.more@@… {{n}} more, refine the search", {
-                          n: list.value.length - LIST_MAX,
-                        })}
-                      </li>
-                    )}
-                    {!list.value.length && (
-                      <li class="text-muted-foreground px-3 py-1.5">
-                        {t("calc.mod.none@@No mod found.")}
-                      </li>
-                    )}
-                  </ul>
-                </div>
-              )}
-
-              {v && (
-                <>
-                  <div class="flex flex-wrap items-center gap-4">
-                    <label class="flex items-center gap-2 text-sm">
-                      <span class="text-muted-foreground text-xs">
-                        {t("calc.mod.level@@Mod level")}
-                      </span>
-                      <select
-                        class={selectClass}
-                        value={String(s.level)}
-                        onChange$={(_, el) => (s.level = Number(el.value))}
-                      >
-                        {Array.from(
-                          { length: c.data.maxLevel },
-                          (_, i) => i + 1,
-                        ).map((l) => (
-                          <option
-                            key={l}
-                            value={String(l)}
-                            selected={l === s.level}
-                          >
-                            {String(l)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <span class="text-muted-foreground text-xs">
-                      {t("calc.mod.coreLevel@@Core effect level {{n}}", {
-                        n: v.coreLevel,
-                      })}
-                    </span>
-                    {v.hasShiny && (
-                      <label class="flex items-center gap-2 text-sm">
-                        <Checkbox
-                          checked={s.shiny}
-                          onInput$={(_, el) => (s.shiny = el.checked)}
-                        />
-                        {t("calc.mod.shiny@@Shiny")}
-                      </label>
-                    )}
-                  </div>
-
-                  <ul class="rounded-base flex flex-col divide-y border px-3 text-sm">
-                    {v.entries.map((e) => (
-                      <li key={e.key} class="flex flex-col gap-1 py-2">
-                        <div class="flex flex-wrap items-baseline gap-2">
-                          <span class="font-medium">
-                            {e.key === "core"
-                              ? t("calc.mod.core@@Core effect")
-                              : e.key === "shiny"
-                                ? t("calc.mod.shinyEffect@@Shiny effect")
-                                : t("calc.mod.sub@@Attribute {{n}}", {
-                                    n: Number(e.key.slice(3)) + 1,
-                                  })}
+            {/* effects: core effect, attributes, shiny effect */}
+            <ul class="flex flex-col divide-y px-3">
+              {v.entries.map((e) => {
+                const subNumber = Number(e.key.slice(3)) + 1;
+                const notInModel = e.effects.filter((x) => !isModelEffect(x));
+                return (
+                  <li
+                    key={e.key}
+                    class="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3 py-2.5"
+                  >
+                    <div class="flex flex-col items-start gap-1.5">
+                      <span class="text-muted-foreground text-xs font-medium">
+                        {e.key === "core"
+                          ? t("calc.mod.core@@Core effect")
+                          : e.key === "shiny"
+                            ? t("calc.mod.shinyEffect@@Shiny effect")
+                            : t("calc.mod.sub@@Attribute {{n}}", {
+                                n: subNumber,
+                              })}
+                        {e.key === "core" && (
+                          <span class="text-muted-foreground/70 block font-normal">
+                            {t("calc.mod.coreLevelShort@@Level {{n}}", {
+                              n: v.coreLevel,
+                            })}
                           </span>
-                          {e.locked ? (
-                            <span class="text-muted-foreground text-xs">
-                              {t("calc.mod.locked@@locked at this level")}
-                            </span>
-                          ) : (
-                            <span class="text-muted-foreground text-xs">
-                              {e.title}
-                            </span>
-                          )}
-                          {!e.locked &&
-                            (e.kind === "auto" ? (
-                              <Badge class="text-xs">
-                                {t("calc.mod.auto@@calculated")}
-                              </Badge>
-                            ) : (
-                              <Badge look="outline" class="text-xs">
-                                {t("calc.mod.textOnly@@not calculated")}
-                              </Badge>
-                            ))}
-                        </div>
-                        {!e.locked && <p>{e.text}</p>}
+                        )}
+                      </span>
+                      {!e.locked && <KindBadge kind={e.kind} />}
+                    </div>
+                    {e.locked ? (
+                      <span class="text-muted-foreground/70 flex items-center gap-1.5 text-xs">
+                        <LuLock class="size-3" />
+                        {t("calc.mod.locked@@locked at this level")}
+                      </span>
+                    ) : (
+                      <div class="flex min-w-0 flex-col gap-1">
+                        {e.title && (
+                          <span class="text-sm font-medium">{e.title}</span>
+                        )}
+                        <p class="text-muted-foreground text-sm text-pretty">
+                          {e.text}
+                        </p>
                         {e.effects.some(isModelEffect) && (
-                          <ul class="flex flex-col">
+                          <ul class="mt-0.5 flex flex-col">
                             {e.effects.filter(isModelEffect).map(effectRow)}
                           </ul>
                         )}
-                        {e.effects.some((x) => !isModelEffect(x)) && (
-                          <p class="text-muted-foreground text-xs">
+                        {notInModel.length > 0 && (
+                          <p class="text-muted-foreground/80 text-xs">
                             {t("calc.mod.notInModel@@Not in the damage model:")}{" "}
-                            {e.effects
-                              .filter((x) => !isModelEffect(x))
+                            {notInModel
                               .map(
                                 (x) =>
                                   `${x.attrName} ${p1(x.value || x.perStack)}${x.target === "enemy" ? ` (${t("calc.mod.onTarget@@on the target")})` : ""}`,
@@ -514,88 +524,181 @@ export const ModPanel = component$<ModPanelProps>(
                               .join(", ")}
                           </p>
                         )}
-                      </li>
-                    ))}
-                  </ul>
-
-                  {/* own bonuses for effects the calculator cannot read */}
-                  <div class="flex flex-col gap-2">
-                    <span class="text-muted-foreground text-xs">
-                      {t(
-                        "calc.mod.customHint@@For effects marked as not calculated you can add the bonus yourself:",
-                      )}
-                    </span>
-                    {s.custom.map((x, i) => (
-                      <div key={i} class="flex items-center gap-2">
-                        <select
-                          class={selectClass}
-                          value={x.bucket}
-                          onChange$={(_, el) =>
-                            (x.bucket = el.value as typeof x.bucket)
-                          }
-                        >
-                          {CUSTOM_BUCKETS.map((b) => (
-                            <option key={b} value={b} selected={b === x.bucket}>
-                              {bucketLabel(b)}
-                            </option>
-                          ))}
-                        </select>
-                        <Input
-                          type="number"
-                          inputMode="decimal"
-                          step="any"
-                          class="h-9 w-24 text-right"
-                          value={x.value}
-                          onInput$={(_, el) => (x.value = el.value)}
-                        />
-                        <span class="text-muted-foreground w-4 text-xs">
-                          {isAbsoluteBucket(x.bucket) ? "" : "%"}
-                        </span>
-                        <Button
-                          size="sm"
-                          look="ghost"
-                          class="text-muted-foreground px-2"
-                          aria-label={t("calc.mod.remove@@Remove")}
-                          onClick$={() => s.custom.splice(i, 1)}
-                        >
-                          ✕
-                        </Button>
                       </div>
-                    ))}
-                    <div>
-                      <Button
-                        size="sm"
-                        look="outline"
-                        class="px-3"
-                        onClick$={() =>
-                          s.custom.push({ bucket: "weaponDmg", value: "0" })
-                        }
-                      >
-                        {t("calc.mod.addBonus@@Add bonus")}
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              )}
+                    )}
+                  </li>
+                );
+              })}
+              {/* own bonuses for effects the calculator cannot read */}
+              <li class="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3 py-2.5">
+                <span class="text-muted-foreground text-xs font-medium">
+                  {t("calc.mod.own@@Own bonuses")}
+                </span>
+                <div class="flex flex-col gap-1.5">
+                  <CustomBonuses
+                    list={s.custom}
+                    labels={labels}
+                    onAdd$={$(() => {
+                      s.custom.push({ bucket: "weaponDmg", value: "0" });
+                    })}
+                  />
+                  {v.entries.some((e) => !e.locked && e.kind === "text") &&
+                    s.custom.length === 0 && (
+                      <p class="text-muted-foreground/80 text-xs">
+                        {t(
+                          "calc.mod.customHint@@For effects marked “Text only” you can add the bonus yourself.",
+                        )}
+                      </p>
+                    )}
+                </div>
+              </li>
+            </ul>
+          </div>
+        )}
+
+        {/* totals of all slots */}
+        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+          <span class="text-muted-foreground mr-1">
+            {t("calc.mod.total@@All mods:")}
+          </span>
+          {MODEL_BUCKETS.filter((b) => totals.value[b] !== 0).map((b) => (
+            <span
+              key={b}
+              class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap"
+            >
+              {bucketLabel(b)}{" "}
+              <span class="text-emerald-300 tabular-nums">
+                {bv(b, totals.value[b])}
+              </span>
+            </span>
+          ))}
+          {MODEL_BUCKETS.every((b) => totals.value[b] === 0) && (
+            <span class="text-muted-foreground">
+              {t("calc.mod.totalNone@@no bonuses yet")}
+            </span>
+          )}
+        </div>
+
+        <PickerDialog
+          show={picking}
+          title={t("calc.mod.pickTitle@@Choose mod: {{slot}}", {
+            slot: activeSlotName,
+          })}
+          search={search}
+          placeholder={t("calc.mod.search@@Search mod name or variant")}
+          count={t("calc.matches@@Matches: {{n}}", { n: count })}
+          closeLabel={t("calc.close@@Close")}
+        >
+          {picking.value && slotItems.value.variants.length > 1 && (
+            <div q:slot="filters" class="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                class={chipClass(!variant.value)}
+                onClick$={() => (variant.value = "")}
+              >
+                {t("calc.filterAll@@All")}
+              </button>
+              {slotItems.value.variants.map((x) => (
+                <button
+                  key={x}
+                  type="button"
+                  class={chipClass(variant.value === x)}
+                  onClick$={() =>
+                    (variant.value = variant.value === x ? "" : x)
+                  }
+                >
+                  {x}
+                </button>
+              ))}
             </div>
           )}
-
-          {/* totals of all slots */}
-          <div class="flex flex-wrap gap-x-4 gap-y-1 border-t pt-3 text-sm">
-            <span class="text-muted-foreground">
-              {t("calc.mod.total@@All mods:")}
-            </span>
-            {MODEL_BUCKETS.filter((b) => totals.value[b] !== 0).map((b) => (
-              <span key={b} class="tabular-nums">
-                {bucketLabel(b)} {bv(b, totals.value[b])}
-              </span>
-            ))}
-            {MODEL_BUCKETS.every((b) => totals.value[b] === 0) && (
-              <span class="text-muted-foreground">–</span>
-            )}
-          </div>
-        </Card.Content>
-      </Card.Root>
+          {picking.value && (
+            <div class="flex flex-col gap-4">
+              <PickerGroup
+                title={t("calc.mod.pickOwned@@Your inventory")}
+                empty={
+                  owned.value.length
+                    ? ""
+                    : t(
+                        "calc.mod.pickOwnedEmpty@@No mod for this slot in your inventory yet. Choose a mod below and add it with the package button.",
+                      )
+                }
+              >
+                {owned.value.map((x) => (
+                  <button
+                    key={x.id}
+                    type="button"
+                    class={pickRowClass}
+                    onClick$={() => {
+                      const slot = build.mods[active.value];
+                      if (slot.code !== x.code) {
+                        slot.code = x.code;
+                        slot.effects = {};
+                        slot.custom = [];
+                      }
+                      slot.level = x.level;
+                      slot.shiny = x.shiny;
+                      picking.value = false;
+                    }}
+                  >
+                    <GameIcon name={x.icon} class="size-7" tint={MOD_TINT}>
+                      <SlotGlyph slot={x.slot} class="size-4" />
+                    </GameIcon>
+                    <span class="flex min-w-0 flex-1 flex-col">
+                      <span class="truncate text-sm font-medium">
+                        {x.name}
+                        {x.shiny && " ✦"}
+                      </span>
+                      <span class="text-muted-foreground truncate text-xs">
+                        {x.note || x.variant}
+                      </span>
+                    </span>
+                    <UpgradeTag
+                      text={t("calc.mod.levelTag@@Lv {{n}}", { n: x.level })}
+                    />
+                  </button>
+                ))}
+              </PickerGroup>
+              <PickerGroup
+                title={t("calc.mod.pickAll@@All mods")}
+                empty={
+                  list.value.length ? "" : t("calc.mod.none@@No mod found.")
+                }
+              >
+                {list.value.map((x) => (
+                  <button
+                    key={x.code}
+                    type="button"
+                    class={cn(
+                      pickRowClass,
+                      x.code === s?.code && "border-primary bg-primary/10",
+                    )}
+                    onClick$={() => {
+                      const slot = build.mods[active.value];
+                      if (slot.code !== x.code) {
+                        slot.code = x.code;
+                        slot.effects = {};
+                        slot.custom = [];
+                      }
+                      picking.value = false;
+                    }}
+                  >
+                    <GameIcon name={x.icon} class="size-7" tint={MOD_TINT}>
+                      <SlotGlyph slot={x.slot} class="size-4" />
+                    </GameIcon>
+                    <span class="flex min-w-0 flex-col">
+                      <span class="truncate text-sm font-medium">{x.name}</span>
+                      <span class="text-muted-foreground truncate text-xs">
+                        {x.variant}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </PickerGroup>
+            </div>
+          )}
+        </PickerDialog>
+      </Section>
     );
   },
 );

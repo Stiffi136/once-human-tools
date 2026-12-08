@@ -1,24 +1,22 @@
 /**
- * Mods in the calculator: slot settings (kept in localStorage), view models with the
- * game texts and evaluated effects, and the bonuses that go into the damage model.
+ * Mods in the calculator: view models with the game texts and evaluated effects, and the
+ * bonuses that go into the damage model. The slot settings are in lib/builds.ts.
  * No Qwik code here, so the logic can be tested.
  */
 import {
   type AttrEffect,
   type BuffEvaluator,
-  type EffectSetting,
   defaultSetting,
   effectValue,
   entryEffect,
 } from "../../lib/buff-effects";
+import type { CustomBonus, ModSlotState } from "../../lib/builds";
 import { gameText, localize, type Translate } from "../../lib/data";
 import { modHost, type KeywordData } from "../../lib/keywords";
 import {
   type BucketValue,
   type EntryLevel,
   type KeywordId,
-  MOD_SLOTS,
-  type ModelBucket,
   type Mod,
   type ModData,
   type ModSlot,
@@ -30,52 +28,13 @@ import {
   sumBuckets,
 } from "../../lib/mods";
 
-/** A bonus the user assigns to a text effect (percent as typed). */
-export interface CustomBonus {
-  bucket: ModelBucket;
-  value: string;
-}
-
-export interface ModSlotState {
-  slot: ModSlot;
-  code: string | null;
-  level: number;
-  shiny: boolean;
-  /** Per effect key ("core:0", "sub2:1", "shiny:0"). Missing = default (on, all stacks). */
-  effects: Record<string, EffectSetting>;
-  custom: CustomBonus[];
-}
-
-export const defaultSlots = (): ModSlotState[] =>
-  MOD_SLOTS.map((slot) => ({
-    slot,
-    code: null,
-    level: 17,
-    shiny: false,
-    effects: {},
-    custom: [],
-  }));
-
-/** Restore slot settings from localStorage data (unknown or broken entries are dropped). */
-export function restoreSlots(raw: unknown): ModSlotState[] {
-  const out = defaultSlots();
-  if (!Array.isArray(raw)) return out;
-  for (const r of raw as Partial<ModSlotState>[]) {
-    const s = out.find((x) => x.slot === r?.slot);
-    if (!s) continue;
-    s.code = typeof r.code === "string" ? r.code : null;
-    s.level =
-      typeof r.level === "number"
-        ? Math.min(17, Math.max(1, Math.round(r.level)))
-        : 17;
-    s.shiny = !!r.shiny;
-    s.effects = r.effects && typeof r.effects === "object" ? r.effects : {};
-    s.custom = Array.isArray(r.custom)
-      ? r.custom.filter((c) => c && typeof c.value === "string")
-      : [];
-  }
-  return out;
-}
+// the slot settings are part of a build: see lib/builds.ts
+export {
+  defaultSlots,
+  restoreSlots,
+  type CustomBonus,
+  type ModSlotState,
+} from "../../lib/builds";
 
 /** Everything the panel needs from the game data (not serializable). */
 export interface ModContext {

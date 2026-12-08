@@ -11,32 +11,70 @@ import {
 } from "@builder.io/qwik";
 import { Link } from "@builder.io/qwik-city";
 import { cn } from "@qwik-ui/utils";
+import {
+  LuCrosshair,
+  LuDatabase,
+  LuPin,
+  LuReplace,
+  LuRotateCcw,
+  LuTable2,
+  LuX,
+} from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber, useSpeakLocale } from "qwik-speak";
 import { BuffEvaluator } from "../../lib/buff-effects";
-import { computeDamage } from "../../lib/damage";
+import {
+  COMPARE_SNAPSHOT,
+  DEFAULT_BONUSES,
+  ImportError,
+  addBuild,
+  addBuildItems,
+  addInventoryItem,
+  buildItems,
+  cloneBuild,
+  defaultBuild,
+  duplicateBuild,
+  exportJson,
+  inInventory,
+  isEmptyBuild,
+  loadBuilds,
+  loadCurrent,
+  loadInventory,
+  mergeImport,
+  parseImport,
+  removeBuild,
+  renameBuild,
+  sameBuild,
+  saveBuilds,
+  saveCurrent,
+  saveInventory,
+  updateBuild,
+  type Bonuses,
+  type BuildData,
+  type CurrentState,
+  type InventoryItem,
+  type SavedBuild,
+  type WeaponItem,
+} from "../../lib/builds";
 import {
   gameText,
   localize,
   tableByKey,
   translator,
   weaponIcons,
-  type Translate,
 } from "../../lib/data";
-import {
-  keywordBonusesOf,
-  keywordOfStatus,
-  loadKeywords,
-  traitText,
-  traitTrigger,
-  type KeywordData,
-} from "../../lib/keywords";
+import { loadKeywords } from "../../lib/keywords";
 import { loadMeta } from "../../lib/store";
 import type { WeaponIconNames } from "../../lib/icons";
-import { formatDesc, loadMods, sumBuckets } from "../../lib/mods";
+import { coreLevelOf, loadMods } from "../../lib/mods";
 import { loadWeapons, type Weapon } from "../../lib/weapons";
 import { loadArmor } from "../../lib/armor";
 import { gameLang, routePath } from "../../speak-config";
-import { Badge, Button, Card, Input, Label } from "../ui";
+import { EmptyState } from "../common/empty-state";
+import { Hint } from "../common/hint";
+import { ITEM_QUALITY, qualityOf } from "../common/quality";
+import { Section } from "../common/section";
+import { Segmented } from "../common/segmented";
+import { Alert, Badge, Button, Skeleton, buttonVariants } from "../ui";
 import { GameIcon } from "../game-icon/game-icon";
 import { ArmorPanel } from "./armor-panel";
 import {
@@ -46,125 +84,93 @@ import {
   type ArmorResult,
 } from "./armor-view";
 import { bucketLabeler, bucketLabels } from "./bucket-labels";
-import { KeywordPanel, type TraitView } from "./keyword-panel";
+import {
+  computeBuild,
+  evaluateBuild,
+  traitViewOf,
+  type BuildEval,
+  type GameContext,
+  type KeywordContext,
+  type TraitView,
+} from "./build-calc";
+import { BuildBar, BuildsDialog, type BuildRow } from "./builds-ui";
+import { COMPARE_CURRENT, CompareDialog } from "./compare-dialog";
+import { fieldClass } from "./effect-controls";
+import { InventoryButton } from "./inventory-button";
+import { InventoryDialog, type InventoryView } from "./inventory-dialog";
 import { ModPanel } from "./mod-panel";
 import {
-  defaultSlots,
   modContext,
-  restoreSlots,
   slotBonuses,
   type ModContext,
-  type ModSlotState,
   type SlotView,
 } from "./mod-view";
-
-const LIST_MAX = 60;
-const SETTINGS_KEY = "oh-calculator-v1";
-
-const QUALITY_CLASS: Record<number, string> = {
-  1: "text-emerald-400",
-  2: "text-sky-400",
-  3: "text-violet-400",
-  4: "text-amber-400",
-};
-
-/** Bonus inputs in percent (strings, as typed). */
-interface Bonuses {
-  weaponDmg: string;
-  critRate: string;
-  critDmg: string;
-  weakspotDmg: string;
-  enemyDmg: string;
-  vulnerability: string;
-  weakspotHitRate: string;
-  distance: string;
-  /** More Psi Intensity (flat) besides armor and mods: weapon, character, buffs. */
-  psi: string;
-  statusDmg: string;
-  /** Elemental DMG of the keyword's element. */
-  elementalDmg: string;
-  /** DMG bonus of the weapon's keyword (Burn DMG, Shrapnel DMG, ...). */
-  keywordDmg: string;
-  /** Trigger chance per shot in %, empty = from the game data. */
-  trigger: string;
-}
-
-const DEFAULT_BONUSES: Bonuses = {
-  weaponDmg: "0",
-  critRate: "0",
-  critDmg: "0",
-  weakspotDmg: "0",
-  enemyDmg: "0",
-  vulnerability: "0",
-  weakspotHitRate: "0",
-  distance: "",
-  psi: "0",
-  statusDmg: "0",
-  elementalDmg: "0",
-  keywordDmg: "0",
-  trigger: "",
-};
-
-interface Settings {
-  weaponId: string | null;
-  tier: number;
-  star: number;
-  bonuses: Bonuses;
-  /** Mod slots (weapon + armor); missing in settings from before the mods. */
-  mods?: ModSlotState[];
-}
-
-/** Weapon pictures are dark grey on transparent: they need a light background. */
-const ICON_BG = "rounded bg-zinc-200 p-0.5";
+import { ResultPanel } from "./result-panel";
+import { TraitInfo } from "./trait-info";
+import { WEAPON_FRAME, WeaponPicker, type WeaponOption } from "./weapon-picker";
 
 /** Picture first, then the other icons of the weapon as fallbacks. */
 const iconNames = (i?: WeaponIconNames) =>
   [i?.icon, i?.forge, i?.equip].filter((x): x is string => !!x);
 
-const pct = (s: string) => (Number.parseFloat(s.replace(",", ".")) || 0) / 100;
-
-/** One labelled number input (percent or metres). */
+/** One labelled number input (percent, metres or a plain number) with the unit inside. */
 const NumberField = component$<{
   id: string;
   label: string;
   unit: string;
   store: Bonuses;
   field: keyof Bonuses;
-}>(({ id, label, unit, store, field }) => (
-  <div class="flex flex-col gap-1">
-    <Label for={id} class="text-muted-foreground text-xs">
-      {label}
-    </Label>
-    <div class="flex items-center gap-1.5">
-      <Input
+  hint?: string;
+  placeholder?: string;
+}>(({ id, label, unit, store, field, hint, placeholder }) => (
+  <div class="flex min-w-0 flex-col gap-1">
+    <div class="flex h-4 items-center gap-1.5">
+      <label for={id} class="text-muted-foreground truncate text-xs">
+        {label}
+      </label>
+      {hint && <Hint text={hint} />}
+    </div>
+    <div class="relative">
+      <input
         id={id}
         type="number"
         inputMode="decimal"
         step="any"
-        class="h-9 text-right"
+        placeholder={placeholder}
+        class={cn(
+          fieldClass,
+          "placeholder:text-muted-foreground/50 h-8 w-full text-right tabular-nums",
+          unit ? "pr-7" : "pr-2.5",
+        )}
         value={store[field]}
         onInput$={(_, el) => (store[field] = el.value)}
       />
-      <span class="text-muted-foreground w-5 text-xs">{unit}</span>
+      {unit && (
+        <span class="text-muted-foreground pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs">
+          {unit}
+        </span>
+      )}
     </div>
   </div>
 ));
 
-const Stat = component$<{ label: string; value: string; strong?: boolean }>(
-  ({ label, value, strong }) => (
-    <div class="rounded-base bg-background flex flex-col px-3 py-2">
-      <span class="text-muted-foreground text-xs">{label}</span>
-      <span
-        class={cn(
-          "tabular-nums",
-          strong ? "text-primary text-lg font-semibold" : "font-medium",
-        )}
-      >
-        {value}
-      </span>
+/** A base value of the weapon in the value grid. */
+const Stat = component$<{ label: string; value: string }>(
+  ({ label, value }) => (
+    <div class="bg-background flex flex-col px-3 py-1.5">
+      <dt class="text-muted-foreground truncate text-xs">{label}</dt>
+      <dd class="text-sm font-medium tabular-nums">{value}</dd>
     </div>
   ),
 );
+
+interface WeaponData {
+  list: Weapon[];
+  byId: Map<string, Weapon>;
+  names: Map<string, string>;
+  kinds: Map<string, string>;
+  traits: Map<string, string>;
+}
 
 export const Calculator = component$(() => {
   const t = inlineTranslate();
@@ -174,49 +180,54 @@ export const Calculator = component$(() => {
 
   const state = useSignal<"loading" | "no-data" | "ready" | "error">("loading");
   const error = useSignal("");
-  const weapons = useSignal<
-    NoSerialize<{
-      list: Weapon[];
-      names: Map<string, string>;
-      kinds: Map<string, string>;
-      traits: Map<string, string>;
-    }>
-  >();
+  const weapons = useSignal<NoSerialize<WeaponData>>();
   const icons = useSignal<Record<string, WeaponIconNames>>({});
-  const search = useSignal("");
-  const weaponId = useSignal<string | null>(null);
-  const tier = useSignal(5);
-  const star = useSignal(1);
-  const bonuses = useStore<Bonuses>({ ...DEFAULT_BONUSES });
   const restored = useSignal(false);
+
+  // the build on screen, the saved builds and the inventory (see lib/builds.ts)
+  const build = useStore<BuildData>(defaultBuild());
+  const link = useStore<
+    Pick<CurrentState, "activeId" | "compare" | "snapshot">
+  >({ activeId: null, compare: null, snapshot: null });
+  const buildName = useSignal("");
+  const saved = useStore<{ list: SavedBuild[] }>({ list: [] });
+  const inventory = useStore<{ list: InventoryItem[] }>({ list: [] });
+
+  const picking = useSignal(false);
+  const showBuilds = useSignal(false);
+  const showInventory = useSignal(false);
+  const showCompare = useSignal(false);
+  const transferMessage = useSignal("");
+  const compareA = useSignal(COMPARE_CURRENT);
+  const evalA = useSignal<BuildEval | null>(null);
+  const evalB = useSignal<BuildEval | null>(null);
+
   const modCtx = useSignal<NoSerialize<ModContext>>();
   const modStatus = useSignal<"loading" | "ready" | "error">("loading");
-  const modSlots = useStore<{ list: ModSlotState[] }>({ list: defaultSlots() });
   const modViews = useSignal<(SlotView | null)[]>([]);
   const armorCtx = useSignal<NoSerialize<ArmorContext>>();
   const armorStatus = useSignal<"loading" | "ready" | "error">("loading");
   const armorResult = useSignal<ArmorResult>(emptyArmorResult());
-  const kwCtx = useSignal<
-    NoSerialize<{
-      data: KeywordData;
-      ev: BuffEvaluator;
-      tr: Translate | null;
-    }>
-  >();
+  const kwCtx = useSignal<NoSerialize<KeywordContext>>();
   const traitView = useSignal<TraitView | null>(null);
 
   // eslint-disable-next-line qwik/no-use-visible-task -- IndexedDB and localStorage are browser-only
   useVisibleTask$(async () => {
     try {
-      const raw = localStorage.getItem(SETTINGS_KEY);
-      if (raw) {
-        const s = JSON.parse(raw) as Settings;
-        weaponId.value = s.weaponId;
-        tier.value = s.tier;
-        star.value = s.star;
-        Object.assign(bonuses, { ...DEFAULT_BONUSES, ...s.bonuses });
-        modSlots.list = restoreSlots(s.mods);
-      }
+      // without the new key this takes over the settings of older versions
+      const cur = loadCurrent(localStorage);
+      saved.list = loadBuilds(localStorage);
+      inventory.list = loadInventory(localStorage);
+      const known = (id: string | null) =>
+        !!id && saved.list.some((b) => b.id === id);
+      Object.assign(build, cur.build);
+      link.activeId = known(cur.activeId) ? cur.activeId : null;
+      link.snapshot = cur.snapshot;
+      link.compare =
+        cur.compare === COMPARE_SNAPSHOT || known(cur.compare)
+          ? cur.compare
+          : null;
+      buildName.value = cur.name;
     } catch {
       /* ignore broken settings */
     }
@@ -240,7 +251,13 @@ export const Calculator = component$(() => {
         kinds.set(w.id, String(localize(w.kind, tr)));
       }
       list.sort((a, b) => names.get(a.id)!.localeCompare(names.get(b.id)!));
-      weapons.value = noSerialize({ list, names, kinds, traits });
+      weapons.value = noSerialize({
+        list,
+        byId: new Map(list.map((w) => [w.id, w])),
+        names,
+        kinds,
+        traits,
+      });
       state.value = "ready";
       // icons are optional: without them the placeholders stay
       void weaponIcons()
@@ -286,195 +303,265 @@ export const Calculator = component$(() => {
     }
   });
 
-  // keep the settings for the next visit
+  // keep the build, the saved builds and the inventory for the next visit
   useTask$(({ track }) => {
-    track(() => [weaponId.value, tier.value, star.value, { ...bonuses }]);
-    track(() => JSON.stringify(modSlots.list));
+    const json = track(() =>
+      JSON.stringify({
+        build,
+        name: buildName.value,
+        activeId: link.activeId,
+        compare: link.compare,
+        snapshot: link.snapshot,
+      } satisfies CurrentState),
+    );
+    track(() => restored.value);
     if (!restored.value || typeof localStorage === "undefined") return;
-    const s: Settings = {
-      weaponId: weaponId.value,
-      tier: tier.value,
-      star: star.value,
-      bonuses: { ...bonuses },
-      mods: JSON.parse(JSON.stringify(modSlots.list)) as ModSlotState[],
-    };
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+    saveCurrent(localStorage, JSON.parse(json) as CurrentState);
   });
-
-  const filtered = useComputed$(() => {
-    const w = weapons.value;
-    if (!w)
-      return [] as {
-        id: string;
-        name: string;
-        kind: string;
-        quality: number;
-      }[];
-    const q = search.value.trim().toLowerCase();
-    return w.list
-      .map((x) => ({
-        id: x.id,
-        name: w.names.get(x.id)!,
-        kind: w.kinds.get(x.id)!,
-        quality: x.quality,
-      }))
-      .filter(
-        (x) =>
-          !q ||
-          x.name.toLowerCase().includes(q) ||
-          x.kind.toLowerCase().includes(q),
-      );
+  useTask$(({ track }) => {
+    const json = track(() => JSON.stringify(saved.list));
+    if (!restored.value || typeof localStorage === "undefined") return;
+    saveBuilds(localStorage, JSON.parse(json) as SavedBuild[]);
+  });
+  useTask$(({ track }) => {
+    const json = track(() => JSON.stringify(inventory.list));
+    if (!restored.value || typeof localStorage === "undefined") return;
+    saveInventory(localStorage, JSON.parse(json) as InventoryItem[]);
   });
 
   const selected = useComputed$(
-    () => weapons.value?.list.find((w) => w.id === weaponId.value) ?? null,
+    () => (build.weaponId && weapons.value?.byId.get(build.weaponId)) || null,
   );
 
   // keyword of the selected weapon: trait text, keyword values, trigger
   useTask$(async ({ track }) => {
     const w = track(() => selected.value);
     const c = track(() => kwCtx.value);
-    if (!w?.trait || !c) {
-      traitView.value = null;
-      return;
-    }
-    const trait = w.trait;
-    const k = keywordOfStatus(c.data, trait.keywordStatus);
-    const [trigger, txt] = await Promise.all([
-      k && trait.buffId
-        ? traitTrigger(c.ev, trait.buffId, k.buffId)
-        : Promise.resolve({
-            kind: "none" as const,
-            chance: 0,
-            usesChanceBonus: false,
-          }),
-      trait.buffId ? traitText(tableByKey, trait.buffId) : null,
-    ]);
-    const tx = (v: Parameters<typeof gameText>[0]) => gameText(v, c.tr);
-    // the trait's own attribute changes: static ones count, conditional ones are listed
-    const own = trait.buffId ? await c.ev.evaluate(trait.buffId, 1) : null;
-    const bonuses: TraitView["bonuses"] = [];
-    const notIncluded: string[] = [];
-    for (const e of own?.effects ?? []) {
-      const name = tx(c.data.attrName(e.attr));
-      const static_ =
-        !e.conditions.length && !e.duration && e.target === "self";
-      if (e.bucket !== "other" && static_)
-        bonuses.push({
-          bucket: e.bucket,
-          attr: e.attr,
-          value: e.value + e.perStack * e.maxStacks,
-          name,
-        });
-      else if (e.bucket !== "other" && !notIncluded.includes(name))
-        notIncluded.push(name);
-    }
-    traitView.value = {
-      traitName: weapons.value?.traits.get(w.id) ?? trait.code,
-      traitText: txt
-        ? formatDesc(String(localize(txt.desc, c.tr)), txt.values)
-        : "",
-      keyword: k?.spec.id ?? null,
-      keywordName: k ? tx(k.name) : "",
-      params: k ? { ...k.params } : null,
-      trigger: { ...trigger },
-      bonuses,
-      notIncluded,
-    };
+    traitView.value =
+      w?.trait && c
+        ? await traitViewOf(w, c, weapons.value?.traits.get(w.id) ?? "")
+        : null;
   });
 
   const result = useComputed$(() => {
     const w = selected.value;
     if (!w) return null;
-    const tierRow =
-      w.tiers.find((x) => x.tier === tier.value) ?? w.tiers[w.tiers.length - 1];
-    const starRow = w.stars.find((x) => x.star === star.value) ?? w.stars[0];
-    const attack = tierRow.attack * starRow.attackRatio;
-    const distance = bonuses.distance.trim()
-      ? Number.parseFloat(bonuses.distance.replace(",", "."))
-      : undefined;
-    const tv = traitView.value;
-    // mods, armor and the weapon's own trait: one sum (DMG vs enemy class counts once)
-    const m = sumBuckets([
-      ...slotBonuses(modViews.value, modSlots.list),
-      ...armorResult.value.bonuses,
-      ...(tv?.bonuses ?? []),
-    ]);
-    const psiFlat =
-      (Number.parseFloat(bonuses.psi.replace(",", ".")) || 0) +
-      armorResult.value.psiIntensity +
-      m.psiIntensity;
-    const kp = tv?.params ?? null;
-    const override = bonuses.trigger.trim() ? pct(bonuses.trigger) : null;
-    let keyword = null;
-    if (kp && tv) {
-      const kb = keywordBonusesOf(m, kp.id);
-      kb.dmg += pct(bonuses.keywordDmg);
-      keyword = {
-        params: kp,
-        bonuses: kb,
-        chance: override ?? tv.trigger.chance,
-        usesChanceBonus:
-          tv.trigger.usesChanceBonus ||
-          (override !== null && tv.trigger.kind !== "hit"),
-      };
-    }
-    const elem = pct(bonuses.elementalDmg);
-    const kwElem = kp?.element;
-    const r = computeDamage({
-      attack,
-      pellets: w.pellets,
-      rpm: w.rpm,
-      magazine: w.magazine,
-      reloadSeconds: w.reloadSeconds,
-      critRate: starRow.critRate + pct(bonuses.critRate) + m.critRate,
-      critDmg: starRow.critDmg + pct(bonuses.critDmg) + m.critDmg,
-      weakspotDmg:
-        starRow.weakspotDmg + pct(bonuses.weakspotDmg) + m.weakspotDmg,
-      weaponDmg: pct(bonuses.weaponDmg) + m.weaponDmg,
-      enemyDmg: pct(bonuses.enemyDmg) + m.enemyDmg,
-      vulnerability: pct(bonuses.vulnerability) + m.vulnerability,
-      weakspotHitRate: pct(bonuses.weakspotHitRate),
-      distance: Number.isFinite(distance) ? distance : undefined,
-      falloff: w.falloff,
-      attackPct: m.attackPct,
-      fireRate: m.fireRate,
-      magazinePct: m.magazinePct,
-      psiIntensity: psiFlat,
-      psiPct: m.psiPct,
-      statusDmg: pct(bonuses.statusDmg) + m.statusDmg,
-      elementalDmg: {
-        blaze: m.blazeDmg + (kwElem === "blaze" ? elem : 0),
-        frost: m.frostDmg + (kwElem === "frost" ? elem : 0),
-        shock: m.shockDmg + (kwElem === "shock" ? elem : 0),
-        blast: m.blastDmg + (kwElem === "blast" ? elem : 0),
-      },
-      keyword,
-    });
-    const psi = psiFlat * (1 + m.psiPct);
-    return {
-      attack,
-      tier: tierRow.tier,
-      starRow,
-      r,
-      override,
-      psi,
-    };
+    return computeBuild(
+      w,
+      build,
+      traitView.value,
+      slotBonuses(modViews.value, build.mods),
+      armorResult.value,
+    );
   });
 
-  const choose = $((id: string) => {
-    weaponId.value = id;
-    const w = weapons.value?.list.find((x) => x.id === id);
+  /** The saved build on screen, and whether the build differs from it. */
+  const active = useComputed$(
+    () => saved.list.find((b) => b.id === link.activeId) ?? null,
+  );
+  const dirty = useComputed$(() => {
+    const a = active.value;
+    return a
+      ? !sameBuild(a.build, build) || buildName.value.trim() !== a.name
+      : !isEmptyBuild(build);
+  });
+
+  // comparison: build B for the result panel; build A too while the dialog is open
+  useTask$(async ({ track }) => {
+    const w = track(() => weapons.value);
+    const kw = track(() => kwCtx.value);
+    const mods = track(() => modCtx.value);
+    const armor = track(() => armorCtx.value);
+    const selB = track(() => link.compare);
+    const selA = track(() => (showCompare.value ? compareA.value : ""));
+    // the builds as text: the task runs again when one of them changes
+    const pick = (sel: string | null): string => {
+      if (!sel) return "";
+      if (sel === COMPARE_CURRENT) return JSON.stringify(build);
+      if (sel === COMPARE_SNAPSHOT)
+        return link.snapshot ? JSON.stringify(link.snapshot.build) : "";
+      const b = saved.list.find((x) => x.id === sel);
+      return b ? JSON.stringify(b.build) : "";
+    };
+    const jsonA = track(() => pick(selA));
+    const jsonB = track(() => pick(selB));
+    if (!w) return;
+    const g: GameContext = {
+      weapons: w.byId,
+      weaponNames: w.names,
+      traitNames: w.traits,
+      keywords: kw ?? null,
+      mods: mods ?? null,
+      armor: armor ?? null,
+    };
+    const evaluate = async (json: string) =>
+      json ? await evaluateBuild(g, JSON.parse(json) as BuildData) : null;
+    const [a, b] = await Promise.all([evaluate(jsonA), evaluate(jsonB)]);
+    evalA.value = a;
+    evalB.value = b;
+  });
+
+  const choose = $((id: string, tier?: number, star?: number) => {
+    build.weaponId = id;
+    if (tier !== undefined) build.tier = tier;
+    if (star !== undefined) build.star = star;
+    const w = weapons.value?.byId.get(id);
     if (w) {
-      if (!w.tiers.some((x) => x.tier === tier.value))
-        tier.value = w.tiers[w.tiers.length - 1].tier;
-      if (!w.stars.some((x) => x.star === star.value))
-        star.value = w.stars[0].star;
+      if (!w.tiers.some((x) => x.tier === build.tier))
+        build.tier = w.tiers[w.tiers.length - 1].tier;
+      if (!w.stars.some((x) => x.star === build.star))
+        build.star = w.stars[0].star;
     }
   });
 
   const resetBonuses = $(() => {
-    Object.assign(bonuses, DEFAULT_BONUSES);
+    Object.assign(build.bonuses, DEFAULT_BONUSES);
+  });
+
+  /** Name for a build without a typed name: the weapon. */
+  const defaultName = $(() => {
+    const w = weapons.value;
+    return (build.weaponId && w?.names.get(build.weaponId)) || "";
+  });
+
+  const saveBuild = $(async () => {
+    const name = buildName.value.trim() || (await defaultName());
+    if (link.activeId && saved.list.some((b) => b.id === link.activeId)) {
+      saved.list = updateBuild(saved.list, link.activeId, build, name);
+    } else {
+      const r = addBuild(saved.list, name, build);
+      saved.list = r.list;
+      link.activeId = r.id;
+    }
+    buildName.value =
+      saved.list.find((b) => b.id === link.activeId)?.name ?? name;
+  });
+
+  const saveAsNew = $(async () => {
+    const name = buildName.value.trim() || (await defaultName());
+    const r = addBuild(saved.list, name, build);
+    saved.list = r.list;
+    link.activeId = r.id;
+    buildName.value = r.list.find((b) => b.id === r.id)?.name ?? name;
+  });
+
+  /** Ask before unsaved changes of the build on screen are lost. */
+  const mayReplace = $(() => {
+    const t = inlineTranslate(); // a function cannot be captured by a QRL
+    return (
+      !dirty.value ||
+      confirm(
+        t(
+          "calc.build.confirmReplace@@The build on screen has unsaved changes. Replace it?",
+        ),
+      )
+    );
+  });
+
+  const loadBuild = $(async (id: string) => {
+    const b = saved.list.find((x) => x.id === id);
+    if (!b || (id !== link.activeId && !(await mayReplace()))) return;
+    Object.assign(build, cloneBuild(b.build));
+    link.activeId = b.id;
+    buildName.value = b.name;
+    showBuilds.value = false;
+  });
+
+  const newBuild = $(async () => {
+    if (!(await mayReplace())) return;
+    Object.assign(build, defaultBuild());
+    link.activeId = null;
+    buildName.value = "";
+    showBuilds.value = false;
+  });
+
+  const renameSaved = $((id: string, name: string) => {
+    saved.list = renameBuild(saved.list, id, name);
+    if (id === link.activeId)
+      buildName.value = saved.list.find((b) => b.id === id)?.name ?? name;
+  });
+
+  const duplicateSaved = $((id: string) => {
+    saved.list = duplicateBuild(saved.list, id).list;
+  });
+
+  const deleteSaved = $((id: string) => {
+    const t = inlineTranslate();
+    const name = saved.list.find((b) => b.id === id)?.name ?? "";
+    if (
+      !confirm(
+        t("calc.build.confirmDelete@@Delete the build “{{name}}”?", { name }),
+      )
+    )
+      return;
+    saved.list = removeBuild(saved.list, id);
+    if (link.activeId === id) link.activeId = null;
+    if (link.compare === id) link.compare = null;
+    if (compareA.value === id) compareA.value = COMPARE_CURRENT;
+  });
+
+  /** Keep a copy of the build on screen as build B of the comparison. */
+  const takeSnapshot = $(async () => {
+    link.snapshot = {
+      name: buildName.value.trim() || (await defaultName()),
+      build: cloneBuild(build),
+    };
+    link.compare = COMPARE_SNAPSHOT;
+  });
+
+  const setCompare = $((value: string) => {
+    link.compare = value || null;
+  });
+
+  const exportFile = $(() => {
+    const t = inlineTranslate();
+    const text = exportJson(
+      JSON.parse(JSON.stringify(saved.list)) as SavedBuild[],
+      JSON.parse(JSON.stringify(inventory.list)) as InventoryItem[],
+    );
+    const url = URL.createObjectURL(
+      new Blob([text], { type: "application/json" }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `once-human-builds-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const builds = saved.list.length;
+    const items = inventory.list.length;
+    transferMessage.value = t(
+      "calc.build.exported@@Exported. Builds: {{builds}}, items: {{items}}.",
+      { builds, items },
+    );
+  });
+
+  const importFile = $((text: string) => {
+    const t = inlineTranslate();
+    try {
+      const r = mergeImport(saved.list, inventory.list, parseImport(text));
+      saved.list = r.builds;
+      inventory.list = r.inventory;
+      const builds = r.addedBuilds;
+      const items = r.addedItems;
+      transferMessage.value = t(
+        "calc.build.imported@@Imported. New builds: {{builds}}, new items: {{items}}.",
+        { builds, items },
+      );
+    } catch (e) {
+      const code = e instanceof ImportError ? e.code : "not-json";
+      transferMessage.value =
+        code === "newer-version"
+          ? t(
+              "calc.build.importNewer@@This file comes from a newer version of the app.",
+            )
+          : t(
+              "calc.build.importError@@This is not an export file of Once Human Tools.",
+            );
+    }
+  });
+
+  const addCurrentToInventory = $(() => {
+    inventory.list = addBuildItems(inventory.list, cloneBuild(build)).list;
   });
 
   const bucketLabel = bucketLabeler(modCtx.value?.keywordNames);
@@ -484,458 +571,658 @@ export const Calculator = component$(() => {
 
   if (state.value === "loading") {
     return (
-      <p class="text-muted-foreground">
-        {t("calc.loading@@Loading the weapons …")}
-      </p>
+      <div class="flex flex-col gap-4" aria-busy="true">
+        <span class="sr-only">{t("calc.loading@@Loading the weapons …")}</span>
+        <Skeleton class="h-12 w-full rounded-lg" />
+        <div class="grid grid-cols-[minmax(0,1fr)_21rem] gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
+          <div class="flex flex-col gap-4">
+            <Skeleton class="h-56 w-full rounded-lg" />
+            <Skeleton class="h-40 w-full rounded-lg" />
+            <Skeleton class="h-40 w-full rounded-lg" />
+          </div>
+          <Skeleton class="h-96 w-full rounded-lg" />
+        </div>
+      </div>
     );
   }
   if (state.value === "no-data") {
     return (
-      <Card.Root>
-        <Card.Header>
-          <Card.Title class="text-lg">
-            {t("calc.heading@@Damage calculator")}
-          </Card.Title>
-          <Card.Description>
-            {t(
-              "calc.noData@@The calculator needs the game data. Read it from your game folder first.",
-            )}
-          </Card.Description>
-        </Card.Header>
-        <Card.Content>
-          <Link href={dataPath}>
-            <Button size="sm" class="px-4">
-              {t("calc.toData@@Read game data")}
-            </Button>
+      <div class="bg-card mx-auto mt-8 w-full max-w-xl rounded-lg border">
+        <EmptyState
+          title={t("calc.noDataTitle@@The calculator needs your game data")}
+          text={t(
+            "calc.noData@@Read it once from your game folder. After that the calculator works in this browser, also without the folder.",
+          )}
+        >
+          <span q:slot="icon">
+            <LuDatabase />
+          </span>
+          <Link
+            href={dataPath}
+            class={cn(buttonVariants({ size: "sm" }), "h-9 gap-2 px-4")}
+          >
+            <LuDatabase class="size-4" />
+            {t("calc.toData@@Read game data")}
           </Link>
-        </Card.Content>
-      </Card.Root>
+          <p class="text-muted-foreground text-xs">
+            {t(
+              "calc.noDataNote@@It takes a few seconds. Nothing is uploaded: the data stays in your browser.",
+            )}
+          </p>
+        </EmptyState>
+      </div>
     );
   }
   if (state.value === "error") {
     return (
-      <p class="text-alert">
-        {t("calc.error@@Error: {{message}}", { message: error.value })}
-      </p>
+      <Alert.Root look="alert">
+        <Alert.Description>
+          {t("calc.error@@Error: {{message}}", { message: error.value })}
+        </Alert.Description>
+      </Alert.Root>
     );
   }
 
   const w = selected.value;
-  const names = weapons.value?.names;
-  const kinds = weapons.value?.kinds;
+  const wd = weapons.value;
   const res = result.value;
-  const list = filtered.value;
+  const kwName = traitView.value?.keyword ? traitView.value.keywordName : "";
   const psiArmor = n0(armorResult.value.psiIntensity);
   const psiTotal = n0(res?.psi ?? armorResult.value.psiIntensity);
-  const kwName = traitView.value?.keyword ? traitView.value.keywordName : "";
+  const trig = traitView.value?.trigger;
+  const triggerPlaceholder =
+    trig?.kind === "chance"
+      ? fn(trig.chance * 100, { maximumFractionDigits: 1 })
+      : trig?.kind === "hit"
+        ? "100"
+        : "";
+
+  // plain lists for the dialogs
+  const weaponOptions: WeaponOption[] = wd
+    ? wd.list.map((x) => ({
+        id: x.id,
+        name: wd.names.get(x.id) ?? x.id,
+        kind: wd.kinds.get(x.id) ?? "",
+        quality: x.quality,
+        trait: wd.traits.get(x.id) ?? "",
+        icons: iconNames(icons.value[x.id]),
+      }))
+    : [];
+  const ownedWeapons = inventory.list
+    .filter((x): x is WeaponItem => x.kind === "weapon")
+    .map((x) => ({ ...x }));
+
+  const buildRows: BuildRow[] = saved.list.map((b) => ({
+    id: b.id,
+    name: b.name,
+    updatedAt: b.updatedAt,
+    weapon: (b.build.weaponId && wd?.names.get(b.build.weaponId)) || "",
+    mods: b.build.mods.filter((m) => m.code).length,
+    armor: b.build.armor.slots.filter((x) => x.id).length,
+  }));
+
+  const snapshotName = link.snapshot?.name ?? "";
+  const compareOptions = [
+    {
+      value: COMPARE_CURRENT,
+      label: t("calc.cmp.current@@Build on screen"),
+    },
+    ...(link.snapshot
+      ? [
+          {
+            value: COMPARE_SNAPSHOT,
+            label: t("calc.cmp.snapshotOf@@Copy: {{name}}", {
+              name: snapshotName,
+            }),
+          },
+        ]
+      : []),
+    ...saved.list.map((b) => ({ value: b.id, label: b.name })),
+  ];
+  const compareName =
+    compareOptions.find((o) => o.value === link.compare)?.label ?? "";
+
+  const inventoryViews: Record<string, InventoryView> = {};
+  const modItems = modCtx.value
+    ? new Map(modCtx.value.items.map((x) => [x.code, x]))
+    : null;
+  const armorItems = armorCtx.value
+    ? new Map(armorCtx.value.items.map((x) => [x.id, x]))
+    : null;
+  for (const x of inventory.list) {
+    if (x.kind === "weapon") {
+      const weapon = wd?.byId.get(x.weaponId);
+      if (weapon && wd)
+        inventoryViews[x.id] = {
+          name: wd.names.get(weapon.id) ?? weapon.id,
+          sub: wd.kinds.get(weapon.id) ?? "",
+          quality: weapon.quality,
+          icons: iconNames(icons.value[weapon.id]),
+          slot: "weapon",
+        };
+    } else if (x.kind === "mod") {
+      const mod = modItems?.get(x.code);
+      if (mod && modCtx.value)
+        inventoryViews[x.id] = {
+          name: mod.name,
+          sub: mod.variant,
+          quality: coreLevelOf(modCtx.value.data, x.level),
+          icons: [mod.icon],
+          slot: mod.slot,
+        };
+    } else {
+      const part = armorItems?.get(x.partId);
+      if (part)
+        inventoryViews[x.id] = {
+          name: part.name,
+          sub: part.setName,
+          quality: part.quality,
+          icons: part.icons,
+          slot: part.slot,
+        };
+    }
+  }
+  const missingItems = buildItems(build).filter(
+    (x) => !inInventory(inventory.list, x),
+  ).length;
 
   return (
-    <div class="grid gap-4 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
-      {/* weapon picker */}
-      <Card.Root class="lg:row-span-2">
-        <Card.Header class="pb-3">
-          <Card.Title>{t("calc.weapon@@Weapon")}</Card.Title>
-        </Card.Header>
-        <Card.Content class="flex flex-col gap-3">
-          <Input
-            type="search"
-            class="h-9"
-            placeholder={t("calc.searchWeapon@@Search name or type")}
-            autoComplete="off"
-            bind:value={search}
-          />
-          <ul class="rounded-base max-h-64 overflow-auto border text-sm lg:max-h-[28rem]">
-            {list.slice(0, LIST_MAX).map((x) => (
-              <li
-                key={x.id}
-                class={cn(
-                  "hover:bg-accent flex cursor-pointer items-center gap-2 border-b px-3 py-1.5 last:border-b-0",
-                  x.id === weaponId.value && "bg-accent",
-                )}
-                onClick$={() => choose(x.id)}
-              >
-                <GameIcon
-                  name={iconNames(icons.value[x.id])}
-                  class={ICON_BG + " h-7 w-14 self-center"}
+    <div class="flex flex-col gap-4">
+      <h1 class="sr-only">{t("calc.heading@@Damage calculator")}</h1>
+      <BuildBar
+        name={buildName}
+        saved={!!active.value}
+        dirty={dirty.value}
+        buildCount={saved.list.length}
+        itemCount={inventory.list.length}
+        showBuilds={showBuilds}
+        showInventory={showInventory}
+        showCompare={showCompare}
+        onSave$={saveBuild}
+        onSaveAs$={saveAsNew}
+      />
+
+      <div class="grid grid-cols-[minmax(0,1fr)_21rem] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
+        <div class="flex min-w-0 flex-col gap-4">
+          {/* 1: weapon */}
+          <Section step="1" title={t("calc.weapon@@Weapon")}>
+            {w && (
+              <div q:slot="actions" class="flex items-center gap-1">
+                <InventoryButton
+                  inInventory={inInventory(inventory.list, {
+                    kind: "weapon",
+                    weaponId: w.id,
+                    tier: build.tier,
+                    star: build.star,
+                  })}
+                  onAdd$={$(() => {
+                    if (!build.weaponId) return;
+                    inventory.list = addInventoryItem(inventory.list, {
+                      kind: "weapon",
+                      weaponId: build.weaponId,
+                      tier: build.tier,
+                      star: build.star,
+                    }).list;
+                  })}
                 />
-                <span class={cn("min-w-0 flex-1", QUALITY_CLASS[x.quality])}>
-                  {x.name}
-                </span>
-                <span class="text-muted-foreground shrink-0 text-xs">
-                  {x.kind}
-                </span>
-              </li>
-            ))}
-            {list.length > LIST_MAX && (
-              <li class="text-muted-foreground px-3 py-1.5">
-                {t("calc.more@@… {{n}} more, refine the search", {
-                  n: list.length - LIST_MAX,
-                })}
-              </li>
+                <Button
+                  size="sm"
+                  look="outline"
+                  class="h-7 gap-1.5 px-2.5 text-xs"
+                  onClick$={() => (picking.value = true)}
+                >
+                  <LuReplace class="size-3.5" />
+                  {t("calc.changeWeapon@@Change weapon")}
+                </Button>
+              </div>
             )}
-            {!list.length && (
-              <li class="text-muted-foreground px-3 py-1.5">
-                {t("calc.none@@No weapon found.")}
-              </li>
+            {!(w && wd && res) ? (
+              <EmptyState
+                class="py-6"
+                title={t("calc.noWeapon@@No weapon chosen")}
+                text={t(
+                  "calc.noWeaponHint@@Start with the weapon. Then add mods and armor; the result on the right follows every change.",
+                )}
+              >
+                <span q:slot="icon">
+                  <LuCrosshair />
+                </span>
+                <Button
+                  size="sm"
+                  class="h-9 gap-2 px-4"
+                  onClick$={() => (picking.value = true)}
+                >
+                  {t("calc.pickWeapon@@Choose a weapon")}
+                </Button>
+              </EmptyState>
+            ) : (
+              <div class="flex flex-col gap-3">
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+                  <button
+                    type="button"
+                    class="focus-visible:ring-ring rounded-sm focus-visible:ring-1 focus-visible:outline-hidden"
+                    title={t("calc.changeWeapon@@Change weapon")}
+                    onClick$={() => (picking.value = true)}
+                  >
+                    <GameIcon
+                      name={iconNames(icons.value[w.id])}
+                      alt={wd.names.get(w.id)}
+                      class="h-16 w-32"
+                      frame={WEAPON_FRAME}
+                    >
+                      <LuCrosshair class="size-6" />
+                    </GameIcon>
+                  </button>
+                  <div class="flex min-w-0 flex-col gap-1">
+                    <span
+                      class={cn(
+                        "truncate text-lg leading-tight font-semibold tracking-tight",
+                        qualityOf(ITEM_QUALITY, w.quality).text,
+                      )}
+                    >
+                      {wd.names.get(w.id)}
+                    </span>
+                    <span class="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
+                      {wd.kinds.get(w.id)}
+                      {w.trait && (
+                        <Badge look="outline" class="px-2 font-medium">
+                          {wd.traits.get(w.id) ?? w.trait.code}
+                        </Badge>
+                      )}
+                    </span>
+                  </div>
+                  <div class="ml-auto flex flex-col items-end gap-1.5">
+                    <Segmented
+                      label={t("calc.tier@@Tier")}
+                      values={w.tiers.map((x) => x.tier)}
+                      value={res.tier}
+                      onChange$={$((x: number) => {
+                        build.tier = x;
+                      })}
+                    />
+                    <Segmented
+                      label={t("calc.star@@Stars")}
+                      values={w.stars.map((x) => x.star)}
+                      value={res.star}
+                      onChange$={$((x: number) => {
+                        build.star = x;
+                      })}
+                    />
+                  </div>
+                </div>
+
+                <dl class="bg-border grid grid-cols-4 gap-px overflow-hidden rounded-md border xl:grid-cols-8">
+                  <Stat
+                    label={t("calc.damage@@Damage")}
+                    value={
+                      w.pellets > 1
+                        ? `${n0(res.attack)} × ${w.pellets}`
+                        : n0(res.attack)
+                    }
+                  />
+                  <Stat
+                    label={t("calc.fireRate@@Fire rate")}
+                    value={`${w.rpm} RPM`}
+                  />
+                  <Stat
+                    label={t("calc.magazine@@Magazine")}
+                    value={String(w.magazine)}
+                  />
+                  <Stat
+                    label={t("calc.reload@@Reload")}
+                    value={`${n1(w.reloadSeconds)} s`}
+                  />
+                  <Stat
+                    label={t("calc.critRate@@Crit rate")}
+                    value={p1(res.base.critRate)}
+                  />
+                  <Stat
+                    label={t("calc.critDmg@@Crit DMG")}
+                    value={p1(res.base.critDmg)}
+                  />
+                  <Stat
+                    label={t("calc.weakspotDmg@@Weakspot DMG")}
+                    value={p1(res.base.weakspotDmg)}
+                  />
+                  <Stat
+                    label={t("calc.range@@Range")}
+                    value={
+                      w.falloff
+                        ? `${n1(w.falloff.fullRange)} m`
+                        : String(w.range)
+                    }
+                  />
+                </dl>
+
+                {traitView.value && (
+                  <div class="border-t pt-3">
+                    <TraitInfo
+                      view={traitView.value}
+                      result={res.r.keyword}
+                      override={res.override}
+                      psi={res.psi}
+                    />
+                  </div>
+                )}
+              </div>
             )}
-          </ul>
-        </Card.Content>
-      </Card.Root>
+          </Section>
 
-      {/* weapon stats and bonuses */}
-      <Card.Root>
-        <Card.Header class="pb-3">
-          {w && names && kinds ? (
-            <div class="flex items-center justify-between gap-3">
-              <div class="flex min-w-0 flex-col gap-1.5">
-                <Card.Title class={cn("text-lg", QUALITY_CLASS[w.quality])}>
-                  {names.get(w.id)}
-                </Card.Title>
-                <Card.Description class="flex flex-wrap items-center gap-2">
-                  <span>{kinds.get(w.id)}</span>
-                  {w.trait && (
-                    <Badge look="outline">
-                      {weapons.value?.traits.get(w.id) ?? w.trait.code}
-                    </Badge>
-                  )}
-                </Card.Description>
-              </div>
-              <GameIcon
-                name={iconNames(icons.value[w.id])}
-                alt={names.get(w.id)}
-                class={ICON_BG + " h-16 w-32 sm:h-20 sm:w-40"}
-              />
-            </div>
-          ) : (
-            <Card.Title class="text-lg">
-              {t("calc.pickWeapon@@Choose a weapon")}
-            </Card.Title>
-          )}
-        </Card.Header>
-        {w && res && (
-          <Card.Content class="flex flex-col gap-4">
-            <div class="flex flex-wrap gap-4">
-              <div class="flex flex-col gap-1">
-                <span class="text-muted-foreground text-xs">
-                  {t("calc.tier@@Tier")}
-                </span>
-                <div class="flex gap-1">
-                  {w.tiers.map((x) => (
-                    <Button
-                      key={x.tier}
-                      size="sm"
-                      look={x.tier === res.tier ? "primary" : "outline"}
-                      class="w-9"
-                      onClick$={() => (tier.value = x.tier)}
-                    >
-                      {x.tier}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-              <div class="flex flex-col gap-1">
-                <span class="text-muted-foreground text-xs">
-                  {t("calc.star@@Stars")}
-                </span>
-                <div class="flex gap-1">
-                  {w.stars.map((x) => (
-                    <Button
-                      key={x.star}
-                      size="sm"
-                      look={x.star === res.starRow.star ? "primary" : "outline"}
-                      class="w-9"
-                      onClick$={() => (star.value = x.star)}
-                    >
-                      {x.star}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            </div>
+          {/* 2 and 3: equipment */}
+          <ModPanel
+            ctx={modCtx}
+            status={modStatus}
+            build={build}
+            inventory={inventory}
+            views={modViews}
+          />
+          <ArmorPanel
+            ctx={armorCtx}
+            status={armorStatus}
+            build={build}
+            inventory={inventory}
+            result={armorResult}
+            labels={bucketLabels(bucketLabel)}
+          />
 
-            <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <Stat
-                label={t("calc.damage@@Damage")}
-                value={
-                  w.pellets > 1
-                    ? `${n0(res.attack)} × ${w.pellets}`
-                    : n0(res.attack)
-                }
-              />
-              <Stat
-                label={t("calc.fireRate@@Fire rate")}
-                value={`${w.rpm} RPM`}
-              />
-              <Stat
-                label={t("calc.magazine@@Magazine")}
-                value={String(w.magazine)}
-              />
-              <Stat
-                label={t("calc.reload@@Reload")}
-                value={`${n1(w.reloadSeconds)} s`}
-              />
-              <Stat
-                label={t("calc.critRate@@Crit rate")}
-                value={p1(res.starRow.critRate)}
-              />
-              <Stat
-                label={t("calc.critDmg@@Crit DMG")}
-                value={p1(res.starRow.critDmg)}
-              />
-              <Stat
-                label={t("calc.weakspotDmg@@Weakspot DMG")}
-                value={p1(res.starRow.weakspotDmg)}
-              />
-              <Stat
-                label={t("calc.range@@Range")}
-                value={
-                  w.falloff ? `${n1(w.falloff.fullRange)} m` : String(w.range)
-                }
-              />
-            </div>
-          </Card.Content>
-        )}
-      </Card.Root>
-
-      <Card.Root>
-        <Card.Header class="flex-row items-center justify-between space-y-0 pb-3">
-          <Card.Title>{t("calc.bonuses@@Bonuses")}</Card.Title>
-          <Button
-            size="sm"
-            look="ghost"
-            class="text-muted-foreground px-3"
-            onClick$={resetBonuses}
+          {/* 4: manual bonuses */}
+          <Section
+            step="4"
+            title={t("calc.bonuses@@Bonuses")}
+            hint={t(
+              "calc.bonusHint@@Add your bonuses from calibrations, buffs and effects the calculator cannot read. They add to the values of the weapon, the mods and the armor.",
+            )}
+            contentClass="flex flex-col gap-4"
           >
-            {t("calc.reset@@Reset")}
-          </Button>
-        </Card.Header>
-        <Card.Content class="flex flex-col gap-4">
-          <p class="text-muted-foreground text-xs">
-            {t(
-              "calc.bonusHint@@Add your bonuses from calibrations, armor sets, buffs and mod effects the calculator cannot read. They add to the weapon's own values and to the mods below.",
-            )}
-          </p>
-          <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <NumberField
-              id="b-wd"
-              label={t("calc.weaponDmg@@Weapon DMG")}
-              unit="%"
-              store={bonuses}
-              field="weaponDmg"
-            />
-            <NumberField
-              id="b-cr"
-              label={t("calc.critRateBonus@@Crit rate +")}
-              unit="%"
-              store={bonuses}
-              field="critRate"
-            />
-            <NumberField
-              id="b-cd"
-              label={t("calc.critDmgBonus@@Crit DMG +")}
-              unit="%"
-              store={bonuses}
-              field="critDmg"
-            />
-            <NumberField
-              id="b-ws"
-              label={t("calc.weakspotBonus@@Weakspot DMG +")}
-              unit="%"
-              store={bonuses}
-              field="weakspotDmg"
-            />
-            <NumberField
-              id="b-en"
-              label={t("calc.enemyDmg@@DMG vs enemy type")}
-              unit="%"
-              store={bonuses}
-              field="enemyDmg"
-            />
-            <NumberField
-              id="b-vu"
-              label={t("calc.vulnerability@@Vulnerability")}
-              unit="%"
-              store={bonuses}
-              field="vulnerability"
-            />
-            <NumberField
-              id="b-hr"
-              label={t("calc.weakspotHits@@Weakspot hits")}
-              unit="%"
-              store={bonuses}
-              field="weakspotHitRate"
-            />
-            <NumberField
-              id="b-di"
-              label={t("calc.distance@@Distance")}
-              unit="m"
-              store={bonuses}
-              field="distance"
-            />
-          </div>
-          <span class="text-muted-foreground text-xs font-medium">
-            {t("calc.kw.inputs@@Keyword and status damage")}
-          </span>
-          <div class="grid grid-cols-2 gap-3 sm:grid-cols-5">
-            <NumberField
-              id="b-psi"
-              label={t("calc.kw.psiMore@@More Psi Intensity")}
-              unit=""
-              store={bonuses}
-              field="psi"
-            />
-            <NumberField
-              id="b-st"
-              label={t("calc.kw.statusDmg@@Status DMG")}
-              unit="%"
-              store={bonuses}
-              field="statusDmg"
-            />
-            <NumberField
-              id="b-el"
-              label={t("calc.kw.elementalDmg@@Elemental DMG")}
-              unit="%"
-              store={bonuses}
-              field="elementalDmg"
-            />
-            <NumberField
-              id="b-kd"
-              label={
-                kwName
-                  ? t("calc.kw.keywordDmgOf@@{{name}} DMG", { name: kwName })
-                  : t("calc.kw.keywordDmg@@Keyword DMG")
-              }
-              unit="%"
-              store={bonuses}
-              field="keywordDmg"
-            />
-            <NumberField
-              id="b-tr"
-              label={t("calc.kw.trigger@@Trigger chance per shot")}
-              unit="%"
-              store={bonuses}
-              field="trigger"
-            />
-          </div>
-          <p class="text-muted-foreground text-xs">
-            {t(
-              "calc.kw.inputHint@@Psi Intensity from your armor ({{armor}}) is added automatically, as are mod effects. Enter other sources (weapon, character, buffs) in the field. In total, with percent bonuses, the calculation uses {{total}}. Elemental DMG counts for the element of the weapon's keyword (Burn: Blaze, Power Surge: Shock, Frost Vortex: Frost, Unstable Bomber: Blast). Leave the trigger chance empty to use the value from the game data.",
-              { armor: psiArmor, total: psiTotal },
-            )}
-          </p>
-        </Card.Content>
-      </Card.Root>
+            <div q:slot="actions">
+              <Button
+                size="sm"
+                look="ghost"
+                class="text-muted-foreground h-7 gap-1.5 px-2.5 text-xs"
+                onClick$={resetBonuses}
+              >
+                <LuRotateCcw class="size-3.5" />
+                {t("calc.reset@@Reset")}
+              </Button>
+            </div>
+            <fieldset class="flex flex-col gap-2">
+              <legend class="pb-2 text-xs font-semibold tracking-wide uppercase">
+                {t("calc.group.weapon@@Weapon damage")}
+              </legend>
+              <div class="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-2.5">
+                <NumberField
+                  id="b-wd"
+                  label={t("calc.weaponDmg@@Weapon DMG")}
+                  unit="%"
+                  store={build.bonuses}
+                  field="weaponDmg"
+                />
+                <NumberField
+                  id="b-cr"
+                  label={t("calc.critRateBonus@@Crit rate +")}
+                  unit="%"
+                  store={build.bonuses}
+                  field="critRate"
+                />
+                <NumberField
+                  id="b-cd"
+                  label={t("calc.critDmgBonus@@Crit DMG +")}
+                  unit="%"
+                  store={build.bonuses}
+                  field="critDmg"
+                />
+                <NumberField
+                  id="b-ws"
+                  label={t("calc.weakspotBonus@@Weakspot DMG +")}
+                  unit="%"
+                  store={build.bonuses}
+                  field="weakspotDmg"
+                />
+                <NumberField
+                  id="b-en"
+                  label={t("calc.enemyDmg@@DMG vs enemy type")}
+                  unit="%"
+                  store={build.bonuses}
+                  field="enemyDmg"
+                  hint={t(
+                    "calc.enemyHint@@DMG against the kind of enemy you fight (normal, elite, boss). It counts once.",
+                  )}
+                />
+                <NumberField
+                  id="b-vu"
+                  label={t("calc.vulnerability@@Vulnerability")}
+                  unit="%"
+                  store={build.bonuses}
+                  field="vulnerability"
+                />
+              </div>
+            </fieldset>
+            <fieldset class="flex flex-col gap-2">
+              <legend class="pb-2 text-xs font-semibold tracking-wide uppercase">
+                {t("calc.group.target@@Target")}
+              </legend>
+              <div class="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-2.5">
+                <NumberField
+                  id="b-hr"
+                  label={t("calc.weakspotHits@@Weakspot hits")}
+                  unit="%"
+                  store={build.bonuses}
+                  field="weakspotHitRate"
+                  hint={t(
+                    "calc.weakspotHitsHint@@Share of your hits that land on a weakspot.",
+                  )}
+                />
+                <NumberField
+                  id="b-di"
+                  label={t("calc.distance@@Distance")}
+                  unit="m"
+                  store={build.bonuses}
+                  field="distance"
+                  placeholder="–"
+                  hint={t(
+                    "calc.distanceHint@@Distance to the target. Empty: full damage, no falloff.",
+                  )}
+                />
+              </div>
+            </fieldset>
+            <fieldset class="flex flex-col gap-2">
+              <legend class="pb-2 text-xs font-semibold tracking-wide uppercase">
+                {t("calc.kw.inputs@@Keyword and status damage")}
+              </legend>
+              <div class="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-2.5">
+                <NumberField
+                  id="b-psi"
+                  label={t("calc.kw.psiMore@@More Psi Intensity")}
+                  unit=""
+                  store={build.bonuses}
+                  field="psi"
+                  hint={t(
+                    "calc.kw.psiHint@@Psi Intensity from your armor ({{armor}}) and from mod effects is added automatically. Enter other sources here (weapon, character, buffs). In total, with percent bonuses, the calculation uses {{total}}.",
+                    { armor: psiArmor, total: psiTotal },
+                  )}
+                />
+                <NumberField
+                  id="b-st"
+                  label={t("calc.kw.statusDmg@@Status DMG")}
+                  unit="%"
+                  store={build.bonuses}
+                  field="statusDmg"
+                />
+                <NumberField
+                  id="b-el"
+                  label={t("calc.kw.elementalDmg@@Elemental DMG")}
+                  unit="%"
+                  store={build.bonuses}
+                  field="elementalDmg"
+                  hint={t(
+                    "calc.kw.elementalHint@@Counts for the element of the weapon's keyword (Burn: Blaze, Power Surge: Shock, Frost Vortex: Frost, Unstable Bomber: Blast).",
+                  )}
+                />
+                <NumberField
+                  id="b-kd"
+                  label={
+                    kwName
+                      ? t("calc.kw.keywordDmgOf@@{{name}} DMG", {
+                          name: kwName,
+                        })
+                      : t("calc.kw.keywordDmg@@Keyword DMG")
+                  }
+                  unit="%"
+                  store={build.bonuses}
+                  field="keywordDmg"
+                />
+                <NumberField
+                  id="b-tr"
+                  label={t("calc.kw.trigger@@Trigger chance per shot")}
+                  unit="%"
+                  store={build.bonuses}
+                  field="trigger"
+                  placeholder={triggerPlaceholder}
+                  hint={t(
+                    "calc.kw.triggerHint@@Leave it empty to use the chance from the game data (shown in grey, if the game data has one).",
+                  )}
+                />
+              </div>
+              <p class="text-muted-foreground text-xs">
+                {t(
+                  "calc.kw.psiLine@@Psi Intensity in the calculation: {{total}} (armor: {{armor}}).",
+                  { armor: psiArmor, total: psiTotal },
+                )}
+              </p>
+            </fieldset>
+          </Section>
+        </div>
 
-      {w && res && (
-        <KeywordPanel
+        <ResultPanel
+          weaponName={(w && wd?.names.get(w.id)) || ""}
+          quality={w?.quality ?? 0}
+          pellets={w?.pellets ?? 1}
+          reloadSeconds={w?.reloadSeconds ?? 0}
+          numbers={res}
           view={traitView.value}
-          result={res.r.keyword}
-          override={res.override}
-          weaponBurstDps={res.r.burstDps}
-          weaponSustainedDps={res.r.sustainedDps}
-          totalBurstDps={res.r.totalBurstDps}
-          totalSustainedDps={res.r.totalSustainedDps}
-          psi={res.psi}
-        />
-      )}
-
-      <ModPanel
-        ctx={modCtx}
-        status={modStatus}
-        slots={modSlots}
-        views={modViews}
-      />
-
-      <ArmorPanel
-        ctx={armorCtx}
-        status={armorStatus}
-        result={armorResult}
-        labels={bucketLabels(bucketLabel)}
-      />
-
-      {w && res && (
-        <Card.Root class="lg:col-span-2">
-          <Card.Header class="pb-3">
-            <Card.Title>{t("calc.results@@Results")}</Card.Title>
-            <Card.Description>
-              {t("calc.perBullet@@Per bullet")}
-              {w.pellets > 1 && (
-                <>
-                  {" "}
-                  (
-                  {t("calc.perPellet@@per pellet, {{n}} pellets per shot", {
-                    n: w.pellets,
-                  })}
-                  )
-                </>
+          other={link.compare ? evalB.value : null}
+        >
+          <div
+            q:slot="compare"
+            class={cn(
+              "flex flex-col gap-1.5 rounded-md border px-2.5 py-2",
+              link.compare ? "border-sky-400/40 bg-sky-400/5" : "bg-background",
+            )}
+          >
+            <div class="flex items-center gap-1.5">
+              <span class="flex size-5 shrink-0 items-center justify-center rounded-sm bg-sky-400 text-[11px] font-bold text-zinc-950">
+                B
+              </span>
+              <select
+                class={cn(fieldClass, "h-7 min-w-0 flex-1 px-1.5 text-xs")}
+                aria-label={t("calc.cmp.with@@Compare with build B")}
+                value={link.compare ?? ""}
+                onChange$={(_, el) => setCompare(el.value)}
+              >
+                <option value="" selected={!link.compare}>
+                  {t("calc.cmp.none@@– no comparison –")}
+                </option>
+                {compareOptions
+                  .filter((o) => o.value !== COMPARE_CURRENT)
+                  .map((o) => (
+                    <option
+                      key={o.value}
+                      value={o.value}
+                      selected={o.value === link.compare}
+                    >
+                      {o.label}
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                class="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring flex size-7 shrink-0 items-center justify-center rounded-sm focus-visible:ring-1 focus-visible:outline-hidden"
+                aria-label={t("calc.cmp.snapshot@@Current build as B")}
+                title={t(
+                  "calc.cmp.snapshotHint@@Keep a copy of the build on screen as build B. Then change the build and compare.",
+                )}
+                onClick$={takeSnapshot}
+              >
+                <LuPin class="size-3.5" />
+              </button>
+              <button
+                type="button"
+                class="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring flex size-7 shrink-0 items-center justify-center rounded-sm focus-visible:ring-1 focus-visible:outline-hidden"
+                aria-label={t("calc.cmp.details@@Comparison table")}
+                title={t("calc.cmp.details@@Comparison table")}
+                onClick$={() => (showCompare.value = true)}
+              >
+                <LuTable2 class="size-3.5" />
+              </button>
+              {link.compare && (
+                <button
+                  type="button"
+                  class="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring flex size-7 shrink-0 items-center justify-center rounded-sm focus-visible:ring-1 focus-visible:outline-hidden"
+                  aria-label={t("calc.cmp.stop@@End the comparison")}
+                  title={t("calc.cmp.stop@@End the comparison")}
+                  onClick$={() => (link.compare = null)}
+                >
+                  <LuX class="size-3.5" />
+                </button>
               )}
-              {res.r.falloffFactor < 1 && (
-                <>
-                  {" "}
-                  ·{" "}
-                  {t("calc.falloff@@falloff {{p}}", {
-                    p: p1(res.r.falloffFactor),
-                  })}
-                </>
-              )}
-            </Card.Description>
-          </Card.Header>
-          <Card.Content class="flex flex-col gap-3">
-            <div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
-              <Stat
-                label={t("calc.normal@@Normal hit")}
-                value={n0(res.r.normal)}
-              />
-              <Stat label={t("calc.crit@@Crit")} value={n0(res.r.crit)} />
-              <Stat
-                label={t("calc.weakspot@@Weakspot")}
-                value={n0(res.r.weakspot)}
-              />
-              <Stat
-                label={t("calc.critWeakspot@@Crit + weakspot")}
-                value={n0(res.r.critWeakspot)}
-              />
-              <Stat
-                label={t("calc.average@@Average")}
-                value={n0(res.r.averageHit)}
-              />
             </div>
-            <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <Stat
-                label={
-                  res.r.keyword && res.r.keyword.burstDps > 0
-                    ? t("calc.burstDpsTotal@@Burst DPS (with keyword)")
-                    : t("calc.burstDps@@Burst DPS")
-                }
-                value={n0(res.r.totalBurstDps)}
-                strong
-              />
-              <Stat
-                label={
-                  res.r.keyword && res.r.keyword.sustainedDps > 0
-                    ? t("calc.sustainedDpsTotal@@Sustained DPS (with keyword)")
-                    : t("calc.sustainedDps@@Sustained DPS")
-                }
-                value={n0(res.r.totalSustainedDps)}
-                strong
-              />
-              <Stat
-                label={t("calc.magDamage@@Magazine damage")}
-                value={n0(res.r.magazineDamage)}
-              />
-              <Stat
-                label={t("calc.cycle@@Magazine + reload")}
-                value={`${res.r.magazine} × ${n1(res.r.magazineTime)} s + ${n1(w.reloadSeconds)} s`}
-              />
-            </div>
-            <p class="text-muted-foreground text-xs">
-              {t(
-                "calc.model@@Model: Damage × (1 + Attack %) × (1 + Weapon DMG) × (1 + DMG vs enemy type) × (1 + Crit DMG + Weakspot DMG + Vulnerability). Crit and weakspot are additive. The model is based on community tests, not on the game code. Mods and the weapon trait's keyword are included (see above); the DPS values include the keyword damage.",
-              )}
+            <p class="text-muted-foreground text-[11px] leading-snug text-pretty">
+              {link.compare
+                ? evalB.value
+                  ? t(
+                      "calc.cmp.legend@@Differences: this build compared with B ({{name}}). Green is better.",
+                      { name: compareName },
+                    )
+                  : t(
+                      "calc.cmp.noWeaponB@@Build B has no weapon: nothing to compare.",
+                    )
+                : t(
+                    "calc.cmp.intro@@Compare: pin this build as B, then change one thing.",
+                  )}
             </p>
-          </Card.Content>
-        </Card.Root>
-      )}
+          </div>
+        </ResultPanel>
+      </div>
+
+      <WeaponPicker
+        show={picking}
+        items={weaponOptions}
+        owned={ownedWeapons}
+        selected={build.weaponId}
+        onPick$={choose}
+      />
+      <BuildsDialog
+        show={showBuilds}
+        builds={buildRows}
+        activeId={link.activeId}
+        compare={link.compare}
+        message={transferMessage.value}
+        onLoad$={loadBuild}
+        onRename$={renameSaved}
+        onDuplicate$={duplicateSaved}
+        onDelete$={deleteSaved}
+        onCompare$={setCompare}
+        onNew$={newBuild}
+        onExport$={exportFile}
+        onImport$={importFile}
+      />
+      <InventoryDialog
+        show={showInventory}
+        inventory={inventory}
+        views={inventoryViews}
+        missing={missingItems}
+        onAddCurrent$={addCurrentToInventory}
+      />
+      <CompareDialog
+        show={showCompare}
+        options={compareOptions}
+        selA={compareA}
+        selB={link.compare ?? ""}
+        onSelectB$={setCompare}
+        a={evalA.value}
+        b={link.compare ? evalB.value : null}
+        onSnapshot$={takeSnapshot}
+      />
     </div>
   );
 });

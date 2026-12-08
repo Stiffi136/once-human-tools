@@ -1,9 +1,8 @@
 {
   "armor": {
-    "addBonus": "Add own bonus",
-    "auto": "calculated",
     "change": "Change",
     "choose": "Choose part",
+    "close": "Close",
     "cond": {
       "air": "while airborne",
       "attribute": "attribute value",
@@ -31,22 +30,29 @@
       "targetStatus": "status effect",
       "weaponType": "weapon type"
     },
-    "empty": "No part in this slot.",
+    "emptyNamed": "No part in the slot “{{slot}}”.",
+    "emptySlot": "Empty",
     "heading": "Armor",
     "hint": "Choose the armor parts. Set bonuses follow from the number of pieces of each set. Effects that the calculator can read from the game data are added to the bonuses; conditional effects are on by default with all stacks: set them to your situation.",
     "loadError": "The armor could not be read.",
     "loading": "Loading the armor …",
-    "more": "… {{n}} more, refine the search",
+    "matches": "Matches: {{n}}",
     "noSet": "No set",
     "none": "No part found.",
     "notInModel": "Not in the damage model:",
     "onTarget": "on the target",
     "perStack": "{{v}} per stack, max. {{n}}",
+    "pickAll": "All armor parts",
+    "pickOwned": "Your inventory",
+    "pickOwnedEmpty": "No part for this slot in your inventory yet. Choose a part below and add it with the package button.",
+    "pickTitle": "Choose armor: {{slot}}",
     "pieces": "{{n}} of {{m}} pieces",
     "piecesBadge": "{{n}} pcs",
     "psi": "Psi Intensity of the parts",
     "remove": "Remove",
     "search": "Search part or set name",
+    "setAll": "All sets",
+    "setFilter": "Set",
     "sets": "Set bonuses",
     "skill": "Part effect",
     "slot": {
@@ -57,11 +63,10 @@
       "shoes": "Shoes",
       "top": "Top"
     },
-    "stacks": "Stacks",
     "star": "Stars",
-    "textOnly": "not calculated",
+    "stats": "Base values",
     "tier": "Tier",
     "total": "All armor:",
-    "uptime": "Uptime"
+    "totalNone": "no bonuses yet"
   }
 }

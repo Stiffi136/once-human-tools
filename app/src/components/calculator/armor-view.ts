@@ -1,10 +1,9 @@
 /**
- * Armor in the calculator: slot settings (kept in localStorage), view models with the game
- * texts and evaluated effects, and the bonuses that go into the damage model.
+ * Armor in the calculator: view models with the game texts and evaluated effects, and the
+ * bonuses that go into the damage model. The armor state is in lib/builds.ts.
  * No Qwik code here, so the logic can be tested.
  */
 import {
-  ARMOR_SLOTS,
   type ArmorData,
   type ArmorEffectInstance,
   type ArmorPart,
@@ -16,66 +15,18 @@ import {
   partStats,
   sourceKey,
 } from "../../lib/armor";
-import type { EffectSetting } from "../../lib/buff-effects";
+import type { ArmorSlotState, ArmorState } from "../../lib/builds";
 import { gameText, localize, type Translate } from "../../lib/data";
 import { type BucketValue, sumBuckets } from "../../lib/mods";
-import { customValue, type CustomBonus } from "./mod-view";
+import { customValue } from "./mod-view";
 
-/** localStorage key of the armor state (ArmorState as JSON; the panel reads and writes it). */
-export const ARMOR_STORAGE_KEY = "oh-armor-v1";
-
-export interface ArmorSlotState {
-  slot: ArmorSlot;
-  /** ArmorPart.id (item number of tier 1), null = empty. */
-  id: string | null;
-  tier: number;
-  star: number;
-}
-
-export interface ArmorState {
-  slots: ArmorSlotState[];
-  /** Settings per effect key ("set:1007:3:0", "part:top:0"). Missing = default (on, all stacks, always). */
-  effects: Record<string, EffectSetting>;
-  /** Own bonuses for effects the calculator cannot read, per source key ("set:1007:4", "part:top"). */
-  custom: Record<string, CustomBonus[]>;
-}
-
-export const defaultArmorState = (): ArmorState => ({
-  slots: ARMOR_SLOTS.map((slot) => ({ slot, id: null, tier: 5, star: 1 })),
-  effects: {},
-  custom: {},
-});
-
-/** Restore the state from localStorage data (unknown or broken entries are dropped). */
-export function restoreArmorState(raw: unknown): ArmorState {
-  const out = defaultArmorState();
-  if (!raw || typeof raw !== "object") return out;
-  const r = raw as Partial<ArmorState>;
-  if (Array.isArray(r.slots)) {
-    for (const x of r.slots as Partial<ArmorSlotState>[]) {
-      const s = out.slots.find((y) => y.slot === x?.slot);
-      if (!s) continue;
-      s.id = typeof x.id === "string" ? x.id : null;
-      s.tier =
-        typeof x.tier === "number"
-          ? Math.min(9, Math.max(1, Math.round(x.tier)))
-          : 5;
-      s.star =
-        typeof x.star === "number"
-          ? Math.min(9, Math.max(1, Math.round(x.star)))
-          : 1;
-    }
-  }
-  if (r.effects && typeof r.effects === "object") out.effects = r.effects;
-  if (r.custom && typeof r.custom === "object") {
-    for (const k in r.custom) {
-      const l = r.custom[k];
-      if (Array.isArray(l))
-        out.custom[k] = l.filter((c) => c && typeof c.value === "string");
-    }
-  }
-  return out;
-}
+// the armor state is part of a build: see lib/builds.ts
+export {
+  defaultArmorState,
+  restoreArmorState,
+  type ArmorSlotState,
+  type ArmorState,
+} from "../../lib/builds";
 
 /** An armor part in the picker. */
 export interface ArmorItem {
