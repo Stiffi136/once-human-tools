@@ -83,6 +83,11 @@ export interface ArmorPanelProps {
 export const ArmorPanel = component$<ArmorPanelProps>(
   ({ ctx, status, build, inventory, result, labels }) => {
     const t = inlineTranslate();
+    // text helpers: the inline plugin wants params as `key: variable` pairs
+    const piecesText = (n: number, m: number) =>
+      t("armor.pieces@@{{n}} of {{m}} pieces", { n: n, m: m });
+    const piecesBadge = (n: number) =>
+      t("armor.piecesBadge@@{{n}} pcs", { n: n });
     const fn = useFormatNumber();
     const active = useSignal(0);
     const search = useSignal("");
@@ -206,9 +211,9 @@ export const ArmorPanel = component$<ArmorPanelProps>(
         case "use_heal_item_pre_effect_check":
           return t("armor.cond.item@@item use");
         case "nearby":
-          return t("armor.cond.nearby@@enemies within {{n}} m", { n });
+          return t("armor.cond.nearby@@enemies within {{n}} m", { n: n });
         case "distance":
-          return t("armor.cond.distance@@distance up to {{n}} m", { n });
+          return t("armor.cond.distance@@distance up to {{n}} m", { n: n });
         case "shield":
           return t("armor.cond.shield@@shield");
         case "behind":
@@ -598,10 +603,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                     ))}
                   </span>
                   <span class="text-muted-foreground text-xs tabular-nums">
-                    {t("armor.pieces@@{{n}} of {{m}} pieces", {
-                      n: set.count,
-                      m: set.total,
-                    })}
+                    {piecesText(set.count, set.total)}
                   </span>
                 </div>
                 <ul class="flex flex-col divide-y px-3">
@@ -619,9 +621,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                               : "text-muted-foreground border",
                           )}
                         >
-                          {t("armor.piecesBadge@@{{n}} pcs", {
-                            n: b.pieces,
-                          })}
+                          {piecesBadge(b.pieces)}
                         </span>
                         {b.active && <KindBadge kind={b.kind} />}
                       </div>

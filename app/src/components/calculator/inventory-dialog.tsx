@@ -200,9 +200,7 @@ export const InventoryDialog = component$<InventoryDialogProps>(
             {missing > 0
               ? t(
                   "calc.inv.missing@@Items of this build that are not in the inventory: {{n}}",
-                  {
-                    n: missing,
-                  },
+                  { n: missing },
                 )
               : t(
                   "calc.inv.allThere@@All items of this build are in the inventory.",

@@ -104,6 +104,9 @@ export const TableBrowser = component$<{ meta: Signal<StoredMeta | null> }>(
     ).length;
     const shown = fn(names.value.length);
     const all = fn(total);
+    const moreCount = names.value.length - LIST_MAX;
+    const totalEntries = fn(v?.total ?? 0);
+    const hitCount = fn(v?.hits ?? 0);
     const paneHeight = "h-[calc(100vh-9rem)] min-h-[28rem]";
     const searchClass =
       "border-input bg-background placeholder:text-muted-foreground focus-visible:ring-ring h-8 w-full rounded-md border pr-3 pl-8 text-sm focus-visible:ring-1 focus-visible:outline-hidden";
@@ -140,10 +143,7 @@ export const TableBrowser = component$<{ meta: Signal<StoredMeta | null> }>(
                 />
               </div>
               <span class="text-muted-foreground text-xs tabular-nums">
-                {t("tables.count@@{{n}} of {{m}} tables", {
-                  n: shown,
-                  m: all,
-                })}
+                {t("tables.count@@{{n}} of {{m}} tables", { n: shown, m: all })}
               </span>
             </div>
             <ul class="scroll-thin min-h-0 flex-1 overflow-y-auto py-1 text-[13px]">
@@ -165,7 +165,7 @@ export const TableBrowser = component$<{ meta: Signal<StoredMeta | null> }>(
               {names.value.length > LIST_MAX && (
                 <li class="text-muted-foreground px-3 py-1.5 text-xs">
                   {t("tables.more@@… {{n}} more, refine the search", {
-                    n: names.value.length - LIST_MAX,
+                    n: moreCount,
                   })}
                 </li>
               )}
@@ -201,11 +201,12 @@ export const TableBrowser = component$<{ meta: Signal<StoredMeta | null> }>(
                     {loading.value && t("tables.loading@@Loading …")}
                     {v && !loading.value && (
                       <>
-                        {t("tables.entries@@{{n}} entries", { n: fn(v.total) })}
+                        {t("tables.entries@@{{n}} entries", {
+                          n: totalEntries,
+                        })}
                         {keyFilter.value.trim() && (
                           <>
-                            ,{" "}
-                            {t("tables.hits@@{{n}} matches", { n: fn(v.hits) })}
+                            , {t("tables.hits@@{{n}} matches", { n: hitCount })}
                           </>
                         )}
                         {v.hits > SHOW_MAX && (

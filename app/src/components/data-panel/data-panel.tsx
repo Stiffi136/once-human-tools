@@ -182,6 +182,10 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
     // plain values for the translation params (the inline plugin wants simple expressions)
     const megabytes = m ? fn(Math.round(m.bytes / 1e6)) : "";
     const tableCount = m ? fn(m.tables) : "";
+    const errorMessage = s.kind === "error" ? s.message : "";
+    const translations = m ? m.translations : 0;
+    const failedCount = m ? m.failed.length : 0;
+    const doneTables = s.kind === "done" ? s.tables : 0;
     const iconCount = m ? fn(m.icons ?? 0) : "";
     const iconsWanted = m ? fn(m.iconsWanted ?? 0) : "";
     const iconMegabytes = m
@@ -348,7 +352,7 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
           <Alert.Root look="alert">
             <Alert.Description>
               {t("data.error@@Error while reading: {{message}}", {
-                message: s.message,
+                message: errorMessage,
               })}
             </Alert.Description>
           </Alert.Root>
@@ -432,7 +436,7 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
                 <dd class="text-muted-foreground text-xs tabular-nums">
                   {t(
                     "data.tablesMore@@+ {{translations}} translation files, {{mb}} MB",
-                    { translations: m.translations, mb: megabytes },
+                    { translations: translations, mb: megabytes },
                   )}
                 </dd>
               </div>
@@ -468,13 +472,13 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
             {m.failed.length > 0 && (
               <p class="text-alert text-xs">
                 {t("data.failed@@Errors")}:{" "}
-                {t("data.failedFiles@@{{n}} files", { n: m.failed.length })}
+                {t("data.failedFiles@@{{n}} files", { n: failedCount })}
               </p>
             )}
             {!p && (
               <p class="text-muted-foreground text-xs">
                 {s.kind === "done" &&
-                  t("data.done@@Done: {{n}} tables read.", { n: s.tables })}
+                  t("data.done@@Done: {{n}} tables read.", { n: doneTables })}
                 {s.kind === "current" &&
                   t("data.current@@The data is up to date.")}
                 {s.kind === "ask-rescan" &&

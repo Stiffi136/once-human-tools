@@ -108,7 +108,7 @@ export const SimResult = component$<SimResultProps>((props) => {
       return t("calc.sim.note.orb@@orbs to pick up");
     if (n.startsWith("checker:")) {
       const name = n.slice(8);
-      return t("calc.sim.note.checker@@condition {{name}}", { name });
+      return t("calc.sim.note.checker@@condition {{name}}", { name: name });
     }
     return n;
   };
@@ -210,7 +210,7 @@ export const SimResult = component$<SimResultProps>((props) => {
           {sim && sim.runs > 1 && (
             <div class="text-muted-foreground text-[11px] tabular-nums">
               ± {n0(sim.dpsStd)} · {n0(sim.dpsMin)}–{n0(sim.dpsMax)} ·{" "}
-              {t("calc.sim.runsN@@{{runs}} runs", { runs })}
+              {t("calc.sim.runsN@@{{runs}} runs", { runs: runs })}
             </div>
           )}
         </div>
@@ -228,7 +228,7 @@ export const SimResult = component$<SimResultProps>((props) => {
           </div>
           {sim && props.averageDps > 0 && (
             <div class="text-muted-foreground text-xs tabular-nums">
-              {t("calc.sim.diff@@Simulation {{diff}} %", { diff })}
+              {t("calc.sim.diff@@Simulation {{diff}} %", { diff: diff })}
             </div>
           )}
         </div>
@@ -241,7 +241,9 @@ export const SimResult = component$<SimResultProps>((props) => {
             <span>{t("calc.sim.chart@@DPS over time")}</span>
             <span>
               {peak > top
-                ? t("calc.sim.peak@@highest {{peakText}}", { peakText })
+                ? t("calc.sim.peak@@highest {{peakText}}", {
+                    peakText: peakText,
+                  })
                 : n0(top / 1.08)}
             </span>
           </div>
@@ -368,7 +370,13 @@ export const SimResult = component$<SimResultProps>((props) => {
         <p class="text-muted-foreground text-[11px] tabular-nums">
           {t(
             "calc.sim.counts@@{{shots}} shots, {{procs}} keyword triggers, {{extra}} extra hits, {{reloads}} reloads in {{secs}} s.",
-            { shots, procs, extra, reloads, secs },
+            {
+              shots: shots,
+              procs: procs,
+              extra: extra,
+              reloads: reloads,
+              secs: secs,
+            },
           )}
         </p>
       )}
@@ -456,9 +464,11 @@ export const SimResult = component$<SimResultProps>((props) => {
                       {e.status === "average"
                         ? t(
                             "calc.sim.averageBecause@@Average values, because: {{list}}",
-                            { list },
+                            { list: list },
                           )
-                        : t("calc.sim.limits@@Limits: {{list}}", { list })}
+                        : t("calc.sim.limits@@Limits: {{list}}", {
+                            list: list,
+                          })}
                     </span>
                   )}
                 </li>
@@ -468,7 +478,7 @@ export const SimResult = component$<SimResultProps>((props) => {
           {sim.missing.length > 0 && (
             <p class="text-muted-foreground text-[11px] text-pretty">
               {t("calc.sim.missing@@Reached but not run: {{missingList}}", {
-                missingList,
+                missingList: missingList,
               })}
             </p>
           )}

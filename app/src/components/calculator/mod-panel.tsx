@@ -74,6 +74,10 @@ export interface ModPanelProps {
 export const ModPanel = component$<ModPanelProps>(
   ({ ctx, status, build, inventory, views }) => {
     const t = inlineTranslate();
+    // text helpers: the inline plugin wants params as `key: variable` pairs
+    const coreLevelText = (n: number) =>
+      t("calc.mod.coreLevelShort@@Level {{n}}", { n: n });
+    const levelTag = (n: number) => t("calc.mod.levelTag@@Lv {{n}}", { n: n });
     const fn = useFormatNumber();
     const active = useSignal(0);
     const search = useSignal("");
@@ -202,9 +206,9 @@ export const ModPanel = component$<ModPanelProps>(
         case "item":
           return t("calc.mod.cond.item@@item use");
         case "nearby":
-          return t("calc.mod.cond.nearby@@enemies within {{n}} m", { n });
+          return t("calc.mod.cond.nearby@@enemies within {{n}} m", { n: n });
         case "distance":
-          return t("calc.mod.cond.distance@@distance up to {{n}} m", { n });
+          return t("calc.mod.cond.distance@@distance up to {{n}} m", { n: n });
         case "shield":
           return t("calc.mod.cond.shield@@shield");
         case "behind":
@@ -488,9 +492,7 @@ export const ModPanel = component$<ModPanelProps>(
                               })}
                         {e.key === "core" && (
                           <span class="text-muted-foreground/70 block font-normal">
-                            {t("calc.mod.coreLevelShort@@Level {{n}}", {
-                              n: v.coreLevel,
-                            })}
+                            {coreLevelText(v.coreLevel)}
                           </span>
                         )}
                       </span>
@@ -655,9 +657,7 @@ export const ModPanel = component$<ModPanelProps>(
                         {x.note || x.variant}
                       </span>
                     </span>
-                    <UpgradeTag
-                      text={t("calc.mod.levelTag@@Lv {{n}}", { n: x.level })}
-                    />
+                    <UpgradeTag text={levelTag(x.level)} />
                   </button>
                 ))}
               </PickerGroup>

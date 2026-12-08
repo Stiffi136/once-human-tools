@@ -39,37 +39,37 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
   if (p?.kind === "hit")
     how = t(
       "calc.kw.howHit@@Each trigger deals {{base}} of Attack as weapon DMG (Weapon DMG, crit, weakspot and falloff apply).",
-      { base },
+      { base: base },
     );
   else if (p?.id === "burn")
     how = t(
       "calc.kw.howBurn@@Each stack deals {{base}} of Psi Intensity as status DMG every {{tick}} s for {{dur}} s, up to {{n}} stacks. Each trigger adds a stack and refreshes the duration.",
-      { base, tick, dur, n: stacks },
+      { base: base, tick: tick, dur: dur, n: stacks },
     );
   else if (p?.id === "vortex")
     how = t(
       "calc.kw.howVortex@@Each trigger creates a vortex that deals {{base}} of Psi Intensity as status DMG every {{tick}} s for {{dur}} s, up to {{n}} vortices at the same time.",
-      { base, tick, dur, n: stacks },
+      { base: base, tick: tick, dur: dur, n: stacks },
     );
   else if (p?.kind === "burst")
     how = t(
       "calc.kw.howBurst@@Each trigger deals {{base}} of Psi Intensity as status DMG.",
-      { base },
+      { base: base },
     );
   else if (p?.id === "bullseye")
     how = t(
       "calc.kw.howMark@@Marks the target: Vulnerability +{{base}} for {{dur}} s.",
-      { base, dur },
+      { base: base, dur: dur },
     );
   else if (p?.id === "fortress")
     how = t(
       "calc.kw.howFortress@@Creates an area: Weapon DMG +{{base}} for {{dur}} s inside it.",
-      { base, dur },
+      { base: base, dur: dur },
     );
   else if (p?.id === "fastGunner")
     how = t(
       "calc.kw.howFastGunner@@Per stack: fire rate +{{base}} and Attack +1 % for {{dur}} s, up to {{n}} stacks.",
-      { base, dur, n: stacks },
+      { base: base, dur: dur, n: stacks },
     );
 
   const trig = v.trigger;

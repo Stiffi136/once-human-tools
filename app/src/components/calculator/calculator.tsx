@@ -541,7 +541,9 @@ export const Calculator = component$(() => {
     const name = saved.list.find((b) => b.id === id)?.name ?? "";
     if (
       !confirm(
-        t("calc.build.confirmDelete@@Delete the build “{{name}}”?", { name }),
+        t("calc.build.confirmDelete@@Delete the build “{{name}}”?", {
+          name: name,
+        }),
       )
     )
       return;
@@ -582,7 +584,7 @@ export const Calculator = component$(() => {
     const items = inventory.list.length;
     transferMessage.value = t(
       "calc.build.exported@@Exported. Builds: {{builds}}, items: {{items}}.",
-      { builds, items },
+      { builds: builds, items: items },
     );
   });
 
@@ -596,7 +598,7 @@ export const Calculator = component$(() => {
       const items = r.addedItems;
       transferMessage.value = t(
         "calc.build.imported@@Imported. New builds: {{builds}}, new items: {{items}}.",
-        { builds, items },
+        { builds: builds, items: items },
       );
     } catch (e) {
       const code = e instanceof ImportError ? e.code : "not-json";
@@ -665,10 +667,11 @@ export const Calculator = component$(() => {
     );
   }
   if (state.value === "error") {
+    const message = error.value;
     return (
       <Alert.Root look="alert">
         <Alert.Description>
-          {t("calc.error@@Error: {{message}}", { message: error.value })}
+          {t("calc.error@@Error: {{message}}", { message: message })}
         </Alert.Description>
       </Alert.Root>
     );
