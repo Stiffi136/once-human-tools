@@ -246,6 +246,7 @@ export async function extract({
       blueprints: get("data/gun_blueprint_data"),
       items: get("data/item_data"),
       mods: get("data/new_mod_property_data"),
+      armorBlueprints: get("data/equip_blueprint_data"),
     });
     iconsWanted = wanted.size;
     onProgress({ step: "icons", done: 0 });

@@ -30,6 +30,11 @@ export const ICON_FOLDERS = [
   "all_icon_res/item_icon_new/",
   "all_icon_res/mods_icon_cbt2/", // with sub folders
   "gun_skin/gun_skin/",
+  // armor parts (item_data icon, forge_icon): male first, the fashion folders cover the rest
+  "all_icon_res/armor_icon/male/",
+  "all_icon_res/armor_icon/female/",
+  "all_icon_res/fashion_icon/male/",
+  "all_icon_res/fashion_icon/female/",
 ].map((f) => ROOT + f);
 
 type Row = Record<string, Value>;
@@ -70,13 +75,30 @@ export function modIconNames(mods: Table): Record<string, string> {
   return out;
 }
 
-/** All icon names (cache keys, "icon/<name>") that the weapon and mod tables use. */
-export function collectIconNames(tables: { blueprints?: Table; items?: Table; mods?: Table }): Set<string> {
+/** Icon file names of the armor parts (equip_blueprint_data -> item_data: icon, forge_icon). */
+export function armorIconNames(armorBlueprints: Table, items: Table): string[] {
+  const out: string[] = [];
+  for (const bp in armorBlueprints) {
+    const item = items[String(armorBlueprints[bp]?.equip_item_no ?? "")];
+    if (!item) continue;
+    for (const f of ["icon", "forge_icon"]) if (typeof item[f] === "string" && item[f]) out.push(item[f] as string);
+  }
+  return out;
+}
+
+/** All icon names (cache keys, "icon/<name>") that the weapon, mod and armor tables use. */
+export function collectIconNames(tables: {
+  blueprints?: Table;
+  items?: Table;
+  mods?: Table;
+  armorBlueprints?: Table;
+}): Set<string> {
   const keys = new Set<string>();
   for (const w of Object.values(weaponIconNames(tables.blueprints ?? {}, tables.items ?? {}))) {
     for (const n of [w.icon, w.equip, w.forge]) if (n) keys.add(iconKey(n));
   }
   for (const n of Object.values(modIconNames(tables.mods ?? {}))) keys.add(iconKey(n));
+  for (const n of armorIconNames(tables.armorBlueprints ?? {}, tables.items ?? {})) keys.add(iconKey(n));
   return keys;
 }
 
