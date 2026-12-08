@@ -12,11 +12,13 @@ import {
   entryEffect,
 } from "../../lib/buff-effects";
 import { localize, type Translate } from "../../lib/data";
+import { modHost, type KeywordData } from "../../lib/keywords";
 import {
-  type Bucket,
   type BucketValue,
   type EntryLevel,
+  type KeywordId,
   MOD_SLOTS,
+  type ModelBucket,
   type Mod,
   type ModData,
   type ModSlot,
@@ -30,7 +32,7 @@ import { cleanText, type GameText } from "../../lib/weapons";
 
 /** A bonus the user assigns to a text effect (percent as typed). */
 export interface CustomBonus {
-  bucket: Exclude<Bucket, "other">;
+  bucket: ModelBucket;
   value: string;
 }
 
@@ -83,6 +85,10 @@ export interface ModContext {
   /** Mod list entries for the picker. */
   items: ModItem[];
   byCode: Map<string, Mod>;
+  /** Keywords: hosts of the weapon mod effects and keyword names (null if not loaded). */
+  keywords: KeywordData | null;
+  /** Translated keyword names, e.g. "Burn" / "Verbrennung". */
+  keywordNames: Partial<Record<KeywordId, string>>;
 }
 
 export interface ModItem {
@@ -136,6 +142,7 @@ export function modContext(
   data: ModData,
   ev: BuffEvaluator,
   tr: Translate | null,
+  keywords: KeywordData | null = null,
 ): ModContext {
   const items: ModItem[] = data.mods.map((m) => {
     const { name, variant: suffix } = splitModName(text(m.name, tr));
@@ -155,12 +162,17 @@ export function modContext(
     (a, b) =>
       a.name.localeCompare(b.name) || a.variant.localeCompare(b.variant),
   );
+  const keywordNames: Partial<Record<KeywordId, string>> = {};
+  for (const k of keywords?.list ?? [])
+    keywordNames[k.spec.id] = text(k.name, tr);
   return {
     data,
     ev,
     tr,
     items,
     byCode: new Map(data.mods.map((m) => [m.code, m])),
+    keywords,
+    keywordNames,
   };
 }
 
@@ -168,6 +180,7 @@ async function entryView(
   ctx: ModContext,
   key: string,
   e: EntryLevel | null,
+  host: { buffId: number; holder: "self" | "enemy" } | null = null,
 ): Promise<EntryView> {
   if (!e)
     return {
@@ -179,7 +192,7 @@ async function entryView(
       effects: [],
       locked: true,
     };
-  const r = await entryEffect(ctx.ev, e);
+  const r = await entryEffect(ctx.ev, e, host);
   const desc = formatDesc(String(localize(e.desc, ctx.tr)), e.descValues);
   return {
     key,
@@ -205,8 +218,13 @@ export async function slotView(
   if (!mod) return null;
   const shiny = s.shiny && !!mod.shinyCode;
   const d = modDetails(ctx.data, mod, s.level, shiny);
+  // weapon mod core effects: also the branches of the keyword tree (by mod family)
+  const host =
+    mod.slot === "weapon" && ctx.keywords
+      ? modHost(ctx.keywords, mod.genre)
+      : null;
   const entries = await Promise.all([
-    entryView(ctx, "core", d.core),
+    entryView(ctx, "core", d.core, host),
     ...d.subs.map((e, i) => entryView(ctx, `sub${i}`, e)),
     ...(d.shiny ? [entryView(ctx, "shiny", d.shiny)] : []),
   ]);

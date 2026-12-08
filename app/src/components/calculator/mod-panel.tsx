@@ -9,7 +9,19 @@ import {
 import { cn } from "@qwik-ui/utils";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import { defaultSetting, type Condition } from "../../lib/buff-effects";
-import { MODEL_BUCKETS, type Bucket, type ModSlot } from "../../lib/mods";
+import {
+  GENERAL_BUCKETS,
+  KEYWORD_IDS,
+  MODEL_BUCKETS,
+  isAbsoluteBucket,
+  keywordBucket,
+  parseKeywordBucket,
+  type Bucket,
+  type GeneralBucket,
+  type KeywordStat,
+  type ModSlot,
+  type ModelBucket,
+} from "../../lib/mods";
 import { GameIcon } from "../game-icon/game-icon";
 import { Badge, Button, Card, Checkbox, Input } from "../ui";
 import {
@@ -39,7 +51,25 @@ const MAIN_ATTR = new Set([
   "crit_rate",
   "crit_dam_rate",
   "weak_dam_rate",
+  "attack",
+  "weapon_rpm_add_rate",
+  "weapon_magazine_size",
+  "skill_power",
+  "attack_type_dam_add_rate_dot",
+  "element_type_dam_add_rate_fire",
+  "element_type_dam_add_rate_ice",
+  "element_type_dam_add_rate_lightning",
+  "element_type_dam_add_rate_explode",
 ]);
+
+/** Buckets for own bonuses: the general ones and DMG / trigger chance per keyword. */
+const CUSTOM_BUCKETS: ModelBucket[] = [
+  ...GENERAL_BUCKETS,
+  ...KEYWORD_IDS.flatMap((id) => [
+    keywordBucket(id, "dmg"),
+    keywordBucket(id, "chance"),
+  ]),
+];
 
 const selectClass =
   "border-input bg-background rounded-base h-9 border px-2 text-sm focus-visible:outline-none focus-visible:ring-2";
@@ -83,6 +113,11 @@ export const ModPanel = component$<ModPanelProps>(
 
     const p1 = (x: number, sign = true) =>
       `${sign && x > 0 ? "+" : ""}${fn(x * 100, { maximumFractionDigits: 1 })} %`;
+    /** Value of a bucket: percent, or a plain number (stacks, Psi Intensity). */
+    const bv = (b: Bucket, x: number) =>
+      isAbsoluteBucket(b)
+        ? `${x > 0 ? "+" : ""}${fn(x, { maximumFractionDigits: 2 })}`
+        : p1(x);
 
     const slotLabel: Record<ModSlot, string> = {
       weapon: t("calc.mod.slot.weapon@@Weapon"),
@@ -93,13 +128,44 @@ export const ModPanel = component$<ModPanelProps>(
       bottoms: t("calc.mod.slot.bottoms@@Bottoms"),
       shoes: t("calc.mod.slot.shoes@@Shoes"),
     };
-    const bucketLabel: Record<Exclude<Bucket, "other">, string> = {
+    const generalLabel: Record<GeneralBucket, string> = {
       weaponDmg: t("calc.weaponDmg@@Weapon DMG"),
       critRate: t("calc.critRate@@Crit rate"),
       critDmg: t("calc.critDmg@@Crit DMG"),
       weakspotDmg: t("calc.weakspotDmg@@Weakspot DMG"),
       enemyDmg: t("calc.enemyDmg@@DMG vs enemy type"),
       vulnerability: t("calc.vulnerability@@Vulnerability"),
+      attackPct: t("calc.bucket.attackPct@@Attack"),
+      fireRate: t("calc.fireRate@@Fire rate"),
+      magazinePct: t("calc.magazine@@Magazine"),
+      psiIntensity: t("calc.kw.psi@@Psi Intensity"),
+      psiPct: t("calc.bucket.psiPct@@Psi Intensity %"),
+      statusDmg: t("calc.kw.statusDmg@@Status DMG"),
+      blazeDmg: t("calc.bucket.blazeDmg@@Blaze DMG"),
+      frostDmg: t("calc.bucket.frostDmg@@Frost DMG"),
+      shockDmg: t("calc.bucket.shockDmg@@Shock DMG"),
+      blastDmg: t("calc.bucket.blastDmg@@Blast DMG"),
+    };
+    const statLabel: Record<KeywordStat, string> = {
+      dmg: t("calc.kwStat.dmg@@DMG"),
+      chance: t("calc.kwStat.chance@@trigger chance"),
+      critRate: t("calc.kwStat.critRate@@crit rate"),
+      critDmg: t("calc.kwStat.critDmg@@crit DMG"),
+      weakspotDmg: t("calc.kwStat.weakspotDmg@@weakspot DMG"),
+      base: t("calc.kwStat.base@@base multiplier"),
+      stacks: t("calc.kwStat.stacks@@max stacks"),
+      duration: t("calc.kwStat.duration@@duration"),
+      frequency: t("calc.kwStat.frequency@@tick rate"),
+      critEnable: t("calc.kwStat.critEnable@@can crit"),
+      count: t("calc.kwStat.count@@trigger count"),
+    };
+    const allKeywords = t("calc.kw.all@@All keywords");
+    const bucketLabel = (b: ModelBucket): string => {
+      const k = parseKeywordBucket(b);
+      if (!k) return generalLabel[b as GeneralBucket] ?? b;
+      const name =
+        k.id === "all" ? allKeywords : (ctx.value?.keywordNames[k.id] ?? k.id);
+      return `${name} ${statLabel[k.stat]}`;
     };
     const condLabel = (c: Condition): string => {
       switch (c.id) {
@@ -176,14 +242,18 @@ export const ModPanel = component$<ModPanelProps>(
             />
             <span class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <span class="font-medium">
-                {bucketLabel[e.bucket as Exclude<Bucket, "other">]}
-                {!MAIN_ATTR.has(e.attr) && ` (${e.attrName})`}{" "}
-                {e.value !== 0 && p1(e.value)}
+                {parseKeywordBucket(e.bucket)
+                  ? e.attrName
+                  : bucketLabel(e.bucket as ModelBucket)}
+                {!parseKeywordBucket(e.bucket) &&
+                  !MAIN_ATTR.has(e.attr) &&
+                  ` (${e.attrName})`}{" "}
+                {e.value !== 0 && bv(e.bucket, e.value)}
                 {e.perStack !== 0 && (
                   <>
                     {e.value !== 0 && " "}
                     {t("calc.mod.perStack@@{{v}} per stack, max. {{n}}", {
-                      v: p1(e.perStack),
+                      v: bv(e.bucket, e.perStack),
                       n: e.maxStacks,
                     })}
                   </>
@@ -533,9 +603,9 @@ export const ModPanel = component$<ModPanelProps>(
                             (x.bucket = el.value as typeof x.bucket)
                           }
                         >
-                          {MODEL_BUCKETS.map((b) => (
+                          {CUSTOM_BUCKETS.map((b) => (
                             <option key={b} value={b} selected={b === x.bucket}>
-                              {bucketLabel[b]}
+                              {bucketLabel(b)}
                             </option>
                           ))}
                         </select>
@@ -584,7 +654,7 @@ export const ModPanel = component$<ModPanelProps>(
             </span>
             {MODEL_BUCKETS.filter((b) => totals.value[b] !== 0).map((b) => (
               <span key={b} class="tabular-nums">
-                {bucketLabel[b]} {p1(totals.value[b])}
+                {bucketLabel(b)} {bv(b, totals.value[b])}
               </span>
             ))}
             {MODEL_BUCKETS.every((b) => totals.value[b] === 0) && (

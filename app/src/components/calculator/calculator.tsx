@@ -14,20 +14,36 @@ import { cn } from "@qwik-ui/utils";
 import { inlineTranslate, useFormatNumber, useSpeakLocale } from "qwik-speak";
 import { BuffEvaluator } from "../../lib/buff-effects";
 import { computeDamage } from "../../lib/damage";
-import { localize, tableByKey, translator, weaponIcons } from "../../lib/data";
+import {
+  localize,
+  tableByKey,
+  translator,
+  weaponIcons,
+  type Translate,
+} from "../../lib/data";
+import {
+  cleanKeywordMarkup,
+  keywordBonusesOf,
+  keywordOfStatus,
+  loadKeywords,
+  traitText,
+  traitTrigger,
+  type KeywordData,
+} from "../../lib/keywords";
 import { loadMeta } from "../../lib/store";
 import type { WeaponIconNames } from "../../lib/icons";
-import { loadMods } from "../../lib/mods";
+import { formatDesc, loadMods, sumBuckets } from "../../lib/mods";
 import { cleanText, loadWeapons, type Weapon } from "../../lib/weapons";
 import { gameLang, routePath } from "../../speak-config";
 import { Badge, Button, Card, Input, Label } from "../ui";
 import { GameIcon } from "../game-icon/game-icon";
+import { KeywordPanel, type TraitView } from "./keyword-panel";
 import { ModPanel } from "./mod-panel";
 import {
   defaultSlots,
   modContext,
-  modTotals,
   restoreSlots,
+  slotBonuses,
   type ModContext,
   type ModSlotState,
   type SlotView,
@@ -53,6 +69,15 @@ interface Bonuses {
   vulnerability: string;
   weakspotHitRate: string;
   distance: string;
+  /** Psi Intensity (flat), the base of status damage. */
+  psi: string;
+  statusDmg: string;
+  /** Elemental DMG of the keyword's element. */
+  elementalDmg: string;
+  /** DMG bonus of the weapon's keyword (Burn DMG, Shrapnel DMG, ...). */
+  keywordDmg: string;
+  /** Trigger chance per shot in %, empty = from the game data. */
+  trigger: string;
 }
 
 const DEFAULT_BONUSES: Bonuses = {
@@ -64,6 +89,11 @@ const DEFAULT_BONUSES: Bonuses = {
   vulnerability: "0",
   weakspotHitRate: "0",
   distance: "",
+  psi: "0",
+  statusDmg: "0",
+  elementalDmg: "0",
+  keywordDmg: "0",
+  trigger: "",
 };
 
 interface Settings {
@@ -154,6 +184,14 @@ export const Calculator = component$(() => {
   const modStatus = useSignal<"loading" | "ready" | "error">("loading");
   const modSlots = useStore<{ list: ModSlotState[] }>({ list: defaultSlots() });
   const modViews = useSignal<(SlotView | null)[]>([]);
+  const kwCtx = useSignal<
+    NoSerialize<{
+      data: KeywordData;
+      ev: BuffEvaluator;
+      tr: Translate | null;
+    }>
+  >();
+  const traitView = useSignal<TraitView | null>(null);
 
   // eslint-disable-next-line qwik/no-use-visible-task -- IndexedDB and localStorage are browser-only
   useVisibleTask$(async () => {
@@ -197,13 +235,19 @@ export const Calculator = component$(() => {
       void weaponIcons()
         .then((x) => (icons.value = x))
         .catch(() => {});
-      // mods load in the background: the weapon part works without them
+      // keywords and mods load in the background: the weapon part works without them
+      const ev = new BuffEvaluator(tableByKey);
       void (async () => {
+        let keywords: KeywordData | null = null;
+        try {
+          keywords = await loadKeywords(tableByKey);
+          kwCtx.value = noSerialize({ data: keywords, ev, tr });
+        } catch {
+          // without keywords the weapon traits are not calculated
+        }
         try {
           const data = await loadMods(tableByKey);
-          modCtx.value = noSerialize(
-            modContext(data, new BuffEvaluator(tableByKey), tr),
-          );
+          modCtx.value = noSerialize(modContext(data, ev, tr, keywords));
           modStatus.value = "ready";
         } catch {
           modStatus.value = "error";
@@ -259,6 +303,62 @@ export const Calculator = component$(() => {
     () => weapons.value?.list.find((w) => w.id === weaponId.value) ?? null,
   );
 
+  // keyword of the selected weapon: trait text, keyword values, trigger
+  useTask$(async ({ track }) => {
+    const w = track(() => selected.value);
+    const c = track(() => kwCtx.value);
+    if (!w?.trait || !c) {
+      traitView.value = null;
+      return;
+    }
+    const trait = w.trait;
+    const k = keywordOfStatus(c.data, trait.keywordStatus);
+    const [trigger, txt] = await Promise.all([
+      k && trait.buffId
+        ? traitTrigger(c.ev, trait.buffId, k.buffId)
+        : Promise.resolve({
+            kind: "none" as const,
+            chance: 0,
+            usesChanceBonus: false,
+          }),
+      trait.buffId ? traitText(tableByKey, trait.buffId) : null,
+    ]);
+    const tx = (v: Parameters<typeof localize>[0]) =>
+      cleanText(String(localize(v, c.tr)));
+    // the trait's own attribute changes: static ones count, conditional ones are listed
+    const own = trait.buffId ? await c.ev.evaluate(trait.buffId, 1) : null;
+    const bonuses: TraitView["bonuses"] = [];
+    const notIncluded: string[] = [];
+    for (const e of own?.effects ?? []) {
+      const name = tx(c.data.attrName(e.attr));
+      const static_ =
+        !e.conditions.length && !e.duration && e.target === "self";
+      if (e.bucket !== "other" && static_)
+        bonuses.push({
+          bucket: e.bucket,
+          attr: e.attr,
+          value: e.value + e.perStack * e.maxStacks,
+          name,
+        });
+      else if (e.bucket !== "other" && !notIncluded.includes(name))
+        notIncluded.push(name);
+    }
+    traitView.value = {
+      traitName: weapons.value?.traits.get(w.id) ?? trait.code,
+      traitText: txt
+        ? cleanKeywordMarkup(
+            formatDesc(String(localize(txt.desc, c.tr)), txt.values),
+          )
+        : "",
+      keyword: k?.spec.id ?? null,
+      keywordName: k ? tx(k.name) : "",
+      params: k ? { ...k.params } : null,
+      trigger: { ...trigger },
+      bonuses,
+      notIncluded,
+    };
+  });
+
   const result = useComputed$(() => {
     const w = selected.value;
     if (!w) return null;
@@ -269,7 +369,28 @@ export const Calculator = component$(() => {
     const distance = bonuses.distance.trim()
       ? Number.parseFloat(bonuses.distance.replace(",", "."))
       : undefined;
-    const m = modTotals(modViews.value, modSlots.list);
+    const tv = traitView.value;
+    const m = sumBuckets([
+      ...slotBonuses(modViews.value, modSlots.list),
+      ...(tv?.bonuses ?? []),
+    ]);
+    const kp = tv?.params ?? null;
+    const override = bonuses.trigger.trim() ? pct(bonuses.trigger) : null;
+    let keyword = null;
+    if (kp && tv) {
+      const kb = keywordBonusesOf(m, kp.id);
+      kb.dmg += pct(bonuses.keywordDmg);
+      keyword = {
+        params: kp,
+        bonuses: kb,
+        chance: override ?? tv.trigger.chance,
+        usesChanceBonus:
+          tv.trigger.usesChanceBonus ||
+          (override !== null && tv.trigger.kind !== "hit"),
+      };
+    }
+    const elem = pct(bonuses.elementalDmg);
+    const kwElem = kp?.element;
     const r = computeDamage({
       attack,
       pellets: w.pellets,
@@ -286,8 +407,27 @@ export const Calculator = component$(() => {
       weakspotHitRate: pct(bonuses.weakspotHitRate),
       distance: Number.isFinite(distance) ? distance : undefined,
       falloff: w.falloff,
+      attackPct: m.attackPct,
+      fireRate: m.fireRate,
+      magazinePct: m.magazinePct,
+      psiIntensity:
+        (Number.parseFloat(bonuses.psi.replace(",", ".")) || 0) +
+        m.psiIntensity,
+      psiPct: m.psiPct,
+      statusDmg: pct(bonuses.statusDmg) + m.statusDmg,
+      elementalDmg: {
+        blaze: m.blazeDmg + (kwElem === "blaze" ? elem : 0),
+        frost: m.frostDmg + (kwElem === "frost" ? elem : 0),
+        shock: m.shockDmg + (kwElem === "shock" ? elem : 0),
+        blast: m.blastDmg + (kwElem === "blast" ? elem : 0),
+      },
+      keyword,
     });
-    return { attack, tier: tierRow.tier, starRow, r };
+    const psi =
+      ((Number.parseFloat(bonuses.psi.replace(",", ".")) || 0) +
+        m.psiIntensity) *
+      (1 + m.psiPct);
+    return { attack, tier: tierRow.tier, starRow, r, override, psi };
   });
 
   const choose = $((id: string) => {
@@ -352,6 +492,7 @@ export const Calculator = component$(() => {
   const kinds = weapons.value?.kinds;
   const res = result.value;
   const list = filtered.value;
+  const kwName = traitView.value?.keyword ? traitView.value.keywordName : "";
 
   return (
     <div class="grid gap-4 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
@@ -597,8 +738,70 @@ export const Calculator = component$(() => {
               field="distance"
             />
           </div>
+          <span class="text-muted-foreground text-xs font-medium">
+            {t("calc.kw.inputs@@Keyword and status damage")}
+          </span>
+          <div class="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <NumberField
+              id="b-psi"
+              label={t("calc.kw.psi@@Psi Intensity")}
+              unit=""
+              store={bonuses}
+              field="psi"
+            />
+            <NumberField
+              id="b-st"
+              label={t("calc.kw.statusDmg@@Status DMG")}
+              unit="%"
+              store={bonuses}
+              field="statusDmg"
+            />
+            <NumberField
+              id="b-el"
+              label={t("calc.kw.elementalDmg@@Elemental DMG")}
+              unit="%"
+              store={bonuses}
+              field="elementalDmg"
+            />
+            <NumberField
+              id="b-kd"
+              label={
+                kwName
+                  ? t("calc.kw.keywordDmgOf@@{{name}} DMG", { name: kwName })
+                  : t("calc.kw.keywordDmg@@Keyword DMG")
+              }
+              unit="%"
+              store={bonuses}
+              field="keywordDmg"
+            />
+            <NumberField
+              id="b-tr"
+              label={t("calc.kw.trigger@@Trigger chance per shot")}
+              unit="%"
+              store={bonuses}
+              field="trigger"
+            />
+          </div>
+          <p class="text-muted-foreground text-xs">
+            {t(
+              "calc.kw.inputHint@@Psi Intensity comes from your armor. Elemental DMG counts for the element of the weapon's keyword (Burn: Blaze, Power Surge: Shock, Frost Vortex: Frost, Unstable Bomber: Blast). Leave the trigger chance empty to use the value from the game data.",
+            )}
+          </p>
         </Card.Content>
       </Card.Root>
+
+      {w && res && (
+        <KeywordPanel
+          view={traitView.value}
+          result={res.r.keyword}
+          override={res.override}
+          weaponBurstDps={res.r.burstDps}
+          weaponSustainedDps={res.r.sustainedDps}
+          totalBurstDps={res.r.totalBurstDps}
+          totalSustainedDps={res.r.totalSustainedDps}
+          psi={res.psi}
+        />
+      )}
 
       <ModPanel
         ctx={modCtx}
@@ -656,13 +859,21 @@ export const Calculator = component$(() => {
             </div>
             <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <Stat
-                label={t("calc.burstDps@@Burst DPS")}
-                value={n0(res.r.burstDps)}
+                label={
+                  res.r.keyword && res.r.keyword.burstDps > 0
+                    ? t("calc.burstDpsTotal@@Burst DPS (with keyword)")
+                    : t("calc.burstDps@@Burst DPS")
+                }
+                value={n0(res.r.totalBurstDps)}
                 strong
               />
               <Stat
-                label={t("calc.sustainedDps@@Sustained DPS")}
-                value={n0(res.r.sustainedDps)}
+                label={
+                  res.r.keyword && res.r.keyword.sustainedDps > 0
+                    ? t("calc.sustainedDpsTotal@@Sustained DPS (with keyword)")
+                    : t("calc.sustainedDps@@Sustained DPS")
+                }
+                value={n0(res.r.totalSustainedDps)}
                 strong
               />
               <Stat
@@ -671,12 +882,12 @@ export const Calculator = component$(() => {
               />
               <Stat
                 label={t("calc.cycle@@Magazine + reload")}
-                value={`${n1(res.r.magazineTime)} s + ${n1(w.reloadSeconds)} s`}
+                value={`${res.r.magazine} × ${n1(res.r.magazineTime)} s + ${n1(w.reloadSeconds)} s`}
               />
             </div>
             <p class="text-muted-foreground text-xs">
               {t(
-                "calc.model@@Model: Damage × (1 + Weapon DMG) × (1 + DMG vs enemy type) × (1 + Crit DMG + Weakspot DMG + Vulnerability). Crit and weakspot are additive. The model is based on community tests, not on the game code. Mods are included (see above); weapon traits and status effects are not included yet.",
+                "calc.model@@Model: Damage × (1 + Attack %) × (1 + Weapon DMG) × (1 + DMG vs enemy type) × (1 + Crit DMG + Weakspot DMG + Vulnerability). Crit and weakspot are additive. The model is based on community tests, not on the game code. Mods and the weapon trait's keyword are included (see above); the DPS values include the keyword damage.",
               )}
             </p>
           </Card.Content>
