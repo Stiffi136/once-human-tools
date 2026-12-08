@@ -97,7 +97,11 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
     const pick = $(async () => {
       if (progress.value) return;
       if (!picker.value) {
-        inputRef.value?.click();
+        const el = inputRef.value;
+        if (!el) return;
+        // set here, not as a JSX attribute: a client-side re-render drops the attribute
+        el.webkitdirectory = true;
+        el.click();
         return;
       }
       try {
@@ -263,7 +267,6 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
             type="file"
             hidden
             ref={inputRef}
-            {...({ webkitdirectory: "" } as object)}
             onChange$={async (_, el) => {
               const files = filesFromInput(el.files ?? []);
               el.value = "";
