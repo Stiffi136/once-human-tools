@@ -67,19 +67,19 @@ describe.skipIf(!haveGame)("extraction from the game files", () => {
       wasm: fs.readFileSync(WASM),
     });
     expect(meta.failed).toEqual([]);
-    expect(meta.tables).toBeGreaterThan(1800);
+    expect(meta.tables).toBeGreaterThan(2600);
     expect(meta.svn).toBeTypeOf("number");
 
     const diffs: string[] = [];
     let compared = 0;
     for (const [key, blob] of items) {
       const [kind, name] = key.split("/");
-      const ref = path.join(
-        GF,
-        "json",
-        kind === "data" ? "game_common/data" : "translate",
-        name + ".json",
-      );
+      const dir = {
+        data: "game_common/data",
+        client: "client_data",
+        translate: "translate",
+      }[kind]!;
+      const ref = path.join(GF, "json", dir, name + ".json");
       if (!fs.existsSync(ref)) continue; // the Python tools could not decode it either
       let got: Value;
       try {
@@ -93,6 +93,6 @@ describe.skipIf(!haveGame)("extraction from the game files", () => {
       compared++;
     }
     expect(diffs).toEqual([]);
-    expect(compared).toBeGreaterThan(1800);
+    expect(compared).toBeGreaterThan(2600);
   });
 });

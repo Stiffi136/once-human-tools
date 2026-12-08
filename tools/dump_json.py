@@ -3,7 +3,7 @@
 
 Usage: python3 tools/dump_json.py [src_dir] [out_dir]
 Default: gamefiles/scripts_out -> gamefiles/json
-Decodes game_common/data/*.pyc and translate/*.pyc.
+Decodes game_common/data/*.pyc, client_data/*.pyc and translate/*.pyc.
 """
 import glob
 import json
@@ -18,7 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def main(src, out):
     ok = fail = 0
-    for sub in ["game_common/data", "translate"]:
+    for sub in ["game_common/data", "client_data", "translate"]:
         os.makedirs(os.path.join(out, sub), exist_ok=True)
         for f in sorted(glob.glob(os.path.join(src, sub, "*.pyc"))):
             name = os.path.basename(f)[:-4]

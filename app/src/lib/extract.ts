@@ -4,6 +4,7 @@
  *
  * Output items (key -> bindict blob):
  *   "data/<table>"        game_common/data/<table>.pyc
+ *   "client/<table>"      client_data/<table>.pyc (client-side tables, e.g. bullet patterns)
  *   "translate/<file>"    translate/<file>.pyc (only the chosen languages)
  */
 import { readIndex, type NpkEntry } from "./npk";
@@ -89,6 +90,9 @@ export async function findDicts(exe: InputFile, onProgress?: (done: number) => v
 function wanted(path: string, langs: string[]): string | null {
   if (path.startsWith("game_common/data/") && path.endsWith(".pyc") && path.split("/").length === 3) {
     return "data/" + path.slice(17, -4);
+  }
+  if (path.startsWith("client_data/") && path.endsWith(".pyc") && path.split("/").length === 2) {
+    return "client/" + path.slice(12, -4);
   }
   const m = /^translate\/(translate_data_([a-z_]+?)(?:_v\d+)?)\.pyc$/.exec(path);
   if (m && langs.includes(m[2])) return "translate/" + m[1];
@@ -189,7 +193,7 @@ export async function extract({
     svn: version?.svn_no ?? null,
     packageType: version?.package_type ?? null,
     langs,
-    tables: items.filter(([k]) => k.startsWith("data/")).length,
+    tables: items.filter(([k]) => k.startsWith("data/") || k.startsWith("client/")).length,
     translations: items.filter(([k]) => k.startsWith("translate/")).length,
     failed,
     bytes: items.reduce((s, [, b]) => s + b.length, 0),
