@@ -19,7 +19,7 @@
  * become conditions. Everything else is reported as text.
  */
 import type { Value } from "./bindict";
-import { bucketOf, type Bucket } from "./mods";
+import { bucketOf, bucketOfBase, isAbsoluteBucket, type Bucket } from "./mods";
 import type { GetTable } from "./weapons";
 
 type Obj = Record<string, Value>;
@@ -44,6 +44,8 @@ export interface AttrEffect {
   conditions: Condition[];
   /** "enemy": the buff is cast on the target (debuff). */
   target: "self" | "enemy";
+  /** "buff:node" of the change: equal effects of different nodes add up (e.g. +15 % each second). */
+  source?: string;
 }
 
 export type BuffEffect =
@@ -236,10 +238,53 @@ export class BuffEvaluator {
 
   /** Effects of a buff at a level. */
   evaluate(buffId: number, level: number): Promise<BuffEffect> {
-    const key = `${buffId}/${level}`;
+    return this.cached(`${buffId}/${level}`, () => this.collect(buffId, level, [], "self", 0, new Set(), null));
+  }
+
+  /**
+   * Effects that a buff (a weapon mod core effect) has through another buff's tree (the
+   * keyword buff): many weapon mod effects are branches of the keyword trees behind a check
+   * "buff X exists" (e.g. Shoot Out: Fast Gunner casts 580901100 when 580901000 exists).
+   * Values the branch reads from the mod's blackboard (NodeGetTargetBBFloatData) come from
+   * the mod buff at its level. `hostHolder`: who holds the keyword buff (the target for
+   * status keywords and The Bull's Eye, the player for Fast Gunner and Fortress Warfare).
+   */
+  evaluateLinked(
+    buffId: number,
+    level: number,
+    hostBuffId: number,
+    hostHolder: "self" | "enemy" = "self",
+  ): Promise<BuffEffect> {
+    return this.cached(`${buffId}/${level}@${hostBuffId}/${hostHolder}`, () =>
+      this.collect(
+        hostBuffId,
+        1,
+        [{ id: "keyword" }],
+        hostHolder,
+        0,
+        new Set(),
+        { gate: buffId, bb: { buffId, level } },
+        // the player casts the keyword buff (on the target for status keywords)
+        "self",
+      ),
+    );
+  }
+
+  /** Resolved logic tree of a buff level (for other readers, e.g. the weapon trait triggers). */
+  async treeOf(buffId: number, level = 1): Promise<{ entry: number; nodes: Record<string, Obj> } | null> {
+    const { tree } = await this.resolve(buffId, level);
+    return tree ? { entry: tree.entry, nodes: tree.nodes as Record<string, Obj> } : null;
+  }
+
+  /** Buff record of a buff level (buff_params, logic_tree_data). */
+  async infoOf(buffId: number, level = 1): Promise<Obj | null> {
+    return (await this.resolve(buffId, level)).info;
+  }
+
+  private cached(key: string, run: () => Promise<{ effects: AttrEffect[]; unresolved: boolean }>): Promise<BuffEffect> {
     let r = this.results.get(key);
     if (!r) {
-      r = this.collect(buffId, level, [], "self", 0, new Set()).then(({ effects, unresolved }) => {
+      r = run().then(({ effects, unresolved }) => {
         const merged = mergeEffects(effects);
         const auto = merged.some((e) => e.bucket !== "other" && e.target === "self");
         return { kind: auto ? "auto" : "text", effects: merged, unresolved };
@@ -249,6 +294,23 @@ export class BuffEvaluator {
     return r;
   }
 
+  /** Value a buff saves on its blackboard (NodeBBSaveFloatData bb_key <- constant) at a level. */
+  private async bbValue(buffId: number, level: number, key: string): Promise<number | undefined> {
+    const { tree } = await this.resolve(buffId, level);
+    if (!tree) return undefined;
+    for (const id in tree.nodes) {
+      const n = tree.nodes[id];
+      if (n.effect_params?.type !== "NodeBBSaveFloatData" || n.effect_params.params?.bb_key !== key) continue;
+      const link = n.in_data_pin?.data;
+      const src = Array.isArray(link) && link.length ? tree.nodes[String(num(link[0]))] : undefined;
+      const t = src?.effect_params?.type;
+      if (t === "NodeConstFloat" || t === "NodeConstInt") return num(src?.effect_params?.params?.value);
+      const arg = n.in_data_args?.data;
+      if (typeof arg === "number") return arg;
+    }
+    return undefined;
+  }
+
   private async collect(
     buffId: number,
     level: number,
@@ -256,6 +318,9 @@ export class BuffEvaluator {
     target: "self" | "enemy",
     depth: number,
     seen: Set<number>,
+    link: Link | null,
+    /** Who cast this buff (NodeGetCasterID); the holder unless known (linked keyword trees). */
+    caster: "self" | "enemy" = target,
   ): Promise<{ effects: AttrEffect[]; unresolved: boolean }> {
     const effects: AttrEffect[] = [];
     let unresolved = false;
@@ -271,33 +336,108 @@ export class BuffEvaluator {
     // independent copies of the buff (each with its own duration), e.g. "stacks up to 3 times"
     const copies = num(bp.multi_buff_limit, 1);
 
-    const data = (id: number): number | undefined => {
+    // blackboard values of the linked mod buff, read before the walk (the walk is synchronous)
+    const bb = new Map<string, number>();
+    if (link) {
+      for (const id in tree.nodes) {
+        const p = tree.nodes[id].effect_params;
+        if (p?.type !== "NodeGetTargetBBFloatData") continue;
+        const src = num(p.params?.buff_id);
+        const key = String(p.params?.bb_key ?? "");
+        const { buffId: b, level: l } = link.bb;
+        // the mod's own record or its level variant (B + L) * 100; other level variants are absent
+        const own = src === b || src === (b + l) * 100;
+        const isVariant = Math.floor(src / 100) > b && Math.floor(src / 100) <= b + 99 && src % 100 === 0;
+        if (own) bb.set(id, (await this.bbValue(b, l, key)) ?? NaN);
+        else if (isVariant) bb.set(id, 0);
+      }
+    }
+
+    /** Value of a data pin: fixed part and part per stack of this buff (undefined = unknown). */
+    type Sym = { fixed: number; perStack: number };
+    const expr = (id: number, guard = 0): Sym | undefined => {
+      if (guard > 12) return undefined;
       const n = tree.nodes[String(id)];
       const type = n?.effect_params?.type ?? "";
       const p = n?.effect_params?.params ?? {};
-      if (type === "NodeConstFloat" || type === "NodeConstInt") return num(p.value);
-      if (type === "NodeIntToFloat" || type === "NodeCast") return input(n, type === "NodeCast" ? "value" : "data");
-      return undefined;
+      const pin = (name: string): Sym | undefined => {
+        const l = n?.in_data_pin?.[name];
+        if (Array.isArray(l) && l.length) return expr(num(l[0]), guard + 1);
+        const arg = n?.in_data_args?.[name];
+        return typeof arg === "number" ? { fixed: arg, perStack: 0 } : undefined;
+      };
+      switch (type) {
+        case "NodeConstFloat":
+        case "NodeConstInt":
+          return { fixed: num(p.value), perStack: 0 };
+        case "NodeIntToFloat":
+          return pin("data");
+        case "NodeCast":
+          return pin("value");
+        case "NodeGetBuffStack":
+          return { fixed: 0, perStack: 1 };
+        case "NodeGetTargetBBFloatData": {
+          const v = bb.get(String(id));
+          return v === undefined || Number.isNaN(v) ? undefined : { fixed: v, perStack: 0 };
+        }
+        case "NodeBBFloatCalculation": {
+          const a = pin("data1");
+          const b = pin("data2");
+          if (!a || !b) return undefined;
+          switch (num(p.operation)) {
+            case 0:
+              return { fixed: a.fixed + b.fixed, perStack: a.perStack + b.perStack };
+            case 1:
+              if (!a.perStack) return { fixed: a.fixed * b.fixed, perStack: a.fixed * b.perStack };
+              if (!b.perStack) return { fixed: a.fixed * b.fixed, perStack: a.perStack * b.fixed };
+              return undefined;
+            case 2:
+              return { fixed: a.fixed - b.fixed, perStack: a.perStack - b.perStack };
+            case 3:
+              return b.fixed && !b.perStack ? { fixed: a.fixed / b.fixed, perStack: a.perStack / b.fixed } : undefined;
+            default:
+              return undefined;
+          }
+        }
+        default:
+          return undefined;
+      }
     };
-    const input = (n: TreeNode | undefined, pin: string): number | undefined => {
-      const link = n?.in_data_pin?.[pin];
-      if (Array.isArray(link) && link.length) return data(num(link[0]));
-      const arg = n?.in_data_args?.[pin];
-      return typeof arg === "number" ? arg : undefined;
-    };
-    /** Target of a cast: the holder (self) or someone from an event (enemy unless it is us). */
+    /** Target of a cast: the holder, the caster, or someone from an event (enemy unless it is us). */
     const castTarget = (n: TreeNode): "self" | "enemy" => {
-      const link = n.in_data_pin?.target_uid;
-      if (!Array.isArray(link) || !link.length) return target;
-      const src = tree.nodes[String(link[0])]?.effect_params?.type ?? "";
-      const field = String(link[link.length - 1]);
-      if (src === "NodeGetHolderUid" || src === "NodeGetCasterID" || src === "NodeGetHolderTurretUid") return target;
+      const l = n.in_data_pin?.target_uid;
+      if (!Array.isArray(l) || !l.length) return target;
+      const src = tree.nodes[String(l[0])]?.effect_params?.type ?? "";
+      const field = String(l[l.length - 1]);
+      if (src === "NodeGetHolderUid" || src === "NodeGetHolderTurretUid") return target;
+      if (src === "NodeGetCasterID") return caster;
       const victimEvent = src === "NodeBeHitEvent" || src === "NodeBeKilledEvent";
       const isSelf = victimEvent ? field === "target" : field === "attacker" || field === "caster_uid";
       return isSelf ? target : "enemy";
     };
 
-    const push = (attr: string, value: number, extra: number, maxLevel: number, conds: Condition[], stacked: boolean) => {
+    const push = (
+      attr: string,
+      value: number,
+      extra: number,
+      maxLevel: number,
+      conds: Condition[],
+      stacked: boolean,
+      percentOfBase = false,
+    ) => {
+      let bucket = percentOfBase ? bucketOfBase(attr) : bucketOf(attr);
+      if (percentOfBase) {
+        // value_type 2: in percent units (1.0 = +1 %); of the base value for Attack, magazine,
+        // Psi Intensity, else a plain rate (Static Shock: duration -50 %)
+        if (bucket === "other") bucket = bucketOf(attr);
+        value /= 100;
+        extra /= 100;
+      } else if (bucket !== "other" && !isAbsoluteBucket(bucket) && Math.abs(value) >= 10) {
+        // a few rates are stored in percent units (Static Shock: -50 = -50 %)
+        value /= 100;
+        extra /= 100;
+      }
+      if (attr === "hurt_deepen_rate" && target !== "enemy") bucket = "other";
       let perStack = stacked || (maxLevel > 1 && extra) ? extra : 0;
       let maxStacks = perStack ? Math.max(1, maxLevel) : 0;
       // the buff's own stack limit caps the level (e.g. max_level 5, buff_max_stack 3)
@@ -312,107 +452,160 @@ export class BuffEvaluator {
       const extraCond = targetCondition(attr);
       effects.push({
         attr,
-        bucket: bucketOf(attr),
+        bucket,
         value: fixed,
         perStack,
         maxStacks,
         duration,
         conditions: extraCond ? dedupe([...conds, extraCond]) : conds,
-        target,
+        // a vulnerability debuff on the target raises our damage; keyword attributes are
+        // attributes of the attacker (the holder of a keyword sub-buff is not always clear)
+        target: attr === "hurt_deepen_rate" || (link && bucket.startsWith("kw.")) ? "self" : target,
+        source: `${buffId}:${curNode}`,
       });
     };
 
+    let curNode = 0;
+    const gate = link?.gate ?? 0;
     const visited = new Set<string>();
     const casts: Promise<void>[] = [];
-    const walk = (id: number, conds: Condition[]) => {
-      const key = String(id);
+    // gated: on a path behind the check "gate buff exists" (always true without a gate)
+    const walk = (id: number, conds: Condition[], gated: boolean) => {
+      const key = `${id}/${gated}`;
       if (visited.has(key)) return;
       visited.add(key);
-      const n = tree.nodes[key];
+      const n = tree.nodes[String(id)];
       if (!n) return;
       const type = n.effect_params?.type ?? "";
       const p = n.effect_params?.params ?? {};
-      const own = nodeCondition(type, p, buffId);
+      const opensGate = !!gate && refsBuff(p, gate);
+      let own = nodeCondition(type, p, buffId);
+      if (opensGate && own) own = own.filter((c) => c.id !== "buff");
       const here = own ? dedupe([...conds, ...own]) : conds;
 
-      switch (type) {
-        case "NodeChangeAttr": {
-          const stacked = !!n.in_data_pin?.extra_level;
-          for (const c of (p.change_attr as Obj[] | undefined) ?? []) {
-            push(String(c.attribute), num(c.value), num(c.extra_value), num(p.max_level), here, stacked);
+      curNode = id;
+      if (gated) {
+        switch (type) {
+          case "NodeChangeAttr": {
+            const stacked = !!n.in_data_pin?.extra_level;
+            for (const c of (p.change_attr as Obj[] | undefined) ?? []) {
+              push(
+                String(c.attribute),
+                num(c.value),
+                num(c.extra_value),
+                num(p.max_level),
+                here,
+                stacked,
+                num(c.value_type) === 2,
+              );
+            }
+            break;
           }
-          break;
-        }
-        case "NodeBuffTargetEffect":
-        case "NodeWeaponEffect": {
-          const extra =
-            type === "NodeWeaponEffect"
-              ? [{ id: "weaponType" }]
-              : ((p.trigger_checker as Obj[] | undefined) ?? [])
-                  .map((c) => checkerCondition(c, buffId))
-                  .filter((c): c is Condition => !!c);
-          for (const c of (p.attribute_list as Obj[] | undefined) ?? []) {
-            push(
-              String(c.attribute),
-              num(c.value),
-              num(c.extra_value),
-              num(p.max_level),
-              dedupe([...here, ...extra]),
-              false,
-            );
+          case "NodeBuffTargetEffect":
+          case "NodeWeaponEffect": {
+            const extra =
+              type === "NodeWeaponEffect"
+                ? [{ id: "weaponType" }]
+                : ((p.trigger_checker as Obj[] | undefined) ?? [])
+                    .map((c) => checkerCondition(c, buffId))
+                    .filter((c): c is Condition => !!c);
+            for (const c of (p.attribute_list as Obj[] | undefined) ?? []) {
+              push(
+                String(c.attribute),
+                num(c.value),
+                num(c.extra_value),
+                num(p.max_level),
+                dedupe([...here, ...extra]),
+                false,
+              );
+            }
+            break;
           }
-          break;
-        }
-        case "NodeChangeAttrInputValue": {
-          const v = input(n, "value");
-          if (v === undefined) unresolved = true;
-          else push(String(p.attribute), v, 0, 0, here, false);
-          break;
-        }
-        case "NodeRelateAttrChange": {
-          // grows with another attribute (e.g. lower HP), up to tar_value_restriction
-          const src = String(p.src_attr ?? "");
-          const max = num(p.tar_value_restriction);
-          push(String(p.tar_attr), max, 0, 0, dedupe([...here, { id: src === "hp" ? "hpLow" : "scaling" }]), false);
-          break;
-        }
-        case "NodeDistanceDamage": {
-          // changes with the distance: value + increase per interval m between distance and max_distance
-          const steps =
-            num(p.interval) > 0 ? (num(p.max_distance) - num(p.distance)) / num(p.interval) : 0;
-          const v = num(p.value) + num(p.increase) * Math.max(0, steps);
-          push(String(p.attribute), v, 0, 0, dedupe([...here, { id: "distance", value: num(p.max_distance) }]), false);
-          break;
-        }
-        case "NodeCastBuffToTarget": {
-          const sub = num(p.buff_id);
-          // the sub-buff runs at the level of this buff if it has data for it (mapping_buff,
-          // or per-level values like Quick Toss), otherwise at the given buff_lv
-          const given = num(p.buff_lv, 1) || 1;
-          const lv = p.mapping_buff || levels[`(${sub}, ${level})`] ? level : given;
-          const t = castTarget(n);
-          casts.push(
-            this.collect(sub, lv, here, t, depth + 1, seen).then(async (r) => {
-              // a mapped level without data: fall back to the given level
-              if (!r.effects.length && r.unresolved && lv !== given) {
-                r = await this.collect(sub, given, here, t, depth + 1, seen);
-              }
-              effects.push(...r.effects);
-              if (r.unresolved) unresolved = true;
-            }),
-          );
-          break;
+          case "NodeChangeAttrInputValue": {
+            const l = n.in_data_pin?.value;
+            const v: Sym | undefined =
+              Array.isArray(l) && l.length
+                ? expr(num(l[0]))
+                : typeof n.in_data_args?.value === "number"
+                  ? { fixed: n.in_data_args.value, perStack: 0 }
+                  : undefined;
+            if (!v) unresolved = true;
+            else if (v.perStack) push(String(p.attribute), v.fixed, v.perStack, 0, here, true, num(p.value_type) === 2);
+            else push(String(p.attribute), v.fixed, 0, 0, here, false, num(p.value_type) === 2);
+            break;
+          }
+          case "NodeRelateAttrChange": {
+            // grows with another attribute (e.g. lower HP), up to tar_value_restriction
+            const src = String(p.src_attr ?? "");
+            const max = num(p.tar_value_restriction);
+            push(String(p.tar_attr), max, 0, 0, dedupe([...here, { id: src === "hp" ? "hpLow" : "scaling" }]), false);
+            break;
+          }
+          case "NodeDistanceDamage": {
+            // changes with the distance: value + increase per interval m between distance and max_distance
+            const steps = num(p.interval) > 0 ? (num(p.max_distance) - num(p.distance)) / num(p.interval) : 0;
+            const v = num(p.value) + num(p.increase) * Math.max(0, steps);
+            push(String(p.attribute), v, 0, 0, dedupe([...here, { id: "distance", value: num(p.max_distance) }]), false);
+            break;
+          }
         }
       }
+      if (type === "NodeCastBuffToTarget") {
+        const sub = num(p.buff_id);
+        // the sub-buff runs at the level of this buff if it has data for it (mapping_buff,
+        // or per-level values like Quick Toss), otherwise at the given buff_lv
+        const given = num(p.buff_lv, 1) || 1;
+        const lv = p.mapping_buff || levels[`(${sub}, ${level})`] ? level : given;
+        const t = castTarget(n);
+        // caster of the sub-buff: the caster_uid pin, else this buff's holder
+        const cl = n.in_data_pin?.caster_uid;
+        const csrc = Array.isArray(cl) && cl.length ? (tree.nodes[String(cl[0])]?.effect_params?.type ?? "") : "";
+        const subCaster = csrc === "NodeGetCasterID" ? caster : target;
+        // behind the gate: everything the sub-buff does; before it: only sub-buffs of the
+        // same keyword family can hold the gate (110800001 of 110800000)
+        const sameFamily = Math.floor(sub / 100000) === Math.floor(buffId / 100000);
+        if (gated || sameFamily) {
+          const subLink = gated ? (link ? { gate: 0, bb: link.bb } : null) : link;
+          casts.push(
+            this.collect(sub, lv, here, t, depth + 1, seen, subLink, subCaster).then(async (r) => {
+              // a mapped level without data: fall back to the given level
+              if (!r.effects.length && r.unresolved && lv !== given) {
+                r = await this.collect(sub, given, here, t, depth + 1, seen, subLink, subCaster);
+              }
+              effects.push(...r.effects);
+              if (r.unresolved && gated) unresolved = true;
+            }),
+          );
+        }
+      }
+      const nextGated = gated || opensGate;
       for (const out in n.event_action ?? {}) {
-        for (const next of n.event_action![out] ?? []) walk(next, here);
+        // a gate check only opens its "True" branch
+        const g = opensGate && out === "False" ? gated : nextGated;
+        for (const next of n.event_action![out] ?? []) walk(next, here, g);
       }
     };
 
-    walk(tree.entry, parentConds);
+    walk(tree.entry, parentConds, !gate);
     await Promise.all(casts);
     return { effects, unresolved };
   }
+}
+
+/** Gate of a linked evaluation: the mod buff and the source of blackboard values. */
+interface Link {
+  /** Collect only behind a check that this buff exists (0 = everything). */
+  gate: number;
+  bb: { buffId: number; level: number };
+}
+
+/** A checker node that tests "buff exists" for this buff id. */
+function refsBuff(p: Obj, buffId: number): boolean {
+  const list = [...((p.trigger_checker as Obj[] | undefined) ?? []), ...((p.condition as Obj[] | undefined) ?? [])];
+  return list.some((c) => {
+    const q = (c.params ?? {}) as Obj;
+    return c.type === "buff_checker" && num(q.buff_id) === buffId && q.exist !== false;
+  });
 }
 
 /** Attributes that only count against targets with a status (e.g. debuff_type_crit_rate_add_rate_mark). */
@@ -471,13 +664,31 @@ interface EntryLike {
   attrs: { attr: string; bucket: Bucket; value: number; percentOfBase: boolean }[];
 }
 
-/** Effects of a mod entry: its direct attributes (static) or its buff. */
-export function entryEffect(ev: BuffEvaluator, entry: EntryLike): Promise<BuffEffect> {
+/**
+ * Effects of a mod entry: its direct attributes (static) or its buff. `hostBuffId` (a keyword
+ * buff, for weapon mod core effects) adds the branches of the keyword tree that check for the
+ * entry's buff (see BuffEvaluator.evaluateLinked).
+ */
+export async function entryEffect(
+  ev: BuffEvaluator,
+  entry: EntryLike,
+  host?: { buffId: number; holder: "self" | "enemy" } | null,
+): Promise<BuffEffect> {
+  const own = await entryEffectOwn(ev, entry);
+  if (!host?.buffId || !entry.buffId || entry.attrs.length) return own;
+  const linked = await ev.evaluateLinked(entry.buffId, entry.level, host.buffId, host.holder);
+  if (!linked.effects.length) return own;
+  const effects = mergeEffects([...own.effects, ...linked.effects]);
+  const auto = effects.some((e) => e.bucket !== "other" && e.target === "self");
+  return { kind: auto ? "auto" : "text", effects, unresolved: own.unresolved || linked.unresolved };
+}
+
+function entryEffectOwn(ev: BuffEvaluator, entry: EntryLike): Promise<BuffEffect> {
   if (entry.attrs.length) {
     const effects: AttrEffect[] = entry.attrs.map((a) => ({
       attr: a.attr,
-      // "percent of the base value" (e.g. magazine +12 %) is not a damage bucket
-      bucket: a.percentOfBase ? "other" : a.bucket,
+      // "percent of the base value" (Attack, magazine, Psi Intensity +x %) has its own bucket
+      bucket: a.bucket,
       value: a.value,
       perStack: 0,
       maxStacks: 0,

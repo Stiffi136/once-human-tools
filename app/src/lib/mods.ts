@@ -21,17 +21,136 @@ import { cleanText, type GameText, type GetTable } from "./weapons";
 type Row = Record<string, Value>;
 type Table = Record<string, Row>;
 
-/** Damage model buckets of the calculator; "other" = attribute the model does not use. */
-export type Bucket = "weaponDmg" | "critRate" | "critDmg" | "weakspotDmg" | "enemyDmg" | "vulnerability" | "other";
+/**
+ * Keywords (weapon traits and their status effects, see keywords.ts). The ids follow the
+ * attribute suffixes of the game: shrap, proj, scorch, surge, vortex, blast, mark, armed, draw.
+ */
+export type KeywordId =
+  | "shrapnel"
+  | "bounce"
+  | "burn"
+  | "surge"
+  | "vortex"
+  | "bomber"
+  | "bullseye"
+  | "fortress"
+  | "fastGunner";
 
-export const MODEL_BUCKETS: Exclude<Bucket, "other">[] = [
+export const KEYWORD_IDS: KeywordId[] = [
+  "shrapnel",
+  "bounce",
+  "burn",
+  "surge",
+  "vortex",
+  "bomber",
+  "bullseye",
+  "fortress",
+  "fastGunner",
+];
+
+/**
+ * Keyword attributes (fractions unless noted): dmg = keyword DMG bonus, chance = trigger chance
+ * bonus (relative to the weapon's chance), critRate / critDmg / weakspotDmg of keyword hits,
+ * base = added to the base multiplier (absolute, e.g. 0.12 → 0.15), stacks = max stacks
+ * (absolute), duration, frequency (tick rate), critEnable (1 = the keyword can crit),
+ * count = triggers per proc (absolute).
+ */
+export type KeywordStat =
+  | "dmg"
+  | "chance"
+  | "critRate"
+  | "critDmg"
+  | "weakspotDmg"
+  | "base"
+  | "stacks"
+  | "duration"
+  | "frequency"
+  | "critEnable"
+  | "count";
+
+export const KEYWORD_STATS: KeywordStat[] = [
+  "dmg",
+  "chance",
+  "critRate",
+  "critDmg",
+  "weakspotDmg",
+  "base",
+  "stacks",
+  "duration",
+  "frequency",
+  "critEnable",
+  "count",
+];
+
+/** Keyword bucket, e.g. "kw.burn.dmg"; "kw.all.*" counts for every keyword. */
+export type KeywordBucket = `kw.${KeywordId | "all"}.${KeywordStat}`;
+
+/** Buckets that apply to the whole damage model (not to one keyword). */
+export type GeneralBucket =
+  | "weaponDmg"
+  | "critRate"
+  | "critDmg"
+  | "weakspotDmg"
+  | "enemyDmg"
+  | "vulnerability"
+  /** "Attack +x %" (D0101): multiplies the weapon damage per bullet. */
+  | "attackPct"
+  | "fireRate"
+  | "magazinePct"
+  /** Psi Intensity, flat (D4100) and percent (D4101): the base of status damage. */
+  | "psiIntensity"
+  | "psiPct"
+  /** Status DMG (E43): all status keywords (Burn, Power Surge, Frost Vortex, Unstable Bomber). */
+  | "statusDmg"
+  /** Elemental DMG per element (E32 Blaze, E33 Frost, E34 Shock, E38 Blast). */
+  | "blazeDmg"
+  | "frostDmg"
+  | "shockDmg"
+  | "blastDmg";
+
+/** Damage model buckets of the calculator; "other" = attribute the model does not use. */
+export type Bucket = GeneralBucket | KeywordBucket | "other";
+export type ModelBucket = Exclude<Bucket, "other">;
+
+export const GENERAL_BUCKETS: GeneralBucket[] = [
   "weaponDmg",
   "critRate",
   "critDmg",
   "weakspotDmg",
   "enemyDmg",
   "vulnerability",
+  "attackPct",
+  "fireRate",
+  "magazinePct",
+  "psiIntensity",
+  "psiPct",
+  "statusDmg",
+  "blazeDmg",
+  "frostDmg",
+  "shockDmg",
+  "blastDmg",
 ];
+
+export const keywordBucket = (id: KeywordId | "all", stat: KeywordStat): KeywordBucket => `kw.${id}.${stat}`;
+
+/** All model buckets: the general ones, then the keyword buckets. */
+export const MODEL_BUCKETS: ModelBucket[] = [
+  ...GENERAL_BUCKETS,
+  ...([...KEYWORD_IDS, "all"] as const).flatMap((id) => KEYWORD_STATS.map((s) => keywordBucket(id, s))),
+];
+
+/** Parse a keyword bucket ("kw.burn.dmg"), null for other buckets. */
+export function parseKeywordBucket(b: Bucket): { id: KeywordId | "all"; stat: KeywordStat } | null {
+  const m = /^kw\.(\w+)\.(\w+)$/.exec(b);
+  return m ? { id: m[1] as KeywordId | "all", stat: m[2] as KeywordStat } : null;
+}
+
+/** Buckets with absolute values (shown as numbers, not percent). */
+export function isAbsoluteBucket(b: Bucket): boolean {
+  if (b === "psiIntensity") return true;
+  const k = parseKeywordBucket(b);
+  return !!k && (k.stat === "stacks" || k.stat === "count" || k.stat === "critEnable");
+}
 
 const BUCKET_BY_ATTR: Record<string, Bucket> = {
   attack_type_dam_add_rate_remote: "weaponDmg", // E42 Weapon DMG
@@ -40,11 +159,52 @@ const BUCKET_BY_ATTR: Record<string, Bucket> = {
   crit_dam_rate: "critDmg", // E02
   attack_type_crit_dam_add_rate_remote: "critDmg", // E151 weapon crit DMG
   weak_dam_rate: "weakspotDmg", // E03
+  hurt_deepen_rate: "vulnerability", // set by The Bull's Eye on the target
+  weapon_rpm_add_rate: "fireRate", // Q09
+  skill_power: "psiIntensity", // D41 (flat; percent affixes go to psiPct)
+  attack_type_dam_add_rate_dot: "statusDmg", // E43
+  element_type_dam_add_rate_fire: "blazeDmg", // E32
+  element_type_dam_add_rate_ice: "frostDmg", // E33
+  element_type_dam_add_rate_lightning: "shockDmg", // E34
+  element_type_dam_add_rate_explode: "blastDmg", // E38
+  keyword_trap_num_vortex: "kw.vortex.stacks", // L141 max number of Frost Vortex
 };
+
+/** Attribute suffix → keyword ("all" counts for every keyword). */
+const KEYWORD_SUFFIX: Record<string, KeywordId | "all"> = {
+  shrap: "shrapnel",
+  proj: "bounce",
+  scorch: "burn",
+  surge: "surge",
+  vortex: "vortex",
+  blast: "bomber",
+  mark: "bullseye",
+  armed: "fortress",
+  draw: "fastGunner",
+  quick_draw: "fastGunner",
+  all: "all",
+};
+
+/** Attribute prefix → keyword stat. */
+const KEYWORD_PREFIX: [RegExp, KeywordStat][] = [
+  [/^keyword_proc_dam_add_rate_(\w+)$/, "dmg"],
+  [/^keyword_proc_chance_add_rate_(\w+)$/, "chance"],
+  [/^keyword_proc_crit_rate_add_rate_(\w+)$/, "critRate"],
+  [/^keyword_proc_crit_dam_add_rate_(\w+)$/, "critDmg"],
+  [/^keyword_proc_weak_dam_add_rate_(\w+)$/, "weakspotDmg"],
+  [/^keyword_proc_crit_enable_(\w+)$/, "critEnable"],
+  [/^keyword_proc_time_(\w+)$/, "count"],
+  [/^(?:skill_dam_base_dam|dot_dam_base_dam|keyword_base_multiplier)_(\w+)$/, "base"],
+  [/^tag_buff_layers_(\w+)$/, "stacks"],
+  [/^tag_(?:de)?buff_time_extend_add_rate_(\w+)$/, "duration"],
+  [/^dot_dam_frequency_add_rate_(\w+)$/, "frequency"],
+];
 
 /**
  * Bucket of a character attribute (char_property_data key). DMG against an enemy class
  * (E99–E102: normal, elite, leader, boss; E54–E61: Deviants, Metas, ...) goes to "enemyDmg".
+ * Keyword attributes (keyword_proc_dam_add_rate_scorch, skill_dam_base_dam_shrap, ...) go to
+ * the keyword buckets "kw.<keyword>.<stat>".
  */
 export function bucketOf(attr: string): Bucket {
   const b = BUCKET_BY_ATTR[attr];
@@ -54,7 +214,29 @@ export function bucketOf(attr: string): Bucket {
   if (/^debuff_type_crit_rate_add_rate_/.test(attr)) return "critRate";
   if (/^debuff_type_crit_dam_add_rate_/.test(attr)) return "critDmg";
   if (/^debuff_type_weak_dam_add_rate_/.test(attr)) return "weakspotDmg";
+  for (const [re, stat] of KEYWORD_PREFIX) {
+    const m = re.exec(attr);
+    const id = m ? KEYWORD_SUFFIX[m[1]] : undefined;
+    if (id) return keywordBucket(id, stat);
+  }
   return "other";
+}
+
+/**
+ * Bucket of a value in percent of the base value (affix type 2, attribute changes with
+ * value_type 2): "Attack +x %", "Magazine Capacity +x %", "Psi Intensity +x %".
+ */
+export function bucketOfBase(attr: string): Bucket {
+  switch (attr) {
+    case "attack":
+      return "attackPct";
+    case "weapon_magazine_size":
+      return "magazinePct";
+    case "skill_power":
+      return "psiPct";
+    default:
+      return "other";
+  }
 }
 
 /** Equipment slot of a mod. */
@@ -215,7 +397,9 @@ export async function loadMods(getTable: GetTable): Promise<ModData> {
       const a = affixes[affix];
       const attrId = str(a?.attr_id);
       const attr = attrById.get(attrId) ?? affix;
-      return { affix, attr, attrId, bucket: bucketOf(attr), value: num(values[i]), percentOfBase: num(a?.type) === 2 };
+      const percentOfBase = num(a?.type) === 2;
+      const bucket = percentOfBase ? bucketOfBase(attr) : bucketOf(attr);
+      return { affix, attr, attrId, bucket, value: num(values[i]), percentOfBase };
     });
     const buffId = num(r.buff_id);
     const buff = buffId ? buffRow(buffId, level) : null;
@@ -326,6 +510,19 @@ function fmtValue(v: string | undefined): string {
   return String(Math.round(n * 100) / 100);
 }
 
+/** Sums per model bucket (fractions; absolute for isAbsoluteBucket). */
+export type BucketTotals = Record<ModelBucket, number>;
+
+export const emptyTotals = (): BucketTotals =>
+  Object.fromEntries(MODEL_BUCKETS.map((b) => [b, 0])) as BucketTotals;
+
+/** Add totals (e.g. mods + armor + manual bonuses). */
+export function addTotals(...list: BucketTotals[]): BucketTotals {
+  const out = emptyTotals();
+  for (const t of list) for (const b of MODEL_BUCKETS) out[b] += t[b] ?? 0;
+  return out;
+}
+
 export interface BucketValue {
   bucket: Bucket;
   /** Attribute key; DMG bonuses against different enemy classes do not add up. */
@@ -340,8 +537,8 @@ const ENEMY_CLASS_ATTR = /^(unit_prototype|species)_dam_add_rate_/;
  * Deviants, ...) is summed per class and only the highest class counts: one target
  * belongs to one class. Other "enemyDmg" values (typed in by the user) add to it.
  */
-export function sumBuckets(values: BucketValue[]): Record<Exclude<Bucket, "other">, number> {
-  const out = Object.fromEntries(MODEL_BUCKETS.map((b) => [b, 0])) as Record<Exclude<Bucket, "other">, number>;
+export function sumBuckets(values: BucketValue[]): BucketTotals {
+  const out = emptyTotals();
   const enemy = new Map<string, number>();
   for (const v of values) {
     if (v.bucket === "other" || !Number.isFinite(v.value)) continue;

@@ -58,7 +58,15 @@ describe("mod helpers", () => {
     expect(bucketOf("weak_dam_rate")).toBe("weakspotDmg");
     expect(bucketOf("unit_prototype_dam_add_rate_elite")).toBe("enemyDmg");
     expect(bucketOf("debuff_type_crit_dam_add_rate_mark")).toBe("critDmg");
-    expect(bucketOf("attack_type_dam_add_rate_dot")).toBe("other");
+    expect(bucketOf("attack_type_dam_add_rate_dot")).toBe("statusDmg");
+    expect(bucketOf("keyword_proc_dam_add_rate_scorch")).toBe("kw.burn.dmg");
+    expect(bucketOf("keyword_proc_chance_add_rate_quick_draw")).toBe(
+      "kw.fastGunner.chance",
+    );
+    expect(bucketOf("skill_dam_base_dam_shrap")).toBe("kw.shrapnel.base");
+    expect(bucketOf("tag_buff_layers_scorch")).toBe("kw.burn.stacks");
+    expect(bucketOf("element_type_dam_add_rate_ice")).toBe("frostDmg");
+    expect(bucketOf("max_hp")).toBe("other");
   });
 
   it("does not add DMG bonuses against different enemy classes", () => {

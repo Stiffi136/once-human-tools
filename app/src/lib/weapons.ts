@@ -7,6 +7,7 @@
  *   equip_data[item]                   -> blueprint_no, art_lv (= tier), gun_no, equip_origin_id
  *   equip_origin_data[origin]          -> gun_preset_attack (damage of this tier)
  *   gun_blueprint_attr_data[(bp, star)]-> crit rate/DMG, weakspot DMG, preset_attack_radio, trait
+ *   passive_skill_data[trait]          -> name, buff_id, keyword_status_id, keyword_buff_id
  *   gun_base_params_data[gun_no]       -> fire rate, magazine, reload, range, falloff, pellets pattern
  *   client: bullet_pattern_data        -> pellets per shot (shotguns)
  *   item_data[item]                    -> name, quality
@@ -58,7 +59,19 @@ export interface Weapon {
   range: number;
   falloff: Falloff | null;
   pellets: number;
-  trait: { code: string; name: GameText } | null;
+  trait: WeaponTrait | null;
+}
+
+/** Weapon trait (passive_skill_data[fixed_skill_code]) and its keyword. */
+export interface WeaponTrait {
+  code: string;
+  name: GameText;
+  /** Trait buff (behaviour and description), 0 if unknown. */
+  buffId: number;
+  /** keyword_status_id: 301 Burn … 312 Shrapnel (= mod genre_lib); 0 = no keyword. */
+  keywordStatus: number;
+  /** keyword_buff_id, e.g. 110200000 (Burn); 0 = no keyword. */
+  keywordBuffId: number;
 }
 
 const num = (v: Value | undefined, d = 0): number => (typeof v === "number" ? v : d);
@@ -151,7 +164,16 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
     const stars = (starsOf.get(bp) ?? []).sort((a, c) => a.star - c.star);
     const pattern = patterns[str(g.bullet_pattern_no)];
     const traitCode = traitOf.get(bp);
-    const trait = traitCode ? { code: traitCode, name: (skills[traitCode]?.name ?? traitCode) as GameText } : null;
+    const skill = traitCode ? skills[traitCode] : undefined;
+    const trait: WeaponTrait | null = traitCode
+      ? {
+          code: traitCode,
+          name: (skill?.name ?? traitCode) as GameText,
+          buffId: num(skill?.buff_id),
+          keywordStatus: num(skill?.keyword_status_id),
+          keywordBuffId: num(skill?.keyword_buff_id),
+        }
+      : null;
 
     weapons.push({
       id: bp,
