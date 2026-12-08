@@ -2,6 +2,12 @@ import { component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
 import { iconUrl } from "../../lib/data";
 
+/**
+ * Mod icons are square pictures (300 px) whose glyph fills only the middle third; zoom the
+ * mask so that the glyph fills the box (the glyph is at most about 35 % wide, so 220 % is safe).
+ */
+const TINT_ZOOM = 220;
+
 export interface GameIconProps {
   /**
    * Icon file name from the game tables, e.g. "icon_source_sniper_m82.png" or
@@ -63,7 +69,7 @@ export const GameIcon = component$<GameIconProps>(
         {src && tint && (
           <span
             class="block size-full"
-            style={`background-color:${tint};-webkit-mask:url(${src}) center/contain no-repeat;mask:url(${src}) center/contain no-repeat`}
+            style={`background-color:${tint};-webkit-mask:url(${src}) center/${TINT_ZOOM}% ${TINT_ZOOM}% no-repeat;mask:url(${src}) center/${TINT_ZOOM}% ${TINT_ZOOM}% no-repeat`}
           />
         )}
         {!src && (

@@ -14,12 +14,14 @@ import { cn } from "@qwik-ui/utils";
 import { inlineTranslate, useFormatNumber, useSpeakLocale } from "qwik-speak";
 import { BuffEvaluator } from "../../lib/buff-effects";
 import { computeDamage } from "../../lib/damage";
-import { localize, tableByKey, translator } from "../../lib/data";
+import { localize, tableByKey, translator, weaponIcons } from "../../lib/data";
 import { loadMeta } from "../../lib/store";
+import type { WeaponIconNames } from "../../lib/icons";
 import { loadMods } from "../../lib/mods";
 import { cleanText, loadWeapons, type Weapon } from "../../lib/weapons";
 import { gameLang, routePath } from "../../speak-config";
 import { Badge, Button, Card, Input, Label } from "../ui";
+import { GameIcon } from "../game-icon/game-icon";
 import { ModPanel } from "./mod-panel";
 import {
   defaultSlots,
@@ -72,6 +74,13 @@ interface Settings {
   /** Mod slots (weapon + armor); missing in settings from before the mods. */
   mods?: ModSlotState[];
 }
+
+/** Weapon pictures are dark grey on transparent: they need a light background. */
+const ICON_BG = "rounded bg-zinc-200 p-0.5";
+
+/** Picture first, then the other icons of the weapon as fallbacks. */
+const iconNames = (i?: WeaponIconNames) =>
+  [i?.icon, i?.forge, i?.equip].filter((x): x is string => !!x);
 
 const pct = (s: string) => (Number.parseFloat(s.replace(",", ".")) || 0) / 100;
 
@@ -134,6 +143,7 @@ export const Calculator = component$(() => {
       traits: Map<string, string>;
     }>
   >();
+  const icons = useSignal<Record<string, WeaponIconNames>>({});
   const search = useSignal("");
   const weaponId = useSignal<string | null>(null);
   const tier = useSignal(5);
@@ -183,6 +193,10 @@ export const Calculator = component$(() => {
       list.sort((a, b) => names.get(a.id)!.localeCompare(names.get(b.id)!));
       weapons.value = noSerialize({ list, names, kinds, traits });
       state.value = "ready";
+      // icons are optional: without them the placeholders stay
+      void weaponIcons()
+        .then((x) => (icons.value = x))
+        .catch(() => {});
       // mods load in the background: the weapon part works without them
       void (async () => {
         try {
@@ -359,12 +373,18 @@ export const Calculator = component$(() => {
               <li
                 key={x.id}
                 class={cn(
-                  "hover:bg-accent flex cursor-pointer items-baseline justify-between gap-2 border-b px-3 py-1.5 last:border-b-0",
+                  "hover:bg-accent flex cursor-pointer items-center gap-2 border-b px-3 py-1.5 last:border-b-0",
                   x.id === weaponId.value && "bg-accent",
                 )}
                 onClick$={() => choose(x.id)}
               >
-                <span class={QUALITY_CLASS[x.quality] ?? ""}>{x.name}</span>
+                <GameIcon
+                  name={iconNames(icons.value[x.id])}
+                  class={ICON_BG + " h-7 w-14 self-center"}
+                />
+                <span class={cn("min-w-0 flex-1", QUALITY_CLASS[x.quality])}>
+                  {x.name}
+                </span>
                 <span class="text-muted-foreground shrink-0 text-xs">
                   {x.kind}
                 </span>
@@ -390,19 +410,26 @@ export const Calculator = component$(() => {
       <Card.Root>
         <Card.Header class="pb-3">
           {w && names && kinds ? (
-            <>
-              <Card.Title class={cn("text-lg", QUALITY_CLASS[w.quality])}>
-                {names.get(w.id)}
-              </Card.Title>
-              <Card.Description class="flex flex-wrap items-center gap-2">
-                <span>{kinds.get(w.id)}</span>
-                {w.trait && (
-                  <Badge look="outline">
-                    {weapons.value?.traits.get(w.id) ?? w.trait.code}
-                  </Badge>
-                )}
-              </Card.Description>
-            </>
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex min-w-0 flex-col gap-1.5">
+                <Card.Title class={cn("text-lg", QUALITY_CLASS[w.quality])}>
+                  {names.get(w.id)}
+                </Card.Title>
+                <Card.Description class="flex flex-wrap items-center gap-2">
+                  <span>{kinds.get(w.id)}</span>
+                  {w.trait && (
+                    <Badge look="outline">
+                      {weapons.value?.traits.get(w.id) ?? w.trait.code}
+                    </Badge>
+                  )}
+                </Card.Description>
+              </div>
+              <GameIcon
+                name={iconNames(icons.value[w.id])}
+                alt={names.get(w.id)}
+                class={ICON_BG + " h-16 w-32 sm:h-20 sm:w-40"}
+              />
+            </div>
           ) : (
             <Card.Title class="text-lg">
               {t("calc.pickWeapon@@Choose a weapon")}
