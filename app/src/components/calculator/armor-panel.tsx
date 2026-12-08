@@ -235,6 +235,11 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const s = state.slots[active.value];
     const v = view.value;
     const part = v?.parts[active.value] ?? null;
+    // plain copies: `part.tier` in JSX would be wrapped as a store prop and not update the child
+    const partTiers = part ? [...part.tiers] : [];
+    const partStars = part ? [...part.stars] : [];
+    const partTier = part?.tier ?? 0;
+    const partStar = part?.star ?? 0;
     const c = ctx.value;
     const activeSlotName = s ? slotLabel[s.slot] : "";
     const count = list.value.length;
@@ -463,16 +468,16 @@ export const ArmorPanel = component$<ArmorPanelProps>(
               <div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
                 <Segmented
                   label={t("armor.tier@@Tier")}
-                  values={part.tiers}
-                  value={part.tier}
+                  values={partTiers}
+                  value={partTier}
                   onChange$={$((x: number) => {
                     build.armor.slots[active.value].tier = x;
                   })}
                 />
                 <Segmented
                   label={t("armor.star@@Stars")}
-                  values={part.stars}
-                  value={part.star}
+                  values={partStars}
+                  value={partStar}
                   onChange$={$((x: number) => {
                     build.armor.slots[active.value].star = x;
                   })}
