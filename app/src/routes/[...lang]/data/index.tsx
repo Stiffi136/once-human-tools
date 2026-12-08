@@ -4,10 +4,10 @@ import type {
   StaticGenerateHandler,
 } from "@builder.io/qwik-city";
 import { inlineTranslate } from "qwik-speak";
-import { config } from "../../speak-config";
-import { DataPanel } from "../../components/data-panel/data-panel";
-import { TableBrowser } from "../../components/table-browser/table-browser";
-import type { StoredMeta } from "../../lib/store";
+import { config } from "../../../speak-config";
+import { DataPanel } from "../../../components/data-panel/data-panel";
+import { TableBrowser } from "../../../components/table-browser/table-browser";
+import type { StoredMeta } from "../../../lib/store";
 
 export default component$(() => {
   const meta = useSignal<StoredMeta | null>(null);

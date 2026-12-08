@@ -7,6 +7,9 @@
     },
     "intro": "Reads the data directly from your game installation. Everything stays in your browser; nothing is uploaded.",
     "language": "Language",
-    "title": "Once Human – Game Data"
+    "navCalculator": "Calculator",
+    "navData": "Game data",
+    "sections": "Sections",
+    "title": "Once Human Tools"
   }
 }

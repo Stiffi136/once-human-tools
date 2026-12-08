@@ -15,17 +15,22 @@ export function resetDataCache(): void {
   translators.clear();
 }
 
-/** Decoded table game_common/data/<name>, e.g. table("gun_base_params_data"). */
-export function table(name: string): Promise<Value> {
-  let t = tables.get(name);
+/** Decoded table by cache key, e.g. "data/gun_base_params_data" or "client/bullet_pattern_data". */
+export function tableByKey(key: string): Promise<Value> {
+  let t = tables.get(key);
   if (!t) {
-    t = getBlob("data/" + name).then((blob) => {
-      if (!blob) throw new Error(`table ${name} is not in the cache`);
+    t = getBlob(key).then((blob) => {
+      if (!blob) throw new Error(`table ${key} is not in the cache`);
       return decode(blob);
     });
-    tables.set(name, t);
+    tables.set(key, t);
   }
   return t;
+}
+
+/** Decoded table game_common/data/<name>, e.g. table("gun_base_params_data"). */
+export function table(name: string): Promise<Value> {
+  return tableByKey("data/" + name);
 }
 
 /** Game text translator for a language ("en", "de"); null if the language was not extracted. */

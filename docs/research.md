@@ -8,23 +8,36 @@ Goal: a damage calculator for Once Human, for me and my friends. The game data
 The game data can be read from the installed game without decryption. See
 [data-format.md](data-format.md) for the details.
 
-### Important tables (first look)
+### Weapons
+
+Checked against the Fextralife wiki (datamined values per tier):
+
+| Value | Source |
+|---|---|
+| list of weapons | `gun_blueprint_data` with `blueprint_template_no` = 10 (20/30/40 are variants) |
+| name, quality | `item_data[gun_item_no]` (quality 1 uncommon … 4 legendary) |
+| tier 1–5 | items `gun_item_no + tier - 1` in `equip_data` (`art_lv` = tier, `corr_forge_lv` = craftable tiers) |
+| damage per tier | `equip_origin_data[equip_origin_id].gun_preset_attack` |
+| stars 1–6 | `gun_blueprint_attr_data["(blueprint, star)"]`: `preset_attack_radio` (damage ×1.00 … ×1.25), `E0100` crit rate, `E0200` crit DMG, `E0300` weakspot DMG, `fixed_skill_code` (weapon trait), `perk_slot_calibration_max` |
+| fire rate, magazine, range, reload | `gun_base_params_data[gun_no]`: `weapon_rpm_affix_value`, `weapon_magazine_size_affix_value`, `weapon_range_affix_value`, `reload_loop_affix_value` (stat), `reload_loop_time` (s) |
+| damage falloff | `dis_damage_value1` = (full damage range, 1.0), `dis_damage_value2` = (min damage range, factor) |
+| pellets | `client_data/bullet_pattern_data[bullet_pattern_no].bullet_num` |
+| weapon type | `gun_kind_name`; `weapon_prototype_data[prototype_no].weapon_type` |
+| trait name | `passive_skill_data[fixed_skill_code].name` |
+
+Example M82A1: tiers 152 / 234 / 374 / 584 / 888, 85 RPM, magazine 8, range 55 m.
+(OHDB lists 584 as "T5"; the wiki and the game data give 584 for tier IV.)
+
+### Other tables (first look)
 
 | Table | Content |
 |---|---|
-| `item_data` | all items (34,865): name, quality, type |
-| `equip_data` | weapon/armor → `gun_no`, `art_lv` (tier), `blueprint_no`, `equip_origin_id` |
-| `equip_origin_data` | `gun_preset_attack`, base affixes (`base_attr_name_list` / `_val_list`) |
-| `gun_base_params_data` | fire intervals, reload, damage falloff (`dis_damage_value1/2`), bullet |
-| `affix_prototype_data` | affix codes (e.g. `O1100`) → name, format, `attr_id` |
-| `char_property_data` | character attributes (848) |
+| `affix_prototype_data` | affix codes (e.g. `E4200` Weapon DMG) → name, format, `attr_id` |
+| `char_property_data` | character attributes (848) with limits |
 | `mod_*`, `new_mod_*` | mods, mod levels, entries |
-| `gun_calibration_affix_option_data`, `gun_blueprint_*` | calibrations, blueprints |
+| `gun_calibration_affix_option_data`, `gun_correct_common_terms_data` | calibrations |
 | `formula_*`, `specific_formula*` | formula parameters (not checked yet) |
-| `passive_skill_data`, `buff_*`, `deviation_*`, `cradle_*` | effects, deviations, cradle |
-
-Open question: the M82A1 at tier 5 has `gun_preset_attack` = 888, but OHDB shows 584
-damage. The relation (tier or star factor, another table?) is still unknown.
+| `buff_*`, `deviation_*`, `cradle_*` | effects, deviations, cradle |
 
 ### Earlier work by others
 
@@ -106,8 +119,6 @@ Sources:
 
 ## Next steps
 
-1. Weapon chain: item → equip → origin → gun_base_params; find the damage per tier and
-   star; compare with OHDB.
-2. Mods, calibrations, armor sets, deviations in the same way.
+1. Weapon traits (keywords such as Shrapnel, Bounce, Burn) and status damage.
+2. Mods, calibrations, armor sets, deviations from the game data instead of manual bonuses.
 3. Look for the damage formula parameters (`formula_*`, `specific_formula*`).
-4. Formula engine and calculator UI.

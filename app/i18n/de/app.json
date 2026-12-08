@@ -7,6 +7,9 @@
     },
     "intro": "Liest die Daten direkt aus deiner Spielinstallation. Alles bleibt in deinem Browser, nichts wird hochgeladen.",
     "language": "Sprache",
-    "title": "Once Human – Spieldaten"
+    "navCalculator": "Rechner",
+    "navData": "Spieldaten",
+    "sections": "Bereiche",
+    "title": "Once Human Tools"
   }
 }

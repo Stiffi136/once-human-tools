@@ -1,7 +1,7 @@
 # Once Human Tools
 
-Tools for [Once Human](https://www.oncehuman.game/) players. The goal is a damage
-calculator that uses the real game data.
+Tools for [Once Human](https://www.oncehuman.game/) players: a damage calculator that
+uses the real game data, and a browser for the game tables.
 
 The game data is not shipped with this project. The web app reads it from your own
 game installation, directly in your browser: nothing is uploaded. When the game gets
@@ -36,8 +36,10 @@ npm run i18n.extract   # update the translation files in app/i18n
 ```
 
 Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
-[qwik-speak](https://github.com/robisim74/qwik-speak) for i18n. English is served at
-`/`, German at `/de/`. The data code in `app/src/lib/` has no framework dependency:
+[qwik-speak](https://github.com/robisim74/qwik-speak) for i18n, Tailwind CSS v4 and the
+[Qwik UI](https://qwikui.com/) styled kit (shadcn-style components in
+`app/src/components/ui`). Pages: calculator at `/`, game data at `/data/`; German at
+`/de/...`. The data code in `app/src/lib/` has no framework dependency:
 
 | File | Purpose |
 |---|---|
@@ -46,6 +48,8 @@ Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 | `store.ts` | IndexedDB cache with a fingerprint of the game files |
 | `folder.ts` | folder access (File System Access API or `webkitdirectory`) |
 | `data.ts` | `table(name)`, `translator(lang)`, `localize()` for the UI |
+| `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets |
+| `damage.ts` | damage model: hits, averages, burst and sustained DPS |
 
 Deployment: `.github/workflows/deploy.yml` builds and publishes the site on every push
 to `main` (repository settings: Pages, source "GitHub Actions").
