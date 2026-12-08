@@ -101,7 +101,8 @@ Hit = Base × (1 + Weapon DMG%) × (1 + Crit DMG%·[crit] + Weakspot DMG%·[weak
 Tick = Psi Intensity × keyword coefficient × (1 + Elemental DMG%) × (1 + Status DMG%) × (1 + specific, e.g. Burn DMG%)
 ```
 
-- Coefficients (examples): Unstable Bomber 120 %, Frost Vortex 50 %.
+- Coefficients (examples): Unstable Bomber 120 %, Frost Vortex 50 %. The game data has the
+  same values (see "Keywords and status damage").
 - Elemental DMG and Status DMG are separate multipliers.
 - Hybrid with crit: `average = elemental damage × (1 + crit rate × crit DMG)`.
 
@@ -177,17 +178,22 @@ Attribute → calculator bucket: `attack_type_dam_add_rate_remote` (E42) → Wea
 weakspot DMG; `unit_prototype_dam_add_rate_*` (E99–E102), `species_dam_add_rate_*` →
 DMG vs enemy type (only the highest enemy class counts: one target is one class);
 `debuff_type_{crit_rate,crit_dam,weak_dam}_add_rate_*` (against targets with Burn, The
-Bull's Eye, ...) → crit rate / crit DMG / weakspot DMG with the condition "target status".
-Everything else (Status DMG, elemental DMG, keyword DMG, fire rate, magazine, DMG
-reduction, "Attack") is shown but not calculated.
+Bull's Eye, ...) → crit rate / crit DMG / weakspot DMG with the condition "target status";
+`attack_type_dam_add_rate_dot` (E43) → Status DMG; `element_type_dam_add_rate_{fire,ice,
+lightning,explode}` → Blaze / Frost / Shock / Blast DMG; `weapon_rpm_add_rate` → fire rate;
+`skill_power` → Psi Intensity; percent of the base value (affix type 2, `value_type` 2):
+`attack` → Attack %, `weapon_magazine_size` → magazine %, `skill_power` → Psi Intensity %;
+keyword attributes → keyword buckets `kw.<keyword>.<stat>` (see "Keywords and status
+damage"). Everything else (DMG reduction, HP, movement, final DMG, ...) is shown but not
+calculated.
 
 Result (game version svn 2464723), counted at core effect level 5:
 
 | | evaluated into the damage model | text only |
 |---|---|---|
-| core effects, armor | 25 of 66 | 41 |
-| core effects, weapon | 1 of 36 (Shooting Blitz) | 35 (keyword effects: Shrapnel, Burn, ... not in the model) |
-| sub-attribute entries | 32 of 88 | 56 (Status, elemental, keyword, magazine, HP, ...) |
+| core effects, armor | 41 of 66 (before the keyword buckets: 25) | 25 |
+| core effects, weapon | 19 of 36 (before the keywords: 1, Shooting Blitz) | 17 (HP, ammo refill, spreading, area size, ...) |
+| sub-attribute entries | 71 of 83 entries (highest level; before: 32 of 88, counted differently) | 12 (HP, DMG reduction, ...) |
 
 Checked against the English texts (tests in `app/tests/buff-effects.test.ts`, more by
 hand): Bullet Siphon, Precise Strike, First-Move Advantage, Fortune's Favor, Momentum Up,
@@ -208,10 +214,10 @@ Crescent, Mirror, Rhythm, Aero.
   (params 0.8/1.6/2.4 % per crit, text 4 %), Wild sub-attributes (level 5 data: +12 % at
   ≤ 5 m, −0.8 %/m to 15 m; text: +4 % … +8 %), stack limits set at runtime (Resonance: tree
   `max_level` 10, text 5).
-- Weapon mods: all fit every weapon (`apply_list` = all weapon types). The weapon's own
-  keyword is not linked to `genre_lib` yet, so the picker does not filter by weapon.
-- Not in the model: Status DMG, elemental and keyword DMG, "Attack +x %", fire rate and
-  magazine changes, final-DMG effects, vulnerability debuffs on the target.
+- Weapon mods: all fit every weapon (`apply_list` = all weapon types). `genre_lib` equals
+  the trait's `keyword_status_id`; the picker does not filter by the weapon's keyword yet.
+- Not in the model: final-DMG effects, DMG against targets with a status
+  (`debuff_type_dam_add_rate_*`), effects on allies (Fortress Warfare area buffs).
 - The calculator has one slot per equipment piece (weapon + 6 armor). A second weapon
   mod slot and the deviation/cradle bonuses are not covered.
 
@@ -298,9 +304,100 @@ index paths). An existing icon cache has no armor icons until the game data is r
 - The legendary parts have only one fixed effect (stars do not change it); `star_buff_id`
   of `passive_skill_data` is 0 for all parts.
 
+## Keywords and status damage
+
+Code: `app/src/lib/keywords.ts` (data), `app/src/lib/damage.ts` (formulas),
+`app/src/components/calculator/keyword-panel.tsx` (UI).
+
+### Table chain
+
+| Value | Source |
+|---|---|
+| keyword of a weapon | `gun_blueprint_attr_data[(bp, star)].fixed_skill_code` → `passive_skill_data[code]`: `keyword_status_id` (301 Burn, 302 Power Surge, 303 Frost Vortex, 304 The Bull's Eye, 305 Fortress Warfare, 306 Unstable Bomber, 307 Fast Gunner, 310 Blunt DMG (melee), 311 Bounce, 312 Shrapnel; the same numbers as the mod families `genre_lib`), `keyword_buff_id` (110100000 Shrapnel … 110900000 Fast Gunner), `buff_id` (trait buff) |
+| keyword name | `buff_level_data[(keyword buff, 1)].buff_name` (EN "Burn", DE "Verbrennung") |
+| how it works | `buff_level_data[(keyword buff, 1)].buff_desc`: an internal formula text, e.g. Burn "every 0.5 s {1} % Psi Intensity status DMG, {2} s, up to {3} stacks; Blaze element, no crit, no weakspot, no falloff; coefficient = {1} % Psi Intensity × stacks × (1 + Burn DMG coefficient bonus) × (1 + Burn final DMG bonus)" |
+| base values | `char_property_data[attr].init_val` (the trees read these attributes): `skill_dam_base_dam_shrap` 0.6, `_proj` 0.4, `_surge` 0.5, `_vortex` 0.5, `_blast` 1.2, `dot_dam_base_dam_scorch` 0.12, `keyword_base_multiplier_mark` 0.08, `_armed` 0.2, `_draw` 0.01; `tag_buff_layers_scorch` 5, `tag_buff_layers_quick_draw` 5, `keyword_trap_num_vortex` 2; `keyword_proc_crit_enable_shrap` / `_proj` 1, others 0; `keyword_proc_time_*` 1 |
+| duration | `buff/buff_data[(keyword buff, 1)].buff_params.life_time`: Burn 6, Frost Vortex 4.1, mark 12, Fortress Warfare 5.11, Fast Gunner stack buff 110900100: 2 |
+| tick | tree constants: `NodeBuffLoopTask` 0.5 s (Frost Vortex); Burn: loop time 0.5 / (1 + `dot_dam_frequency_add_rate_scorch`) |
+| Psi Intensity | `skill_power` (D41); comes from armor (`equip_origin_data` `base_attr_name_list` `D4100`), see "Armor". Not on weapons |
+| trigger | trait buff tree: `NodeAttackEvent` (on hit, `multi_bullet_one_attack`: one check per shot) → `NodeBuffProbabilityTask` (`probability` %, `use_input`: × (1 + `keyword_proc_chance_add_rate_<kw>`)) → `NodeCastBuffToTarget` keyword buff |
+| trait bonuses | the trait buff's own `NodeChangeAttr` (e.g. Pioneer: Shrapnel DMG +60 %, Pyroclasm Starter: Blaze DMG +20 %) |
+
+Attribute suffixes: `shrap` Shrapnel, `proj` Bounce, `scorch` Burn, `surge` Power Surge,
+`vortex` Frost Vortex, `blast` Unstable Bomber, `mark` The Bull's Eye, `armed` Fortress
+Warfare, `draw` / `quick_draw` Fast Gunner, `all` every keyword. Stats: `keyword_proc_dam_add_rate_*`
+(keyword DMG), `keyword_proc_chance_add_rate_*`, `keyword_proc_crit_rate_add_rate_*`,
+`keyword_proc_crit_dam_add_rate_*`, `keyword_proc_weak_dam_add_rate_*`,
+`keyword_proc_crit_enable_*`, `keyword_proc_time_*` (triggers per proc),
+`skill_dam_base_dam_*` / `dot_dam_base_dam_*` / `keyword_base_multiplier_*` (base),
+`tag_buff_layers_*` (max stacks), `tag_(de)buff_time_extend_add_rate_*` (duration),
+`dot_dam_frequency_add_rate_*` (tick rate).
+
+### Formulas in the calculator
+
+```
+triggers/s = shots/s × min(1, chance × (1 + trigger chance bonus)) × trigger count
+Shrapnel, Bounce (weapon DMG, can crit, weakspot, falloff):
+  hit = Attack × (1 + Attack %) × falloff × base × (1 + Weapon DMG) × (1 + enemy DMG)
+        × (1 + keyword DMG) × (1 + crit rate·crit DMG + weakspot share·weakspot DMG + Vulnerability)
+  crit rate/DMG and weakspot DMG = weapon values + keyword bonuses
+status (Burn, Power Surge, Frost Vortex, Unstable Bomber):
+  tick = Psi Intensity × (1 + Psi %) × base × (1 + Status DMG) × (1 + Elemental DMG)
+         × (1 + keyword DMG) × (1 + enemy DMG) × (1 + Vulnerability) [× crit if enabled]
+Burn DPS     = tick / interval × stacks,   stacks = min(max stacks, triggers/s × duration)
+Vortex DPS   = tick / 0.5 s × vortices,    vortices = min(max, triggers/s × 4.1 s)
+Surge/Bomber = triggers/s × tick
+mark         = Vulnerability + 8 % × uptime,   uptime = 1 − e^(−triggers/s × 12 s)
+Fortress     = Weapon DMG + 20 % × uptime
+Fast Gunner  = per stack fire rate + 1 % (L99) and Attack + 1 % (tree constant)
+sustained    = the same with triggers/s × magazine time / (magazine time + reload)
+```
+
+Weapon mod core effects that live in the keyword trees: many weapon mod buffs only save a
+value (`NodeBBSaveFloatData`) or exist as a flag; the keyword tree checks
+`buff_checker(mod buff)` and casts a sub-buff (Shoot Out: Fast Gunner casts 580901100 when
+580901000 exists; its value `rate` comes from the mod's blackboard). The evaluator walks
+the keyword tree behind such checks (`BuffEvaluator.evaluateLinked`) and reads the
+blackboard values of the mod at its level (level variant `(B + L) × 100`).
+
+Result: 19 of 36 weapon core effects in the model (Shatter Them All, Shrapnel Smash,
+Shield Breaker, Cryo Blast, Cryo Catalyst, Flame Resonance, Super Bullet, Multi-Bounce,
+Boomerang Bullet, Bounce Rampage, Shoot Out, Precision Rush, Shooting Blitz, Cowboy,
+Super Charged, Vulnerability Amplifier, Shock Rampage, Static Shock, Surge Amplifier).
+Text only: Shrapnel Souvenir, Embers, Blaze Blessing, Burning Wrath (chance for +1 stack),
+Shattering Ice, Frosty Blessing, Recover Mark, Hunter's Perk (debuff on the enemy),
+Spreading Marks, United We Stand, Durable / Portable / Final Territory (area buffs on
+allies), Reckless Bomber (crit rate → bomber DMG, computed at runtime), Bombardier Souvenir,
+Heavy Explosives, Shock Diffusion.
+
+### Assumptions and open points
+
+- The formulas follow the internal descriptions and the community model; the damage code
+  itself is native (not in the scripts) and was not seen. Not verified in game.
+- "Coefficient bonus" of the descriptions = changes of the base attribute (absolute:
+  0.12 + 0.03); "final DMG bonus" = `keyword_proc_dam_add_rate_*`. Status DMG, Elemental
+  DMG, enemy DMG and Vulnerability as separate factors on status damage: community model.
+- Weapon DMG applies to Shrapnel and Bounce ("weapon DMG" in the descriptions), not to
+  status damage. Shrapnel hits another part: the user's weakspot share is used.
+- Stacks and uptime are averages (min(max, rate × duration), 1 − e^(−rate × duration)); the
+  game refreshes the duration on each trigger. Buff keywords use the fire rate without
+  their own bonus (no feedback loop).
+- Triggers: the lowest chance of the plain "on hit → probability → cast" paths; a higher
+  weakspot chance is ignored. Counters ("every 3 hits"), reloads, crit-only and cooldown
+  triggers are "special": the user enters the chance per shot. Some trait texts show other
+  chances than the tree (Wildfire text 60 %, tree 40 %; Bullseye text 70 % on weakspot,
+  tree 40 %): perhaps star levels; open.
+- Bounce: one hit per trigger; the second bounce and more targets are not counted. Frost
+  Vortex: the target stands in all vortices. Unstable Bomber: centre damage (no edge loss).
+- Trait bonuses: only static ones (no condition, no duration) count; conditional ones are
+  listed and can be typed in.
+- Psi Intensity is typed in (the armor panel computes it from the armor; not connected yet).
+- Keyword attributes in linked keyword trees count for the player (the holder of a keyword
+  sub-buff is not always clear from the tree, e.g. Unstable Bomber).
+
 ## Next steps
 
-1. Weapon traits (keywords such as Shrapnel, Bounce, Burn) and status damage.
-2. Calibrations, armor sets, deviations from the game data instead of manual bonuses;
-   status and keyword damage for the mod effects that are text only now.
+1. Connect the armor panel (Psi Intensity, set bonuses) to the calculator.
+2. Calibrations, deviations from the game data instead of manual bonuses; conditional
+   trait effects and special triggers (counters, reloads, cooldowns).
 3. Look for the damage formula parameters (`formula_*`, `specific_formula*`).
