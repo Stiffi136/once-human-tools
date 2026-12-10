@@ -487,6 +487,10 @@ export class BuffEvaluator {
           return pin("value");
         case "NodeGetBuffStack":
           return { fixed: 0, perStack: 1 };
+        case "NodeGetBuffRate":
+          // extra rates of a food buff (effect_rate, time_rate): set by the ingredients of a
+          // Creative Cooking dish; a normal dish has none (value × (1 + 0))
+          return { fixed: 0, perStack: 0 };
         case "NodeGetDeviationDegree":
           return degree === null ? undefined : { fixed: degree, perStack: 0 };
         case "NodeGetDeviationAttr":
@@ -683,6 +687,8 @@ export class BuffEvaluator {
                 num(p.max_level),
                 dedupe([...here, ...extra]),
                 false,
+                // value_type 2: percent of the base value (Frugal Style: Attack +9 %)
+                num(c.value_type) === 2,
               );
             }
             break;
