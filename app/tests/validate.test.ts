@@ -256,7 +256,9 @@ describe.skipIf(!haveGame)("game data, damaged on purpose", () => {
     let n = 0;
     const r = await validateExtract({
       items: damaged((k, v) =>
-        !CORE_TABLES.includes(k) && /^(data|client|tree|buff)\//.test(k) && n++ % 8 === 0
+        !CORE_TABLES.includes(k) &&
+        /^(data|client|tree|buff)\//.test(k) &&
+        n++ % 8 === 0
           ? v.slice(0, 60)
           : v,
       ),
