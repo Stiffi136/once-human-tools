@@ -59,6 +59,9 @@ import {
   type DeviationResult,
 } from "./deviation-view";
 import { slotBonuses, slotView, type ModContext } from "./mod-view";
+import { calibBonusesOf, calibratedWeapon } from "../../lib/calibration";
+import { calibName, type CalibContext } from "./calibration-view";
+import { computeFood, foodNames, foodOn, type FoodContext } from "./food-view";
 import { EMPTY_RICH, richLookup, richView, type RichView } from "./rich-view";
 
 /** The keyword of a weapon (plain data, serializable). */
@@ -240,7 +243,13 @@ export function computeBuild(
   // what fits the target)
   const target = targetWith(targetSpecOf(b.target), deviation?.target);
   const m = sumBuckets(
-    [...bonusValues, ...armor.bonuses, ...(tv?.bonuses ?? [])],
+    [
+      ...bonusValues,
+      ...armor.bonuses,
+      ...(tv?.bonuses ?? []),
+      // the weapon's calibration (lib/calibration.ts calibratedWeapon): only for this weapon
+      ...calibBonusesOf(w),
+    ],
     target,
   );
   const psiFlat =
@@ -365,6 +374,10 @@ export interface GameContext {
   meleeNames?: Map<string, string>;
   /** Table access for the trait texts (default: the tables in the browser). */
   getTable?: GetTable;
+  /** Calibration blueprints (null / missing: not loaded; calibrations do not count). */
+  calibration?: CalibContext | null;
+  /** Food and drinks (null / missing: not loaded). */
+  food?: FoodContext | null;
 }
 
 /** A build with its numbers and the names for display (plain data, serializable). */
@@ -388,6 +401,13 @@ export interface BuildEval {
   deviation?: string;
   /** The deviation of the build is switched off: it does not count. */
   deviationOff?: boolean;
+  /** Calibration style of the main weapon and of the secondary weapon in use ("" = none). */
+  calib?: string;
+  calib2?: string;
+  /** Names of the food and drinks (also when the food is off). */
+  food?: string[];
+  /** The food of the build is switched off: it does not count. */
+  foodOff?: boolean;
 }
 
 /** Everything of a stored build, from the game data. Null without a weapon (or an unknown one). */
@@ -395,8 +415,9 @@ export async function evaluateBuild(
   g: GameContext,
   b: BuildData,
 ): Promise<BuildEval | null> {
-  const w = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
-  if (!w) return null;
+  const w0 = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
+  if (!w0) return null;
+  const w = calibratedWeapon(w0, g.calibration?.data, b.calib);
   const tv = g.keywords
     ? await traitViewOf(w, g.keywords, g.traitNames.get(w.id) ?? "", g.getTable)
     : null;
@@ -411,6 +432,7 @@ export async function evaluateBuild(
     : null;
   const cradleOff = !cradleOn(b.cradle);
   const dev = g.deviation ? computeDeviation(g.deviation, b.deviation) : null;
+  const food = g.food ? computeFood(g.food, b.food) : null;
   const numbers = computeBuild(
     w,
     b,
@@ -419,6 +441,7 @@ export async function evaluateBuild(
       ...slotBonuses(views, b.mods),
       ...(cradle?.result.bonuses ?? []),
       ...(dev?.result.bonuses ?? []),
+      ...(food?.result.bonuses ?? []),
     ],
     armor,
     g.keywords ? g.keywords.data.formula : activeFormula(),
@@ -452,5 +475,15 @@ export async function evaluateBuild(
     cradleOff,
     deviation: g.deviation ? deviationName(g.deviation, b.deviation) : "",
     deviationOff: !!b.deviation?.id && !deviationOn(b.deviation),
+    calib: calibName(g.calibration, b.calib),
+    calib2:
+      b.loadout?.secondary.use && b.loadout.secondary.weaponId
+        ? calibName(g.calibration, b.loadout.secondary.calib)
+        : "",
+    // off: the names of the chosen items, so that the comparison can show what is switched off
+    food: g.food
+      ? foodNames(computeFood(g.food, { ...b.food, on: true }).view)
+      : [],
+    foodOff: !!b.food?.items.length && !foodOn(b.food),
   };
 }

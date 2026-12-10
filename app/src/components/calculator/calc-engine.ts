@@ -10,6 +10,8 @@ import { BuffEvaluator } from "../../lib/buff-effects";
 import type { BuildData } from "../../lib/builds";
 import type { JobControl } from "../../lib/calc-jobs";
 import { loadCradle } from "../../lib/cradle";
+import { loadCalibrations } from "../../lib/calibration";
+import { loadFood } from "../../lib/food";
 import { loadDeviations } from "../../lib/deviations";
 import { gameText, type Translate } from "../../lib/data";
 import { loadKeywords } from "../../lib/keywords";
@@ -23,6 +25,8 @@ import {
 import { armorContext } from "./armor-view";
 import { evaluateBuild, type GameContext } from "./build-calc";
 import { cradleContext } from "./cradle-view";
+import { calibContext } from "./calibration-view";
+import { foodContext } from "./food-view";
 import { deviationContext } from "./deviation-view";
 import { modContext } from "./mod-view";
 import {
@@ -61,16 +65,19 @@ export async function loadGameContext(
   const weapons = await loadWeapons(getTable);
   if (weapons.length === 0) throw new Error("the game data has no weapons");
   const optional = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
-  const [melee, keywords, mods, armor, cradle, deviations] = await Promise.all([
-    optional(loadMeleeWeapons(getTable)),
-    optional(loadKeywords(getTable)),
-    optional(loadMods(getTable)),
-    optional(loadArmor(getTable, ev)),
-    optional(loadCradle(getTable, ev)),
-    optional(
-      deviationTrees().then((keys) => loadDeviations(getTable, ev, keys)),
-    ),
-  ]);
+  const [melee, keywords, mods, armor, cradle, deviations, calib, food] =
+    await Promise.all([
+      optional(loadMeleeWeapons(getTable)),
+      optional(loadKeywords(getTable)),
+      optional(loadMods(getTable)),
+      optional(loadArmor(getTable, ev)),
+      optional(loadCradle(getTable, ev)),
+      optional(
+        deviationTrees().then((keys) => loadDeviations(getTable, ev, keys)),
+      ),
+      optional(loadCalibrations(getTable, ev)),
+      optional(loadFood(getTable, ev)),
+    ]);
   const name = (v: Parameters<typeof gameText>[0]) => gameText(v, tr);
   const traitNames = new Map<string, string>();
   for (const w of weapons)
@@ -86,6 +93,8 @@ export async function loadGameContext(
     armor: armor ? armorContext(armor, tr, keywords) : null,
     cradle: cradle ? cradleContext(cradle, tr, keywords) : null,
     deviation: deviations ? deviationContext(deviations, tr, keywords) : null,
+    calibration: calib ? calibContext(calib, tr, keywords) : null,
+    food: food ? foodContext(food, tr, keywords) : null,
     melee: new Map((melee ?? []).map((m) => [m.id, m])),
     meleeNames: new Map((melee ?? []).map((m) => [m.id, name(m.name)])),
     getTable,

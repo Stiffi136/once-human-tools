@@ -66,6 +66,8 @@ import {
   type KeywordContext,
   type TraitView,
 } from "./build-calc";
+import { calibratedWeapon } from "../../lib/calibration";
+import { computeFood, type FoodResult, type FoodView } from "./food-view";
 import {
   customValue,
   isModelEffect,
@@ -78,7 +80,14 @@ import {
 export type SimStatus = "simulated" | "partial" | "average" | "missing";
 
 export interface SimEffect {
-  source: "trait" | "keyword" | "mod" | "armor" | "cradle" | "deviation";
+  source:
+    | "trait"
+    | "keyword"
+    | "mod"
+    | "armor"
+    | "cradle"
+    | "deviation"
+    | "food";
   name: string;
   /** Bound to the weapon (trait, weapon mod). */
   bound?: boolean;
@@ -144,6 +153,9 @@ export type SimDeviation = {
   result: DeviationResult;
 } | null;
 
+/** Food and drinks of a build for the simulation (see food-view.ts computeFood). */
+export type SimFood = { view: FoodView; result: FoodResult } | null;
+
 /** Options of a simulation plan. */
 export interface SimPlanOptions {
   /** The fight has weapon switches (the trees' switch checkers are simulated). */
@@ -152,6 +164,8 @@ export interface SimPlanOptions {
   modPrefix?: string;
   /** The combat deviation (missing: none). */
   deviation?: SimDeviation;
+  /** Food and drinks (missing: none). */
+  food?: SimFood;
 }
 
 export interface SimContext {
@@ -445,6 +459,27 @@ export async function simPlan(
     }
   }
 
+  // food and drinks: like the cradle (common to all weapons)
+  const food = opts.food ?? null;
+  const foodEntries: { source: string; root: SimRoot }[] = [];
+  if (food) {
+    for (const s of food.view.slots) {
+      if (
+        !s.buffId ||
+        !s.effects.some((x) => x.inModel && conditional(x.effect))
+      )
+        continue;
+      const root = { buffId: s.buffId, level: 1 };
+      foodEntries.push({ source: s.source, root });
+      candidates.push({
+        root,
+        source: "food",
+        name: s.name,
+        skip: () => s.effects.every((x) => !x.setting.on),
+      });
+    }
+  }
+
   // traits of the combat deviation with a buff on the player (the skill's debuff runs in the
   // deviation's own trees: the simulation counts it with the user's uptime)
   const devView = opts.deviation?.view ?? null;
@@ -682,6 +717,23 @@ export async function simPlan(
           value: customValue(cb),
         });
     }
+  }
+  // food and drinks: the effects without the simulated ones, and the own bonuses
+  if (food) {
+    for (const s of food.view.slots) {
+      const root = foodEntries.find((a) => a.source === s.source)?.root ?? null;
+      for (const x of s.effects) {
+        if (!x.inModel) continue;
+        if (!classify(x.key, x.effect, root, x.setting.on)) continue;
+        modValues.push({
+          bucket: x.effect.bucket,
+          attr: x.effect.attr,
+          value: x.value,
+        });
+      }
+    }
+    for (const v of food.result.bonuses)
+      if (v.attr === "custom") modValues.push(v);
   }
   // the combat deviation: its traits (simulated when their buff runs) and the skill (an assumption
   // with the user's uptime: the deviation's trees do not run); the target changes stay static
@@ -1048,15 +1100,17 @@ export async function loadoutPlan(
   cradle: { view: CradleView; result: CradleResult } | null,
   lc: LoadoutContext | null | undefined,
   deviation: SimDeviation = null,
+  food: SimFood = null,
 ): Promise<SimPlan> {
   const { secondary: sec, melee: mel } = loadoutWeapons(b, lc);
   if (!sec && !mel)
-    return simPlan(c, w, b, tv, views, armor, cradle, { deviation });
+    return simPlan(c, w, b, tv, views, armor, cradle, { deviation, food });
   const getTable = c.getTable ?? tableByKey;
   const names = lc?.names ?? new Map<string, string>();
   const main = await simPlan(c, w, b, tv, views, armor, cradle, {
     switching: true,
     deviation,
+    food,
   });
   let program = main.input.program;
   const effects = [...main.effects];
@@ -1095,6 +1149,7 @@ export async function loadoutPlan(
       switching: true,
       modPrefix: SECONDARY_MODS,
       deviation,
+      food,
     });
     program = mergePrograms(program, p2.input.program);
     secondary = {
@@ -1267,6 +1322,7 @@ export async function simulateView(
   lc: LoadoutContext | null = null,
   run: SimRunner = runAtOnce,
   deviation: SimDeviation = null,
+  food: SimFood = null,
 ): Promise<SimView> {
   const plan = await loadoutPlan(
     c,
@@ -1278,6 +1334,7 @@ export async function simulateView(
     cradle,
     lc,
     deviation,
+    food,
   );
   return runPlan(plan, simSettingsOf(b), run);
 }
@@ -1288,8 +1345,11 @@ export async function simOfBuild(
   b: BuildData,
   run: SimRunner = runAtOnce,
 ): Promise<SimView | null> {
-  const w = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
-  if (!w || !g.keywords) return null;
+  const w0 = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
+  if (!w0 || !g.keywords) return null;
+  // the calibration of each gun counts only for it (lib/calibration.ts)
+  const calib = g.calibration?.data;
+  const w = calibratedWeapon(w0, calib, b.calib);
   const getTable = g.getTable ?? tableByKey;
   const tv = await traitViewOf(
     w,
@@ -1306,8 +1366,16 @@ export async function simOfBuild(
   const cradle = cradleCtx
     ? computeCradle(cradleCtx, b.cradle, w.weaponType)
     : null;
+  const secId = b.loadout?.secondary.weaponId;
+  const sec0 = secId ? g.weapons.get(secId) : undefined;
   const lc: LoadoutContext = {
-    weapons: g.weapons,
+    weapons:
+      sec0 && calib && b.loadout.secondary.calib?.print
+        ? new Map(g.weapons).set(
+            sec0.id,
+            calibratedWeapon(sec0, calib, b.loadout.secondary.calib),
+          )
+        : g.weapons,
     melee: g.melee ?? new Map(),
     cradleFor: cradleCtx
       ? (wt) => computeCradle(cradleCtx, b.cradle, wt)
@@ -1316,6 +1384,7 @@ export async function simOfBuild(
   };
   const devCtx = g.deviation;
   const deviation = devCtx ? computeDeviation(devCtx, b.deviation) : null;
+  const food = g.food ? computeFood(g.food, b.food) : null;
   return simulateView(
     {
       keywords: g.keywords,
@@ -1334,5 +1403,6 @@ export async function simOfBuild(
     lc,
     run,
     deviation,
+    food,
   );
 }
