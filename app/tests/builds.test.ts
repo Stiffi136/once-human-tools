@@ -248,6 +248,7 @@ describe("secondary and melee weapon (loadout)", () => {
   it("restores the weapons, the secondary's mod and the plan", () => {
     const b = defaultBuild();
     b.loadout.secondary = {
+      ...b.loadout.secondary,
       use: true,
       weaponId: "13521401",
       tier: 4,

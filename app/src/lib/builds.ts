@@ -23,6 +23,8 @@
 import { ARMOR_SLOTS, type ArmorSlot } from "./armor";
 import type { EffectSetting } from "./buff-effects";
 import { MOD_SLOTS, type ModelBucket, type ModSlot } from "./mods";
+import { calibItemOf, calibKey, defaultCalibState, restoreCalibState, type CalibState } from "./calibration";
+import { defaultFoodState, restoreFoodState, type FoodState } from "./food";
 import { ENEMY_CLASSES, SPECIES, TARGET_STATUSES, type EnemyClass, type Species, type TargetStatus } from "./target";
 
 // ---------------------------------------------------------------- build data
@@ -480,6 +482,8 @@ export interface SecondaryState {
   tier: number;
   star: number;
   mods: ModSlotState[];
+  /** Calibration of the secondary weapon (added later: none). */
+  calib: CalibState;
 }
 
 export interface MeleeState {
@@ -505,7 +509,7 @@ export const secondaryModSlot = (): ModSlotState[] => [
 ];
 
 export const defaultLoadout = (): LoadoutState => ({
-  secondary: { use: false, weaponId: null, tier: 5, star: 1, mods: secondaryModSlot() },
+  secondary: { use: false, weaponId: null, tier: 5, star: 1, mods: secondaryModSlot(), calib: defaultCalibState() },
   melee: { use: false, weaponId: null, tier: 5, star: 1 },
   plan: { ...DEFAULT_SWAP_PLAN },
 });
@@ -520,6 +524,7 @@ export function restoreLoadout(raw: unknown): LoadoutState {
   out.secondary.tier = clampInt(sec.tier, 1, 9, 5);
   out.secondary.star = clampInt(sec.star, 1, 9, 1);
   out.secondary.mods = restoreSlots(sec.mods).filter((x) => x.slot === "weapon");
+  out.secondary.calib = restoreCalibState(sec.calib);
   const mel = isObject(raw.melee) ? raw.melee : {};
   out.melee.use = mel.use === true;
   out.melee.weaponId = typeof mel.weaponId === "string" && mel.weaponId ? mel.weaponId : null;
@@ -557,6 +562,10 @@ export interface BuildData {
   loadout: LoadoutState;
   /** The combat deviation (added later: older builds get none). */
   deviation: DeviationState;
+  /** Calibration of the main weapon (added later: older builds get none). */
+  calib: CalibState;
+  /** Food and drinks (added later: older builds get none). */
+  food: FoodState;
 }
 
 export const defaultBuild = (): BuildData => ({
@@ -571,6 +580,8 @@ export const defaultBuild = (): BuildData => ({
   target: defaultTarget(),
   loadout: defaultLoadout(),
   deviation: defaultDeviationState(),
+  calib: defaultCalibState(),
+  food: defaultFoodState(),
 });
 
 /** A complete, independent build from stored or imported data (broken parts get defaults). */
@@ -588,6 +599,8 @@ export function restoreBuild(raw: unknown): BuildData {
   out.target = restoreTarget(raw.target);
   out.loadout = restoreLoadout(raw.loadout);
   out.deviation = restoreDeviationState(raw.deviation);
+  out.calib = restoreCalibState(raw.calib);
+  out.food = restoreFoodState(raw.food);
   return out;
 }
 
@@ -606,7 +619,8 @@ export const isEmptyBuild = (b: BuildData): boolean =>
   b.mods.every((m) => !m.code) &&
   b.armor.slots.every((s) => !s.id) &&
   b.cradle.slots.every((s) => !s) &&
-  !b.deviation.id;
+  !b.deviation.id &&
+  !b.food.items.length;
 
 // ---------------------------------------------------------------- saved builds
 
@@ -746,6 +760,8 @@ export interface WeaponItem extends InventoryBase {
   weaponId: string;
   tier: number;
   star: number;
+  /** Calibration of the weapon (lib/calibration.ts), missing = none. */
+  calib?: Omit<CalibState, "effects">;
 }
 
 /** A melee weapon (MeleeWeapon.id). */
@@ -799,7 +815,7 @@ export type NewInventoryItem =
 export function inventoryKey(i: NewInventoryItem): string {
   switch (i.kind) {
     case "weapon":
-      return `weapon:${i.weaponId}:${i.tier}:${i.star}`;
+      return `weapon:${i.weaponId}:${i.tier}:${i.star}${i.calib?.print ? `:${calibKey(i.calib)}` : ""}`;
     case "melee":
       return `melee:${i.weaponId}:${i.tier}:${i.star}`;
     case "mod":
@@ -814,14 +830,17 @@ export function inventoryKey(i: NewInventoryItem): string {
 function restoreItem(r: unknown, id: IdSource): InventoryItem | null {
   if (!isObject(r)) return null;
   const base = { id: typeof r.id === "string" && r.id ? r.id : id(), note: typeof r.note === "string" ? r.note : "" };
-  if (r.kind === "weapon" && typeof r.weaponId === "string")
+  if (r.kind === "weapon" && typeof r.weaponId === "string") {
+    const calib = calibItemOf(restoreCalibState(r.calib));
     return {
       ...base,
       kind: "weapon",
       weaponId: r.weaponId,
       tier: clampInt(r.tier, 1, 9, 5),
       star: clampInt(r.star, 1, 9, 1),
+      ...(calib ? { calib } : {}),
     };
+  }
   if (r.kind === "melee" && typeof r.weaponId === "string")
     return {
       ...base,
@@ -900,15 +919,21 @@ export function deviationItem(d: DeviationState | undefined): Omit<DeviationItem
     : null;
 }
 
+/** A gun with its calibration as an inventory item. */
+export function weaponItem(weaponId: string, tier: number, star: number, calib?: CalibState): Omit<WeaponItem, "id" | "note"> {
+  const c = calibItemOf(calib);
+  return { kind: "weapon", weaponId, tier, star, ...(c ? { calib: c } : {}) };
+}
+
 /**
  * The weapons (main, secondary, melee), the mods, the armor parts (with their hides) and the
  * deviation of a build as inventory items.
  */
 export function buildItems(b: BuildData): NewInventoryItem[] {
   const out: NewInventoryItem[] = [];
-  if (b.weaponId) out.push({ kind: "weapon", weaponId: b.weaponId, tier: b.tier, star: b.star });
+  if (b.weaponId) out.push(weaponItem(b.weaponId, b.tier, b.star, b.calib));
   const sec = b.loadout.secondary;
-  if (sec.weaponId) out.push({ kind: "weapon", weaponId: sec.weaponId, tier: sec.tier, star: sec.star });
+  if (sec.weaponId) out.push(weaponItem(sec.weaponId, sec.tier, sec.star, sec.calib));
   const mel = b.loadout.melee;
   if (mel.weaponId) out.push({ kind: "melee", weaponId: mel.weaponId, tier: mel.tier, star: mel.star });
   for (const m of [...b.mods, ...sec.mods])
