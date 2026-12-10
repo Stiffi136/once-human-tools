@@ -85,7 +85,7 @@ describe.skipIf(!haveGame)("extraction from the game files", () => {
     ]) {
       expect(keys.has(k), k).toBe(true);
     }
-    expect(meta.modules).toBeGreaterThanOrEqual(8);
+    expect(meta.modules).toBe(8);
     for (const r of REFERENCE_MODULES)
       expect(keys.has("pyref/" + r.key), r.key).toBe(true);
     const refs = new Map(

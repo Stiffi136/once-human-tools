@@ -113,7 +113,12 @@ export async function findDicts(exe: InputFile, onProgress?: (done: number) => v
 function wanted(path: string, langs: string[]): string | null {
   const ref = REF_FILES.get(path);
   if (ref) return "pyref/" + ref;
-  if (path.startsWith("game_common/data/formula_data/") && path.endsWith(".pyc") && path.split("/").length === 4) {
+  if (
+    path.startsWith("game_common/data/formula_data/") &&
+    path.endsWith(".pyc") &&
+    path.split("/").length === 4 &&
+    !path.endsWith("/__init__.pyc")
+  ) {
     return "module/formula_data/" + path.slice(30, -4);
   }
   if (path.startsWith("game_common/data/") && path.endsWith(".pyc") && path.split("/").length === 3) {
