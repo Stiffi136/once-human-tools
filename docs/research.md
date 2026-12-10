@@ -35,7 +35,7 @@ Example M82A1: tiers 152 / 234 / 374 / 584 / 888, 85 RPM, magazine 8, range 55 m
 | `affix_prototype_data` | affix codes (e.g. `E4200` Weapon DMG) → name, format, `attr_id` |
 | `char_property_data` | character attributes (848) with limits |
 | `mod_*`, `new_mod_*` | mods, mod levels, entries |
-| `gun_calibration_affix_option_data`, `gun_correct_common_terms_data` | calibrations |
+| `gun_correct_print_data`, `gun_correct_common_terms_data` | calibration blueprints (see "Calibrations"); `gun_calibration_affix_option_data` (2 rows) is an option list of the removed calibration |
 | `formula_*`, `specific_formula*` | formula parameters (PvP adjustment, global factors); the damage formula itself: see "Damage formula (game data)" |
 | `buff_*`, `deviation_*`, `cradle_*` | effects, deviations, cradle |
 
@@ -1669,10 +1669,159 @@ The melee damage is rough: Attack of the tier × star × heavy factor, with the 
 and the build's crit bonuses, through the damage formula as a bullet (attack type remote, no
 Weapon DMG); melee DMG bonuses are not counted. It is shown apart (before the fight).
 
+## Calibrations
+
+Code: `app/src/lib/calibration.ts` (data, state, `calibResult`, `calibratedWeapon`),
+`app/src/components/calculator/calibration-view.ts` (blueprints of a weapon type, view, names),
+`calibration-panel.tsx` (the panel in the tabs "Main weapon" and "Secondary weapon"), state
+`build.calib` and `build.loadout.secondary.calib` in `lib/builds.ts`, tests in
+`app/tests/calibration.test.ts`.
+
+Since game version 2.3.1 (January 2026) a weapon is calibrated when it is crafted: the blueprint
+goes into the optional slot of the recipe, one per weapon, and cannot be changed later (dev blog
+"Comprehensive Optimization of Calibration & Accessories"; weapons calibrated before keep their
+values). The data has this state: the blueprints of the old system have `is_valid` 0.
+
+### Table chain
+
+| Value | Source |
+|---|---|
+| blueprint | `gun_correct_print_data[item]` with `is_valid` 1 (94 in svn 2464723; keys `style_dict` and `type_dict` are indexes) |
+| name, quality, icon | `item_data[item]`: `name` ("Calibration Blueprint - Rapid Assault Rifle"), `quality` 2 rare, 3 epic, 4 legendary, `icon` (`all_icon_res/drawing_icon/`, checked with `oh-npk-indexes.tar.gz`) |
+| style | `correct_style` (name), `correct_style_id` (15 styles: 1 Precision, 2 Rapid Shot, 3 Portable, 4 Frugal, 5 Boost, 6 Overflow, 7 Heavy, 8 Lightweight, 9 Assault, 10 Vanguard, 11 Energy, 12 Stabilized, 13 Breaker, 14 Hard-striker, 15 Light-striker), `group_id` (101 general, 102–106 seasonal), `season_state` |
+| effect of the style | `buff_id` [buff, level] (level = quality − 1) → `buff_level_data` text, the logic tree with `BuffEvaluator` |
+| weapon types | `weapon_type_lst` (`weapon_prototype_data.weapon_type`: 1 pistol … 8 heavy; 9 melee, 10/11 other heavy weapons) |
+| Attack roll | `affix_val_range` [min, max]: `GunCoreHelper.generate_gun_correct_print_info` rolls `round(uniform(min, max), 3)` into `gun_correct_affix_val`; the UI shows it as affix `D0102` "Weapon DMG Bonus" (`affix_prototype_data`: attribute D01 `attack`, `type` 2 = percent of the base value). Rare 18–25 %, epic 26–33 %, legendary 34–50 % |
+| sub-attribute | `affix_ids` (+ `affix_ids_weight`, 200 each): one term of `gun_correct_common_terms_data` (5001–5004 rare, 6001–6004 epic, 7001–7004 legendary); `terms[0]` has `affix_ids`, `min_val`, `max_val` (`generate_correct_term_data`: one `uniform(min, max)` for all affixes of the term), `terms[1]` is empty |
+
+The sub-attribute pool: Weakspot DMG (E0300), Crit Rate (E0100), Elemental DMG (E3200, E3300, E3400,
+E3800: one value for the four elements) and Crit DMG (E0200). Legendary: 18–24 %, 12–16 %, 15–20 %,
+30–40 %. The old blueprints had two sub-attributes (`gun_correct_common_terms_data` 1001–4012, e.g.
+4008: Elemental DMG 6–8 % and Crit DMG 18–24 %); the new ones have one with the sum of the two
+maximums (the dev blog's example: Elemental DMG 6–8 % + 9–12 % became 15–20 %).
+
+`gun_blueprint_attr_data.perk_slot_calibration_max` (2 at star 1 … 7 at star 6) is still read into
+`WeaponStar.calibrationSlots`, but no game script reads the field any more (searched in
+`scripts_out`): it belonged to the calibration of the accessory (perk) slots at the gear
+workbench, which 2.3.1 removed. A weapon has one blueprint, whatever its stars.
+
+Examples (legendary): Rapid Shot Style for pistols (30399109, buff 303100200 level 3) "Fire Rate
++25%, Magazine Capacity +40%, Attack -15%"; for rifles (30399147, 303400100) Fire Rate +20 %,
+Reload Efficiency +10 %, Attack −10 %; Lightweight Style for SMGs (30399136) Reload Efficiency
++40 %, Magazine −25 %.
+
+### Attack bonuses add up
+
+Players say that the Attack bonuses of a build add up, e.g. a calibration's "Attack −10 %" and an
+"Attack +x %" from elsewhere. The data agrees: the style changes `attack` with `value_type` 2
+(percent of the base value), the roll is affix D0102 (type 2), the Attack bonuses of mods are D0101
+(type 2) or `value_type` 2 too. All of them change the one attribute `attack` by a share of its base
+value, so they are one sum: attack = base × (1 + Σ Attack %). The leaf `attack` of the damage formula
+is this value (see "Leaves, attributes, buckets"); the calculator's bucket `attackPct` is the sum.
+Example: roll +50 %, Rapid Shot −10 %, a mod +10 %: × 1.50, not × 1.5 × 0.9 × 1.1.
+
+### In the calculator
+
+- `calibratedWeapon(w, data, state)` gives the weapon with its calibration: the bucket values
+  (roll in `attackPct`, sub-attribute, the style's bucket effects) in `calibBonuses`, which
+  `computeBuild` adds to the sum of the build; and the weapon's own values: reload time
+  / (1 + `weapon_reload_time_reduce`) (dev blog: Reload Efficiency +15 % takes 3.634 s to 3.16 s),
+  the falloff distances × (1 + `weapon_range_add_rate` / `weapon_range`), draw and holster times
+  / (1 + `weapon_draw_speed_add_rate` / `weapon_holster_speed_add_rate`) (see "Weapon swap").
+- The calibration belongs to its weapon: the main weapon's in `build.calib`, the secondary
+  weapon's in `loadout.secondary.calib`. `simOfBuild` calibrates both guns, so in a fight with
+  switches each gun has its own values. A blueprint for another weapon type counts nothing (the
+  panel says so); choosing another weapon keeps the calibration only if it fits its type.
+- The style's effects with a condition (Overflow: Attack for the extra rounds, Vanguard: Final DMG
+  −10 % after an empty reload, Frugal: Attack after a miss) are assumptions with the uptime setting;
+  the trees of the styles do not run in the simulation. The style's own changes only: Vanguard
+  casts the keyword, and the keyword's own buffs are not the style's.
+- Rolls: sliders in the range of the data, default the maximum. Sub-attribute: the first of the
+  pool when a blueprint is chosen.
+- Inventory: a weapon item has its calibration (`WeaponItem.calib`); another roll is another item.
+  Choosing a weapon from the inventory takes its calibration.
+
+Example (KAM - Pioneer, T5 ★1, no mods or armor, 30 % weakspot hits, 60 s, expected values):
+1,660 DPS; with Rapid Shot Style (rifle, legendary, roll +50 %, Crit DMG +40 %): Attack % 0.40,
+fire rate +20 %, 2,732 DPS (roll at its minimum, 34 %: 2,420 DPS).
+
+### Assumptions and open points
+
+- The old calibration (two sub-attributes, calibration levels, dropped weapons with a calibration
+  from `gun_blueprint_terms_map_data`) is not offered: weapons calibrated before 2.3.1 can be
+  entered with own bonuses.
+- Range: the falloff distances grow with the range rate (assumption; the game's use of
+  `weapon_range_add_rate` was not decoded). Bolt-pulling speed and post-fire delay of the sniper
+  styles, mobility, stability, accuracy, aiming speed, building DMG: text only.
+- The roll D0102 is taken as `attackPct` of the weapon (its UI name is "Weapon DMG Bonus", but its
+  attribute is D01 `attack` with type 2, not E42 Weapon DMG). Not checked in the game.
+- The melee styles (Hard-striker, Light-striker) are not offered: the calculator has no calibration
+  for the melee weapon.
+
+## Food and drinks
+
+Code: `app/src/lib/food.ts` (data, rules, state, `foodBonuses`), `components/calculator/food-view.ts`
+(list, view, result), `food-panel.tsx` (section 3d), state `build.food` in `lib/builds.ts`, tests in
+`app/tests/food.test.ts`.
+
+### Table chain
+
+| Value | Source |
+|---|---|
+| items | `item_use_para_data[item]` with `related_func` "food" and `buff_effect_list` (888 food items, 390 with buffs) |
+| food or drink | the buff's `buff_params.unique_tag`: "2" (`buff_unique_tag`: 食物-生存类效果, the food effect), "3" (食物-行动类效果, the drink effect); `cuisine_common_data[item].cuisine_type` 1 food, 2 drink agrees for the regular dishes |
+| name, quality, icon | `item_data[item]` (icons in `item_icon_new/`, `item_icon_sea/`, `item_icon/`, `item_icon_rubbish_new/`) |
+| text | `buff_level_data[(buff, 1)]`: `buff_name`, `buff_desc` + `desc_value` |
+| duration | `buff_params.life_time` (1800 s for most, 3600 s for a few resistance dishes, 300–1200 s for some) |
+| effect | the logic tree with `BuffEvaluator`: the value is `(effect_rate + 1) × value` (`NodeGetBuffRate`: the extra rate of a Creative Cooking dish, 0 for a normal dish) |
+
+Only buffs with unique tag 2 or 3 are offered (other buffs of the items: "Canned", "Iceshake",
+"Gastric Discomfort", raw ingredients). One entry per buff: other items with the same buff
+("Customize" variants, other recipes) are named in the entry and found by the search. 112 entries
+in svn 2464723 (80 food, 32 drinks), 26 with effects in the damage model, the rest text only (HP,
+resistances, movement, gathering).
+
+### Rules
+
+- `CompBuffMgrBase._unique_check` (dcs_extend): one buff per `unique_tag`; a new buff with the tag
+  destroys the old one (`destroy_buff_by_index`). So one food effect and one drink effect; a new
+  dish replaces the old dish effect.
+- Chef class: `cast_buff` skips the unique check when `is_prof_food_hunter()` and the item is food or
+  a drink (`_is_food_hunter_buff`: `cuisine_type` 1 or 2). The class text ("Glutton") says: up to two
+  food effects and two drink effects; the limit of two is not in the tables that were read
+  (`food_hunter_external`), it is taken from the text and the guides.
+- The same buff twice is one buff (`_get_exist_buff_index`: refreshed, `buff_max_stack` −1).
+- The panel: a click eats a dish; with full slots of its kind the oldest one is replaced, the same
+  buff gives a note. The switch "Chef" allows two of each; off keeps the newest.
+
+### In the calculator
+
+The effects are counted like the cradle: `computeFood` gives the view and the bucket values
+(`foodBonuses`), the own bonuses included; the switch "Use food" (`build.food.on`, missing = on)
+leaves the items chosen but counts none (result, simulation, comparison; the comparison marks it
+"off"). The buff's own life time is the time of the dish, not a condition: an effect that lasts as
+long as the buff has no duration of its own (Weapon Pro: static). In the simulation a dish whose
+buff has a conditional effect runs as a root, like a cradle override (Weakening Hex: Vulnerability
++5 % for 10 s on hit), the rest are static values or assumptions (Cool Head: Sanity above 80 %).
+
+Examples: Crumbly Bread (Weapon Pro, Weapon DMG +25 %), Whimsical Drink (Weapon Amplifier, Weapon DMG
++10 %; another Whimsical Drink item has Status Enhancement, Status DMG +25 %), Bone-in Deviated
+Sausage (Boss Scourge, DMG against bosses +15 %). KAM - Pioneer with the calibration above: 2,732
+DPS, with Crumbly Bread 3,416, with the drink too 3,689.
+
+### Assumptions and open points
+
+- The Creative Cooking of the Chef (ingredient buffs of `diy_forge_choice_material_data` with the
+  sub tags 300–308, "Success Bonus" buffs 404001300–404002600, `effect_rate` of the dish) is not
+  offered: their effects can be entered as own bonuses.
+- Food buffs with an effect that the evaluator cannot read (Build Smash: Crit DMG per keyword
+  trigger; Delicious Mix: a random range) are text only.
+- The food lasts the whole fight (30 min against 60 s).
+
 ## Next steps
 
-1. Calibrations from the game data instead of manual bonuses; the battle skills of the combat
-   deviations (cooldowns, Deviant Power) in the simulation.
+1. The battle skills of the combat deviations (cooldowns, Deviant Power) in the simulation;
+   the Chef's Creative Cooking (ingredient buffs) and the calibration of older weapons.
 2. The HP / Psi Intensity bonus of hides: find the numbers (server side?) or check in game.
 3. Simulation: own damage nodes of the traits (`NodeAttack`), traps of gun traits (Fortress
    Warfare), kills and target switches as options; melee attacks during the fight.

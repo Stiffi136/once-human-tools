@@ -45,7 +45,13 @@ Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 desktop PC.
 
 The calculator page goes from left to right: weapons, mods, armor (with the hide of each
-part), cradle overrides, the combat deviation, the target and manual bonuses in the left column, the result in the right column (always in view).
+part), cradle overrides, the combat deviation, food and drinks, the target and manual bonuses in the left column, the result in the right column (always in view).
+Each gun (main and secondary weapon) has a calibration: the blueprint from the game data (its
+style, an Attack roll and one sub-attribute, sliders in the range of the data, default the
+maximum); it counts only for this gun, also with switches, and stays with the gun in the
+inventory. Food and drinks: one food and one drink effect (the Chef class: two of each), with a
+switch "Use food" (see [research notes](docs/research.md#calibrations) and
+[food and drinks](docs/research.md#food-and-drinks)).
 The combat deviation (one at a time, as in the game) has a Skill Rating, traits and a switch "use": its
 debuff on the target (Butterfly's Emissary: Weakspot DMG taken), the traits' buffs and its own hits
 (from your Psi Intensity, an estimate) go into the result, the simulation and the comparison (see
@@ -95,6 +101,8 @@ The data code in `app/src/lib/` has no framework dependency:
 | `armor.ts` | armor parts, sets and their effects; Psi Intensity and HP of the parts |
 | `hides.ts` | hides in armor parts: effect per slot, HP / Psi Intensity bonus by quality (assumed) |
 | `cradle.ts` | cradle overrides (8 slots): texts, effects, weapon-type checks |
+| `calibration.ts` | calibration blueprints: style, Attack roll, sub-attribute; the calibrated weapon |
+| `food.ts` | food and drinks with a buff: effects, slots (food / drink, Chef), rules |
 | `deviations.ts` | combat deviations: skill debuff by Skill Rating (behaviour trees `behavior_sco_me*`), own hits, traits, battle skill and ultimate (`behavior/player/*`, Activity Rating) |
 | `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
 | `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
@@ -212,7 +220,10 @@ cradle" and "Unequip all" (step "cradle" runs this alone). For the combat deviat
 deviations and a trait and compares the card with a fresh page, clicks the Skill Rating, sets the
 level, checks the cards of the battle skill and the ultimate (labels, numbers, casts in the
 result, Activity Rating, timing, use switch), the switch "Use deviation", the result row of its own hits and "Remove" (step
-"deviation" runs this alone). Then it chooses the main, secondary
+"deviation" runs this alone). The calibrations (step "calib"): a blueprint on the main and the
+secondary weapon, sub-attribute and roll, tab switches, each compared with a fresh page, the
+inventory item and "Remove". Food (step "food"): search, filter, two items, a replaced food, the
+Chef switch, "Use food", compared with a fresh page. Then it chooses the main, secondary
 and melee weapon (and the secondary's mod) and compares the weapon tabs with fresh pages. It also clicks the tier and star
 buttons of the weapon tabs and the armor slots and checks that exactly one button of a group is
 marked and that it is the stored value (steps "segmented" and "armor-segmented" run this alone). Start it like this (own port, never 5174):
@@ -236,6 +247,8 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('switch');")
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('replace');")); // new items in the same slots
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('weapons');")); // weapon tabs, about 60 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('deviation');")); // combat deviation, about 30 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('calib');")); // calibrations, about 20 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('food');")); // food and drinks, about 20 s
 ```
 
 All results must have `ok: true`. A failed result names the panel, the slot and the first text that
