@@ -59,7 +59,7 @@ import { stateLabeler } from "./cond-labels";
 import { effectRows, type EffectRowModel } from "./effect-rows";
 import { effectTexts } from "./effect-texts";
 import { GameText } from "./game-text";
-import { modEffectKey, type SimView } from "./sim-calc";
+import { MAIN_MODS, modEffectKey, type SimView } from "./sim-calc";
 import { InventoryButton } from "./inventory-button";
 import { SlotGlyph } from "./slot-glyph";
 
@@ -75,10 +75,17 @@ export interface ModPanelProps {
   views: Signal<(SlotView | null)[]>;
   /** The last simulation: how each effect is counted (simulated or an assumption) and its activity. */
   sim?: Signal<SimView | null>;
+  /**
+   * Only the first slot, without the section and the slot tiles (the weapon mod of the
+   * secondary weapon in the weapon section).
+   */
+  embedded?: boolean;
+  /** Prefix of the effect keys in the simulation (default "mod"; the secondary weapon: "mod2"). */
+  effectPrefix?: string;
 }
 
 export const ModPanel = component$<ModPanelProps>(
-  ({ ctx, status, build, inventory, views, sim }) => {
+  ({ ctx, status, build, inventory, views, sim, embedded, effectPrefix }) => {
     const t = inlineTranslate();
     // text helpers: the inline plugin wants params as `key: variable` pairs
     const coreLevelText = (n: number) =>
@@ -245,6 +252,7 @@ export const ModPanel = component$<ModPanelProps>(
     const count = list.value.length;
 
     const effectInfo = sim?.value?.effectInfo;
+    const prefix = effectPrefix ?? MAIN_MODS;
     const effectLabel = (e: EffectView) =>
       parseKeywordBucket(e.bucket)
         ? e.attrName
@@ -279,13 +287,13 @@ export const ModPanel = component$<ModPanelProps>(
       const decay = texts.stackDecay(e);
       if (decay) conditions.push(decay);
       if (row.extra) conditions.push(texts.extra);
-      const info = effectInfo?.[modEffectKey(s.slot, key)];
+      const info = effectInfo?.[modEffectKey(s.slot, key, prefix)];
       const mean = e.course
         ? row.items
             .map((x) =>
               bv(
                 x.bucket,
-                effectInfo?.[modEffectKey(s.slot, x.key)]?.value ?? 0,
+                effectInfo?.[modEffectKey(s.slot, x.key, prefix)]?.value ?? 0,
               ),
             )
             .join(" / ")
@@ -316,81 +324,70 @@ export const ModPanel = component$<ModPanelProps>(
       );
     };
 
-    return (
-      <Section
-        step="2"
-        title={t("calc.mod.heading@@Mods")}
-        hint={t(
-          "calc.mod.hint@@Effects that the calculator can read from the game data are added to the bonuses. Conditional effects are on by default with all stacks: set them to your situation.",
-        )}
-        contentClass="flex flex-col gap-3"
-      >
-        {status.value === "error" && (
-          <p q:slot="actions" class="text-alert text-xs">
-            {t("calc.mod.loadError@@The mods could not be read.")}
-          </p>
-        )}
-
+    const body = (
+      <>
         {/* slots: one tile per slot, the active one shows its details below */}
-        <div class="grid grid-cols-7 gap-1.5">
-          {build.mods.map((x, i) => {
-            const sv = views.value[i];
-            const isActive = i === active.value;
-            return (
-              <button
-                key={x.slot}
-                type="button"
-                title={sv ? `${sv.name} · ${sv.variant}` : undefined}
-                aria-pressed={isActive}
-                class={cn(
-                  "focus-visible:ring-ring flex min-w-0 flex-col items-center gap-1 rounded-md border px-1.5 pt-2 pb-1.5 text-center transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
-                  isActive
-                    ? "border-primary bg-primary/10"
-                    : "bg-background hover:border-zinc-600",
-                )}
-                onClick$={() => {
-                  if (!build.mods[i].code && ctx.value) return openPicker(i);
-                  active.value = i;
-                }}
-              >
-                {sv ? (
-                  <GameIcon
-                    key={`${x.slot}:${x.code}`}
-                    name={sv.icon}
-                    class="size-8"
-                    tint={MOD_TINT}
-                  >
-                    <SlotGlyph slot={x.slot} class="size-4" />
-                  </GameIcon>
-                ) : (
-                  <span class="text-muted-foreground/60 flex size-8 items-center justify-center rounded-full border border-dashed border-zinc-600">
-                    {x.code && !c ? (
-                      <Skeleton class="size-4 rounded-full" />
-                    ) : (
-                      <SlotGlyph slot={x.slot} class="size-4" />
-                    )}
-                  </span>
-                )}
-                <span class="text-muted-foreground text-[10px] leading-none font-medium tracking-wide uppercase">
-                  {slotLabel[x.slot]}
-                </span>
-                <span
+        {!embedded && (
+          <div class="grid grid-cols-7 gap-1.5">
+            {build.mods.map((x, i) => {
+              const sv = views.value[i];
+              const isActive = i === active.value;
+              return (
+                <button
+                  key={x.slot}
+                  type="button"
+                  title={sv ? `${sv.name} · ${sv.variant}` : undefined}
+                  aria-pressed={isActive}
                   class={cn(
-                    "w-full truncate text-xs leading-tight",
-                    sv
-                      ? cn(
-                          "font-medium",
-                          qualityOf(MOD_QUALITY, sv.quality).text,
-                        )
-                      : "text-muted-foreground/70",
+                    "focus-visible:ring-ring flex min-w-0 flex-col items-center gap-1 rounded-md border px-1.5 pt-2 pb-1.5 text-center transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
+                    isActive
+                      ? "border-primary bg-primary/10"
+                      : "bg-background hover:border-zinc-600",
                   )}
+                  onClick$={() => {
+                    if (!build.mods[i].code && ctx.value) return openPicker(i);
+                    active.value = i;
+                  }}
                 >
-                  {sv ? sv.name : t("calc.mod.emptySlot@@Empty")}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                  {sv ? (
+                    <GameIcon
+                      key={`${x.slot}:${x.code}`}
+                      name={sv.icon}
+                      class="size-8"
+                      tint={MOD_TINT}
+                    >
+                      <SlotGlyph slot={x.slot} class="size-4" />
+                    </GameIcon>
+                  ) : (
+                    <span class="text-muted-foreground/60 flex size-8 items-center justify-center rounded-full border border-dashed border-zinc-600">
+                      {x.code && !c ? (
+                        <Skeleton class="size-4 rounded-full" />
+                      ) : (
+                        <SlotGlyph slot={x.slot} class="size-4" />
+                      )}
+                    </span>
+                  )}
+                  <span class="text-muted-foreground text-[10px] leading-none font-medium tracking-wide uppercase">
+                    {slotLabel[x.slot]}
+                  </span>
+                  <span
+                    class={cn(
+                      "w-full truncate text-xs leading-tight",
+                      sv
+                        ? cn(
+                            "font-medium",
+                            qualityOf(MOD_QUALITY, sv.quality).text,
+                          )
+                        : "text-muted-foreground/70",
+                    )}
+                  >
+                    {sv ? sv.name : t("calc.mod.emptySlot@@Empty")}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {status.value === "loading" && (
           <div class="flex flex-col gap-2" aria-busy="true">
@@ -622,27 +619,29 @@ export const ModPanel = component$<ModPanelProps>(
         )}
 
         {/* totals of all slots */}
-        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
-          <span class="text-muted-foreground mr-1">
-            {t("calc.mod.total@@All mods:")}
-          </span>
-          {MODEL_BUCKETS.filter((b) => totals.value[b] !== 0).map((b) => (
-            <span
-              key={b}
-              class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap"
-            >
-              {bucketLabel(b)}{" "}
-              <span class="text-emerald-300 tabular-nums">
-                {bv(b, totals.value[b])}
+        {!embedded && (
+          <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+            <span class="text-muted-foreground mr-1">
+              {t("calc.mod.total@@All mods:")}
+            </span>
+            {MODEL_BUCKETS.filter((b) => totals.value[b] !== 0).map((b) => (
+              <span
+                key={b}
+                class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap"
+              >
+                {bucketLabel(b)}{" "}
+                <span class="text-emerald-300 tabular-nums">
+                  {bv(b, totals.value[b])}
+                </span>
               </span>
-            </span>
-          ))}
-          {MODEL_BUCKETS.every((b) => totals.value[b] === 0) && (
-            <span class="text-muted-foreground">
-              {t("calc.mod.totalNone@@no bonuses yet")}
-            </span>
-          )}
-        </div>
+            ))}
+            {MODEL_BUCKETS.every((b) => totals.value[b] === 0) && (
+              <span class="text-muted-foreground">
+                {t("calc.mod.totalNone@@no bonuses yet")}
+              </span>
+            )}
+          </div>
+        )}
 
         <PickerDialog
           show={picking}
@@ -761,6 +760,24 @@ export const ModPanel = component$<ModPanelProps>(
             </div>
           )}
         </PickerDialog>
+      </>
+    );
+    if (embedded) return <div class="flex flex-col gap-3">{body}</div>;
+    return (
+      <Section
+        step="2"
+        title={t("calc.mod.heading@@Mods")}
+        hint={t(
+          "calc.mod.hint@@Effects that the calculator can read from the game data are added to the bonuses. Conditional effects are on by default with all stacks: set them to your situation.",
+        )}
+        contentClass="flex flex-col gap-3"
+      >
+        {status.value === "error" && (
+          <p q:slot="actions" class="text-alert text-xs">
+            {t("calc.mod.loadError@@The mods could not be read.")}
+          </p>
+        )}
+        {body}
       </Section>
     );
   },

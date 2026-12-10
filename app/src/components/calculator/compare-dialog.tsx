@@ -40,6 +40,11 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
   /** DPS of a source in a simulation. */
   const simDps = (x: typeof sa, k: "weapon" | "keyword" | "dot" | "extra") =>
     x ? x.split[k] / x.settings.duration : undefined;
+  /** DPS of a weapon of the loadout (one weapon: all of it is the main weapon). */
+  const armDps = (x: typeof sa, k: "main" | "secondary") =>
+    x
+      ? (x.byWeapon?.[k] ?? (k === "main" ? x.total : 0)) / x.settings.duration
+      : undefined;
 
   const format = (x: number, kind: Kind) =>
     kind === "percent"
@@ -130,6 +135,22 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
               {e.keywordName && ` · ${e.keywordName}`}
             </span>
           </span>
+          {(e.sim?.armNames?.secondary || e.sim?.armNames?.melee) && (
+            <span class="text-muted-foreground text-pretty">
+              <span class="text-foreground">
+                {t("calc.cmp.loadout@@Switches")}:
+              </span>{" "}
+              {[
+                e.sim?.armNames?.secondary,
+                e.sim?.armNames?.melee,
+                e.sim?.plan?.mode === "auto"
+                  ? t("calc.swap.auto@@Automatic (best)")
+                  : t("calc.swap.manual@@Manual"),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          )}
           <span class="text-muted-foreground text-pretty">
             <span class="text-foreground">{t("calc.mod.heading@@Mods")}:</span>{" "}
             {e.mods.length ? e.mods.join(", ") : "–"}
@@ -295,6 +316,30 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
                 simDps(sa, "extra"),
                 simDps(sb, "extra"),
               )}
+              {(sa?.plan || sb?.plan) &&
+                row(
+                  t("calc.swap.main@@Main weapon"),
+                  armDps(sa, "main"),
+                  armDps(sb, "main"),
+                )}
+              {(sa?.plan || sb?.plan) &&
+                row(
+                  t("calc.swap.secondary@@Secondary weapon"),
+                  armDps(sa, "secondary"),
+                  armDps(sb, "secondary"),
+                )}
+              {(sa?.plan || sb?.plan) &&
+                row(
+                  t("calc.cmp.mainOnly@@DPS with only the main weapon"),
+                  sa ? (sa.plan?.baselineDps ?? sa.dps) : undefined,
+                  sb ? (sb.plan?.baselineDps ?? sb.dps) : undefined,
+                )}
+              {!!(sa?.preFight || sb?.preFight) &&
+                row(
+                  t("calc.cmp.preFight@@Melee damage before the fight"),
+                  sa?.preFight,
+                  sb?.preFight,
+                )}
 
               {group(t("calc.avg.heading@@Without special mechanics"))}
               {row(

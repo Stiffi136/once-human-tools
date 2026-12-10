@@ -52,6 +52,7 @@ import {
   type BuildData,
   type CurrentState,
   type InventoryItem,
+  type MeleeItem,
   type SavedBuild,
   type WeaponItem,
 } from "../../lib/builds";
@@ -67,7 +68,12 @@ import { loadVersions } from "../../lib/store";
 import { noticeOf } from "../../lib/versions";
 import type { WeaponIconNames } from "../../lib/icons";
 import { coreLevelOf, loadMods } from "../../lib/mods";
-import { loadWeapons, type Weapon } from "../../lib/weapons";
+import {
+  loadMeleeWeapons,
+  loadWeapons,
+  type MeleeWeapon,
+  type Weapon,
+} from "../../lib/weapons";
 import { loadArmor } from "../../lib/armor";
 import { loadCradle } from "../../lib/cradle";
 import { gameLang, routePath } from "../../speak-config";
@@ -124,8 +130,10 @@ import {
   simOfBuild,
   simulateView,
   type BuildEvalSim,
+  type LoadoutContext,
   type SimView,
 } from "./sim-calc";
+import { MeleePanel, SecondaryPanel, SwapPlanPanel } from "./loadout-panel";
 import { TraitInfo } from "./trait-info";
 import { WEAPON_FRAME, WeaponPicker, type WeaponOption } from "./weapon-picker";
 
@@ -202,6 +210,16 @@ interface WeaponData {
   traits: Map<string, string>;
 }
 
+interface MeleeData {
+  list: MeleeWeapon[];
+  byId: Map<string, MeleeWeapon>;
+  names: Map<string, string>;
+  kinds: Map<string, string>;
+  traits: Map<string, string>;
+  speed: Map<string, string>;
+  reach: Map<string, string>;
+}
+
 export const Calculator = component$(() => {
   const t = inlineTranslate();
   const fn = useFormatNumber();
@@ -211,6 +229,7 @@ export const Calculator = component$(() => {
   const state = useSignal<"loading" | "no-data" | "ready" | "error">("loading");
   const error = useSignal("");
   const weapons = useSignal<NoSerialize<WeaponData>>();
+  const melees = useSignal<NoSerialize<MeleeData>>();
   const icons = useSignal<Record<string, WeaponIconNames>>({});
   const restored = useSignal(false);
   // fallback version in use, and parts of the game data that could not be read
@@ -231,6 +250,10 @@ export const Calculator = component$(() => {
   const inventory = useStore<{ list: InventoryItem[] }>({ list: [] });
 
   const picking = useSignal(false);
+  const pickingSecondary = useSignal(false);
+  const pickingMelee = useSignal(false);
+  /** Tab of the weapon section. */
+  const weaponTab = useSignal<"main" | "secondary" | "melee">("main");
   const showBuilds = useSignal(false);
   const showInventory = useSignal(false);
   const showCompare = useSignal(false);
@@ -251,6 +274,9 @@ export const Calculator = component$(() => {
   const cradleResult = useSignal<CradleResult>(emptyCradleResult());
   const kwCtx = useSignal<NoSerialize<KeywordContext>>();
   const traitView = useSignal<TraitView | null>(null);
+  const secTraitView = useSignal<TraitView | null>(null);
+  const meleeTraitView = useSignal<TraitView | null>(null);
+  const secModViews = useSignal<(SlotView | null)[]>([]);
 
   // eslint-disable-next-line qwik/no-use-visible-task -- IndexedDB and localStorage are browser-only
   useVisibleTask$(async () => {
@@ -319,6 +345,31 @@ export const Calculator = component$(() => {
         traits,
       });
       state.value = "ready";
+      // melee weapons: optional (secondary feature of the weapon section)
+      void loadMeleeWeapons(getTable)
+        .then((ml) => {
+          const d: MeleeData = {
+            list: ml,
+            byId: new Map(ml.map((m) => [m.id, m])),
+            names: new Map(),
+            kinds: new Map(),
+            traits: new Map(),
+            speed: new Map(),
+            reach: new Map(),
+          };
+          for (const m of ml) {
+            d.names.set(m.id, gameText(m.name, tr));
+            d.kinds.set(m.id, String(localize(m.kind, tr)));
+            if (m.trait) d.traits.set(m.id, gameText(m.trait.name, tr));
+            d.speed.set(m.id, String(localize(m.speed, tr)));
+            d.reach.set(m.id, String(localize(m.reach, tr)));
+          }
+          ml.sort((a, b) =>
+            d.names.get(a.id)!.localeCompare(d.names.get(b.id)!),
+          );
+          melees.value = noSerialize(d);
+        })
+        .catch(() => void markUnreadable("melee"));
       // icons are optional: without them the placeholders stay
       void weaponIcons()
         .then((x) => (icons.value = x))
@@ -421,6 +472,31 @@ export const Calculator = component$(() => {
         : null;
   });
 
+  const selectedSecondary = useComputed$(() => {
+    const id = build.loadout.secondary.weaponId;
+    return (id && weapons.value?.byId.get(id)) || null;
+  });
+  const selectedMelee = useComputed$(() => {
+    const id = build.loadout.melee.weaponId;
+    return (id && melees.value?.byId.get(id)) || null;
+  });
+  useTask$(async ({ track }) => {
+    const w = track(() => selectedSecondary.value);
+    const c = track(() => kwCtx.value);
+    secTraitView.value =
+      w?.trait && c
+        ? await traitViewOf(w, c, weapons.value?.traits.get(w.id) ?? "")
+        : null;
+  });
+  useTask$(async ({ track }) => {
+    const w = track(() => selectedMelee.value);
+    const c = track(() => kwCtx.value);
+    meleeTraitView.value =
+      w?.trait && c
+        ? await traitViewOf(w, c, melees.value?.traits.get(w.id) ?? "")
+        : null;
+  });
+
   const result = useComputed$(() => {
     const w = selected.value;
     if (!w) return null;
@@ -447,16 +523,28 @@ export const Calculator = component$(() => {
     const mods = track(() => modCtx.value);
     const armor = track(() => armorCtx.value);
     const cradle = track(() => cradleCtx.value);
+    const md = track(() => melees.value);
     const json = track(() => JSON.stringify(build));
     const b = JSON.parse(json) as BuildData;
     if (!w || !kw) {
       simView.value = null;
       return;
     }
+    const wd = weapons.value;
     let stale = false;
     cleanup(() => (stale = true));
     await new Promise((r) => setTimeout(r, 120));
     if (stale) return;
+    const lc: LoadoutContext | null = wd
+      ? {
+          weapons: wd.byId,
+          melee: md?.byId ?? new Map(),
+          cradleFor: cradle
+            ? (wt: number) => computeCradle(cradle, b.cradle, wt)
+            : undefined,
+          names: new Map([...wd.names, ...(md?.names ?? new Map())]),
+        }
+      : null;
     const r = await simulateView(
       { keywords: kw, mods: mods ?? null },
       w,
@@ -465,6 +553,7 @@ export const Calculator = component$(() => {
       views,
       armor ? computeArmor(armor, b.armor) : null,
       cradle ? computeCradle(cradle, b.cradle, w.weaponType) : null,
+      lc,
     );
     if (!stale) simView.value = r;
   });
@@ -487,6 +576,7 @@ export const Calculator = component$(() => {
     const mods = track(() => modCtx.value);
     const armor = track(() => armorCtx.value);
     const cradle = track(() => cradleCtx.value);
+    const md = track(() => melees.value);
     const selB = track(() => link.compare);
     const selA = track(() => (showCompare.value ? compareA.value : ""));
     // the builds as text: the task runs again when one of them changes
@@ -509,6 +599,8 @@ export const Calculator = component$(() => {
       mods: mods ?? null,
       armor: armor ?? null,
       cradle: cradle ?? null,
+      melee: md?.byId,
+      meleeNames: md?.names,
     };
     const evaluate = async (json: string): Promise<BuildEvalSim | null> => {
       if (!json) return null;
@@ -519,6 +611,33 @@ export const Calculator = component$(() => {
     const [a, b] = await Promise.all([evaluate(jsonA), evaluate(jsonB)]);
     evalA.value = a;
     evalB.value = b;
+  });
+
+  const chooseSecondary = $((id: string, tier?: number, star?: number) => {
+    const s = build.loadout.secondary;
+    s.weaponId = id;
+    s.use = true;
+    if (tier !== undefined) s.tier = tier;
+    if (star !== undefined) s.star = star;
+    const w = weapons.value?.byId.get(id);
+    if (w) {
+      if (!w.tiers.some((x) => x.tier === s.tier))
+        s.tier = w.tiers[w.tiers.length - 1].tier;
+      if (!w.stars.some((x) => x.star === s.star)) s.star = w.stars[0].star;
+    }
+  });
+  const chooseMelee = $((id: string, tier?: number, star?: number) => {
+    const s = build.loadout.melee;
+    s.weaponId = id;
+    s.use = true;
+    if (tier !== undefined) s.tier = tier;
+    if (star !== undefined) s.star = star;
+    const w = melees.value?.byId.get(id);
+    if (w) {
+      if (!w.tiers.some((x) => x.tier === s.tier))
+        s.tier = w.tiers[w.tiers.length - 1].tier;
+      if (!w.stars.some((x) => x.star === s.star)) s.star = w.stars[0].star;
+    }
   });
 
   const choose = $((id: string, tier?: number, star?: number) => {
@@ -809,6 +928,75 @@ export const Calculator = component$(() => {
   const ownedWeapons = inventory.list
     .filter((x): x is WeaponItem => x.kind === "weapon")
     .map((x) => ({ ...x }));
+  const md = melees.value;
+  const meleeOptions: WeaponOption[] = md
+    ? md.list.map((x) => ({
+        id: x.id,
+        name: md.names.get(x.id) ?? x.id,
+        kind: md.kinds.get(x.id) ?? "",
+        quality: x.quality,
+        trait: md.traits.get(x.id) ?? "",
+        icons: iconNames(icons.value[x.id]),
+      }))
+    : [];
+  const ownedMelee: WeaponItem[] = inventory.list
+    .filter((x): x is MeleeItem => x.kind === "melee")
+    .map((x) => ({ ...x, kind: "weapon" }));
+
+  // secondary and melee weapon: plain copies for the panels (see "Qwik pitfalls" in the README)
+  const secW = selectedSecondary.value;
+  const secCopy = secW ? (JSON.parse(JSON.stringify(secW)) as Weapon) : null;
+  const secNames = {
+    name: (secW && wd?.names.get(secW.id)) || "",
+    kind: (secW && wd?.kinds.get(secW.id)) || "",
+    trait: (secW && wd?.traits.get(secW.id)) || "",
+    icons: secW ? iconNames(icons.value[secW.id]) : [],
+  };
+  const melW = selectedMelee.value;
+  const meleeCopy = melW
+    ? (JSON.parse(JSON.stringify(melW)) as MeleeWeapon)
+    : null;
+  const meleeNames = {
+    name: (melW && md?.names.get(melW.id)) || "",
+    kind: (melW && md?.kinds.get(melW.id)) || "",
+    trait: (melW && md?.traits.get(melW.id)) || "",
+    icons: melW ? iconNames(icons.value[melW.id]) : [],
+    speed: (melW && md?.speed.get(melW.id)) || "",
+    reach: (melW && md?.reach.get(melW.id)) || "",
+  };
+  const useSecondary = !!build.loadout.secondary.use && !!secW;
+  const useMelee = !!build.loadout.melee.use && !!melW;
+  const mainName = (w && wd?.names.get(w.id)) || "";
+  const secKw = secTraitView.value?.keyword;
+  const secStatusName =
+    secKw && STATUS_OF_KEYWORD[secKw]
+      ? (secTraitView.value?.keywordName ?? "")
+      : "";
+  const planResult = simView.value?.plan
+    ? (JSON.parse(JSON.stringify(simView.value.plan)) as NonNullable<
+        SimView["plan"]
+      >)
+    : null;
+  const weaponTabs = [
+    {
+      id: "main" as const,
+      label: t("calc.swap.main@@Main weapon"),
+      on: true,
+      name: mainName,
+    },
+    {
+      id: "secondary" as const,
+      label: t("calc.swap.secondary@@Secondary weapon"),
+      on: useSecondary,
+      name: secNames.name,
+    },
+    {
+      id: "melee" as const,
+      label: t("calc.swap.melee@@Melee weapon"),
+      on: useMelee,
+      name: meleeNames.name,
+    },
+  ];
 
   const buildRows: BuildRow[] = saved.list.map((b) => ({
     id: b.id,
@@ -859,6 +1047,17 @@ export const Calculator = component$(() => {
           sub: wd.kinds.get(weapon.id) ?? "",
           quality: weapon.quality,
           icons: iconNames(icons.value[weapon.id]),
+          slot: "weapon",
+        };
+    } else if (x.kind === "melee") {
+      const m = melees.value?.byId.get(x.weaponId);
+      const md = melees.value;
+      if (m && md)
+        inventoryViews[x.id] = {
+          name: md.names.get(m.id) ?? m.id,
+          sub: md.kinds.get(m.id) ?? "",
+          quality: m.quality,
+          icons: iconNames(icons.value[m.id]),
           slot: "weapon",
         };
     } else if (x.kind === "mod") {
@@ -918,8 +1117,8 @@ export const Calculator = component$(() => {
       <div class="grid grid-cols-[minmax(0,1fr)_21rem] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
         <div class="flex min-w-0 flex-col gap-4">
           {/* 1: weapon */}
-          <Section step="1" title={t("calc.weapon@@Weapon")}>
-            {w && (
+          <Section step="1" title={t("calc.weapons@@Weapons")}>
+            {w && weaponTab.value === "main" && (
               <div q:slot="actions" class="flex items-center gap-1">
                 <InventoryButton
                   inInventory={inInventory(inventory.list, {
@@ -949,7 +1148,79 @@ export const Calculator = component$(() => {
                 </Button>
               </div>
             )}
-            {!(w && wd && res) ? (
+            <div
+              role="tablist"
+              aria-label={t("calc.weapons@@Weapons")}
+              class="mb-3 flex gap-1 border-b"
+            >
+              {weaponTabs.map((x) => (
+                <button
+                  key={x.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={weaponTab.value === x.id}
+                  class={cn(
+                    "focus-visible:ring-ring -mb-px flex items-center gap-2 border-b-2 px-3 py-1.5 text-sm transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
+                    weaponTab.value === x.id
+                      ? "border-primary text-foreground font-medium"
+                      : "text-muted-foreground hover:text-foreground border-transparent",
+                  )}
+                  onClick$={() => (weaponTab.value = x.id)}
+                >
+                  {x.label}
+                  {x.id !== "main" && (
+                    <span
+                      class={cn(
+                        "rounded-full px-1.5 text-[10px] leading-4 font-medium",
+                        x.on
+                          ? "bg-primary/15 text-primary"
+                          : "bg-muted text-muted-foreground",
+                      )}
+                    >
+                      {x.on
+                        ? t("calc.loadout.on@@on")
+                        : t("calc.loadout.off@@off")}
+                    </span>
+                  )}
+                  {x.name && (
+                    <span class="text-muted-foreground max-w-36 truncate text-xs">
+                      {x.name}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+            {weaponTab.value === "secondary" && (
+              <SecondaryPanel
+                key="tab-secondary"
+                state={build.loadout.secondary}
+                weapon={secCopy}
+                names={secNames}
+                traitView={secTraitView.value}
+                inventory={inventory}
+                modCtx={modCtx}
+                modStatus={modStatus}
+                modViews={secModViews}
+                sim={simView}
+                onPick$={$(() => {
+                  pickingSecondary.value = true;
+                })}
+              />
+            )}
+            {weaponTab.value === "melee" && (
+              <MeleePanel
+                key="tab-melee"
+                state={build.loadout.melee}
+                weapon={meleeCopy}
+                names={meleeNames}
+                traitView={meleeTraitView.value}
+                inventory={inventory}
+                onPick$={$(() => {
+                  pickingMelee.value = true;
+                })}
+              />
+            )}
+            {weaponTab.value !== "main" ? null : !(w && wd && res) ? (
               <EmptyState
                 class="py-6"
                 title={t("calc.noWeapon@@No weapon chosen")}
@@ -1084,6 +1355,20 @@ export const Calculator = component$(() => {
                     />
                   </div>
                 )}
+              </div>
+            )}
+            {(useSecondary || useMelee) && (
+              <div class="mt-3">
+                <SwapPlanPanel
+                  plan={build.loadout.plan}
+                  hasSecondary={useSecondary}
+                  hasMelee={useMelee}
+                  main={mainName}
+                  secondary={secNames.name}
+                  melee={meleeNames.name}
+                  status={secStatusName}
+                  result={planResult}
+                />
               </div>
             )}
           </Section>
@@ -1393,6 +1678,22 @@ export const Calculator = component$(() => {
         owned={ownedWeapons}
         selected={build.weaponId}
         onPick$={choose}
+      />
+      <WeaponPicker
+        show={pickingSecondary}
+        items={weaponOptions}
+        owned={ownedWeapons}
+        selected={build.loadout.secondary.weaponId}
+        onPick$={chooseSecondary}
+        title={t("calc.loadout.pickSecondary@@Choose a secondary weapon")}
+      />
+      <WeaponPicker
+        show={pickingMelee}
+        items={meleeOptions}
+        owned={ownedMelee}
+        selected={build.loadout.melee.weaponId}
+        onPick$={chooseMelee}
+        title={t("calc.loadout.pickMelee@@Choose a melee weapon")}
       />
       <BuildsDialog
         show={showBuilds}

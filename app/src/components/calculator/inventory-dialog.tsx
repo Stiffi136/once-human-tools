@@ -34,7 +34,7 @@ export interface InventoryDialogProps {
   onAddCurrent$: QRL<() => void>;
 }
 
-const KINDS = ["weapon", "mod", "armor"] as const;
+const KINDS = ["weapon", "melee", "mod", "armor"] as const;
 
 /** The player's own items: list by kind, note per item, delete; add the current equipment. */
 export const InventoryDialog = component$<InventoryDialogProps>(
@@ -42,6 +42,7 @@ export const InventoryDialog = component$<InventoryDialogProps>(
     const t = inlineTranslate();
     const kindTitle = {
       weapon: t("calc.inv.weapons@@Weapons"),
+      melee: t("calc.inv.melee@@Melee weapons"),
       mod: t("calc.inv.mods@@Mods"),
       armor: t("calc.inv.armor@@Armor parts"),
     };
@@ -68,7 +69,7 @@ export const InventoryDialog = component$<InventoryDialogProps>(
         show={show}
         title={t("calc.inv.title@@Inventory")}
         description={t(
-          "calc.inv.hint@@Your own weapons, mods and armor parts with their upgrade state. When you fill a slot, the items for this slot come first.",
+          "calc.inv.hint@@Your own weapons (guns and melee), mods and armor parts with their upgrade state. When you fill a slot, the items for this slot come first.",
         )}
         closeLabel={t("calc.close@@Close")}
       >
@@ -103,7 +104,7 @@ export const InventoryDialog = component$<InventoryDialogProps>(
                         key={x.id}
                         class="bg-background flex items-center gap-3 rounded-md border px-3 py-1.5"
                       >
-                        {kind === "weapon" ? (
+                        {kind === "weapon" || kind === "melee" ? (
                           <GameIcon
                             name={v?.icons}
                             class="h-8 w-16"
@@ -142,7 +143,9 @@ export const InventoryDialog = component$<InventoryDialogProps>(
                           <span class="text-muted-foreground truncate text-xs">
                             {v &&
                               [
-                                kind === "weapon" ? "" : slotLabel[v.slot],
+                                kind === "weapon" || kind === "melee"
+                                  ? ""
+                                  : slotLabel[v.slot],
                                 v.sub,
                               ]
                                 .filter(Boolean)

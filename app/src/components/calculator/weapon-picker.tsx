@@ -59,11 +59,13 @@ export interface WeaponPickerProps {
   selected: string | null;
   /** A weapon was chosen; with tier and star if it comes from the inventory. */
   onPick$: QRL<(id: string, tier?: number, star?: number) => void>;
+  /** Title of the dialog (default: "Choose a weapon"). */
+  title?: string;
 }
 
 /** Dialog to choose the weapon: inventory first, then all weapons with search and filters. */
 export const WeaponPicker = component$<WeaponPickerProps>(
-  ({ show, items, owned, selected, onPick$ }) => {
+  ({ show, items, owned, selected, onPick$, title }) => {
     const t = inlineTranslate();
     const search = useSignal("");
     const kind = useSignal("");
@@ -110,7 +112,7 @@ export const WeaponPicker = component$<WeaponPickerProps>(
       <PickerDialog
         show={show}
         size="lg"
-        title={t("calc.pickWeapon@@Choose a weapon")}
+        title={title || t("calc.pickWeapon@@Choose a weapon")}
         search={search}
         placeholder={t("calc.searchWeapon@@Search name, type or trait")}
         count={t("calc.matches@@Matches: {{n}}", { n: count })}

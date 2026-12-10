@@ -3,10 +3,33 @@ import { cn } from "@qwik-ui/utils";
 import { LuChevronRight } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import type { SimSettingsState } from "../../lib/builds";
-import type { SourceSplit } from "../../lib/simulation";
+import type { ArmKey, SimWindow, SourceSplit } from "../../lib/simulation";
 import { Hint } from "../common/hint";
 import { fieldClass } from "./effect-controls";
 import type { SimStatus, SimView } from "./sim-calc";
+import { swapTexts } from "./swap-texts";
+import { targetLabeler } from "./target-labels";
+
+const ARMS: ArmKey[] = ["main", "secondary", "melee"];
+
+/** Colours of the weapons in the plan strip and the table. */
+const ARM_COLOUR: Record<ArmKey | "switch", string> = {
+  main: "fill-primary bg-primary",
+  secondary: "fill-sky-400 bg-sky-400",
+  melee: "fill-amber-400 bg-amber-400",
+  switch: "fill-zinc-600 bg-zinc-600",
+};
+
+/** Colours of the windows (status on the target, Fortress Warfare). */
+const WINDOW_COLOUR: Record<SimWindow["kind"], string> = {
+  mark: "fill-rose-400 bg-rose-400",
+  fortress: "fill-yellow-300 bg-yellow-300",
+  burn: "fill-red-500 bg-red-500",
+  surge: "fill-violet-400 bg-violet-400",
+  vortex: "fill-cyan-300 bg-cyan-300",
+  frozen: "fill-cyan-100 bg-cyan-100",
+  tearer: "fill-red-800 bg-red-800",
+};
 
 export interface SimResultProps {
   /** Result of the build on screen (null while it is computed). */
@@ -50,6 +73,12 @@ export const SimResult = component$<SimResultProps>((props) => {
   const s = props.settings;
   const sim = props.sim;
   const o = props.other;
+
+  const swap = swapTexts();
+  const tl = targetLabeler();
+  const windowName = (k: SimWindow["kind"]) =>
+    k === "fortress" ? t("calc.swap.fortress@@Fortress Warfare") : tl.status[k];
+  const armName = (k: ArmKey) => sim?.armNames?.[k] || swap.arm(k);
 
   const sourceName = (k: keyof SourceSplit) =>
     k === "weapon"
@@ -146,6 +175,32 @@ export const SimResult = component$<SimResultProps>((props) => {
   const bw = line.length ? W / line.length : W;
   const peakText = n0(peak);
   const y = (v: number) => Math.max(0, H - (v / top) * H);
+  // plan strip: x of a time, windows by kind, switches that ended buffs
+  const sx = (time: number) =>
+    sim
+      ? (Math.min(sim.settings.duration, Math.max(0, time)) /
+          sim.settings.duration) *
+        W
+      : 0;
+  const windowKinds = sim
+    ? [...new Set(sim.windows.map((x) => x.kind))]
+    : ([] as SimWindow["kind"][]);
+  const resetText = (r: { id: number; before: number; after: number }[]) =>
+    r
+      .map(
+        (x) =>
+          `${sim?.buffNames?.[x.id] ?? x.id} ${n1(x.before)} → ${n1(x.after)}`,
+      )
+      .join(", ");
+  const resetSwaps = sim ? sim.swaps.filter((x) => x.reset.length > 0) : [];
+  const resetCount = resetSwaps.length;
+  const baseDps = sim?.plan ? n0(sim.plan.baselineDps) : "";
+  const gain =
+    sim?.plan && sim.plan.baselineDps > 0
+      ? (sim.dps / sim.plan.baselineDps - 1) * 100
+      : 0;
+  const gainText = `${signed(gain, 1)} %`;
+  const preText = sim ? n0(sim.preFight) : "";
 
   const field = (
     label: string,
@@ -330,6 +385,172 @@ export const SimResult = component$<SimResultProps>((props) => {
         </div>
       )}
 
+      {/* plan of the weapon switches: weapon in hand, switches, statuses and Fortress Warfare */}
+      {sim?.plan && (
+        <div class="flex flex-col gap-1">
+          <div class="text-muted-foreground text-[11px]">
+            {t("calc.swap.timeline@@Weapons and switches")}
+          </div>
+          <svg
+            viewBox={`0 0 ${W} ${12 + 8 * windowKinds.length}`}
+            preserveAspectRatio="none"
+            class="bg-background w-full rounded-md border"
+            style={{ height: `${14 + 9 * windowKinds.length}px` }}
+            role="img"
+            aria-label={t("calc.swap.timeline@@Weapons and switches")}
+          >
+            {sim.segments
+              .filter((x) => x.to > 0)
+              .map((x, i) => (
+                <rect
+                  key={`seg${i}`}
+                  x={sx(Math.max(0, x.from))}
+                  y={1}
+                  width={Math.max(0.3, sx(x.to) - sx(Math.max(0, x.from)))}
+                  height={8}
+                  class={ARM_COLOUR[x.arm].split(" ")[0]}
+                >
+                  <title>{`${n1(Math.max(0, x.from))}–${n1(x.to)} s: ${x.arm === "switch" ? swap.arm("switch") : armName(x.arm)}`}</title>
+                </rect>
+              ))}
+            {sim.swaps
+              .filter((x) => x.reset.length > 0 && x.at >= 0)
+              .map((x, i) => (
+                <circle
+                  key={`reset${i}`}
+                  cx={sx(x.at)}
+                  cy={5}
+                  r={2.2}
+                  class="fill-zinc-100 stroke-zinc-900"
+                >
+                  <title>{resetText(x.reset)}</title>
+                </circle>
+              ))}
+            {windowKinds.map((k, row) =>
+              sim.windows
+                .filter((w) => w.kind === k)
+                .map((w, i) => (
+                  <rect
+                    key={`${k}${i}`}
+                    x={sx(w.from)}
+                    y={12 + row * 8}
+                    width={Math.max(0.3, sx(w.to) - sx(w.from))}
+                    height={6}
+                    class={WINDOW_COLOUR[k].split(" ")[0]}
+                  >
+                    <title>{`${windowName(k)}: ${n1(w.from)}–${n1(w.to)} s`}</title>
+                  </rect>
+                )),
+            )}
+          </svg>
+          {
+            <div class="text-muted-foreground flex flex-wrap items-center gap-x-3 text-[11px]">
+              {ARMS.filter((k) =>
+                sim.segments.some((x) => x.arm === k && x.to > 0),
+              ).map((k) => (
+                <span key={k} class="flex items-center gap-1">
+                  <span
+                    class={cn(
+                      "inline-block h-1.5 w-3 rounded-xs",
+                      ARM_COLOUR[k].split(" ")[1],
+                    )}
+                  />
+                  {armName(k)}
+                </span>
+              ))}
+              {windowKinds.map((k) => (
+                <span key={k} class="flex items-center gap-1">
+                  <span
+                    class={cn(
+                      "inline-block h-1.5 w-3 rounded-xs",
+                      WINDOW_COLOUR[k].split(" ")[1],
+                    )}
+                  />
+                  {windowName(k)}
+                </span>
+              ))}
+              {sim.swaps.some((x) => x.reset.length > 0) && (
+                <span class="flex items-center gap-1">
+                  <span class="inline-block size-2 rounded-full bg-zinc-100" />
+                  {t("calc.swap.resetLegend@@switch ends buffs")}
+                </span>
+              )}
+            </div>
+          }
+          <table class="mt-1 w-full text-xs tabular-nums">
+            <thead>
+              <tr class="text-muted-foreground">
+                <th class="text-left font-normal">
+                  {t("calc.swap.byWeapon@@By weapon")}
+                </th>
+                <th class="w-12 text-right font-normal" />
+                <th class="w-20 text-right font-normal">DPS</th>
+                {o?.plan && <th class="w-16 text-right font-normal">B</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {ARMS.filter(
+                (k) =>
+                  sim.byWeapon[k] > 0 || (k !== "melee" && sim.armNames?.[k]),
+              ).map((k) => (
+                <tr key={k}>
+                  <td class="py-0.5">
+                    <span
+                      class={cn(
+                        "mr-1.5 inline-block size-2 rounded-xs",
+                        ARM_COLOUR[k].split(" ")[1],
+                      )}
+                    />
+                    {armName(k)}
+                  </td>
+                  <td class="text-muted-foreground text-right">
+                    {sim.total > 0 ? p1(sim.byWeapon[k] / sim.total) : ""}
+                  </td>
+                  <td class="text-right font-medium">
+                    {n0(sim.byWeapon[k] / sim.settings.duration)}
+                  </td>
+                  {o?.plan && (
+                    <td class="text-muted-foreground text-right">
+                      {n0((o.byWeapon?.[k] ?? 0) / o.settings.duration)}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p class="text-muted-foreground text-[11px] text-pretty tabular-nums">
+            {t(
+              "calc.swap.gain@@Only the main weapon: {{base}} DPS. The plan: {{gain}}.",
+              { base: baseDps, gain: gainText },
+            )}
+            {sim.preFight > 0 &&
+              " " +
+                t(
+                  "calc.swap.preFight@@Melee damage before the fight (not in the DPS): {{pre}}.",
+                  { pre: preText },
+                )}
+          </p>
+          {resetSwaps.length > 0 && (
+            <details class="group">
+              <summary class={summaryClass}>
+                <LuChevronRight class="size-3.5 transition-transform group-open:rotate-90" />
+                {t(
+                  "calc.swap.resets@@{{count}} switches end buffs of the weapon",
+                  { count: resetCount },
+                )}
+              </summary>
+              <ul class="text-muted-foreground flex flex-col gap-0.5 pb-1 text-[11px]">
+                {resetSwaps.map((x, i) => (
+                  <li key={i} class="tabular-nums">
+                    {`${n1(x.at)} s · ${armName(x.from)} → ${armName(x.to)}: ${resetText(x.reset)}`}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+
       {/* damage by source */}
       {sim && (
         <table class="w-full text-xs tabular-nums">
@@ -453,6 +674,11 @@ export const SimResult = component$<SimResultProps>((props) => {
                 <li key={i} class="flex flex-col gap-0.5">
                   <span class="flex items-center justify-between gap-2">
                     <span class="truncate" title={e.name}>
+                      {e.arm && (
+                        <span class="text-muted-foreground">
+                          {swap.arm(e.arm)} ·{" "}
+                        </span>
+                      )}
                       {e.name}
                     </span>
                     <span

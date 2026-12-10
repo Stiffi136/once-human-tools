@@ -14,6 +14,8 @@ export interface TraitInfoProps {
   override: number | null;
   /** Psi Intensity used (status keywords). */
   psi: number;
+  /** The weapon of the loadout this trait belongs to (the trigger text says how it runs). */
+  loadout?: "secondary" | "melee";
 }
 
 /**
@@ -113,30 +115,43 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
         {p && (
           <div class="bg-background/60 flex flex-col gap-1 rounded-md border px-3 py-2">
             <p class="text-sm text-pretty">{how}</p>
-            <p class="text-muted-foreground text-xs text-pretty">
-              {trig.kind === "chance" &&
-                (trig.usesChanceBonus
+            {props.loadout && (
+              <p class="text-muted-foreground text-xs text-pretty">
+                {props.loadout === "melee"
                   ? t(
-                      "calc.kw.trigChance@@Trigger from the game data: {{p}} per shot on hit; trigger chance bonuses multiply it.",
-                      { p: fromData },
+                      "calc.kw.loadoutMelee@@In the simulation the heavy attacks before the fight run the trait's logic tree (Fortress Warfare, buffs on the player); the status or buff stays after the switch.",
                     )
                   : t(
-                      "calc.kw.trigChanceFixed@@Trigger from the game data: {{p}} per shot on hit.",
-                      { p: fromData },
-                    ))}
-              {trig.kind === "hit" &&
-                t("calc.kw.trigHit@@Trigger from the game data: every hit.")}
-              {(trig.kind === "special" || trig.kind === "none") &&
-                t(
-                  "calc.kw.trigSpecial@@The trigger depends on counters, reloads, crits or cooldowns (see the trait text). Enter the chance per shot under Bonuses, e.g. every 3 hits = 33 %.",
-                )}
-              {props.override !== null &&
-                " " +
-                  t("calc.kw.trigOverride@@Your value: {{p}} per shot.", {
-                    p: own,
-                  })}
-            </p>
-            {isStatus && props.psi <= 0 && (
+                      "calc.kw.loadoutSecondary@@In the simulation the trait's logic tree runs while this weapon is in hand; a status on the target stays after the switch.",
+                    )}
+              </p>
+            )}
+            {!props.loadout && (
+              <p class="text-muted-foreground text-xs text-pretty">
+                {trig.kind === "chance" &&
+                  (trig.usesChanceBonus
+                    ? t(
+                        "calc.kw.trigChance@@Trigger from the game data: {{p}} per shot on hit; trigger chance bonuses multiply it.",
+                        { p: fromData },
+                      )
+                    : t(
+                        "calc.kw.trigChanceFixed@@Trigger from the game data: {{p}} per shot on hit.",
+                        { p: fromData },
+                      ))}
+                {trig.kind === "hit" &&
+                  t("calc.kw.trigHit@@Trigger from the game data: every hit.")}
+                {(trig.kind === "special" || trig.kind === "none") &&
+                  t(
+                    "calc.kw.trigSpecial@@The trigger depends on counters, reloads, crits or cooldowns (see the trait text). Enter the chance per shot under Bonuses, e.g. every 3 hits = 33 %.",
+                  )}
+                {props.override !== null &&
+                  " " +
+                    t("calc.kw.trigOverride@@Your value: {{p}} per shot.", {
+                      p: own,
+                    })}
+              </p>
+            )}
+            {isStatus && props.psi <= 0 && !props.loadout && (
               <p class="text-alert flex items-center gap-1.5 text-xs">
                 <LuAlertTriangle class="size-3.5 shrink-0" />
                 {t(
