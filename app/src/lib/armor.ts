@@ -33,7 +33,7 @@ import {
 } from "./buff-effects";
 
 export { dedupeAlternatives };
-import { EMPTY_HIDES, HIDE_STAT_AFFIXES, type HideData, loadHides } from "./hides";
+import { countHideFamilies, EMPTY_HIDES, HIDE_STAT_AFFIXES, type HideData, loadHides } from "./hides";
 import { type BucketValue, type ModSlot, bucketOf, formatDesc } from "./mods";
 import type { GameText, GetTable } from "./weapons";
 
@@ -412,7 +412,9 @@ export function partStatsWithHide(
 export type ArmorSource =
   | { type: "set"; setId: number; pieces: number }
   | { type: "part"; slot: ArmorSlot; partId: string }
-  | { type: "hide"; slot: ArmorSlot; hideId: string };
+  | { type: "hide"; slot: ArmorSlot; hideId: string }
+  /** The set bonus of a hide family: `need` or more hides of the family `tag` in the parts. */
+  | { type: "hideSet"; tag: number; need: number };
 
 /** An effect of an equipped part or an active set bonus. */
 export interface ArmorEffectInstance {
@@ -429,7 +431,11 @@ export interface ArmorEffectInstance {
 
 /** Key prefix of a source ("set:1007:3", "part:top", "hide:mask"): the settings of its effects start with it. */
 export const sourceKey = (s: ArmorSource): string =>
-  s.type === "set" ? `set:${s.setId}:${s.pieces}` : `${s.type}:${s.slot}`;
+  s.type === "set"
+    ? `set:${s.setId}:${s.pieces}`
+    : s.type === "hideSet"
+      ? `hideset:${s.tag}:${s.need}`
+      : `${s.type}:${s.slot}`;
 
 export interface ArmorBonuses {
   /** Model bonuses of all active effects (fractions), ready for sumBuckets. */
@@ -438,6 +444,8 @@ export interface ArmorBonuses {
   effects: ArmorEffectInstance[];
   /** Pieces worn per set id (only sets with at least one piece). */
   setPieces: Map<number, number>;
+  /** Hides worn per hide family (buff sub tag, see hides.ts): only families with at least one hide. */
+  hideFamilies: Map<number, number>;
   /** Summed base stats of the parts (with tier and star) plus direct set bonus values, by affix. */
   stats: Record<string, number>;
   /** Psi Intensity of the parts (affix D4100, with the hide bonus): the base of status damage. */
@@ -463,6 +471,7 @@ export function armorBonuses(
   const effects: ArmorEffectInstance[] = [];
   const setPieces = new Map<number, number>();
   const seenSlots = new Set<ArmorSlot>();
+  const hideTags: number[] = [];
 
   const add = (source: ArmorSource, list: AttrEffect[]) => {
     const prefix = sourceKey(source);
@@ -490,7 +499,16 @@ export function armorBonuses(
     if (part.skill) add({ type: "part", slot: part.slot, partId: part.id }, part.skill.effect.effects);
     // the hide in the part: its effect for this slot
     const hide = sel.hide ? data.hides?.byId.get(sel.hide)?.effects[part.slot] : undefined;
-    if (hide) add({ type: "hide", slot: part.slot, hideId: sel.hide! }, hide.effect.effects);
+    if (hide) {
+      add({ type: "hide", slot: part.slot, hideId: sel.hide! }, hide.effect.effects);
+      hideTags.push(hide.tag ?? 0);
+    }
+  }
+
+  // the hide families: enough hides of one family give its set bonus (the game counts them over all parts)
+  const hideFamilies = countHideFamilies(hideTags);
+  for (const set of data.hides?.sets ?? []) {
+    if ((hideFamilies.get(set.tag) ?? 0) >= set.need) add({ type: "hideSet", tag: set.tag, need: set.need }, set.effect.effects);
   }
 
   const statAffix = new Set(data.statAffixes);
@@ -517,6 +535,7 @@ export function armorBonuses(
     bonuses,
     effects,
     setPieces,
+    hideFamilies,
     stats,
     psiIntensity: stats[PSI_INTENSITY] ?? 0,
     hp: stats[HP_AFFIX] ?? 0,

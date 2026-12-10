@@ -53,11 +53,13 @@
       "shoes": "Bewegung",
       "top": "Temperaturresistenz"
     },
+    "hideSets": "Fell-Set-Boni",
     "hideStatHint": "Bonus der Fell-Qualität auf die Grund-LP und die Psi-Intensität (aus den Spieldaten).",
     "hideStatHintAssumed": "Bonus der Fell-Qualität auf die Grund-LP und die Psi-Intensität. Das Spieldaten-Modul mit den Zahlen fehlt: Es werden stattdessen Werte verwendet, die Spieler berichten (Annahme). Spieldaten erneut einlesen.",
     "hideStats": "Qualitätsbonus: LP und Psi-Intensität des Teils {{v}}.",
     "hideStatsAssumed": "Qualitätsbonus: LP und Psi-Intensität des Teils {{v}} (angenommen: Das Spieldaten-Modul mit den Zahlen fehlt, Spieldaten erneut einlesen).",
     "hidesAuto": "Effekte im Schadensmodell",
+    "hidesCount": "{{n}} von {{m}} Fellen",
     "hidesText": "Andere Effekte",
     "hint": "Wähle die Rüstungsteile. Set-Boni ergeben sich aus der Anzahl der Teile je Set. Effekte, die der Rechner aus den Spieldaten lesen kann, kommen zu den Boni dazu; bedingte Effekte sind zu Beginn mit allen Stapeln aktiv: Stelle sie auf deine Situation ein.",
     "hp": "LP",

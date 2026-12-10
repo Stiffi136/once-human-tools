@@ -152,6 +152,25 @@ export interface BonusView {
   source: string;
 }
 
+/** The set bonus of a hide family (see lib/hides.ts): shown for the families with a hide in a part. */
+export interface HideSetView {
+  tag: number;
+  /** Name of the family ("Rabbit Selectable Material") and of the bonus ("Soaring Leap"). */
+  family: string;
+  name: string;
+  /** Hides of the family worn / hides the bonus needs. */
+  count: number;
+  need: number;
+  active: boolean;
+  rich: RichView;
+  kind: "auto" | "text";
+  /** Buff of the bonus, for the simulation. */
+  buffId: number;
+  effects: EffectView[];
+  /** Key of the source ("hideset:203:4"): for own bonuses. */
+  source: string;
+}
+
 export interface SetView {
   id: number;
   name: string;
@@ -205,6 +224,8 @@ export interface PartView {
 export interface ArmorView {
   parts: (PartView | null)[];
   sets: SetView[];
+  /** Set bonuses of the hide families that have a hide in a part. */
+  hideSets: HideSetView[];
   /** Bucket values of all effects (without own bonuses) and the base stats of the worn parts. */
   bonuses: BucketValue[];
   stats: Record<string, number>;
@@ -352,9 +373,34 @@ export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
     });
   }
   sets.sort((a, b) => b.count - a.count || a.id - b.id);
+  const hideSets: HideSetView[] = [];
+  for (const h of ctx.data.hides?.sets ?? []) {
+    const count = calc.hideFamilies.get(h.tag) ?? 0;
+    if (!count) continue;
+    const source = sourceKey({ type: "hideSet", tag: h.tag, need: h.need });
+    const active = count >= h.need;
+    hideSets.push({
+      tag: h.tag,
+      family: gameText(h.family, ctx.tr),
+      name: gameText(h.name, ctx.tr),
+      count,
+      need: h.need,
+      active,
+      rich: richView(ctx.rich, h.text, [], ctx.tr),
+      kind: h.effect.kind,
+      buffId: h.buffId,
+      effects: active ? effectViews(source) : [],
+      source,
+    });
+  }
+  hideSets.sort(
+    (a, b) =>
+      Number(b.active) - Number(a.active) || b.count - a.count || a.tag - b.tag,
+  );
   return {
     parts,
     sets,
+    hideSets,
     bonuses: calc.bonuses,
     stats: calc.stats,
     hideStats: calc.hideStats,
@@ -396,6 +442,7 @@ export function armorResult(view: ArmorView, state: ArmorState): ArmorResult {
   }
   for (const s of view.sets)
     for (const b of s.bonuses) if (b.active) active.add(b.source);
+  for (const h of view.hideSets) if (h.active) active.add(h.source);
   for (const key in state.custom) {
     if (!active.has(key)) continue;
     for (const c of state.custom[key])

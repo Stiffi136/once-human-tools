@@ -57,6 +57,8 @@ export interface HideEffect {
   /** Pieces of the hide one part needs (lowest tier). */
   count: number;
   effect: BuffEffect;
+  /** Hide family of the effect buff (buff_sub_tags 201..208 = deer, wolf, rabbit, sheep, bear, crocodile, fox, cow); 0 = none. */
+  tag?: number;
 }
 
 export interface Hide {
@@ -78,9 +80,71 @@ export interface HideData {
   byId: Map<string, Hide>;
   /** The stat bonus per quality is the fallback (the game module is missing), not from the game data. */
   bonusAssumed?: boolean;
+  /** Set bonuses of the hide families (see HideSet); absent in hand-made data. */
+  sets?: HideSet[];
 }
 
-export const EMPTY_HIDES: HideData = { hides: [], byId: new Map() };
+export const EMPTY_HIDES: HideData = { hides: [], byId: new Map(), sets: [] };
+
+/** Buff that counts the hides of a character and casts the set buffs (logic tree buff_414000000_1). */
+export const HIDE_SET_MASTER_BUFF = 414000000;
+
+/** A rule of the master buff: `need` hides with the family `tag` cast the buff `buffId`. */
+export interface HideSetRule {
+  tag: number;
+  need: number;
+  buffId: number;
+  level: number;
+}
+
+/** The set bonus of a hide family: the buff that is active with `need` or more hides of the family. */
+export interface HideSet extends HideSetRule {
+  /** Name of the family ("Rabbit Selectable Material") and of the bonus ("Soaring Leap"). */
+  family: GameText;
+  name: GameText;
+  /** Text with the numbers (buff_desc). */
+  text: GameText;
+  effect: BuffEffect;
+}
+
+/**
+ * The rules of the master buff. Its tree has a checker per family on the stacks of the buff sub tag
+ * ("buff_sub_tag_type_checker", op 0 = at least `check_num`; op 3 = fewer, which removes the buff)
+ * whose trigger casts the set buff (NodeCastBuffToTarget).
+ */
+export function hideSetRules(tree: unknown): HideSetRule[] {
+  type Node = {
+    effect_params?: { type?: string; params?: Record<string, unknown> };
+    event_action?: Record<string, number[]>;
+  };
+  const nodes = ((tree as { node_list?: Record<string, Node> } | null)?.node_list ?? {}) as Record<string, Node>;
+  const out: HideSetRule[] = [];
+  for (const k in nodes) {
+    const p = nodes[k].effect_params;
+    if (p?.type !== "NodeChecker") continue;
+    const checkers = (p.params?.trigger_checker as { type?: string; params?: Record<string, unknown> }[]) ?? [];
+    const c = checkers.find((x) => x.type === "buff_sub_tag_type_checker" && Number(x.params?.op) === 0);
+    if (!c) continue;
+    for (const next of nodes[k].event_action?.trigger ?? []) {
+      const n = nodes[String(next)]?.effect_params;
+      if (n?.type !== "NodeCastBuffToTarget") continue;
+      out.push({
+        tag: Number(c.params?.check_buff_tag),
+        need: Number(c.params?.check_num),
+        buffId: Number(n.params?.buff_id),
+        level: Number(n.params?.buff_lv) || 1,
+      });
+    }
+  }
+  return out.sort((a, b) => a.tag - b.tag);
+}
+
+/** Hides per family tag over the effects of the parts: `tags` = the family of each worn hide (0 = none). */
+export function countHideFamilies(tags: number[]): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const t of tags) if (t > 0) out.set(t, (out.get(t) ?? 0) + 1);
+  return out;
+}
 
 /** item_data.sub_type of hides and furs: only these raise HP and Psi Intensity. */
 export const HIDE_SUB_TYPE = 31;
@@ -164,7 +228,7 @@ function groupSlots(forge: Table, equip: Table, blueprints: Table, groups: Set<n
 
 /** All hides with their effect per slot. Empty if the tables are missing. */
 export async function loadHides(getTable: GetTable, ev: BuffEvaluator = new BuffEvaluator(getTable)): Promise<HideData> {
-  const [choices, forge, equip, blueprints, items, params] = (await Promise.all(
+  const [choices, forge, equip, blueprints, items, params, masterTree, buffLevels, subTags] = (await Promise.all(
     [
       "data/forge_choice_material_data",
       "data/forge_data",
@@ -172,8 +236,13 @@ export async function loadHides(getTable: GetTable, ev: BuffEvaluator = new Buff
       "data/equip_blueprint_data",
       "data/item_data",
       "module/global_params_data",
+      `tree/buff_${HIDE_SET_MASTER_BUFF}_1`,
+      "data/buff_level_data",
+      "data/buff_sub_tag_data",
     ].map((n) => getTable(n).catch(() => ({}))),
   )) as Table[];
+  const rules = hideSetRules(masterTree);
+  const ruleTags = new Set(rules.map((r) => r.tag));
   // the hide bonus from the game data; the fallback (assumption) only if the module is missing
   const fromGame = hideBonusFromParams(params);
   const bonus = fromGame?.bonus ?? HIDE_QUALITY_BONUS_FALLBACK;
@@ -232,7 +301,9 @@ export async function loadHides(getTable: GetTable, ev: BuffEvaluator = new Buff
       hide.effects[slot] = info;
       if (buffId)
         pending.push(
-          ev.evaluate(buffId, 1).then((e) => {
+          Promise.all([ev.evaluate(buffId, 1), ev.infoOf(buffId, 1)]).then(([e, buff]) => {
+            const tags = ((buff?.buff_params as { buff_sub_tags?: number[] } | undefined)?.buff_sub_tags ?? []) as number[];
+            info.tag = tags.find((t) => ruleTags.has(Number(t))) ?? 0;
             // one effect per start path (e.g. two checkers for the same state): count it once
             const effects = dedupeAlternatives(e.effects);
             const auto = effects.some((x) => x.bucket !== "other" && x.target === "self");
@@ -244,6 +315,18 @@ export async function loadHides(getTable: GetTable, ev: BuffEvaluator = new Buff
   await Promise.all(pending);
   const hides = [...byId.values()].filter((h) => Object.keys(h.effects).length > 0);
   hides.sort((a, b) => b.quality - a.quality || Number(a.id) - Number(b.id));
-  return { hides, byId: new Map(hides.map((h) => [h.id, h])), bonusAssumed: !fromGame };
+  const sets = await Promise.all(
+    rules.map(async (r): Promise<HideSet> => {
+      const level = buffLevels[`(${r.buffId}, ${r.level})`] ?? buffLevels[`(${r.buffId}, 1)`];
+      return {
+        ...r,
+        family: (subTags[String(r.tag)]?.tag_name ?? "") as GameText,
+        name: (level?.buff_name ?? "") as GameText,
+        text: (level?.buff_desc ?? "") as GameText,
+        effect: await ev.evaluate(r.buffId, r.level).then((e) => ({ ...e, effects: dedupeAlternatives(e.effects) })),
+      };
+    }),
+  );
+  return { hides, byId: new Map(hides.map((h) => [h.id, h])), bonusAssumed: !fromGame, sets };
 }
 

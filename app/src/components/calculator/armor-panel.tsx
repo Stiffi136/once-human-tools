@@ -83,6 +83,8 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     // text helpers: the inline plugin wants params as `key: variable` pairs
     const piecesText = (n: number, m: number) =>
       t("armor.pieces@@{{n}} of {{m}} pieces", { n: n, m: m });
+    const hidesText = (n: number, m: number) =>
+      t("armor.hidesCount@@{{n}} of {{m}} hides", { n: n, m: m });
     const piecesBadge = (n: number) =>
       t("armor.piecesBadge@@{{n}} pcs", { n: n });
     const fn = useFormatNumber();
@@ -753,6 +755,55 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                     </li>
                   ))}
                 </ul>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* set bonuses of the hide families */}
+        {v && v.hideSets.length > 0 && (
+          <div class="flex flex-col gap-2">
+            <h3 class="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+              {t("armor.hideSets@@Hide set bonuses")}
+            </h3>
+            {v.hideSets.map((h) => (
+              <div
+                key={h.tag}
+                class="bg-background/60 flex flex-col rounded-md border"
+              >
+                <div class="flex items-center gap-3 border-b px-3 py-2">
+                  <span class="text-sm font-semibold">{h.name}</span>
+                  <span class="text-muted-foreground text-xs">{h.family}</span>
+                  <span class="text-muted-foreground ml-auto text-xs tabular-nums">
+                    {hidesText(h.count, h.need)}
+                  </span>
+                </div>
+                <div class={cn(rowClass, "px-3", !h.active && "opacity-45")}>
+                  <div class="flex flex-col items-start gap-1.5">
+                    <span
+                      class={cn(
+                        "inline-flex h-5 items-center rounded-sm px-1.5 text-[11px] font-semibold tabular-nums",
+                        h.active
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground border",
+                      )}
+                    >
+                      {piecesBadge(h.need)}
+                    </span>
+                    {h.active && <KindBadge kind={h.kind} />}
+                  </div>
+                  <div class="flex min-w-0 flex-col gap-1">
+                    <GameText
+                      view={h.rich}
+                      class={cn("text-sm", h.active && "text-muted-foreground")}
+                    />
+                    {h.active && effectList(h.effects)}
+                    {h.active &&
+                      (h.kind === "text" ||
+                        h.effects.some((e) => !e.inModel)) &&
+                      customList(h.source)}
+                  </div>
+                </div>
               </div>
             ))}
           </div>

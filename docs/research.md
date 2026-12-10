@@ -577,6 +577,34 @@ Without the module in the cache (data read by an older version, or the module ca
 `HIDE_QUALITY_BONUS_FALLBACK` ({1: 0.15, 2: 0.20, 3: 0.30, 4: 0.40}) is used, and the panel marks
 the values as an assumption (`HideData.bonusAssumed`); reading the game data again fixes it.
 
+### Hide set bonuses
+
+Hides of one family give a set bonus, like armor sets. Code: `hideSetRules`, `HideSet`,
+`HideData.sets` in `hides.ts`; `armorBonuses` (source `hideSet`, key `hideset:<tag>:<need>:<i>`);
+`HideSetView` in `armor-view.ts`; the section "Hide set bonuses" in `armor-panel.tsx`; the
+simulation takes the bonus as a root like a hide effect (`sim-calc.ts`).
+
+| Value | Source |
+|---|---|
+| family of a hide effect | `buff_data[effect buff].buff_params.buff_sub_tags`: 201 deer, 202 wolf, 203 rabbit, 204 sheep, 205 bear, 206 crocodile, 207 fox, 208 cow (`buff_sub_tag_data[tag].tag_name`, e.g. "Rabbit Selectable Material"). The tag belongs to the effect buff, i.e. to the hide **and the slot** (Starfall Cowhide: 208 in five slots, 207 in the gloves). 125 of the 366 hide/slot effects have no tag (Sealskin, Reindeer Hide, …): no set |
+| rule | logic tree `buff_414000000_1` (master buff 414000000, flag 2048). One checker per family: `buff_sub_tag_type_checker` (`check_buff_tag` = tag, `check_total_stack`, `check_num` 4, `op` 0 = at least) casts the set buff with `NodeCastBuffToTarget`; `op` 3 (fewer) dispels it. There is one tier only: 4 hides |
+| count | the stacks of the sub tag over all worn effect buffs: one per part with a hide of the family, over all 6 slots, hides of the family can differ (Rabbit Fur + Lunar Rabbit Fur + …); other families do not add up |
+| bonus | the set buff 4140X0100 (level 1), evaluated with `BuffEvaluator`; name and text from `buff_level_data` (`buff_name`, `buff_desc`) |
+
+The eight set buffs (svn 2464723): Stag (deer) Crit DMG +15 % for 5 s after Impact DMG; Wolf
+Pack Weakspot DMG +6 % in a team; Soaring Leap (rabbit) Weakspot DMG +20 % while airborne (states
+2, 29, 83, 90); Herd Effect (sheep) Status DMG +2 % per ally; Power of Bears Frost and Shock DMG
++6 % below 10 °C; Driftwood in the Water (crocodile) Weakspot DMG +12 % while invisible; Fox
+Shadow (fox) Physical DMG +8 % out of combat. Seven are read by the calculator; Impacter (cow,
+"Impact attacks consume all Stamina, DMG +1 % per Stamina point") is text only (own bonus
+possible). Condition effects have the uptime slider like other effects.
+
+Example: 4 Rabbit Fur in 4 parts (any slots): Soaring Leap, Weakspot DMG +20 % while airborne
+(the English game text says +20 %, not +40 %); with 3 hides the bonus is listed but not active.
+`tests/hide-sets.test.ts`. The effect `effect_type_list` 4015 with `["30310000", n]` in
+`forge_choice_material_data` is not this rule (n = 2–4 differs per item; the meaning is not
+clear, not used).
+
 ### Assumptions and open points
 
 - The HP / Psi Intensity bonus (above) comes from the game data; not compared with the in-game

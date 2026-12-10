@@ -53,11 +53,13 @@
       "shoes": "movement",
       "top": "temperature resistance"
     },
+    "hideSets": "Hide set bonuses",
     "hideStatHint": "Bonus of the hide's quality on the base HP and Psi Intensity (from the game data).",
     "hideStatHintAssumed": "Bonus of the hide's quality on the base HP and Psi Intensity. The game data module with the numbers is missing: values reported by players are used instead (assumption). Read the game data again.",
     "hideStats": "Quality bonus: HP and Psi Intensity of the part {{v}}.",
     "hideStatsAssumed": "Quality bonus: HP and Psi Intensity of the part {{v}} (assumed: the game data module with the numbers is missing, read the game data again).",
     "hidesAuto": "Effects in the damage model",
+    "hidesCount": "{{n}} of {{m}} hides",
     "hidesText": "Other effects",
     "hint": "Choose the armor parts. Set bonuses follow from the number of pieces of each set. Effects that the calculator can read from the game data are added to the bonuses; conditional effects are on by default with all stacks: set them to your situation.",
     "hp": "HP",

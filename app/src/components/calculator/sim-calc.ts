@@ -299,6 +299,23 @@ export async function simPlan(
         skip: () => h.effects.every((x) => !x.setting.on),
       });
     }
+    // set bonuses of the hide families
+    for (const h of armor.view.hideSets) {
+      if (
+        !h.active ||
+        !h.buffId ||
+        !h.effects.some((x) => x.inModel && conditional(x.effect))
+      )
+        continue;
+      const root = { buffId: h.buffId, level: 1 };
+      armorEntries.push({ source: h.source, root });
+      candidates.push({
+        root,
+        source: "armor",
+        name: `${h.name} (${h.family})`,
+        skip: () => h.effects.every((x) => !x.setting.on),
+      });
+    }
   }
   // cradle overrides
   const cradleEntries: { source: string; root: SimRoot }[] = [];
@@ -449,6 +466,7 @@ export async function simPlan(
     }
     for (const set of armor.view.sets)
       for (const bo of set.bonuses) if (bo.active) push(bo.source, bo.effects);
+    for (const h of armor.view.hideSets) if (h.active) push(h.source, h.effects);
     const active = new Set<string>();
     for (const p of armor.view.parts) {
       if (p?.skill) active.add(p.skill.source);
@@ -456,6 +474,7 @@ export async function simPlan(
     }
     for (const set of armor.view.sets)
       for (const bo of set.bonuses) if (bo.active) active.add(bo.source);
+    for (const h of armor.view.hideSets) if (h.active) active.add(h.source);
     for (const key in b.armor.custom) {
       if (!active.has(key)) continue;
       for (const cb of b.armor.custom[key])
