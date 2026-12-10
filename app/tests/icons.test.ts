@@ -640,3 +640,24 @@ describe("icon names of hides and cradle overrides", () => {
     );
   });
 });
+
+describe("icon names of the combat deviations", () => {
+  it("takes the pal_icon of the deviations with a combat config", () => {
+    const keys = collectIconNames({
+      deviations: {
+        "99000001": { pal_icon: "containments_cbt2_sco_me01.png" },
+        "99000035": { pal_icon: "containments_cbt2_sco_me35.png" },
+        // no combat config: no icon
+        "99100055": { pal_icon: "containments_cbt2_sco_me55.png" },
+      },
+      deviationConfigs: { "99000001": {}, "99000035": {} },
+    });
+    expect([...keys].sort()).toEqual([
+      "icon/containments_cbt2_sco_me01",
+      "icon/containments_cbt2_sco_me35",
+    ]);
+    expect(ICON_FOLDERS).toContain(
+      "ui/dynamic_texpack/contain_system_ui/containment_icon/",
+    );
+  });
+});

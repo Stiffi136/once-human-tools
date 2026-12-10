@@ -41,6 +41,8 @@ export const ICON_FOLDERS = [
   "all_icon_res/item_icon_rubbish_new/",
   "all_icon_res/item_icon_sea/",
   "all_icon_res/item_icon/",
+  // combat deviations (deviation_base_data pal_icon)
+  "contain_system_ui/containment_icon/",
 ].map((f) => ROOT + f);
 
 type Row = Record<string, Value>;
@@ -119,7 +121,18 @@ export function hideIconNames(choices: Table, items: Table): string[] {
   return [...out];
 }
 
-/** All icon names (cache keys, "icon/<name>") that the weapon, mod, armor, hide and cradle tables use. */
+/** Icon file names of the combat deviations (deviation_base_data pal_icon of the rows with a combat config). */
+export function deviationIconNames(bases: Table, configs?: Table): string[] {
+  const out = new Set<string>();
+  for (const k in bases) {
+    if (configs && !configs[k]) continue;
+    const p = bases[k]?.pal_icon;
+    if (typeof p === "string" && p) out.add(p);
+  }
+  return [...out];
+}
+
+/** All icon names (cache keys, "icon/<name>") that the weapon, mod, armor, hide, cradle and deviation tables use. */
 export function collectIconNames(tables: {
   blueprints?: Table;
   items?: Table;
@@ -129,6 +142,9 @@ export function collectIconNames(tables: {
   hideChoices?: Table;
   /** cradle_override_entry_data. */
   cradle?: Table;
+  /** deviation_base_data and deviation_combat_config_data (only deviations with a combat config). */
+  deviations?: Table;
+  deviationConfigs?: Table;
 }): Set<string> {
   const keys = new Set<string>();
   for (const w of Object.values(weaponIconNames(tables.blueprints ?? {}, tables.items ?? {}))) {
@@ -138,6 +154,8 @@ export function collectIconNames(tables: {
   for (const n of armorIconNames(tables.armorBlueprints ?? {}, tables.items ?? {})) keys.add(iconKey(n));
   for (const n of hideIconNames(tables.hideChoices ?? {}, tables.items ?? {})) keys.add(iconKey(n));
   for (const n of cradleIconNames(tables.cradle ?? {})) keys.add(iconKey(n));
+  if (tables.deviations)
+    for (const n of deviationIconNames(tables.deviations, tables.deviationConfigs)) keys.add(iconKey(n));
   return keys;
 }
 

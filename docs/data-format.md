@@ -177,6 +177,10 @@ all_icon_res/weapon_icon/         gun_skin/gun_skin/
 hud_main_ui/hud_firearms_silhouette_icon/
 ```
 
+(and the folders of armor, hides, cradle overrides and combat deviations, see `ICON_FOLDERS` in
+`icons.ts`; the deviations' `deviation_base_data.pal_icon` are in
+`contain_system_ui/containment_icon/`.)
+
 **Compression.** All icon entries have `flags` 3 (zstd without a dictionary).
 
 **PVR v3.** Header of 52 bytes (little endian): `u32` version `0x03525650`, `u32` flags,
@@ -391,8 +395,9 @@ the old previous version is gone.
 
 1. decodes every bindict blob (about 14,000; a format change such as a new tag throws here);
 2. reads the Python modules (opcode mapping, `module/...`);
-3. runs `loadWeapons`, `loadMods`, `loadArmor` (with hides), `loadCradle`, `loadKeywords` with a
-   `getTable` that points to the new data;
+3. runs `loadWeapons`, `loadMods`, `loadArmor` (with hides), `loadCradle`, `loadDeviations` (with
+   the behaviour trees `tree/behavior_sco_me*` of the new data), `loadKeywords` with a `getTable`
+   that points to the new data;
 4. checks loose minimums (`LIMITS`): at least 80 weapons, 500 mods, 100 armor parts, 90 % of the
    weapons complete (tiers, stars, fire rate, magazine), M82A1 with at least 3 tiers (the game
    has 99, 871, 174 and 5), 1,000 English texts, not less than half of the tables of the active

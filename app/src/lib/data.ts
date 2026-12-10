@@ -55,6 +55,12 @@ function keepAnswers<T>(map: Map<string, Promise<T>>, key: string, p: Promise<T>
   return p;
 }
 
+/** Cache keys of the active version that start with a prefix (e.g. the deviations' behaviour trees). */
+export async function cacheKeys(prefix: string): Promise<string[]> {
+  const meta = await loadMeta();
+  return (meta?.keys ?? []).filter((k) => k.startsWith(prefix)).sort();
+}
+
 /** Decoded table game_common/data/<name>, e.g. table("gun_base_params_data"). */
 export function table(name: string): Promise<Value> {
   return tableByKey("data/" + name);

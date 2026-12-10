@@ -6,7 +6,10 @@
  *   "data/<table>"        game_common/data/<table>.pyc
  *   "client/<table>"      client_data/<table>.pyc (client-side tables, e.g. bullet patterns)
  *   "buff/<table>"        game_common/data/buff/<table>.pyc (buff_data*: life time, stacks, logic tree)
- *   "tree/<name>"         game_common/data/logic_tree/buff_*.pyc (buff behaviour graphs)
+ *   "tree/<name>"         game_common/data/logic_tree/buff_*.pyc (buff behaviour graphs) and
+ *                         behavior_sco_me*.pyc (behaviour trees of the deviations, see deviations.ts)
+ *   "data/unit_data/base_npc_data"  game_common/data/unit_data/base_npc_data.pyc (units: the combat
+ *                         unit of a deviation)
  *   "translate/<file>"    translate/<file>.pyc (only the chosen languages)
  *   "module/<name>"       game_common/data/<name>.pyc that is plain Python code, not a bindict
  *                         (global_params_data, ...), and game_common/data/formula_data/*.pyc:
@@ -133,6 +136,11 @@ function wanted(path: string, langs: string[]): string | null {
   if (path.startsWith("game_common/data/logic_tree/buff_") && path.endsWith(".pyc") && path.split("/").length === 4) {
     return "tree/" + path.slice(28, -4);
   }
+  // behaviour trees of the deviations (their attacks and debuffs) and the unit table of the deviations
+  if (path.startsWith("game_common/data/logic_tree/behavior_sco_me") && path.endsWith(".pyc") && path.split("/").length === 4) {
+    return "tree/" + path.slice(28, -4);
+  }
+  if (path === "game_common/data/unit_data/base_npc_data.pyc") return "data/unit_data/base_npc_data";
   const m = /^translate\/(translate_data_([a-z_]+?)(?:_v\d+)?)\.pyc$/.exec(path);
   if (m && langs.includes(m[2])) return "translate/" + m[1];
   return null;
@@ -275,7 +283,7 @@ export async function extract({
 
   checkModules(items, failed);
 
-  // icons of weapons, mods, armor, hides and cradle overrides
+  // icons of weapons, mods, armor, hides, cradle overrides and combat deviations
   let icons: [string, Uint8Array][] | null = null;
   let iconsWanted = 0;
   if (res.length) {
@@ -294,6 +302,8 @@ export async function extract({
       armorBlueprints: get("data/equip_blueprint_data"),
       hideChoices: get("data/forge_choice_material_data"),
       cradle: get("data/cradle_override_entry_data"),
+      deviations: get("data/deviation_base_data"),
+      deviationConfigs: get("data/deviation_combat_config_data"),
     });
     iconsWanted = wanted.size;
     onProgress({ step: "icons", done: 0 });
