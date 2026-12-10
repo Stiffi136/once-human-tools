@@ -193,6 +193,16 @@ export const MAX_DEVIATION_LEVEL = 60;
 /** Traits of a deviation that a build keeps at most (see lib/deviations.ts MAX_TRAITS). */
 export const DEVIATION_TRAITS = 3;
 
+/** When the simulation casts a deviation skill (see lib/simulation.ts SkillTiming); "auto": the best. */
+export type DeviationSkillTiming = "auto" | "ready" | "lastBullet" | "reload";
+export const DEVIATION_SKILL_TIMINGS: DeviationSkillTiming[] = ["auto", "ready", "lastBullet", "reload"];
+
+/** A skill of the deviation that the player casts (battle skill, ultimate). */
+export interface DeviationSkillState {
+  use: boolean;
+  timing: DeviationSkillTiming;
+}
+
 /**
  * The combat deviation of a build (one at a time, as in the game). Added later: older builds get
  * none and the switch off, so their numbers stay the same.
@@ -210,6 +220,14 @@ export interface DeviationState {
   traits: string[];
   /** Seconds between two hits of its own attack, as typed ("" = the default, an assumption). */
   interval: string;
+  /** Activity Rating 1–5 (balance_degree): the cooldowns of the skills. Added later: 5. */
+  activity: number;
+  /** The battle skill and the ultimate in the simulation. Added later: not used (older builds stay the same). */
+  skills: { battle: DeviationSkillState; ultimate: DeviationSkillState };
+  /** Deviant Power per second, as typed ("" = the deviation's value, an assumption). */
+  power: string;
+  /** The fight starts with full Deviant Power (the ultimate is ready at once). */
+  powerFull: boolean;
   /** Settings per effect key ("deviation:skill:0", "deviation:trait:300010:0"). Missing = on, always. */
   effects: Record<string, EffectSetting>;
   /** Own bonuses per source key ("deviation:skill", "deviation:trait:300010"). */
@@ -223,6 +241,10 @@ export const defaultDeviationState = (): DeviationState => ({
   level: MAX_DEVIATION_LEVEL,
   traits: [],
   interval: "",
+  activity: MAX_DEVIATION_RATING,
+  skills: { battle: { use: false, timing: "auto" }, ultimate: { use: false, timing: "auto" } },
+  power: "",
+  powerFull: true,
   effects: {},
   custom: {},
 });
@@ -242,6 +264,19 @@ export function restoreDeviationState(raw: unknown): DeviationState {
     );
   if (typeof raw.interval === "string") out.interval = raw.interval;
   else if (typeof raw.interval === "number" && Number.isFinite(raw.interval)) out.interval = String(raw.interval);
+  out.activity = clampInt(raw.activity, 1, MAX_DEVIATION_RATING, MAX_DEVIATION_RATING);
+  const sk = isObject(raw.skills) ? raw.skills : {};
+  for (const k of ["battle", "ultimate"] as const) {
+    const v = sk[k];
+    const x: Record<string, unknown> = isObject(v) ? v : {};
+    out.skills[k] = {
+      use: x.use === true,
+      timing: DEVIATION_SKILL_TIMINGS.includes(x.timing as DeviationSkillTiming) ? (x.timing as DeviationSkillTiming) : "auto",
+    };
+  }
+  if (typeof raw.power === "string") out.power = raw.power;
+  else if (typeof raw.power === "number" && Number.isFinite(raw.power)) out.power = String(raw.power);
+  out.powerFull = raw.powerFull !== false;
   out.effects = restoreEffects(raw.effects);
   out.custom = restoreCustomMap(raw.custom);
   return out;
@@ -744,6 +779,8 @@ export interface DeviationItem extends InventoryBase {
   /** deviation_combat_config_data key. */
   deviationId: string;
   rating: number;
+  /** Activity Rating (missing in older items: 5). */
+  activity?: number;
   /** Trait ids, sorted. */
   traits: string[];
 }
@@ -770,7 +807,7 @@ export function inventoryKey(i: NewInventoryItem): string {
     case "armor":
       return `armor:${i.partId}:${i.tier}:${i.star}${i.hide ? `:${i.hide}` : ""}`;
     case "deviation":
-      return `deviation:${i.deviationId}:${i.rating}:${[...i.traits].sort().join(",")}`;
+      return `deviation:${i.deviationId}:${i.rating}:${i.activity ?? MAX_DEVIATION_RATING}:${[...i.traits].sort().join(",")}`;
   }
 }
 
@@ -816,6 +853,7 @@ function restoreItem(r: unknown, id: IdSource): InventoryItem | null {
       kind: "deviation",
       deviationId: r.deviationId,
       rating: clampInt(r.rating, 1, MAX_DEVIATION_RATING, MAX_DEVIATION_RATING),
+      activity: clampInt(r.activity, 1, MAX_DEVIATION_RATING, MAX_DEVIATION_RATING),
       traits: Array.isArray(r.traits)
         ? [...new Set((r.traits as unknown[]).filter((x): x is string => typeof x === "string" && !!x))]
             .slice(0, DEVIATION_TRAITS)
@@ -857,7 +895,9 @@ export function addInventoryItem(
 
 /** The deviation of a build as an inventory item (null: none). */
 export function deviationItem(d: DeviationState | undefined): Omit<DeviationItem, "id" | "note"> | null {
-  return d?.id ? { kind: "deviation", deviationId: d.id, rating: d.rating, traits: [...d.traits].sort() } : null;
+  return d?.id
+    ? { kind: "deviation", deviationId: d.id, rating: d.rating, activity: d.activity, traits: [...d.traits].sort() }
+    : null;
 }
 
 /**
