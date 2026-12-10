@@ -984,8 +984,8 @@ Section 3c (after the cradle): the chosen deviation (round icon, name, roles), S
 (`Segmented`), the automatic attack (text with the numbers of the rating, effect rows with switch
 and uptime, own bonuses), own damage (formula with the build's Psi Intensity, level of the attack
 table, seconds per hit, switch and uptime), traits (picker with search and "only calculated", cards
-with effect rows and own bonuses), and the player's battle skill, ultimate and the command skill as
-text. The switch "Use deviation" (`build.deviation.on`; off keeps the deviation dimmed; nothing
+with effect rows and own bonuses), the player's battle skill and ultimate (see "Battle skill and
+ultimate" below) and the command skill as text. The switch "Use deviation" (`build.deviation.on`; off keeps the deviation dimmed; nothing
 counts). Choosing another deviation clears the traits and settings (another creature); the
 inventory keeps deviations with rating and traits (`DeviationItem`) and the picker shows them
 first. Older builds get `defaultDeviationState()` (none, off): their numbers stay the same.
@@ -1000,12 +1000,99 @@ and "Combat deviation DPS" (average model).
   `DeviationCalculator` of the scripts has a `damage_factor` from the rating and the containment
   (not decompiled): not used. Not verified in the game; switch the own hits off or lower their
   uptime if they do not fit.
-- The battle skill and the ultimate (5 × 120 % Psi Intensity as Weapon DMG for Butterfly Swarm,
-  …) are cast by the player with cooldowns and Deviant Power: text only.
 - Debuffs count with the uptime (default 100 %: the deviation hits the target often enough to
   keep a 3–5 s debuff up). The "Battle formula" values (from the text) may differ in the game.
 - Containment (Deviant Power cost per second, `per_cost`) and mood are not modelled.
 - Trait limit of 3 and one per group: assumption.
+
+### Battle skill and ultimate
+
+With a combat deviation the player has two active skills. The game's key settings
+(`client/pc_input_map_config`) call them "Deviation Battle Skill" (row 11126, `normal_key`
+`VK_E`) and "Deviation Ultimate" (row 11127, `VK_X`); the app shows these names (from
+`attr_detail`, rows found by the text "异常物战技" / "异常物绝招") and the default key as a hint only:
+the player can change the keys.
+
+**Table chain.**
+
+```
+deviation_combat_skill_data[id].a_skill_behavior_name   battle skill  ("me01_skill01")
+                               .b_skill_behavior_name   ultimate      ("me01_bigskill01")
+  -> character_active_skill_data[name]   skill_name, skill_desc, skill_value_desc,
+                                         skill_cd_type (1/2: cooldown, 3: Deviant Power)
+  -> behavior/player/<name>               (game_common/data/behavior/player/<name>.pyc,
+                                         compact bindict, see data-format.md)
+       base_info        cd, max_reuse_times, can_reuse (charges)
+       timeline length  seconds of the animation
+       effect_list      EffectShootDisable / EffectHandHoldVisible: from the cast to the last
+                        "enable" / "visible" the player cannot shoot (busy hands)
+       logic_tree_data  -> tree/behavior_player_<name>_*: NodeAttack (hits: attack_value with
+                        Psi Intensity, formula_attack_type, element), NodeCastBuffToTarget (buffs
+                        on the player; their trees give the effects by Skill Rating),
+                        NodeAddAmmunition (magazine refill)
+```
+
+The extraction also reads the `logic_tree/behavior_player_me*` trees (541 files). Values with
+the Skill Rating come from `NodeGetDeviationDegree`, `NodeBBLoadFloatData` and
+`NodeCustomCalculate` (a formula such as `(deviation_degree+deviation_degree_corr)/10*…`,
+`evalFormula` in `buff-effects.ts`).
+
+**Butterfly's Emissary (99000001).**
+
+| | Battle skill "Butterfly Swarm" (`me01_skill01`) | Ultimate "Mitsuko's Guidance" (`me01_bigskill01`) |
+|---|---|---|
+| Resource | cooldown 15 s, 1 charge | all Deviant Power (a full bar of 100) |
+| Busy hands | 0.46 s of 1.0 s | 1.2 s of 2.0 s |
+| Hits | 5 × 120 % Psi Intensity as Weapon DMG, up to 3 targets within 40 m | none |
+| Buff | none | 18 s (buff 550000181): every hit is a weakspot hit (`non_weak_convert_to_weak_rate` 100), Weapon DMG +(rating + 5) / 10 × 30 % (rating 5: +30 %), 100 % magazine refill |
+| On the target | none | 550000184 for 10 s: Weapon DMG taken +(rating + 5) / 10 × 34 % |
+
+`skill_param_extra_data ('me01_skill01', 'player')` has `{"6": {cd 5.5, max_reuse_times 3}}`:
+probably another mode (not used). The ultimate's duration grows with the max Deviant Power
+(`NodeExtendBuffTime` with `deviationAttr(8) / 100 × 18`): the app takes 100 (18 s).
+
+**Activity Rating.** The "Activity Rating" (活性评级, `balance_degree` 1–5) of a deviation changes
+its cooldowns. `dcs_extend/common/deviation_utility.pyc`, `DeviationCalculator`:
+
+```
+_calc_cd_time_factor(balance_degree) = balance_degree / 10 + 0.5     (1: 0.6 … 5: 1.0)
+```
+
+`CompBehavior.get_cd` multiplies the cooldown with the player's `cd_factor`; `CompSkillMgr`
+leaves skills with Deviant Power (`SKILL_CD_ENERGY`) out. The direction is not certain from the
+bytecode: the app takes the factor as a speed (cooldown ÷ factor: Activity 5 = the table value,
+Activity 1 = × 1.67, Butterfly Swarm 25 s), because a higher rating should be better. It is a
+setting of the build (`build.deviation.activity`, default 5) and of the inventory item.
+`deviation_base_data.balance_degree_coe` ({1: 0, 2: 0.1, 3: 0.18, 4: 0.25, 5: 0.33}) is another
+table of the same rating; its use is not known.
+
+**In the simulation** (`SimInput.skills`, `simSkillOf` in `deviations.ts`):
+
+- A cast needs a charge (cooldown ÷ Activity factor; charges refill one by one) or a full Deviant
+  Power bar (the cast uses it all), and free hands. Casts happen at a shot or a reload, never
+  while the hands are busy.
+- Busy hands delay the next shot. A refill fills the magazine (a full magazine ends a reload).
+- Hits: attack events of the player (`formula` = the attack type; the trees of the weapon see
+  them as hits) with the player's values at that moment; the first hit 0.5 s after the cast, then
+  every 0.1 s (assumption: flight time). Source "Deviation skills" in the result.
+- Buff window: the buckets of the buff on the player, the weakspot rate (100 %: every hit), the
+  target deltas for their own duration.
+- Timing per skill: "as soon as ready", "before the last bullet", "at a reload", or automatic:
+  the simulation runs every combination with the expected values and keeps the best (the result
+  names it).
+- Deviant Power per second: not in the tables the app reads. Default:
+  `deviation_base_data.containment_recover_base` (Butterfly 1.1 per s: the second ultimate
+  after 91 s, so one per minute); setting "Deviant Power per second" and "Full Deviant Power at
+  the start" (default on).
+- Old builds have both skills off (their numbers stay the same); a newly chosen deviation has
+  both on.
+- Not counted: summons, areas and effects without a known model (the card says "parts are not in
+  the simulation"), traits that give Deviant Power, the 3 targets of Butterfly Swarm (one target).
+
+**Example** (SN700 - Finale T5 ★1, weakspot hit rate 30 %, Psi Intensity 500, 60 s,
+Butterfly's Emissary rating 5 without own hits): without skills 1,427 DPS; with the battle skill
+3,393 DPS; with both skills 7,366 DPS (best timing: battle skill as soon as ready, ultimate before
+the last bullet); Activity 1: 5,932 DPS (both "as soon as ready").
 
 ## Keywords and status damage
 

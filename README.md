@@ -49,7 +49,10 @@ part), cradle overrides, the combat deviation, the target and manual bonuses in 
 The combat deviation (one at a time, as in the game) has a Skill Rating, traits and a switch "use": its
 debuff on the target (Butterfly's Emissary: Weakspot DMG taken), the traits' buffs and its own hits
 (from your Psi Intensity, an estimate) go into the result, the simulation and the comparison (see
-[research notes](docs/research.md#combat-deviations)).
+[research notes](docs/research.md#combat-deviations)). Its "Deviation Battle Skill" and
+"Deviation Ultimate" (default keys E and X) are cards with the numbers of the rating and a switch
+"use": the simulation casts them (cooldown with the Activity Rating 1–5, Deviant Power, busy
+hands, hits, buff windows; automatic or chosen timing) and shows the casts in the result.
 The weapon section has three tabs: the main weapon, a secondary weapon (any gun, with its own
 weapon mod) and a melee weapon, each with a switch "use". With them the simulation switches
 weapons, automatically with the best plan it finds or with the user's plan (for example: mark the
@@ -83,7 +86,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets, switch times; melee weapons |
 | `damage.ts` | damage model: hits, keyword damage, averages, burst and sustained DPS |
 | `target.ts` | the target: enemy classes, species, statuses, presets, which bonuses count |
-| `sim-tree.ts`, `simulation.ts` | combat simulation: logic tree interpreter, a fight shot by shot (with weapon switches and the search for the best plan), Monte Carlo runs; step by step with progress |
+| `sim-tree.ts`, `simulation.ts` | combat simulation: logic tree interpreter, a fight shot by shot (with weapon switches, deviation skills and the search for the best plan and timing), Monte Carlo runs; step by step with progress |
 | `calc-jobs.ts` | requests of the calculation worker: running numbers, stale answers, checkpoints, priorities (pure functions) |
 | `idle-save.ts` | writes to `localStorage` after a short pause, in an idle moment |
 | `mods.ts` | mods: slots, levels, sub-attributes, core effects, shiny effects |
@@ -92,7 +95,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `armor.ts` | armor parts, sets and their effects; Psi Intensity and HP of the parts |
 | `hides.ts` | hides in armor parts: effect per slot, HP / Psi Intensity bonus by quality (assumed) |
 | `cradle.ts` | cradle overrides (8 slots): texts, effects, weapon-type checks |
-| `deviations.ts` | combat deviations: skill debuff by Skill Rating (behaviour trees `behavior_sco_me*`), own hits, traits |
+| `deviations.ts` | combat deviations: skill debuff by Skill Rating (behaviour trees `behavior_sco_me*`), own hits, traits, battle skill and ultimate (`behavior/player/*`, Activity Rating) |
 | `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
 | `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
 | `builds.ts` | builds (with secondary and melee weapon, the plan of the switches and the combat deviation), saved builds and inventory (also melee weapons and deviations): data, `localStorage` (with migration), export / import |
@@ -207,7 +210,8 @@ card of every equipped override with a fresh page; it also checks the list (stag
 the game, "E" marks, counter, tooltip, limit of 8, another scenario list), the switch "Use
 cradle" and "Unequip all" (step "cradle" runs this alone). For the combat deviation it chooses
 deviations and a trait and compares the card with a fresh page, clicks the Skill Rating, sets the
-level and checks the switch "Use deviation", the result row of its own hits and "Remove" (step
+level, checks the cards of the battle skill and the ultimate (labels, numbers, casts in the
+result, Activity Rating, timing, use switch), the switch "Use deviation", the result row of its own hits and "Remove" (step
 "deviation" runs this alone). Then it chooses the main, secondary
 and melee weapon (and the secondary's mod) and compares the weapon tabs with fresh pages. It also clicks the tier and star
 buttons of the weapon tabs and the armor slots and checks that exactly one button of a group is
