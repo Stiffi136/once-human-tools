@@ -400,7 +400,6 @@
       "partsCapped": "Hit parts per trigger are limited to {{capText}} (otherwise {{uncappedText}}).",
       "peak": "highest {{peakText}}",
       "peakCap": "An effect of the build limits the hit parts to {{capText}} (otherwise {{uncappedText}}).",
-      "peakNote": "The tall bars come from single triggers of {{keywordName}} with many hits: up to {{hitsMax}} hits at once ({{hitsCount}} triggers × {{hitsParts}} parts each, at {{hitsAt}} s).",
       "random": "Random (Monte Carlo)",
       "runs": "Runs",
       "runsN": "{{runs}} runs",

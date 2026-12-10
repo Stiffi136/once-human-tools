@@ -6,7 +6,7 @@ import type { SimSettingsState } from "../../lib/builds";
 import type { ArmKey, SimWindow, SourceSplit } from "../../lib/simulation";
 import { Hint } from "../common/hint";
 import { STALE_DIM } from "./calc-status";
-import { chartAxis, highestBars, peakNote, type ChartScale } from "./sim-chart";
+import { chartAxis, highestBars, type ChartScale } from "./sim-chart";
 import { fieldClass } from "./effect-controls";
 import type { SimStatus, SimView } from "./sim-calc";
 import { swapTexts } from "./swap-texts";
@@ -197,22 +197,8 @@ export const SimResult = component$<SimResultProps>((props) => {
     : [];
   const pct = (x: number) => `${(x * 100).toFixed(2)}%`;
   const chartSources = SOURCES.filter((k) => (sim?.split[k] ?? 0) > 0);
-  // hits of a trigger: the note on the peaks (see sim-chart.ts for the thresholds)
+  // hits of a trigger
   const hits = sim?.procHits ?? null;
-  const peakInfo = sim
-    ? peakNote({
-        peak: Math.max(0, ...totals),
-        dps: sim.dps,
-        extra: sim.split.extra,
-        total: sim.total,
-        procHits: hits,
-      })
-    : null;
-  const keywordName = props.keywordName || t("calc.keyword@@Keyword");
-  const hitsMax = peakInfo ? n0(peakInfo.hits) : "";
-  const hitsCount = peakInfo ? n0(peakInfo.count) : "";
-  const hitsParts = peakInfo ? n0(peakInfo.parts) : "";
-  const hitsAt = peakInfo ? n0(peakInfo.at) : "";
   const capText =
     hits && hits.cap > 0 && hits.uncapped > hits.cap ? n0(hits.cap) : "";
   const uncappedText = hits ? n0(hits.uncapped) : "";
@@ -513,26 +499,6 @@ export const SimResult = component$<SimResultProps>((props) => {
                   "calc.sim.bentAxis@@The axis is not linear above {{kneeText}}: heights there only show the order of the bars. The values of the highest bars are written on them.",
                   { kneeText: kneeText },
                 )}
-              </p>
-            )}
-            {peakInfo && (
-              <p class="text-muted-foreground pt-1 text-[11px] text-pretty">
-                {t(
-                  "calc.sim.peakNote@@The tall bars come from single triggers of {{keywordName}} with many hits: up to {{hitsMax}} hits at once ({{hitsCount}} triggers × {{hitsParts}} parts each, at {{hitsAt}} s).",
-                  {
-                    keywordName: keywordName,
-                    hitsMax: hitsMax,
-                    hitsCount: hitsCount,
-                    hitsParts: hitsParts,
-                    hitsAt: hitsAt,
-                  },
-                )}
-                {capText &&
-                  " " +
-                    t(
-                      "calc.sim.peakCap@@An effect of the build limits the hit parts to {{capText}} (otherwise {{uncappedText}}).",
-                      { capText: capText, uncappedText: uncappedText },
-                    )}
               </p>
             )}
           </div>

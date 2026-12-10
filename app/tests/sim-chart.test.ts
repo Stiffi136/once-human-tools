@@ -1,10 +1,6 @@
-/** Scale of the DPS chart and the note on the peaks (sim-chart.ts). */
+/** Scale of the DPS chart (sim-chart.ts). */
 import { describe, expect, it } from "vitest";
-import {
-  chartAxis,
-  highestBars,
-  peakNote,
-} from "../src/components/calculator/sim-chart";
+import { chartAxis, highestBars } from "../src/components/calculator/sim-chart";
 
 // 60 s at about 1,000 DPS with spikes of different height (the last bullet of Finale)
 const totals = Array.from({ length: 60 }, (_, i) => 900 + (i % 7) * 30);
@@ -63,68 +59,5 @@ describe("chart scale", () => {
     expect(highestBars(totals, a.knee, 4, 2)).toEqual([6, 30, 40, 12]);
     // neighbours within the gap are left out
     expect(highestBars([1, 9, 8, 1, 7], 0, 3, 2)).toEqual([1, 4]);
-  });
-});
-
-describe("note on the peaks", () => {
-  const hits = {
-    base: 1,
-    hits: 25,
-    count: 5,
-    parts: 5,
-    uncapped: 5,
-    cap: 0,
-    boosted: 22,
-    procs: 28,
-    at: 6,
-  };
-  it("shows for a tall peak made of extra hits", () => {
-    expect(
-      peakNote({
-        peak: 554_221,
-        dps: 64_935,
-        extra: 40_000,
-        total: 100_000,
-        procHits: hits,
-      }),
-    ).toBe(hits);
-  });
-  it("stays away without a spike, without extra hits, or without many hits per trigger", () => {
-    expect(
-      peakNote({
-        peak: 90_000,
-        dps: 64_935,
-        extra: 40_000,
-        total: 100_000,
-        procHits: hits,
-      }),
-    ).toBeNull();
-    expect(
-      peakNote({
-        peak: 554_221,
-        dps: 64_935,
-        extra: 10_000,
-        total: 100_000,
-        procHits: hits,
-      }),
-    ).toBeNull();
-    expect(
-      peakNote({
-        peak: 554_221,
-        dps: 64_935,
-        extra: 40_000,
-        total: 100_000,
-        procHits: { ...hits, hits: 3 },
-      }),
-    ).toBeNull();
-    expect(
-      peakNote({
-        peak: 554_221,
-        dps: 64_935,
-        extra: 40_000,
-        total: 100_000,
-        procHits: null,
-      }),
-    ).toBeNull();
   });
 });

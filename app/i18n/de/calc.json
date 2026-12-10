@@ -400,7 +400,6 @@
       "partsCapped": "Die Trefferteile pro Auslösung sind auf {{capText}} begrenzt (sonst {{uncappedText}}).",
       "peak": "höchster Wert {{peakText}}",
       "peakCap": "Ein Effekt des Builds begrenzt die Trefferteile auf {{capText}} (sonst {{uncappedText}}).",
-      "peakNote": "Die hohen Balken entstehen durch einzelne Auslösungen von {{keywordName}} mit vielen Treffern: bis zu {{hitsMax}} Treffer auf einmal ({{hitsCount}} Auslösungen × je {{hitsParts}} Teile, bei {{hitsAt}} s).",
       "random": "Zufall (Monte Carlo)",
       "runs": "Läufe",
       "runsN": "{{runs}} Läufe",

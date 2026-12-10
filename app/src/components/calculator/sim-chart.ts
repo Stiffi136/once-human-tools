@@ -1,5 +1,5 @@
 /**
- * The chart "DPS over time": the scale of the bars and the note on the peaks. No framework
+ * The chart "DPS over time": the scale of the bars. No framework
  * code, so tests can run it.
  *
  * Two scales. "linear" goes up to the real peak: equal heights are equal values. "compress"
@@ -8,7 +8,6 @@
  * never get the same height, and the order of the bars stays. The chart marks the knee and
  * writes the value on the highest bars.
  */
-import type { ProcHits } from "../../lib/simulation";
 
 export type ChartScale = "linear" | "compress";
 
@@ -87,33 +86,4 @@ export function highestBars(
     if (out.every((j) => Math.abs(i - j) >= gap)) out.push(i);
   }
   return out;
-}
-
-/**
- * Thresholds of the note on the peaks. It says where a tall bar comes from; it is no warning
- * (single triggers with many hits are a real mechanic, e.g. the last bullet of the SN700 -
- * Finale B.P.):
- *   - the peak is at least 4 × the mean DPS (a second that is far above the rest; builds
- *     without a mechanic of this kind stay at 1.5–3 ×),
- *   - the extra hits are at least 30 % of the damage (the peak comes from triggers beyond the
- *     base count, not from the weapon),
- *   - one trigger brings at least 4 hits (a bonus of one more hit is no peak).
- */
-export const NOTE_PEAK_FACTOR = 4;
-export const NOTE_EXTRA_SHARE = 0.3;
-export const NOTE_MIN_HITS = 4;
-
-export function peakNote(o: {
-  peak: number;
-  dps: number;
-  extra: number;
-  total: number;
-  procHits: ProcHits | null;
-}): ProcHits | null {
-  const h = o.procHits;
-  if (!h || !(o.dps > 0) || !(o.total > 0)) return null;
-  if (o.peak < NOTE_PEAK_FACTOR * o.dps) return null;
-  if (o.extra / o.total < NOTE_EXTRA_SHARE) return null;
-  if (h.hits < NOTE_MIN_HITS || h.hits <= h.base) return null;
-  return h;
 }
