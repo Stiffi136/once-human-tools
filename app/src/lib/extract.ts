@@ -8,8 +8,12 @@
  *   "buff/<table>"        game_common/data/buff/<table>.pyc (buff_data*: life time, stacks, logic tree)
  *   "tree/<name>"         game_common/data/logic_tree/buff_*.pyc (buff behaviour graphs) and
  *                         behavior_sco_me*.pyc (behaviour trees of the deviations, see deviations.ts)
+ *                         and behavior_player_me*.pyc (logic trees of the player's deviation skills)
  *   "data/unit_data/base_npc_data"  game_common/data/unit_data/base_npc_data.pyc (units: the combat
  *                         unit of a deviation)
+ *   "behavior/player/<name>"  game_common/data/behavior/player/me*.pyc (the player's skills with a
+ *                         deviation: cooldown, charges, animation; compact bindict layout, see
+ *                         bindict.ts DecodeOptions.compact)
  *   "translate/<file>"    translate/<file>.pyc (only the chosen languages)
  *   "module/<name>"       game_common/data/<name>.pyc that is plain Python code, not a bindict
  *                         (global_params_data, ...), and game_common/data/formula_data/*.pyc:
@@ -136,11 +140,18 @@ function wanted(path: string, langs: string[]): string | null {
   if (path.startsWith("game_common/data/logic_tree/buff_") && path.endsWith(".pyc") && path.split("/").length === 4) {
     return "tree/" + path.slice(28, -4);
   }
-  // behaviour trees of the deviations (their attacks and debuffs) and the unit table of the deviations
-  if (path.startsWith("game_common/data/logic_tree/behavior_sco_me") && path.endsWith(".pyc") && path.split("/").length === 4) {
+  // behaviour trees of the deviations (their attacks and debuffs), the logic trees of the player's
+  // skills with a deviation (behavior_player_me*: hits, buffs) and the unit table of the deviations
+  if (
+    (path.startsWith("game_common/data/logic_tree/behavior_sco_me") ||
+      path.startsWith("game_common/data/logic_tree/behavior_player_me")) &&
+    path.endsWith(".pyc") &&
+    path.split("/").length === 4
+  ) {
     return "tree/" + path.slice(28, -4);
   }
   if (path === "game_common/data/unit_data/base_npc_data.pyc") return "data/unit_data/base_npc_data";
+  if (/^game_common\/data\/behavior\/player\/me\d+_[^/]*\.pyc$/.test(path)) return "behavior/player/" + path.slice(33, -4);
   const m = /^translate\/(translate_data_([a-z_]+?)(?:_v\d+)?)\.pyc$/.exec(path);
   if (m && langs.includes(m[2])) return "translate/" + m[1];
   return null;

@@ -48,6 +48,13 @@ export function getTable(key: string): Promise<Value> {
         if (!blob) throw new Error(`no bindict in ${name}`);
         return decode(blob);
       }
+      if (kind === "behavior") {
+        const file = path.join(DATA_PYC, "behavior", name + ".pyc");
+        if (!fs.existsSync(file)) throw new Error(`no behavior ${name}`);
+        const blob = bindictBlob(new Uint8Array(fs.readFileSync(file)));
+        if (!blob) throw new Error(`no bindict in ${name}`);
+        return decode(blob, { compact: true });
+      }
       if (kind === "tree") {
         const file = path.join(TREE_DIR, name + ".pyc");
         if (!fs.existsSync(file)) throw new Error(`no tree ${name}`);
