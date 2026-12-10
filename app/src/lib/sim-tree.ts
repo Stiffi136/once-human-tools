@@ -126,6 +126,7 @@ const EFFECT = new Set([
   "NodeChangeAttr",
   "NodeChangeAttrInputValue",
   "NodeWeaponEffect",
+  "NodeLimitAttr",
   "NodeCastBuffToTarget",
   "NodeDispelBuff",
   "NodeChangeBuffStack",
@@ -425,6 +426,29 @@ export interface TreeSupport {
 const CHANGE_NODES = new Set(["NodeChangeAttr", "NodeChangeAttrInputValue", "NodeWeaponEffect"]);
 
 /**
+ * The caps that a buff sets for as long as it exists: NodeLimitAttr nodes on the entry flow
+ * without a condition (only NodeBuffNone nodes before them). Caps behind events, checkers or
+ * casts are left to the interpreter. Used for effects that are static in the calculator (an
+ * armor part with "+150 % Shrapnel DMG" and "at most 1 hit part").
+ */
+export function staticLimits(program: SimProgram, rootKey: string): AttrLimit[] {
+  const tree = program.buffs[rootKey]?.tree;
+  if (!tree) return [];
+  const out: AttrLimit[] = [];
+  const seen = new Set<number>();
+  const visit = (id: number) => {
+    const n = tree.nodes[String(id)];
+    if (!n || seen.has(id)) return;
+    seen.add(id);
+    if (n.type === "NodeLimitAttr") out.push(...limitsOfNode(n));
+    else if (n.type !== "NodeBuffNone") return;
+    for (const port in n.out) for (const x of n.out[port]) visit(x);
+  };
+  visit(tree.entry);
+  return out;
+}
+
+/**
  * Walk the nodes a buff can reach (flow outputs and data pins), also in the buffs it casts,
  * and list what the interpreter cannot run.
  */
@@ -600,6 +624,37 @@ export interface AttrChange {
   pct: number;
 }
 
+/** A cap on an attribute (NodeLimitAttr `cost_attr`): the value of `attr` is at most `value`. */
+export interface AttrLimit {
+  attr: string;
+  value: number;
+  /** Several caps on one attribute: the highest priority wins, equal priorities: the smaller cap. */
+  priority: number;
+}
+
+/** The cap that counts for `attr` among `limits` (undefined: none). */
+export function limitOf(limits: Iterable<AttrLimit>, attr: string): number | undefined {
+  let best: AttrLimit | undefined;
+  for (const l of limits) {
+    if (l.attr !== attr) continue;
+    if (!best || l.priority > best.priority || (l.priority === best.priority && l.value < best.value)) best = l;
+  }
+  return best?.value;
+}
+
+/** The caps of a NodeLimitAttr node. */
+const limitsOfNode = (n: SimNode): AttrLimit[] =>
+  list(n.params.cost_attr).map((x) => {
+    const c = objOf(x);
+    return { attr: String(c.attribute ?? ""), value: num(c.value), priority: num(c.priority) };
+  });
+
+interface LimitRecord {
+  kind: "limit";
+  unit: Unit;
+  limits: AttrLimit[];
+}
+
 interface AttrRecord {
   kind: "attr";
   unit: Unit;
@@ -618,7 +673,7 @@ export interface LiveRecord {
   stacks: number;
 }
 
-type Effect = AttrRecord | { kind: "cast"; inst: BuffInst } | { kind: "task"; task: Task };
+type Effect = AttrRecord | LimitRecord | { kind: "cast"; inst: BuffInst } | { kind: "task"; task: Task };
 
 export class BuffInst {
   alive = true;
@@ -733,6 +788,8 @@ export class TreeRuntime {
   private units: Record<Unit, BuffInst[]> = { self: [], enemy: [] };
   private tasks: Task[] = [];
   private attrs: Record<Unit, Set<AttrRecord>> = { self: new Set(), enemy: new Set() };
+  /** Live caps (NodeLimitAttr) of the player and the target. */
+  private limits: Record<Unit, Set<LimitRecord>> = { self: new Set(), enemy: new Set() };
   private emitDepth = 0;
   private runDepth = 0;
   /** Changes when an attribute change starts or ends (the host recomputes its values). */
@@ -906,6 +963,16 @@ export class TreeRuntime {
     return { flat, pct };
   }
 
+  /** The live caps of a unit (NodeLimitAttr). */
+  attrLimits(unit: Unit): AttrLimit[] {
+    return [...this.limits[unit]].flatMap((r) => r.limits);
+  }
+
+  /** The cap of one attribute of a unit (undefined: none). */
+  attrLimit(unit: Unit, attr: string): number | undefined {
+    return limitOf(this.attrLimits(unit), attr);
+  }
+
   /** A weapon hit used the weapon-only changes: count them down. */
   consumeWeaponEffects(): void {
     for (const r of [...this.attrs.self]) {
@@ -939,6 +1006,8 @@ export class TreeRuntime {
     for (const e of list) {
       if (e.kind === "attr") {
         if (this.attrs[e.unit].delete(e)) this.version++;
+      } else if (e.kind === "limit") {
+        if (this.limits[e.unit].delete(e)) this.version++;
       } else if (e.kind === "cast") this.removeBuff(e.inst);
       else this.killTask(e.task);
     }
@@ -1461,6 +1530,14 @@ export class TreeRuntime {
           }
           const stacked = !!n.pins.extra_level || n.args.extra_level !== undefined;
           this.addAttr(ctx, inst, id, changes, weapon, stacked ? level : inst.stacks);
+          return;
+        }
+        case "NodeLimitAttr": {
+          const rec: LimitRecord = { kind: "limit", unit: inst.unit, limits: limitsOfNode(n) };
+          if (!rec.limits.length) return;
+          this.limits[inst.unit].add(rec);
+          this.version++;
+          this.record(ctx, inst, rec);
           return;
         }
         case "NodeChangeAttrInputValue": {

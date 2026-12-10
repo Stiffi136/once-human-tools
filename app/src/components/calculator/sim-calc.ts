@@ -21,6 +21,7 @@ import {
   analyzeBuff,
   buffKey,
   loadSimProgram,
+  staticLimits,
   type SimProgram,
   type TreeSupport,
 } from "../../lib/sim-tree";
@@ -428,7 +429,9 @@ export async function simPlan(
     }
   }
 
-  const allRoots = candidates.map((x) => x.root);
+  // buffs of active effects that cap an attribute (NodeLimitAttr), also the static ones
+  const limitRoots = await limitRootsOf(getTable, c, b, views, armor, cradle);
+  const allRoots = [...candidates.map((x) => x.root), ...limitRoots];
   const program = await programOf(
     c.keywords.ev,
     allRoots,
@@ -702,6 +705,9 @@ export async function simPlan(
     trackNames.kw = tv?.keywordName || kw!.spec.id;
   }
 
+  const staticCaps = limitRoots.flatMap((r) =>
+    staticLimits(program, buffKey(r.buffId, r.level)),
+  );
   const input: SimInput = {
     base: numbers.input,
     totals: numbers.totals,
@@ -718,6 +724,7 @@ export async function simPlan(
     },
     muted: [...muted],
     watch,
+    ...(staticCaps.length ? { limits: staticCaps } : {}),
   };
   const boundRoots = candidates
     .filter((x) => x.bound && roots.includes(x.root))
@@ -738,6 +745,90 @@ export async function simPlan(
     buffNames,
     armNames: {},
   };
+}
+
+/**
+ * Buffs of the active effects of a build (mods, armor parts, set bonuses, hides, cradle) that
+ * have a NodeLimitAttr on their entry flow. An effect that the user switched off sets no cap.
+ */
+async function limitRootsOf(
+  getTable: GetTable,
+  c: SimContext,
+  b: BuildData,
+  views: (SlotView | null)[],
+  armor: { view: ArmorView; result: ArmorResult } | null,
+  cradle: { view: CradleView; result: CradleResult } | null,
+): Promise<SimRoot[]> {
+  const roots: SimRoot[] = [];
+  const add = (buffId: number, level: number, on: boolean) => {
+    if (buffId && on) roots.push({ buffId, level: level || 1 });
+  };
+  if (c.mods) {
+    for (const v of views) {
+      if (!v) continue;
+      const s = b.mods.find((x) => x.slot === v.slot);
+      const mod = c.mods.byCode.get(v.code);
+      if (!s || !mod) continue;
+      const d = modDetails(c.mods.data, mod, s.level, v.shiny);
+      for (const [key, e] of [
+        ["core", d.core],
+        ...d.subs.map((e, i) => [`sub${i}`, e] as [string, typeof d.core]),
+        ["shiny", d.shiny],
+      ] as [string, typeof d.core][]) {
+        if (!e?.buffId || e.attrs.length) continue;
+        const ev = v.entries.find((x) => x.key === key);
+        add(
+          e.buffId,
+          e.level,
+          !!ev && ev.effects.some((x) => s.effects[x.key]?.on !== false),
+        );
+      }
+    }
+  }
+  if (armor) {
+    const [suits, skills] = (await Promise.all(
+      ["data/suit_data", "data/passive_skill_data"].map((n) =>
+        getTable(n).catch(() => ({})),
+      ),
+    )) as Rows[];
+    const anyOn = (list: { setting: { on: boolean } }[]) =>
+      list.some((x) => x.setting.on);
+    for (const set of armor.view.sets) {
+      const s = suits[String(set.id)];
+      const need = (s?.affix_need_num_list as number[] | undefined) ?? [];
+      const buffs = (s?.buff_info_list as number[][] | undefined) ?? [];
+      for (const bonus of set.bonuses) {
+        if (!bonus.active) continue;
+        const i = need.findIndex(
+          (p, j) => p === bonus.pieces && (buffs[j]?.[0] ?? 0) > 0,
+        );
+        if (i >= 0) add(buffs[i][0], buffs[i][1] ?? 1, anyOn(bonus.effects));
+      }
+    }
+    for (const p of armor.view.parts) {
+      if (p?.skill)
+        add(await partSkill(getTable, p.id, skills), 1, anyOn(p.skill.effects));
+      if (p?.hide?.buffId) add(p.hide.buffId, 1, anyOn(p.hide.effects));
+    }
+    for (const h of armor.view.hideSets)
+      if (h.active && h.buffId) add(h.buffId, 1, anyOn(h.effects));
+  }
+  if (cradle) {
+    for (const s of cradle.view.slots) {
+      if (s && !s.duplicate && s.buffId)
+        add(
+          s.buffId,
+          1,
+          s.effects.some((x) => x.setting.on && !x.otherWeapon),
+        );
+    }
+  }
+  const seen = new Set<string>();
+  return roots.filter(
+    (r) =>
+      !seen.has(`${r.buffId}:${r.level}`) &&
+      !!seen.add(`${r.buffId}:${r.level}`),
+  );
 }
 
 /** passive_skill_data buff of a legendary armor part (by its item). */

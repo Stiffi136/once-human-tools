@@ -44,7 +44,9 @@ import {
 } from "./mods";
 import {
   buffKey,
+  limitOf,
   TreeRuntime,
+  type AttrLimit,
   type BuffInst,
   WEAPON_SWITCH_STATE,
   type AttrChange,
@@ -122,6 +124,12 @@ export interface SimInput {
   muted?: string[];
   /** Effects whose activity the result reports (SimResult.effectStats). */
   watch?: SimWatch[];
+  /**
+   * Caps on attributes that effects of the build set for as long as they exist (NodeLimitAttr on
+   * the entry flow of a static effect, e.g. the Gas-tight Helmet: at most 1 Shrapnel hit part).
+   * The caps of the trees that run come on top (`TreeRuntime.attrLimits`).
+   */
+  limits?: AttrLimit[];
   /**
    * Weapon switches (see docs/research.md, "Weapon swap"). Without a secondary and a melee
    * weapon the fight is the one of older versions (one weapon, one weapon switch at the start).
@@ -272,6 +280,21 @@ export interface SourceSplit {
   extra: number;
 }
 
+/** Hits of one proc of a hit keyword: `hits` = `count` triggers × `parts` hit parts per trigger. */
+export interface ProcHits {
+  hits: number;
+  count: number;
+  parts: number;
+  /** The hit parts per trigger that the attribute gives without a cap, and the cap (0: none). */
+  uncapped: number;
+  cap: number;
+  /** Procs with more than the base hits, of all procs. */
+  boosted: number;
+  procs: number;
+  /** Second of the fight of the biggest proc. */
+  at: number;
+}
+
 export interface SimResult {
   settings: SimSettings;
   /** Damage in the fight by weapon (weapon hits and the keyword damage of its keyword). */
@@ -298,6 +321,11 @@ export interface SimResult {
   procs: number;
   /** Extra keyword hits (beyond the base count per proc). */
   extraHits: number;
+  /**
+   * The largest single proc of a "hit" keyword (Shrapnel, Bounce): hits = triggers × parts. null:
+   * no such keyword. Mean: the hits of a proc without bonuses (the base count).
+   */
+  procHits: ProcHits | null;
   /** Random mode: spread of the DPS over the runs (0 in the expected mode). */
   runs: number;
   dpsStd: number;
@@ -420,6 +448,7 @@ interface RunOut {
   reloads: number;
   procs: number;
   extraHits: number;
+  procHits: ProcHits | null;
   missing: Set<string>;
   /** Seconds with each status on the target. */
   statusTime: Partial<Record<TargetStatus, number>>;
@@ -488,6 +517,7 @@ function inputWith(
   d: Partial<Record<ModelBucket, number>>,
   buff: KeywordBuffValues | null,
   statusUptime?: Partial<Record<TargetStatus, number>>,
+  limits: readonly AttrLimit[] = [],
 ): DamageInput {
   const g = (b: ModelBucket) => d[b] ?? 0;
   const kw = base.keyword;
@@ -496,6 +526,11 @@ function inputWith(
     const bonuses = { ...kw.bonuses };
     for (const stat of KEYWORD_STATS)
       bonuses[stat] += g(keywordBucket(kw.params.id, stat)) + g(keywordBucket("all", stat));
+    // caps on the attributes of this keyword (crit rate: at most 100 %)
+    for (const l of limits) {
+      const k = parseKeywordBucket(bucketOf(l.attr));
+      if (k && k.id === kw.params.id && k.stat === "critRate") bonuses.critRate = Math.min(bonuses.critRate, l.value);
+    }
     keyword = { ...kw, bonuses };
   }
   const el = base.elementalDmg ?? {};
@@ -530,7 +565,14 @@ function inputWith(
 }
 
 /** Attribute of the player for the trees: init value + build (of the weapon in hand) + changes of the trees. */
-function attrValue(program: SimProgram, totals: BucketTotals, rt: TreeRuntime, unit: Unit, attr: string): number {
+function attrValue(
+  program: SimProgram,
+  totals: BucketTotals,
+  rt: TreeRuntime,
+  unit: Unit,
+  attr: string,
+  fixed: readonly AttrLimit[] = [],
+): number {
   const init = program.attrInit[attr] ?? 0;
   let stat = 0;
   if (unit === "self") {
@@ -542,7 +584,10 @@ function attrValue(program: SimProgram, totals: BucketTotals, rt: TreeRuntime, u
     }
   }
   const d = rt.attrDelta(unit, attr);
-  return (init + stat + d.flat) * (1 + d.pct / 100);
+  const v = (init + stat + d.flat) * (1 + d.pct / 100);
+  // caps: the effects of the build, then the trees that run (the higher priority wins)
+  const cap = unit === "self" ? limitOf([...fixed, ...rt.attrLimits(unit)], attr) : rt.attrLimit(unit, attr);
+  return cap === undefined ? v : Math.min(v, cap);
 }
 
 /** A weapon in the fight with its own magazine, reload and keyword state. */
@@ -595,6 +640,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     reloads: 0,
     procs: 0,
     extraHits: 0,
+    procHits: null,
     missing: new Set(),
     statusTime: {},
     effectTime: {},
@@ -679,7 +725,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     now: () => now,
     chance: (stream, p) => streams.chance(stream, p),
     pick: (stream, w) => streams.pick(stream, w),
-    attr: (unit, attr) => attrValue(input.program, handArm().totals, rt, unit, attr),
+    attr: (unit, attr) => attrValue(input.program, handArm().totals, rt, unit, attr, input.limits),
     property: (name) =>
       name === "cur_clip_left"
         ? handArm().clip
@@ -749,11 +795,12 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       ? (Object.fromEntries(kwStatuses.map((x) => [x, statusOn(x) ? 1 : 0])) as Partial<Record<TargetStatus, number>>)
       : undefined;
     const dw = bucketDeltas(rt, input.program.attrInit, true, target);
-    const wIn = inputWith(arm.base, dw, buff, st);
+    const caps = [...(input.limits ?? []), ...rt.attrLimits("self")];
+    const wIn = inputWith(arm.base, dw, buff, st, caps);
     const weapon = computeDamage(wIn);
     const hasWeaponOnly = rt.attrChanges("self", true).length !== rt.attrChanges("self", false).length;
     const oIn = hasWeaponOnly
-      ? inputWith(arm.base, bucketDeltas(rt, input.program.attrInit, false, target), buff, st)
+      ? inputWith(arm.base, bucketDeltas(rt, input.program.attrInit, false, target), buff, st, caps)
       : wIn;
     const other = hasWeaponOnly ? computeDamage(oIn) : weapon;
     const count = oIn.keyword ? Math.max(1, Math.round(oIn.keyword.params.count + oIn.keyword.bonuses.count)) : 1;
@@ -783,11 +830,20 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     rt.emit({ kind: "keyword", id: keywordEventId(arm.keywordBuffId), unit: "self" });
     if (kwp.kind === "hit" || kwp.kind === "burst") {
       // Shrapnel: hit parts (NodeCreateHitInfoEx select_count) × repeats (keyword_proc_time)
+      const partsAttr = "tag_bullet_body_type_num_shrap";
       const parts =
         kwp.id === "shrapnel"
-          ? Math.max(1, Math.floor(attrValue(input.program, arm.totals, rt, "self", "tag_bullet_body_type_num_shrap")))
+          ? Math.max(1, Math.floor(attrValue(input.program, arm.totals, rt, "self", partsAttr, input.limits)))
           : 1;
       const hits = count * parts;
+      const ph = out.procHits ?? (out.procHits = { hits: 0, count: 0, parts: 0, uncapped: 0, cap: 0, boosted: 0, procs: 0, at: 0 });
+      ph.procs++;
+      if (hits > baseCount) ph.boosted++;
+      if (hits > ph.hits) {
+        const cap = kwp.id === "shrapnel" ? limitOf([...(input.limits ?? []), ...rt.attrLimits("self")], partsAttr) : undefined;
+        const raw = kwp.id === "shrapnel" ? attrValue(input.program, arm.totals, rt, "self", partsAttr) : 1;
+        Object.assign(ph, { hits, count, parts, uncapped: Math.max(1, Math.floor(raw)), cap: cap ?? 0, at: now });
+      }
       const baseHits = Math.min(hits, baseCount);
       for (let i = 0; i < hits; i++) {
         const crit = k.hit.critRate > 0 && streams.chance("kwcrit", k.hit.critRate);
@@ -964,7 +1020,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     nextShot = now;
   };
   const speed = (from: Arm, attr: string) =>
-    Math.max(-0.9, attrValue(input.program, from.totals, rt, "self", attr));
+    Math.max(-0.9, attrValue(input.program, from.totals, rt, "self", attr, input.limits));
   /** Start a switch: the old weapon's buffs end (and what the data ends on a switch). */
   const switchTo = (to: Arm) => {
     const from = held ?? main;
@@ -1430,6 +1486,7 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
     reloads: mean((o) => o.reloads),
     procs: mean((o) => o.procs),
     extraHits: mean((o) => o.extraHits),
+    procHits: mergeProcHits(outs.map((o) => o.procHits)),
     runs: n,
     dpsStd: Math.sqrt(variance),
     dpsMin: Math.min(...dpsList),
@@ -1438,6 +1495,18 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
     statusShare,
     effectStats,
     ms: t1 - t0,
+  };
+}
+
+/** The ProcHits of several runs: the biggest proc, the mean share of boosted procs. */
+function mergeProcHits(list: (ProcHits | null)[]): ProcHits | null {
+  const runs = list.filter((x): x is ProcHits => !!x);
+  if (!runs.length) return null;
+  const best = runs.reduce((a, b) => (b.hits > a.hits ? b : a));
+  return {
+    ...best,
+    boosted: runs.reduce((a, r) => a + r.boosted, 0) / runs.length,
+    procs: runs.reduce((a, r) => a + r.procs, 0) / runs.length,
   };
 }
 
