@@ -1,0 +1,15 @@
+{
+  "datastatus": {
+    "broken": "Die gespeicherten Spieldaten sind unvollständig. Teile des Rechners funktionieren möglicherweise nicht.",
+    "failedUpdate": "Das letzte Spiel-Update konnte nicht vollständig gelesen werden. Der Rechner nutzt Version {{svn}} vom {{date}}.",
+    "older": "Der Rechner nutzt eine ältere Datenversion ({{svn}} vom {{date}}), nicht die neueste.",
+    "partArmor": "Rüstung",
+    "partCradle": "Wiege-Überbrückungen",
+    "partKeywords": "Stichwörter",
+    "partMods": "Mods",
+    "toData": "Spieldaten und Versionen",
+    "unreadable": "Ein Teil der Spieldaten konnte nicht gelesen werden ({{parts}}). Der Rechner funktioniert nur eingeschränkt.",
+    "unusable": "Der Rechner kann die Spieldaten in diesem Browser nicht nutzen.",
+    "usingVersion": "Genutzte Datenversion: {{svn}} vom {{date}}."
+  }
+}

@@ -63,13 +63,15 @@ import {
   weaponIcons,
 } from "../../lib/data";
 import { loadKeywords } from "../../lib/keywords";
-import { loadMeta } from "../../lib/store";
+import { loadVersions } from "../../lib/store";
+import { noticeOf } from "../../lib/versions";
 import type { WeaponIconNames } from "../../lib/icons";
 import { coreLevelOf, loadMods } from "../../lib/mods";
 import { loadWeapons, type Weapon } from "../../lib/weapons";
 import { loadArmor } from "../../lib/armor";
 import { loadCradle } from "../../lib/cradle";
 import { gameLang, routePath } from "../../speak-config";
+import { DataNotice, type DataNoticeInfo } from "../common/data-notice";
 import { EmptyState } from "../common/empty-state";
 import { Hint } from "../common/hint";
 import { ITEM_QUALITY, qualityOf } from "../common/quality";
@@ -209,6 +211,13 @@ export const Calculator = component$(() => {
   const weapons = useSignal<NoSerialize<WeaponData>>();
   const icons = useSignal<Record<string, WeaponIconNames>>({});
   const restored = useSignal(false);
+  // fallback version in use, and parts of the game data that could not be read
+  const dataNotice = useSignal<DataNoticeInfo | null>(null);
+  const unreadable = useSignal<string[]>([]);
+  const markUnreadable = $((part: string) => {
+    if (!unreadable.value.includes(part))
+      unreadable.value = [...unreadable.value, part];
+  });
 
   // the build on screen, the saved builds and the inventory (see lib/builds.ts)
   const build = useStore<BuildData>(defaultBuild());
@@ -262,14 +271,32 @@ export const Calculator = component$(() => {
       /* ignore broken settings */
     }
     restored.value = true;
-    const meta = await loadMeta();
+    const versions = await loadVersions();
+    const meta = versions.active;
     if (!meta) {
       state.value = "no-data";
       return;
     }
+    const notice = noticeOf(versions.state, meta, versions.previous);
+    if (notice)
+      dataNotice.value = {
+        kind: notice.kind,
+        svn: meta.svn,
+        date: meta.extractedAt,
+      };
+    // Tables that exist but cannot be decoded (a game update changed the format) are reported:
+    // the loaders skip such a table, so the calculator would show less without saying why.
+    const getTable = (key: string) =>
+      tableByKey(key).catch((e: unknown) => {
+        if (
+          !/is not in the (cache|new data)/.test(String((e as Error)?.message))
+        )
+          void markUnreadable(key);
+        throw e;
+      });
     try {
       const [list, tr] = await Promise.all([
-        loadWeapons(tableByKey),
+        loadWeapons(getTable),
         translator(gameLang(locale.lang)),
       ]);
       const names = new Map<string, string>();
@@ -280,6 +307,7 @@ export const Calculator = component$(() => {
         names.set(w.id, gameText(w.name, tr));
         kinds.set(w.id, String(localize(w.kind, tr)));
       }
+      if (list.length === 0) throw new Error("the game data has no weapons"); // see the "error" state below
       list.sort((a, b) => names.get(a.id)!.localeCompare(names.get(b.id)!));
       weapons.value = noSerialize({
         list,
@@ -294,13 +322,14 @@ export const Calculator = component$(() => {
         .then((x) => (icons.value = x))
         .catch(() => {});
       // keywords, mods and armor load in the background: the weapon part works without them
-      const ev = new BuffEvaluator(tableByKey);
+      const ev = new BuffEvaluator(getTable);
       const keywordsLoaded = (async () => {
         try {
-          const keywords = await loadKeywords(tableByKey);
+          const keywords = await loadKeywords(getTable);
           kwCtx.value = noSerialize({ data: keywords, ev, tr });
           return keywords;
         } catch {
+          void markUnreadable("keywords");
           return null; // without keywords the weapon traits are not calculated
         }
       })();
@@ -308,37 +337,40 @@ export const Calculator = component$(() => {
       void (async () => {
         try {
           const [data, keywords] = await Promise.all([
-            loadMods(tableByKey),
+            loadMods(getTable),
             keywordsLoaded,
           ]);
           modCtx.value = noSerialize(modContext(data, ev, tr, keywords));
           modStatus.value = "ready";
         } catch {
           modStatus.value = "error";
+          void markUnreadable("mods");
         }
       })();
       void (async () => {
         try {
           const [data, keywords] = await Promise.all([
-            loadArmor(tableByKey, ev),
+            loadArmor(getTable, ev),
             keywordsLoaded,
           ]);
           armorCtx.value = noSerialize(armorContext(data, tr, keywords));
           armorStatus.value = "ready";
         } catch {
           armorStatus.value = "error";
+          void markUnreadable("armor");
         }
       })();
       void (async () => {
         try {
           const [data, keywords] = await Promise.all([
-            loadCradle(tableByKey, ev),
+            loadCradle(getTable, ev),
             keywordsLoaded,
           ]);
           cradleCtx.value = noSerialize(cradleContext(data, tr, keywords));
           cradleStatus.value = "ready";
         } catch {
           cradleStatus.value = "error";
+          void markUnreadable("cradle");
         }
       })();
     } catch (e) {
@@ -700,11 +732,19 @@ export const Calculator = component$(() => {
   if (state.value === "error") {
     const message = error.value;
     return (
-      <Alert.Root look="alert">
-        <Alert.Description>
-          {t("calc.error@@Error: {{message}}", { message: message })}
-        </Alert.Description>
-      </Alert.Root>
+      <div class="flex flex-col gap-3">
+        {/* the game data cannot be used: say where to switch the version */}
+        <DataNotice
+          kind="unusable"
+          notice={dataNotice.value}
+          detail={message}
+        />
+        <Alert.Root look="alert">
+          <Alert.Description>
+            {t("calc.error@@Error: {{message}}", { message: message })}
+          </Alert.Description>
+        </Alert.Root>
+      </div>
     );
   }
 
@@ -818,6 +858,17 @@ export const Calculator = component$(() => {
   return (
     <div class="flex flex-col gap-4">
       <h1 class="sr-only">{t("calc.heading@@Damage calculator")}</h1>
+      {(dataNotice.value || unreadable.value.length > 0) && (
+        <DataNotice
+          kind={
+            unreadable.value.length > 0
+              ? "unreadable"
+              : (dataNotice.value?.kind ?? "broken")
+          }
+          notice={dataNotice.value}
+          parts={unreadable.value}
+        />
+      )}
       <BuildBar
         name={buildName}
         saved={!!active.value}
