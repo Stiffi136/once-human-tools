@@ -226,6 +226,8 @@ export const ModPanel = component$<ModPanelProps>(
 
     const s = build.mods[active.value];
     const v = views.value[active.value] ?? null;
+    // plain copy: `s.shiny` in JSX would be wrapped as a store prop and not update the child switch
+    const shinyOn = !!s?.shiny;
     const c = ctx.value;
     const activeSlotName = s ? slotLabel[s.slot] : "";
     const count = list.value.length;
@@ -256,7 +258,7 @@ export const ModPanel = component$<ModPanelProps>(
         conditions.push(`${fn(e.duration, { maximumFractionDigits: 1 })} s`);
       return (
         <EffectRow
-          key={key}
+          key={`${s.slot}:${key}`}
           label={label}
           value={value}
           conditions={conditions}
@@ -419,7 +421,8 @@ export const ModPanel = component$<ModPanelProps>(
                 {v.hasShiny && (
                   <label class="text-muted-foreground flex cursor-pointer items-center gap-2 text-xs">
                     <Switch
-                      checked={s.shiny}
+                      key={`shiny-${s.slot}`}
+                      checked={shinyOn}
                       onInput$={(_, el) => (s.shiny = el.checked)}
                     />
                     {t("calc.mod.shiny@@Shiny")}
