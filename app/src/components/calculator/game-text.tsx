@@ -35,7 +35,7 @@ function renderSegment(s: RichSegment, tip: string, key: string) {
     case "kw":
       return tip ? (
         <Tooltip.Root
-          key={key}
+          key={`${key}:${s.id}`}
           gutter={6}
           flip
           shift

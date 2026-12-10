@@ -319,7 +319,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
         conditions.push(`${fn(x.duration, { maximumFractionDigits: 1 })} s`);
       return (
         <EffectRow
-          key={key}
+          key={`${rowKey}:${key}`}
           label={
             bucketLabel(x.bucket) +
             (MAIN_ATTR.has(x.attr) ? "" : ` (${e.attrName})`)
@@ -434,7 +434,11 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                 }}
               >
                 {pv ? (
-                  <GameIcon name={pv.icons} class={cn("size-8", ICON_BOX)}>
+                  <GameIcon
+                    key={`${x.slot}:${x.id}`}
+                    name={pv.icons}
+                    class={cn("size-8", ICON_BOX)}
+                  >
                     <SlotGlyph slot={x.slot} class="size-4" />
                   </GameIcon>
                 ) : (
@@ -501,6 +505,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
             <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-3 py-2.5">
               <div class="flex min-w-0 items-center gap-3">
                 <GameIcon
+                  key={rowKey}
                   name={part.icons}
                   alt={part.name}
                   class={cn("size-9", ICON_BOX)}
@@ -664,6 +669,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                   <div class="flex min-w-0 flex-col gap-1">
                     <div class="flex min-w-0 items-center gap-2">
                       <GameIcon
+                        key={`${rowKey}:${part.hide.id}`}
                         name={hideIcons}
                         alt={part.hide.name}
                         class={cn("size-7 shrink-0", ICON_BOX)}

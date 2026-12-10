@@ -314,7 +314,12 @@ export const ModPanel = component$<ModPanelProps>(
                 }}
               >
                 {sv ? (
-                  <GameIcon name={sv.icon} class="size-8" tint={MOD_TINT}>
+                  <GameIcon
+                    key={`${x.slot}:${x.code}`}
+                    name={sv.icon}
+                    class="size-8"
+                    tint={MOD_TINT}
+                  >
                     <SlotGlyph slot={x.slot} class="size-4" />
                   </GameIcon>
                 ) : (

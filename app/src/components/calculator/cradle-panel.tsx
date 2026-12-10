@@ -199,7 +199,7 @@ export const CradlePanel = component$<CradlePanelProps>(
         conditions.push(`${fn(x.duration, { maximumFractionDigits: 1 })} s`);
       return (
         <EffectRow
-          key={key}
+          key={`${svKey}:${key}`}
           label={
             bucketLabel(x.bucket) +
             (MAIN_ATTR.has(x.attr) ? "" : ` (${e.attrName})`)
@@ -268,7 +268,11 @@ export const CradlePanel = component$<CradlePanelProps>(
                 }}
               >
                 {x ? (
-                  <GameIcon name={x.icons} class={cn("size-8", ICON_BOX)}>
+                  <GameIcon
+                    key={`${i}:${id}`}
+                    name={x.icons}
+                    class={cn("size-8", ICON_BOX)}
+                  >
                     <CradleGlyph class="size-4" />
                   </GameIcon>
                 ) : (
@@ -331,6 +335,7 @@ export const CradlePanel = component$<CradlePanelProps>(
             <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-3 py-2.5">
               <div class="flex min-w-0 items-center gap-3">
                 <GameIcon
+                  key={svKey}
                   name={sv.icons}
                   alt={sv.name}
                   class={cn("size-9", ICON_BOX)}
