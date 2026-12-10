@@ -134,6 +134,10 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
             <span class="text-foreground">{t("armor.heading@@Armor")}:</span>{" "}
             {e.armor.length ? e.armor.join(", ") : "–"}
           </span>
+          <span class="text-muted-foreground text-pretty">
+            <span class="text-foreground">{t("cradle.heading@@Cradle")}:</span>{" "}
+            {e.cradle?.length ? e.cradle.join(", ") : "–"}
+          </span>
         </>
       ) : (
         <span class="text-muted-foreground m-auto text-center text-pretty">

@@ -1,0 +1,115 @@
+/**
+ * Short names of the effect conditions ("on hit", "weapon: Pistol"), shared by the armor panel
+ * (parts, sets, hides) and the cradle panel, so each name exists once (and in one translation).
+ */
+import { inlineTranslate } from "qwik-speak";
+import { MELEE_WEAPON, type Condition } from "../../lib/buff-effects";
+
+/** Label of one condition. */
+export type ConditionLabel = (c: Condition) => string;
+
+/**
+ * Labels in the current language. Call it in a component (it uses inlineTranslate, so the
+ * texts are inlined at build time: pass no t function around).
+ */
+export function conditionLabeler(): ConditionLabel {
+  const t = inlineTranslate();
+  const weapons: Record<number, string> = {
+    1: t("armor.weapon.pistol@@Pistol"),
+    2: t("armor.weapon.shotgun@@Shotgun"),
+    3: t("armor.weapon.smg@@SMG"),
+    4: t("armor.weapon.rifle@@Assault rifle"),
+    5: t("armor.weapon.sniper@@Sniper rifle"),
+    6: t("armor.weapon.lmg@@LMG"),
+    7: t("armor.weapon.crossbow@@Crossbow"),
+    8: t("armor.weapon.heavy@@Heavy weapon"),
+    [MELEE_WEAPON]: t("armor.weapon.melee@@Melee weapon"),
+  };
+  return (c) => {
+    const n = c.value ?? "?";
+    switch (c.id) {
+      case "hit":
+        return t("armor.cond.hit@@on hit");
+      case "hurt":
+        return t("armor.cond.hurt@@when hit");
+      case "kill":
+        return t("armor.cond.kill@@on kill");
+      case "death":
+        return t("armor.cond.death@@on death");
+      case "reload":
+        return t("armor.cond.reload@@after reload");
+      case "magazine":
+        return t("armor.cond.magazine@@magazine ammo");
+      case "hp":
+        return t("armor.cond.hp@@HP threshold");
+      case "hpLow":
+        return t("armor.cond.hpLow@@lower HP");
+      case "combat":
+        return t("armor.cond.combat@@combat state");
+      case "state":
+      case "behavior_tag_checker":
+        return t("armor.cond.state@@special state");
+      case "buff":
+      case "buff_sub_tag_type_checker":
+        return t("armor.cond.buff@@buff active");
+      case "targetStatus":
+      case "debuff_type_checker":
+        return t("armor.cond.targetStatus@@status effect");
+      case "keyword":
+        return t("armor.cond.keyword@@keyword trigger");
+      case "counter":
+        return t("armor.cond.counter@@counter");
+      case "item":
+      case "use_heal_item_pre_effect_check":
+        return t("armor.cond.item@@item use");
+      case "nearby":
+        return t("armor.cond.nearby@@enemies within {{n}} m", { n: n });
+      case "distance":
+        return t("armor.cond.distance@@distance up to {{n}} m", { n: n });
+      case "shield":
+        return t("armor.cond.shield@@shield");
+      case "behind":
+        return t("armor.cond.behind@@from behind");
+      case "weaponType": {
+        const name = c.value ? weapons[c.value] : undefined;
+        return name
+          ? t("armor.cond.weaponNamed@@weapon: {{name}}", { name: name })
+          : t("armor.cond.weaponType@@weapon type");
+      }
+      case "skill_checker":
+        return t("armor.cond.skill@@skill use");
+      case "scene_checker":
+        return t("armor.cond.scene@@scene condition");
+      case "on_air_dist_trigger":
+        return t("armor.cond.air@@while airborne");
+      case "unit_prototype_checker":
+        return t("armor.cond.enemyType@@enemy type");
+      case "attribute":
+      case "property":
+      case "scaling":
+        return t("armor.cond.attribute@@attribute value");
+      case "check_yihua_area":
+        return t("armor.cond.dreamZone@@in the Dream Zone");
+      case "env_resource_value_checker":
+        return t("armor.cond.survival@@survival value");
+      case "summer_checker":
+        return t("armor.cond.deviation@@Deviation summoned");
+      case "team_checker":
+        return t("armor.cond.team@@team or solo");
+      case "sprint_checker":
+        return t("armor.cond.sprint@@while sprinting");
+      case "custom_event_checker":
+        return t("armor.cond.event@@special event");
+      case "unit_driver_checker":
+        return t("armor.cond.vehicle@@in a vehicle");
+      default:
+        return c.id;
+    }
+  };
+}
+
+/** Labels of a list of conditions without repeats (two weapon checks give "weapon: Pistol", "weapon: LMG"). */
+export const conditionLabels = (
+  label: ConditionLabel,
+  conditions: Condition[],
+): string[] => [...new Set(conditions.map(label))];

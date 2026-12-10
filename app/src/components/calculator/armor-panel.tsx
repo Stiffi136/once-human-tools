@@ -10,12 +10,8 @@ import {
 import { cn } from "@qwik-ui/utils";
 import { LuPlus, LuReplace, LuTrash2 } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
-import {
-  defaultSetting,
-  type Condition,
-  type EffectSetting,
-} from "../../lib/buff-effects";
-import { PSI_INTENSITY, type ArmorSlot } from "../../lib/armor";
+import { defaultSetting, type EffectSetting } from "../../lib/buff-effects";
+import { HP_AFFIX, PSI_INTENSITY, type ArmorSlot } from "../../lib/armor";
 import {
   addInventoryItem,
   inInventory,
@@ -35,6 +31,7 @@ import { Segmented } from "../common/segmented";
 import { GameIcon } from "../game-icon/game-icon";
 import { Button, Skeleton } from "../ui";
 import { MAIN_ATTR } from "./bucket-labels";
+import { conditionLabeler, conditionLabels } from "./cond-labels";
 import {
   CustomBonuses,
   EffectRow,
@@ -93,6 +90,8 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const search = useSignal("");
     const setFilter = useSignal("");
     const picking = useSignal(false);
+    const pickingHide = useSignal(false);
+    const hideSearch = useSignal("");
 
     const view = useComputed$(() => {
       const c = ctx.value;
@@ -136,9 +135,13 @@ export const ArmorPanel = component$<ArmorPanelProps>(
       if (!c || !slot) return [];
       const q = search.value.trim().toLowerCase();
       const byId = new Map(c.items.map((x) => [x.id, x]));
+      const hideNames = new Map(c.hideItems.map((x) => [x.id, x.name]));
       return inventory.list
         .filter((x): x is InventoryArmor => x.kind === "armor")
-        .map((x) => ({ item: { ...x }, part: byId.get(x.partId) }))
+        .map((x) => ({
+          item: { ...x, hideName: (x.hide && hideNames.get(x.hide)) || "" },
+          part: byId.get(x.partId),
+        }))
         .filter(
           (x) =>
             x.part?.slot === slot &&
@@ -147,6 +150,28 @@ export const ArmorPanel = component$<ArmorPanelProps>(
               x.item.note.toLowerCase().includes(q)),
         )
         .map((x) => ({ ...x.item, ...x.part!, id: x.item.id }));
+    });
+
+    /** Hides for the active slot (effect for this slot), damage effects first. */
+    const hideList = useComputed$(() => {
+      const c = ctx.value;
+      const slot = build.armor.slots[active.value]?.slot;
+      if (!c || !slot) return [];
+      const q = hideSearch.value.trim().toLowerCase();
+      return c.hideItems
+        .filter((x) => x.slot === slot && (!q || x.search.includes(q)))
+        .map((x) => ({ ...x }));
+    });
+
+    /** Put a hide into the part of the active slot (null = none); a new hide starts with default settings. */
+    const setHide = $((id: string | null) => {
+      const x = build.armor.slots[active.value];
+      if (!x || x.hide === id) return;
+      x.hide = id;
+      const prefix = `hide:${x.slot}`;
+      for (const k of Object.keys(build.armor.effects))
+        if (k.startsWith(prefix + ":")) delete build.armor.effects[k];
+      delete build.armor.custom[prefix];
     });
 
     const openPicker = $((i: number) => {
@@ -159,6 +184,11 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const p1 = (x: number, sign = true) =>
       `${sign && x > 0 ? "+" : ""}${fn(x * 100, { maximumFractionDigits: 1 })} %`;
     const n0 = (x: number) => fn(Math.round(x));
+    /** "(+120 hide)": the part of a base value that comes from the hide. */
+    const hideTag = (x: number) => {
+      const v = fn(Math.round(x));
+      return t("armor.fromHide@@(+{{v}} hide)", { v: v });
+    };
     /** Effect value: percent for rates, number for flat values. */
     const pv = (bucket: string, x: number) =>
       isAbsolute(bucket)
@@ -173,69 +203,18 @@ export const ArmorPanel = component$<ArmorPanelProps>(
       bottoms: t("armor.slot.bottoms@@Bottoms"),
       shoes: t("armor.slot.shoes@@Shoes"),
     };
+    /** What a hide gives a part of each slot (the effect groups of the game). */
+    const slotHideHint: Record<ArmorSlot, string> = {
+      helmet: t("armor.hideFor.helmet@@damage reduction"),
+      mask: t("armor.hideFor.mask@@damage"),
+      top: t("armor.hideFor.top@@temperature resistance"),
+      gloves: t("armor.hideFor.gloves@@gathering yield"),
+      bottoms: t("armor.hideFor.bottoms@@temperature resistance"),
+      shoes: t("armor.hideFor.shoes@@movement"),
+    };
     /** Name of a bucket (from the calculator); without a name the id is shown. */
     const bucketLabel = (b: string) => labels?.[b] ?? b;
-    const condLabel = (c: Condition): string => {
-      const n = c.value ?? "?";
-      switch (c.id) {
-        case "hit":
-          return t("armor.cond.hit@@on hit");
-        case "hurt":
-          return t("armor.cond.hurt@@when hit");
-        case "kill":
-          return t("armor.cond.kill@@on kill");
-        case "death":
-          return t("armor.cond.death@@on death");
-        case "reload":
-          return t("armor.cond.reload@@after reload");
-        case "magazine":
-          return t("armor.cond.magazine@@magazine ammo");
-        case "hp":
-          return t("armor.cond.hp@@HP threshold");
-        case "hpLow":
-          return t("armor.cond.hpLow@@lower HP");
-        case "combat":
-          return t("armor.cond.combat@@combat state");
-        case "state":
-          return t("armor.cond.state@@special state");
-        case "buff":
-          return t("armor.cond.buff@@buff active");
-        case "targetStatus":
-        case "debuff_type_checker":
-          return t("armor.cond.targetStatus@@status effect");
-        case "keyword":
-          return t("armor.cond.keyword@@keyword trigger");
-        case "counter":
-          return t("armor.cond.counter@@counter");
-        case "item":
-        case "use_heal_item_pre_effect_check":
-          return t("armor.cond.item@@item use");
-        case "nearby":
-          return t("armor.cond.nearby@@enemies within {{n}} m", { n: n });
-        case "distance":
-          return t("armor.cond.distance@@distance up to {{n}} m", { n: n });
-        case "shield":
-          return t("armor.cond.shield@@shield");
-        case "behind":
-          return t("armor.cond.behind@@from behind");
-        case "weaponType":
-          return t("armor.cond.weaponType@@weapon type");
-        case "skill_checker":
-          return t("armor.cond.skill@@skill use");
-        case "scene_checker":
-          return t("armor.cond.scene@@scene condition");
-        case "on_air_dist_trigger":
-          return t("armor.cond.air@@while airborne");
-        case "unit_prototype_checker":
-          return t("armor.cond.enemyType@@enemy type");
-        case "attribute":
-        case "property":
-        case "scaling":
-          return t("armor.cond.attribute@@attribute value");
-        default:
-          return c.id;
-      }
-    };
+    const condLabel = conditionLabeler();
 
     const state = build.armor;
     const s = state.slots[active.value];
@@ -249,6 +228,11 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const c = ctx.value;
     const activeSlotName = s ? slotLabel[s.slot] : "";
     const count = list.value.length;
+    const hideCount = hideList.value.length;
+    const hideBonusText = part?.hide ? p1(part.hide.statBonus) : "";
+    const hp = res.value.hp ?? 0;
+    const hpHide = res.value.hideStats?.[HP_AFFIX] ?? 0;
+    const psiHide = res.value.hideStats?.[PSI_INTENSITY] ?? 0;
 
     /** Switch, stacks and uptime of one effect (same controls as in the mod panel). */
     const effectRow = (e: EffectView) => {
@@ -268,7 +252,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
       ]
         .filter(Boolean)
         .join(" ");
-      const conditions = x.conditions.map(condLabel);
+      const conditions = conditionLabels(condLabel, x.conditions);
       if (x.duration > 0)
         conditions.push(`${fn(x.duration, { maximumFractionDigits: 1 })} s`);
       return (
@@ -354,6 +338,11 @@ export const ArmorPanel = component$<ArmorPanelProps>(
             q:slot="actions"
             class="text-muted-foreground text-xs whitespace-nowrap"
           >
+            {t("armor.hp@@HP")}{" "}
+            <span class="text-foreground font-medium tabular-nums">
+              {n0(hp)}
+            </span>
+            {" · "}
             {t("armor.psi@@Psi Intensity of the parts")}{" "}
             <span class="text-primary font-medium tabular-nums">{n0(psi)}</span>
           </span>
@@ -495,6 +484,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                       partId: part.id,
                       tier: part.tier,
                       star: part.star,
+                      ...(part.hide ? { hide: part.hide.id } : {}),
                     })}
                     onAdd$={$(() => {
                       const x = build.armor.slots[active.value];
@@ -504,6 +494,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                         partId: x.id,
                         tier: x.tier,
                         star: x.star,
+                        ...(x.hide ? { hide: x.hide } : {}),
                       }).list;
                     })}
                   />
@@ -522,7 +513,10 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                     class="text-muted-foreground size-7 p-0"
                     aria-label={t("armor.remove@@Remove")}
                     title={t("armor.remove@@Remove")}
-                    onClick$={() => (build.armor.slots[active.value].id = null)}
+                    onClick$={() => {
+                      build.armor.slots[active.value].id = null;
+                      build.armor.slots[active.value].hide = null;
+                    }}
                   >
                     <LuTrash2 class="size-3.5" />
                   </Button>
@@ -546,6 +540,16 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                         )}
                       >
                         {n0(x.value)}
+                        {x.hide > 0 && (
+                          <span
+                            class="ml-1 text-xs font-normal text-emerald-300"
+                            title={t(
+                              "armor.hideStatHint@@Bonus of the hide's quality on the base HP and Psi Intensity. The numbers are not in the game data: values reported by players (assumption).",
+                            )}
+                          >
+                            {hideTag(x.hide)}
+                          </span>
+                        )}
                       </dd>
                     </div>
                   ))}
@@ -574,6 +578,102 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                   </div>
                 </li>
               )}
+              {/* the hide crafted into the part */}
+              <li class={rowClass}>
+                <div class="flex flex-col items-start gap-1.5">
+                  <span class="text-muted-foreground text-xs font-medium">
+                    {t("armor.hide@@Hide")}
+                  </span>
+                  {part.hide && <KindBadge kind={part.hide.kind} />}
+                </div>
+                {part.hide ? (
+                  <div class="flex min-w-0 flex-col gap-1">
+                    <div class="flex min-w-0 items-center gap-2">
+                      <GameIcon
+                        name={part.hide.icons}
+                        alt={part.hide.name}
+                        class={cn("size-7 shrink-0", ICON_BOX)}
+                      >
+                        <SlotGlyph slot={part.slot} class="size-4" />
+                      </GameIcon>
+                      <span
+                        class={cn(
+                          "truncate text-sm font-medium",
+                          qualityOf(ITEM_QUALITY, part.hide.quality).text,
+                        )}
+                      >
+                        {part.hide.name}
+                      </span>
+                      <span class="text-muted-foreground truncate text-xs">
+                        {part.hide.title}
+                      </span>
+                      <div class="ml-auto flex shrink-0 items-center gap-1">
+                        <Button
+                          size="sm"
+                          look="outline"
+                          class="h-7 gap-1.5 px-2.5 text-xs"
+                          onClick$={() => {
+                            hideSearch.value = "";
+                            pickingHide.value = true;
+                          }}
+                        >
+                          <LuReplace class="size-3.5" />
+                          {t("armor.change@@Change")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          look="ghost"
+                          class="text-muted-foreground size-7 p-0"
+                          aria-label={t("armor.removeHide@@Remove hide")}
+                          title={t("armor.removeHide@@Remove hide")}
+                          onClick$={() => setHide(null)}
+                        >
+                          <LuTrash2 class="size-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                    <GameText
+                      view={part.hide.rich}
+                      class="text-muted-foreground text-sm"
+                    />
+                    {part.hide.statBonus > 0 && (
+                      <p class="text-muted-foreground text-xs">
+                        {t(
+                          "armor.hideStats@@Quality bonus: HP and Psi Intensity of the part {{v}} (assumed, not in the game data).",
+                          { v: hideBonusText },
+                        )}
+                      </p>
+                    )}
+                    {effectList(part.hide.effects)}
+                    {(part.hide.kind === "text" ||
+                      part.hide.effects.some((e) => !e.inModel)) &&
+                      customList(part.hide.source)}
+                  </div>
+                ) : (
+                  <div class="flex flex-wrap items-center gap-3">
+                    <span class="text-muted-foreground text-sm">
+                      {t(
+                        "armor.noHide@@No hide. A hide crafted into the part gives it one effect; for this slot:",
+                      )}{" "}
+                      <span class="text-foreground">
+                        {slotHideHint[part.slot]}
+                      </span>
+                    </span>
+                    <Button
+                      size="sm"
+                      look="outline"
+                      class="ml-auto h-7 gap-1.5 px-2.5 text-xs"
+                      onClick$={() => {
+                        hideSearch.value = "";
+                        pickingHide.value = true;
+                      }}
+                    >
+                      <LuPlus class="size-3.5" />
+                      {t("armor.chooseHide@@Choose hide")}
+                    </Button>
+                  </div>
+                )}
+              </li>
             </ul>
           </div>
         )}
@@ -669,6 +769,30 @@ export const ArmorPanel = component$<ArmorPanelProps>(
             </span>
           )}
         </div>
+        {(hp > 0 || psi > 0) && (
+          <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+            <span class="text-muted-foreground mr-1">
+              {t("armor.baseTotal@@Base values of the parts:")}
+            </span>
+            <span class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap">
+              {t("armor.hp@@HP")} <span class="tabular-nums">{n0(hp)}</span>
+              {hpHide > 0 && (
+                <span class="ml-1 text-emerald-300 tabular-nums">
+                  {hideTag(hpHide)}
+                </span>
+              )}
+            </span>
+            <span class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap">
+              {t("calc.kw.psi@@Psi Intensity")}{" "}
+              <span class="text-primary tabular-nums">{n0(psi)}</span>
+              {psiHide > 0 && (
+                <span class="ml-1 text-emerald-300 tabular-nums">
+                  {hideTag(psiHide)}
+                </span>
+              )}
+            </span>
+          </div>
+        )}
 
         <PickerDialog
           show={picking}
@@ -728,6 +852,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                       slot.id = x.partId;
                       slot.tier = x.tier;
                       slot.star = x.star;
+                      void setHide(x.hide ?? null);
                       picking.value = false;
                     }}
                   >
@@ -745,6 +870,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                       </span>
                       <span class="text-muted-foreground truncate text-xs">
                         {x.note || x.setName || t("armor.noSet@@No set")}
+                        {x.hideName && ` · ${x.hideName}`}
                       </span>
                     </span>
                     <UpgradeTag text={`T${x.tier} · ★${x.star}`} />
@@ -789,6 +915,81 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                   </button>
                 ))}
               </PickerGroup>
+            </div>
+          )}
+        </PickerDialog>
+
+        <PickerDialog
+          show={pickingHide}
+          title={t("armor.pickHideTitle@@Choose hide: {{slot}}", {
+            slot: activeSlotName,
+          })}
+          search={hideSearch}
+          placeholder={t("armor.searchHide@@Search hide or effect")}
+          count={t("armor.matches@@Matches: {{n}}", { n: hideCount })}
+          closeLabel={t("armor.close@@Close")}
+        >
+          {pickingHide.value && (
+            <div class="flex flex-col gap-4">
+              {[true, false].map((auto) => {
+                const rows = hideList.value.filter(
+                  (x) => (x.kind === "auto") === auto,
+                );
+                return (
+                  <PickerGroup
+                    key={String(auto)}
+                    title={
+                      auto
+                        ? t("armor.hidesAuto@@Effects in the damage model")
+                        : t("armor.hidesText@@Other effects")
+                    }
+                    empty={
+                      rows.length ? "" : t("armor.noHides@@No hide found.")
+                    }
+                  >
+                    {rows.map((x) => (
+                      <button
+                        key={x.id}
+                        type="button"
+                        class={cn(
+                          pickRowClass,
+                          "border-l-2",
+                          qualityOf(ITEM_QUALITY, x.quality).border,
+                          x.id === s?.hide && "bg-primary/10",
+                        )}
+                        onClick$={async () => {
+                          await setHide(x.id);
+                          pickingHide.value = false;
+                        }}
+                      >
+                        <GameIcon name={x.icons} class={cn("size-8", ICON_BOX)}>
+                          <SlotGlyph slot={x.slot} class="size-4" />
+                        </GameIcon>
+                        <span class="flex min-w-0 flex-1 flex-col">
+                          <span
+                            class={cn(
+                              "truncate text-sm font-medium",
+                              qualityOf(ITEM_QUALITY, x.quality).text,
+                            )}
+                          >
+                            {x.name}
+                            <span class="text-muted-foreground ml-2 text-xs font-normal">
+                              {x.title}
+                            </span>
+                          </span>
+                          <span
+                            class="text-muted-foreground truncate text-xs"
+                            title={x.text}
+                          >
+                            {x.text}
+                          </span>
+                        </span>
+                        {x.label && <UpgradeTag text={x.label} />}
+                      </button>
+                    ))}
+                  </PickerGroup>
+                );
+              })}
             </div>
           )}
         </PickerDialog>

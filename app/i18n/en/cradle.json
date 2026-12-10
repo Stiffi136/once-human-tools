@@ -1,0 +1,34 @@
+{
+  "cradle": {
+    "change": "Change",
+    "choose": "Choose override",
+    "close": "Close",
+    "customHint": "For effects the calculator cannot read you can add the bonus yourself.",
+    "duplicate": "This override (or its effect) is already in another slot: it counts once.",
+    "effect": "Effect",
+    "empty": "Empty",
+    "emptyNamed": "No override in slot {{n}}.",
+    "filterAll": "All",
+    "heading": "Cradle",
+    "hint": "Choose the cradle overrides (up to 8). Effects that the calculator can read from the game data are added to the bonuses; effects for another weapon type than the chosen weapon count 0. Conditional effects are on by default with all stacks: set them to your situation.",
+    "loadError": "The cradle could not be read.",
+    "loading": "Loading the cradle …",
+    "matches": "Matches: {{n}}",
+    "none": "No override found.",
+    "otherWeapon": "For another weapon type (not counted):",
+    "own": "Own bonuses",
+    "pickAll": "All overrides",
+    "pickTitle": "Choose override: slot {{n}}",
+    "remove": "Remove",
+    "search": "Search override or effect",
+    "slot": "Slot {{n}}",
+    "style": {
+      "core": "Keyword core",
+      "ordinary": "General",
+      "season": "Season"
+    },
+    "total": "All overrides:",
+    "totalNone": "no bonuses yet",
+    "used": "{{n}} of {{m}} slots"
+  }
+}

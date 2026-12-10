@@ -2,7 +2,7 @@
   "calc": {
     "average": "Average",
     "basicStats": "Basic stats",
-    "bonusHint": "Add your bonuses from calibrations, buffs and effects the calculator cannot read. They add to the values of the weapon, the mods and the armor.",
+    "bonusHint": "Add your bonuses from calibrations, buffs and effects the calculator cannot read. They add to the values of the weapon, the mods, the armor and the cradle.",
     "bonuses": "Bonuses",
     "bucket": {
       "attackPct": "Attack",

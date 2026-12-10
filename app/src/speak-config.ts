@@ -7,7 +7,7 @@ export const config: SpeakConfig = {
   defaultLocale: { lang: "en" },
   supportedLocales: [{ lang: "en" }, { lang: "de" }],
   // translations available in the whole app
-  assets: ["app", "calc", "data", "tables", "armor"],
+  assets: ["app", "calc", "data", "tables", "armor", "cradle"],
   // translations with dynamic keys
   runtimeAssets: [],
   basePath: basePath || undefined,

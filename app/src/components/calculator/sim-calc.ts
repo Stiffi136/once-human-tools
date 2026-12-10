@@ -1,6 +1,6 @@
 /**
- * The combat simulation of a build: which buffs run as logic trees (weapon trait, mod and
- * armor effects), the damage model input without the effects that the trees run, and the
+ * The combat simulation of a build: which buffs run as logic trees (weapon trait, mod,
+ * armor, hide and cradle effects), the damage model input without the effects that the trees run, and the
  * list of the effects with their status (simulated, average, not modelled).
  * No Qwik code here, so the logic can be tested.
  */
@@ -28,6 +28,11 @@ import { runSimulation } from "../../lib/run-sim";
 import { PSI_INTENSITY } from "../../lib/armor";
 import { computeArmor, type ArmorResult, type ArmorView } from "./armor-view";
 import {
+  computeCradle,
+  type CradleResult,
+  type CradleView,
+} from "./cradle-view";
+import {
   computeBuild,
   traitViewOf,
   typedNumber,
@@ -48,7 +53,7 @@ import {
 export type SimStatus = "simulated" | "partial" | "average" | "missing";
 
 export interface SimEffect {
-  source: "trait" | "keyword" | "mod" | "armor";
+  source: "trait" | "keyword" | "mod" | "armor" | "cradle";
   name: string;
   status: SimStatus;
   /** What is not simulated: node types, "kill", "state", "chance". */
@@ -161,6 +166,7 @@ export async function simPlan(
   tv: TraitView | null,
   views: (SlotView | null)[],
   armor: { view: ArmorView; result: ArmorResult } | null,
+  cradle: { view: CradleView; result: CradleResult } | null = null,
 ): Promise<SimPlan> {
   const getTable = c.getTable ?? tableByKey;
   const kwData = c.keywords.data;
@@ -274,6 +280,46 @@ export async function simPlan(
         source: "armor",
         name: p.skill.name || p.name,
         skip: () => p.skill!.effects.every((x) => !x.setting.on),
+      });
+    }
+    // hides in the parts
+    for (const p of armor.view.parts) {
+      const h = p?.hide;
+      if (
+        !h?.buffId ||
+        !h.effects.some((x) => x.inModel && conditional(x.effect))
+      )
+        continue;
+      const root = { buffId: h.buffId, level: 1 };
+      armorEntries.push({ source: h.source, root });
+      candidates.push({
+        root,
+        source: "armor",
+        name: `${h.name} (${p!.name})`,
+        skip: () => h.effects.every((x) => !x.setting.on),
+      });
+    }
+  }
+  // cradle overrides
+  const cradleEntries: { source: string; root: SimRoot }[] = [];
+  if (cradle) {
+    for (const s of cradle.view.slots) {
+      if (
+        !s ||
+        s.duplicate ||
+        !s.buffId ||
+        !s.effects.some(
+          (x) => x.inModel && !x.otherWeapon && conditional(x.effect),
+        )
+      )
+        continue;
+      const root = { buffId: s.buffId, level: 1 };
+      cradleEntries.push({ source: s.source, root });
+      candidates.push({
+        root,
+        source: "cradle",
+        name: s.name,
+        skip: () => s.effects.every((x) => !x.setting.on || x.otherWeapon),
       });
     }
   }
@@ -397,12 +443,17 @@ export async function simPlan(
         });
       }
     };
-    for (const p of armor.view.parts)
+    for (const p of armor.view.parts) {
       if (p?.skill) push(p.skill.source, p.skill.effects);
+      if (p?.hide) push(p.hide.source, p.hide.effects);
+    }
     for (const set of armor.view.sets)
       for (const bo of set.bonuses) if (bo.active) push(bo.source, bo.effects);
     const active = new Set<string>();
-    for (const p of armor.view.parts) if (p?.skill) active.add(p.skill.source);
+    for (const p of armor.view.parts) {
+      if (p?.skill) active.add(p.skill.source);
+      if (p?.hide) active.add(p.hide.source);
+    }
     for (const set of armor.view.sets)
       for (const bo of set.bonuses) if (bo.active) active.add(bo.source);
     for (const key in b.armor.custom) {
@@ -420,6 +471,37 @@ export async function simPlan(
       psiIntensity:
         armor.view.stats[PSI_INTENSITY] ?? armor.result.psiIntensity,
     };
+  }
+  // cradle: the effects without the simulated ones, and the own bonuses
+  if (cradle) {
+    const runSources = new Set(
+      cradleEntries
+        .filter((a) => roots.some((r) => r === a.root))
+        .map((a) => a.source),
+    );
+    for (const s of cradle.view.slots) {
+      if (!s || s.duplicate) continue;
+      for (const x of s.effects) {
+        if (!x.inModel || x.otherWeapon) continue;
+        if (
+          runSources.has(s.source) &&
+          x.effect.source &&
+          simulatedIds.has(sourceBuff(x.effect.source))
+        )
+          continue;
+        modValues.push({
+          bucket: x.effect.bucket,
+          attr: x.effect.attr,
+          value: x.value,
+        });
+      }
+      for (const cb of b.cradle.custom[s.source] ?? [])
+        modValues.push({
+          bucket: cb.bucket,
+          attr: "custom",
+          value: customValue(cb),
+        });
+    }
   }
   const numbers = computeBuild(
     w,
@@ -537,8 +619,9 @@ export async function simulateView(
   tv: TraitView | null,
   views: (SlotView | null)[],
   armor: { view: ArmorView; result: ArmorResult } | null,
+  cradle: { view: CradleView; result: CradleResult } | null = null,
 ): Promise<SimView> {
-  const plan = await simPlan(c, w, b, tv, views, armor);
+  const plan = await simPlan(c, w, b, tv, views, armor, cradle);
   return runPlan(plan, simSettingsOf(b));
 }
 
@@ -561,6 +644,9 @@ export async function simOfBuild(
     ? await Promise.all(b.mods.map((s) => slotView(mods, s)))
     : [];
   const armor = g.armor ? computeArmor(g.armor, b.armor) : null;
+  const cradle = g.cradle
+    ? computeCradle(g.cradle, b.cradle, w.weaponType)
+    : null;
   return simulateView(
     { keywords: g.keywords, mods: g.mods, getTable },
     w,
@@ -568,5 +654,6 @@ export async function simOfBuild(
     tv,
     views,
     armor,
+    cradle,
   );
 }

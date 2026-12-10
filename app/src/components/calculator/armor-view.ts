@@ -9,10 +9,11 @@ import {
   type ArmorPart,
   type ArmorSet,
   type ArmorSlot,
+  HP_AFFIX,
   PSI_INTENSITY,
   armorBonuses,
   describe,
-  partStats,
+  partStatsWithHide,
   sourceKey,
 } from "../../lib/armor";
 import type { ArmorSlotState, ArmorState } from "../../lib/builds";
@@ -46,11 +47,28 @@ export interface ArmorItem {
   search: string;
 }
 
+/** A hide in the picker of a slot: its effect for this slot. */
+export interface HideItem {
+  id: string;
+  slot: ArmorSlot;
+  name: string;
+  quality: number;
+  icons: string[];
+  /** Effect name and short label ("Weapon DMG", "DMG ↑"), effect text with the numbers. */
+  title: string;
+  label: string;
+  text: string;
+  kind: "auto" | "text";
+  search: string;
+}
+
 /** Everything the panel needs from the game data (not serializable). */
 export interface ArmorContext {
   data: ArmorData;
   tr: Translate | null;
   items: ArmorItem[];
+  /** Hides for the picker (one entry per hide and slot). */
+  hideItems: HideItem[];
   setNames: Map<number, string>;
   /** Keyword names and explanations for the texts. */
   rich: RichLookup;
@@ -78,7 +96,42 @@ export function armorContext(
     };
   });
   items.sort((a, b) => a.name.localeCompare(b.name));
-  return { data, tr, items, setNames, rich: richLookup(keywords, tr) };
+  const hideItems: HideItem[] = [];
+  for (const h of data.hides?.hides ?? []) {
+    const name = gameText(h.name, tr);
+    for (const slot of Object.keys(h.effects) as ArmorSlot[]) {
+      const e = h.effects[slot]!;
+      const title = gameText(e.title, tr);
+      const text = gameText(e.text, tr);
+      hideItems.push({
+        id: h.id,
+        slot,
+        name,
+        quality: h.quality,
+        icons: h.icons,
+        title,
+        label: gameText(e.label, tr),
+        text,
+        kind: e.effect.kind,
+        search: `${name} ${title} ${text}`.toLowerCase(),
+      });
+    }
+  }
+  // the damage effects first, then by quality and name
+  hideItems.sort(
+    (a, b) =>
+      (a.kind === "auto" ? 0 : 1) - (b.kind === "auto" ? 0 : 1) ||
+      b.quality - a.quality ||
+      a.name.localeCompare(b.name),
+  );
+  return {
+    data,
+    tr,
+    items,
+    hideItems,
+    setNames,
+    rich: richLookup(keywords, tr),
+  };
 }
 
 /** Effects of a source for display: the instances with the name of the attribute. */
@@ -119,7 +172,8 @@ export interface PartView {
   star: number;
   tiers: number[];
   stars: number[];
-  stats: { affix: string; name: string; value: number }[];
+  /** Base stats with the hide bonus; `hide` = the part from the hide (0 without). */
+  stats: { affix: string; name: string; value: number; hide: number }[];
   skill: {
     name: string;
     text: string;
@@ -127,6 +181,22 @@ export interface PartView {
     kind: "auto" | "text";
     effects: EffectView[];
     source: string;
+  } | null;
+  /** The hide in the part and its effect for this slot (null = no hide). */
+  hide: {
+    id: string;
+    /** Buff of the effect (0: none), for the simulation. */
+    buffId: number;
+    name: string;
+    quality: number;
+    icons: string[];
+    title: string;
+    rich: RichView;
+    kind: "auto" | "text";
+    effects: EffectView[];
+    source: string;
+    /** Bonus on the base HP and Psi Intensity of the part (fraction; assumption, see hides.ts). */
+    statBonus: number;
   } | null;
 }
 
@@ -136,13 +206,15 @@ export interface ArmorView {
   /** Bucket values of all effects (without own bonuses) and the base stats of the worn parts. */
   bonuses: BucketValue[];
   stats: Record<string, number>;
+  /** The part of the stats that comes from the hides, by affix. */
+  hideStats: Record<string, number>;
 }
 
 /** Part and its clamped tier and star for a slot state. */
 function selection(
   ctx: ArmorContext,
   s: ArmorSlotState,
-): { part: ArmorPart; tier: number; star: number } | null {
+): { part: ArmorPart; tier: number; star: number; hide: string | null } | null {
   const part = s.id ? ctx.data.partById.get(s.id) : undefined;
   if (!part || part.slot !== s.slot) return null;
   const tier =
@@ -150,14 +222,21 @@ function selection(
     part.tiers[part.tiers.length - 1].tier;
   const star =
     part.stars.find((t) => t.star === s.star)?.star ?? part.stars[0].star;
-  return { part, tier, star };
+  // a hide only counts if it has an effect for this slot
+  const hide =
+    s.hide && ctx.data.hides?.byId.get(s.hide)?.effects[part.slot]
+      ? s.hide
+      : null;
+  return { part, tier, star, hide };
 }
 
 /** View model of the whole armor: parts, sets with the active bonuses, and the calculation. */
 export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
   const sel = state.slots.map((s) => selection(ctx, s));
   const calc = armorBonuses(
-    sel.map((x) => x && { id: x.part.id, tier: x.tier, star: x.star }),
+    sel.map(
+      (x) => x && { id: x.part.id, tier: x.tier, star: x.star, hide: x.hide },
+    ),
     ctx.data,
     state.effects,
   );
@@ -193,10 +272,16 @@ export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
       star: x.star,
       tiers: part.tiers.map((t) => t.tier),
       stars: part.stars.map((t) => t.star),
-      stats: partStats(part, x.tier, x.star).map((s) => ({
+      stats: partStatsWithHide(
+        part,
+        x.tier,
+        x.star,
+        (x.hide && ctx.data.hides?.byId.get(x.hide)?.statBonus) || 0,
+      ).map((s) => ({
         affix: s.affix,
         name: gameText(ctx.data.affixName(s.affix), ctx.tr),
         value: s.value,
+        hide: s.hide,
       })),
       skill: part.skill
         ? {
@@ -216,7 +301,27 @@ export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
             source,
           }
         : null,
+      hide: hideView(x.hide),
     };
+    function hideView(id: string | null): PartView["hide"] {
+      const h = id ? ctx.data.hides?.byId.get(id) : undefined;
+      const e = h?.effects[part.slot];
+      if (!h || !e) return null;
+      const hs = sourceKey({ type: "hide", slot: part.slot, hideId: h.id });
+      return {
+        id: h.id,
+        buffId: e.buffId,
+        name: gameText(h.name, ctx.tr),
+        quality: h.quality,
+        icons: h.icons,
+        title: gameText(e.title, ctx.tr),
+        rich: richView(ctx.rich, e.text, [], ctx.tr),
+        kind: e.effect.kind,
+        effects: effectViews(hs),
+        source: hs,
+        statBonus: h.statBonus,
+      };
+    }
   });
 
   const sets: SetView[] = [];
@@ -244,7 +349,13 @@ export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
     });
   }
   sets.sort((a, b) => b.count - a.count || a.id - b.id);
-  return { parts, sets, bonuses: calc.bonuses, stats: calc.stats };
+  return {
+    parts,
+    sets,
+    bonuses: calc.bonuses,
+    stats: calc.stats,
+    hideStats: calc.hideStats,
+  };
 }
 
 /** Result of the armor for the damage calculation. */
@@ -253,24 +364,33 @@ export interface ArmorResult {
   bonuses: BucketValue[];
   /** Sum per model bucket (fractions, see sumBuckets). */
   totals: ReturnType<typeof sumBuckets>;
-  /** Psi Intensity of the worn parts (base of status damage). */
+  /** Psi Intensity of the worn parts with the hide bonus (base of status damage). */
   psiIntensity: number;
+  /** HP of the worn parts with the hide bonus (shown; for HP conditions later). */
+  hp?: number;
   /** Base stats by affix ("A0200" HP, "R3600" pollution resistance, "D4100" Psi Intensity …). */
   stats: Record<string, number>;
+  /** The part of the stats that comes from the hides, by affix. */
+  hideStats?: Record<string, number>;
 }
 
 export const emptyArmorResult = (): ArmorResult => ({
   bonuses: [],
   totals: sumBuckets([]),
   psiIntensity: 0,
+  hp: 0,
   stats: {},
+  hideStats: {},
 });
 
 /** Bonuses of the effects, plus the own bonuses of active sources. */
 export function armorResult(view: ArmorView, state: ArmorState): ArmorResult {
   const bonuses = [...view.bonuses];
   const active = new Set<string>();
-  for (const p of view.parts) if (p?.skill) active.add(p.skill.source);
+  for (const p of view.parts) {
+    if (p?.skill) active.add(p.skill.source);
+    if (p?.hide) active.add(p.hide.source);
+  }
   for (const s of view.sets)
     for (const b of s.bonuses) if (b.active) active.add(b.source);
   for (const key in state.custom) {
@@ -282,7 +402,9 @@ export function armorResult(view: ArmorView, state: ArmorState): ArmorResult {
     bonuses,
     totals: sumBuckets(bonuses),
     psiIntensity: view.stats[PSI_INTENSITY] ?? 0,
+    hp: view.stats[HP_AFFIX] ?? 0,
     stats: view.stats,
+    hideStats: view.hideStats,
   };
 }
 

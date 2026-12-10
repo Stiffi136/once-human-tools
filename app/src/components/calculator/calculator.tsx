@@ -68,6 +68,7 @@ import type { WeaponIconNames } from "../../lib/icons";
 import { coreLevelOf, loadMods } from "../../lib/mods";
 import { loadWeapons, type Weapon } from "../../lib/weapons";
 import { loadArmor } from "../../lib/armor";
+import { loadCradle } from "../../lib/cradle";
 import { gameLang, routePath } from "../../speak-config";
 import { EmptyState } from "../common/empty-state";
 import { Hint } from "../common/hint";
@@ -85,6 +86,14 @@ import {
   type ArmorResult,
 } from "./armor-view";
 import { bucketLabeler, bucketLabels } from "./bucket-labels";
+import { CradlePanel } from "./cradle-panel";
+import {
+  computeCradle,
+  cradleContext,
+  emptyCradleResult,
+  type CradleContext,
+  type CradleResult,
+} from "./cradle-view";
 import {
   computeBuild,
   evaluateBuild,
@@ -226,6 +235,9 @@ export const Calculator = component$(() => {
   const armorCtx = useSignal<NoSerialize<ArmorContext>>();
   const armorStatus = useSignal<"loading" | "ready" | "error">("loading");
   const armorResult = useSignal<ArmorResult>(emptyArmorResult());
+  const cradleCtx = useSignal<NoSerialize<CradleContext>>();
+  const cradleStatus = useSignal<"loading" | "ready" | "error">("loading");
+  const cradleResult = useSignal<CradleResult>(emptyCradleResult());
   const kwCtx = useSignal<NoSerialize<KeywordContext>>();
   const traitView = useSignal<TraitView | null>(null);
 
@@ -317,6 +329,18 @@ export const Calculator = component$(() => {
           armorStatus.value = "error";
         }
       })();
+      void (async () => {
+        try {
+          const [data, keywords] = await Promise.all([
+            loadCradle(tableByKey, ev),
+            keywordsLoaded,
+          ]);
+          cradleCtx.value = noSerialize(cradleContext(data, tr, keywords));
+          cradleStatus.value = "ready";
+        } catch {
+          cradleStatus.value = "error";
+        }
+      })();
     } catch (e) {
       error.value = String((e as Error).message);
       state.value = "error";
@@ -370,7 +394,10 @@ export const Calculator = component$(() => {
       w,
       build,
       traitView.value,
-      slotBonuses(modViews.value, build.mods),
+      [
+        ...slotBonuses(modViews.value, build.mods),
+        ...cradleResult.value.bonuses,
+      ],
       armorResult.value,
     );
   });
@@ -383,6 +410,7 @@ export const Calculator = component$(() => {
     const kw = track(() => kwCtx.value);
     const mods = track(() => modCtx.value);
     const armor = track(() => armorCtx.value);
+    const cradle = track(() => cradleCtx.value);
     const json = track(() => JSON.stringify(build));
     const b = JSON.parse(json) as BuildData;
     if (!w || !kw || b.sim.view !== "sim") {
@@ -398,6 +426,7 @@ export const Calculator = component$(() => {
       tv,
       views,
       armor ? computeArmor(armor, b.armor) : null,
+      cradle ? computeCradle(cradle, b.cradle, w.weaponType) : null,
     );
     if (!stale) simView.value = r;
   });
@@ -419,6 +448,7 @@ export const Calculator = component$(() => {
     const kw = track(() => kwCtx.value);
     const mods = track(() => modCtx.value);
     const armor = track(() => armorCtx.value);
+    const cradle = track(() => cradleCtx.value);
     const selB = track(() => link.compare);
     const selA = track(() => (showCompare.value ? compareA.value : ""));
     // the builds as text: the task runs again when one of them changes
@@ -440,6 +470,7 @@ export const Calculator = component$(() => {
       keywords: kw ?? null,
       mods: mods ?? null,
       armor: armor ?? null,
+      cradle: cradle ?? null,
     };
     const evaluate = async (json: string): Promise<BuildEvalSim | null> => {
       if (!json) return null;
@@ -743,6 +774,9 @@ export const Calculator = component$(() => {
   const armorItems = armorCtx.value
     ? new Map(armorCtx.value.items.map((x) => [x.id, x]))
     : null;
+  const hideNames = new Map(
+    (armorCtx.value?.hideItems ?? []).map((x) => [x.id, x.name]),
+  );
   for (const x of inventory.list) {
     if (x.kind === "weapon") {
       const weapon = wd?.byId.get(x.weaponId);
@@ -766,10 +800,11 @@ export const Calculator = component$(() => {
         };
     } else {
       const part = armorItems?.get(x.partId);
+      const hide = x.hide ? hideNames.get(x.hide) : undefined;
       if (part)
         inventoryViews[x.id] = {
           name: part.name,
-          sub: part.setName,
+          sub: [part.setName, hide].filter(Boolean).join(" · "),
           quality: part.quality,
           icons: part.icons,
           slot: part.slot,
@@ -985,13 +1020,21 @@ export const Calculator = component$(() => {
             result={armorResult}
             labels={bucketLabels(bucketLabel)}
           />
+          <CradlePanel
+            ctx={cradleCtx}
+            status={cradleStatus}
+            build={build}
+            weaponType={w?.weaponType ?? 0}
+            result={cradleResult}
+            labels={bucketLabels(bucketLabel)}
+          />
 
           {/* 4: manual bonuses */}
           <Section
             step="4"
             title={t("calc.bonuses@@Bonuses")}
             hint={t(
-              "calc.bonusHint@@Add your bonuses from calibrations, buffs and effects the calculator cannot read. They add to the values of the weapon, the mods and the armor.",
+              "calc.bonusHint@@Add your bonuses from calibrations, buffs and effects the calculator cannot read. They add to the values of the weapon, the mods, the armor and the cradle.",
             )}
             contentClass="flex flex-col gap-4"
           >

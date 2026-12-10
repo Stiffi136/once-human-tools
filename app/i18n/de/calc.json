@@ -2,7 +2,7 @@
   "calc": {
     "average": "Durchschnitt",
     "basicStats": "Grundwerte",
-    "bonusHint": "Trage deine Boni aus Kalibrierungen, Buffs und Effekten ein, die der Rechner nicht lesen kann. Sie kommen zu den Werten der Waffe, der Mods und der Rüstung dazu.",
+    "bonusHint": "Trage deine Boni aus Kalibrierungen, Buffs und Effekten ein, die der Rechner nicht lesen kann. Sie kommen zu den Werten der Waffe, der Mods, der Rüstung und der Wiege dazu.",
     "bonuses": "Boni",
     "bucket": {
       "attackPct": "Angriff",

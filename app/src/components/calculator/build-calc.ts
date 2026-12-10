@@ -1,6 +1,6 @@
 /**
  * The numbers of a build: the weapon trait with its keyword, the bonuses of the mods, the
- * armor and the manual inputs, and the damage model. The calculator uses it for the build on
+ * armor (with the hides), the cradle and the manual inputs, and the damage model. The calculator uses it for the build on
  * screen; the comparison uses it for saved builds.
  * No Qwik code here, so the logic can be tested.
  */
@@ -36,6 +36,7 @@ import {
   type ArmorContext,
   type ArmorResult,
 } from "./armor-view";
+import { computeCradle, cradleNames, type CradleContext } from "./cradle-view";
 import { slotBonuses, slotView, type ModContext } from "./mod-view";
 import { EMPTY_RICH, richLookup, richView, type RichView } from "./rich-view";
 
@@ -164,7 +165,8 @@ export interface BuildNumbers {
 
 /**
  * The damage of a weapon with the bonuses of the build. `bonusValues`: bucket values of the
- * mods (slotBonuses); `armor`: result of the armor; `tv`: trait of the weapon.
+ * mods (slotBonuses) and the cradle (CradleResult.bonuses); `armor`: result of the armor;
+ * `tv`: trait of the weapon.
  */
 export function computeBuild(
   w: Weapon,
@@ -282,6 +284,8 @@ export interface GameContext {
   keywords: KeywordContext | null;
   mods: ModContext | null;
   armor: ArmorContext | null;
+  /** Cradle overrides (null: not loaded; older callers leave it out). */
+  cradle?: CradleContext | null;
   /** Table access for the trait texts (default: the tables in the browser). */
   getTable?: GetTable;
 }
@@ -299,6 +303,8 @@ export interface BuildEval {
   mods: string[];
   /** Sets with the number of worn pieces, e.g. "Bastille Set (4)"; parts without a set by name. */
   armor: string[];
+  /** Names of the chosen cradle overrides. */
+  cradle: string[];
 }
 
 /** Everything of a stored build, from the game data. Null without a weapon (or an unknown one). */
@@ -317,7 +323,16 @@ export async function evaluateBuild(
     : [];
   const av = g.armor ? armorView(g.armor, b.armor) : null;
   const armor = av ? armorResult(av, b.armor) : emptyArmorResult();
-  const numbers = computeBuild(w, b, tv, slotBonuses(views, b.mods), armor);
+  const cradle = g.cradle
+    ? computeCradle(g.cradle, b.cradle, w.weaponType)
+    : null;
+  const numbers = computeBuild(
+    w,
+    b,
+    tv,
+    [...slotBonuses(views, b.mods), ...(cradle?.result.bonuses ?? [])],
+    armor,
+  );
   const armorNames: string[] = [];
   if (av) {
     for (const s of av.sets) armorNames.push(`${s.name} (${s.count})`);
@@ -335,5 +350,6 @@ export async function evaluateBuild(
       .filter((v): v is NonNullable<typeof v> => !!v)
       .map((v) => (v.shiny ? `${v.name} ✦` : v.name)),
     armor: armorNames,
+    cradle: cradle ? cradleNames(cradle.view) : [],
   };
 }

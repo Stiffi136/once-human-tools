@@ -13,8 +13,11 @@ import {
   evaluateBuild,
   type GameContext,
 } from "../src/components/calculator/build-calc";
+import { cradleContext } from "../src/components/calculator/cradle-view";
 import { modContext } from "../src/components/calculator/mod-view";
-import { loadArmor } from "../src/lib/armor";
+import { simOfBuild } from "../src/components/calculator/sim-calc";
+import { loadCradle } from "../src/lib/cradle";
+import { loadArmor, partStats } from "../src/lib/armor";
 import { BuffEvaluator } from "../src/lib/buff-effects";
 import { defaultBuild, migrateLegacy } from "../src/lib/builds";
 import { loadKeywords } from "../src/lib/keywords";
@@ -46,11 +49,12 @@ describe.skipIf(!haveGameData)("numbers of a build", () => {
 
   it("loads the game data", async () => {
     const ev = new BuffEvaluator(getTable);
-    const [weapons, keywords, mods, armor] = await Promise.all([
+    const [weapons, keywords, mods, armor, cradle] = await Promise.all([
       loadWeapons(getTable),
       loadKeywords(getTable),
       loadMods(getTable),
       loadArmor(getTable, ev),
+      loadCradle(getTable, ev),
     ]);
     g = {
       weapons: new Map(weapons.map((w) => [w.id, w])),
@@ -59,6 +63,7 @@ describe.skipIf(!haveGameData)("numbers of a build", () => {
       keywords: { data: keywords, ev, tr: null },
       mods: modContext(mods, ev, null, keywords),
       armor: armorContext(armor, null),
+      cradle: cradleContext(cradle, null),
       getTable,
     };
     expect(g.weapons.has("13234301")).toBe(true);
@@ -87,6 +92,43 @@ describe.skipIf(!haveGameData)("numbers of a build", () => {
     // the values that go into the model: 30 % Weapon DMG from the Bastille set
     expect(e.numbers.eff.weaponDmg).toBeCloseTo(0.3, 6);
     expect(e.numbers.eff.statusDmg).toBeCloseTo(0.3, 6);
+  });
+
+  it("adds a hide and cradle overrides", async () => {
+    const build = migrateLegacy(CALCULATOR, ARMOR)!;
+    const base = (await evaluateBuild(g, build))!;
+    // Dreamfused Wool in the mask: Status DMG +4 %, doubled in the Dream Zone (both on);
+    // legendary: base HP and Psi Intensity of the mask +40 % (assumption)
+    build.armor.slots.find((s) => s.slot === "mask")!.hide = "30310128";
+    // Heavy Weapon Mastery (shotguns: +15 % Weapon and Status DMG), Status Enhancement
+    // (+15 % Status DMG), Light Weapon Mastery (not for shotguns: 0)
+    build.cradle.slots = ["5002", "5018", "5008", null, null, null, null, null];
+    const e = (await evaluateBuild(g, build))!;
+    const n = e.numbers;
+    expect(n.eff.weaponDmg).toBeCloseTo(base.numbers.eff.weaponDmg + 0.15, 6);
+    expect(n.eff.statusDmg).toBeCloseTo(
+      base.numbers.eff.statusDmg + 0.08 + 0.15 + 0.15,
+      6,
+    );
+    // Psi Intensity of the mask (115 at tier 5) × 40 % = +46
+    const maskSlot = build.armor.slots.find((s) => s.slot === "mask")!;
+    const maskPsi = partStats(
+      g.armor!.data.partById.get(maskSlot.id!)!,
+      maskSlot.tier,
+      maskSlot.star,
+    ).find((x) => x.affix === "D4100")!.value;
+    expect(n.input.psiIntensity - base.numbers.input.psiIntensity).toBeCloseTo(
+      maskPsi * 0.4,
+      6,
+    );
+    expect(e.cradle).toHaveLength(3);
+    expect(n.r.totalBurstDps).toBeGreaterThan(base.numbers.r.totalBurstDps);
+    // the simulation takes the same static values (no tree of these effects runs here
+    // without its conditions): it runs and gives more damage than without
+    const simA = (await simOfBuild(g, migrateLegacy(CALCULATOR, ARMOR)!))!;
+    const simB = (await simOfBuild(g, build))!;
+    expect(simB.dps).toBeGreaterThan(simA.dps);
+    expect(simB.effects.some((x) => x.source === "cradle")).toBe(true);
   });
 
   it("uses the manual bonuses and the upgrade state", async () => {
