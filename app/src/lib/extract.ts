@@ -315,6 +315,8 @@ export async function extract({
       cradle: get("data/cradle_override_entry_data"),
       deviations: get("data/deviation_base_data"),
       deviationConfigs: get("data/deviation_combat_config_data"),
+      calibPrints: get("data/gun_correct_print_data"),
+      itemUse: get("data/item_use_para_data"),
     });
     iconsWanted = wanted.size;
     onProgress({ step: "icons", done: 0 });

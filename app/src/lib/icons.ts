@@ -43,6 +43,9 @@ export const ICON_FOLDERS = [
   "all_icon_res/item_icon/",
   // combat deviations (deviation_base_data pal_icon)
   "contain_system_ui/containment_icon/",
+  // calibration blueprints (item_data icon of gun_correct_print_data; food and drinks: item_icon_new,
+  // item_icon_sea, item_icon, item_icon_rubbish_new above)
+  "all_icon_res/drawing_icon/",
 ].map((f) => ROOT + f);
 
 type Row = Record<string, Value>;
@@ -132,7 +135,30 @@ export function deviationIconNames(bases: Table, configs?: Table): string[] {
   return [...out];
 }
 
-/** All icon names (cache keys, "icon/<name>") that the weapon, mod, armor, hide, cradle and deviation tables use. */
+/** Icon file names of the calibration blueprints (gun_correct_print_data rows with is_valid -> item_data icon). */
+export function calibIconNames(prints: Table, items: Table): string[] {
+  const out = new Set<string>();
+  for (const k in prints) {
+    if (prints[k]?.is_valid !== 1) continue;
+    const icon = items[k]?.icon;
+    if (typeof icon === "string" && icon) out.add(icon);
+  }
+  return [...out];
+}
+
+/** Icon file names of the food and drinks with a buff (item_use_para_data related_func "food" -> item_data icon). */
+export function foodIconNames(use: Table, items: Table): string[] {
+  const out = new Set<string>();
+  for (const k in use) {
+    const u = use[k];
+    if (u?.related_func !== "food" || !Array.isArray(u.buff_effect_list) || !u.buff_effect_list.length) continue;
+    const icon = items[k]?.icon;
+    if (typeof icon === "string" && icon) out.add(icon);
+  }
+  return [...out];
+}
+
+/** All icon names (cache keys, "icon/<name>") that the weapon, mod, armor, hide, cradle, deviation, calibration and food tables use. */
 export function collectIconNames(tables: {
   blueprints?: Table;
   items?: Table;
@@ -145,6 +171,10 @@ export function collectIconNames(tables: {
   /** deviation_base_data and deviation_combat_config_data (only deviations with a combat config). */
   deviations?: Table;
   deviationConfigs?: Table;
+  /** gun_correct_print_data (calibration blueprints). */
+  calibPrints?: Table;
+  /** item_use_para_data (food and drinks). */
+  itemUse?: Table;
 }): Set<string> {
   const keys = new Set<string>();
   for (const w of Object.values(weaponIconNames(tables.blueprints ?? {}, tables.items ?? {}))) {
@@ -156,6 +186,8 @@ export function collectIconNames(tables: {
   for (const n of cradleIconNames(tables.cradle ?? {})) keys.add(iconKey(n));
   if (tables.deviations)
     for (const n of deviationIconNames(tables.deviations, tables.deviationConfigs)) keys.add(iconKey(n));
+  for (const n of calibIconNames(tables.calibPrints ?? {}, tables.items ?? {})) keys.add(iconKey(n));
+  for (const n of foodIconNames(tables.itemUse ?? {}, tables.items ?? {})) keys.add(iconKey(n));
   return keys;
 }
 
