@@ -23,8 +23,10 @@ export interface ResultPanelProps {
   other: BuildEval | null;
   /** Settings of the simulation of the build (a store: the toggle and the inputs change it). */
   simSettings: SimSettingsState;
-  /** Simulation of the build on screen (null while it is computed or in the average view). */
+  /** Simulation of the build on screen (null while it is computed). */
   sim: SimView | null;
+  /** The simulation cannot run (no keyword data): the result shows the averages. */
+  simUnavailable: boolean;
   /** Simulation of build B, null = none. */
   otherSim: SimView | null;
   /** The build's weakspot hit rate in % (default of the simulation). */
@@ -35,8 +37,9 @@ const summaryClass =
   "text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 py-2 text-xs font-medium select-none";
 
 /**
- * The result of the build, always in view: total DPS, weapon and keyword share, damage per
- * hit, magazine, keyword values; with a comparison, the difference to build B.
+ * The result of the build, always in view: the combat simulation (DPS, DPS over time, damage
+ * by source), damage per hit from the formula, magazine, keyword values, and in the details
+ * the average model without special mechanics; with a comparison, the difference to build B.
  * Slot "compare": the controls of the comparison (above the numbers).
  */
 export const ResultPanel = component$<ResultPanelProps>((props) => {
@@ -116,12 +119,14 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
   const p = v?.params ?? null;
   const formulaVersion = res?.r.formula.version ?? 0;
   const hasKwDps = !!kw && kw.burstDps > 0;
-  const kwShare =
-    res && kw && res.r.totalBurstDps > 0
-      ? kw.burstDps / res.r.totalBurstDps
-      : 0;
   const isBuff = p?.kind === "buff";
   const pellets = props.pellets;
+  const kwName = v?.keywordName || t("calc.keyword@@Keyword");
+  // what the special mechanics of the simulation add to the average model
+  const mechanics =
+    props.sim && res && res.r.totalSustainedDps > 0
+      ? `${signed(((props.sim.dps - res.r.totalSustainedDps) / res.r.totalSustainedDps) * 100, 1)} %`
+      : "";
   const falloff = res ? p1(res.r.falloffFactor) : "";
 
   const big = (
@@ -207,47 +212,8 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
         )}
 
         {res && (
-          <div
-            role="group"
-            aria-label={t("calc.sim.viewLabel@@Result")}
-            class="bg-background grid grid-cols-2 gap-1 rounded-md border p-0.5 text-xs"
-          >
-            {(["average", "sim"] as const).map((view) => (
-              <button
-                key={view}
-                type="button"
-                aria-pressed={props.simSettings.view === view}
-                class={cn(
-                  "focus-visible:ring-ring h-7 rounded-sm font-medium focus-visible:ring-1 focus-visible:outline-hidden",
-                  props.simSettings.view === view
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
-                onClick$={() => (props.simSettings.view = view)}
-              >
-                {view === "average"
-                  ? t("calc.sim.viewAverage@@Average")
-                  : t("calc.sim.viewSim@@Simulation")}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {res && props.simSettings.view === "sim" && (
-          <SimResult
-            sim={props.sim}
-            settings={props.simSettings}
-            weakspotDefault={props.weakspotDefault}
-            averageDps={res.r.totalSustainedDps}
-            other={props.otherSim}
-            keywordName={v?.keywordName ?? ""}
-          />
-        )}
-
-        {res && (
           <>
-            {/* total DPS */}
-            {props.simSettings.view !== "sim" && (
+            {props.simUnavailable ? (
               <div class="flex flex-col gap-2">
                 <div class="grid grid-cols-2 gap-2">
                   {big(
@@ -269,71 +235,22 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                     false,
                   )}
                 </div>
-                {hasKwDps && kw && (
-                  <>
-                    <div
-                      class="flex h-1.5 gap-px overflow-hidden rounded-full"
-                      aria-hidden="true"
-                    >
-                      <div
-                        class="bg-primary"
-                        style={{ width: `${(1 - kwShare) * 100}%` }}
-                      />
-                      <div class="flex-1 bg-sky-400" />
-                    </div>
-                    <table class="w-full text-xs tabular-nums">
-                      <thead>
-                        <tr class="text-muted-foreground">
-                          <th class="text-left font-normal">
-                            {t("calc.split@@Share")}
-                          </th>
-                          <th class="w-12 text-right font-normal" />
-                          <th class="w-20 text-right font-normal">
-                            {t("calc.burstShort@@Burst")}
-                          </th>
-                          <th class="w-20 text-right font-normal">
-                            {t("calc.sustainedShort@@Sustained")}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <td class="py-0.5">
-                            <span class="bg-primary mr-1.5 inline-block size-2 rounded-xs" />
-                            {t("calc.weapon@@Weapon")}
-                          </td>
-                          <td class="text-muted-foreground text-right">
-                            {p1(1 - kwShare)}
-                          </td>
-                          <td class="text-right font-medium">
-                            {n0(res.r.burstDps)}
-                          </td>
-                          <td class="text-right font-medium">
-                            {n0(res.r.sustainedDps)}
-                          </td>
-                        </tr>
-                        <tr>
-                          <td class="py-0.5">
-                            <span class="mr-1.5 inline-block size-2 rounded-xs bg-sky-400" />
-                            {v?.keywordName || t("calc.keyword@@Keyword")}
-                          </td>
-                          <td class="text-muted-foreground text-right">
-                            {p1(kwShare)}
-                          </td>
-                          <td class="text-right font-medium">
-                            {n0(kw.burstDps)}
-                          </td>
-                          <td class="text-right font-medium">
-                            {n0(kw.sustainedDps)}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </>
-                )}
+                <p class="text-xs text-pretty text-amber-300/90">
+                  {t(
+                    "calc.sim.unavailable@@The simulation needs the keyword data, which could not be read: these are the averages without special mechanics.",
+                  )}
+                </p>
               </div>
+            ) : (
+              <SimResult
+                sim={props.sim}
+                settings={props.simSettings}
+                weakspotDefault={props.weakspotDefault}
+                averageDps={res.r.totalSustainedDps}
+                other={props.otherSim}
+                keywordName={v?.keywordName ?? ""}
+              />
             )}
-
             {/* damage per hit */}
             <div>
               {heading(
@@ -496,6 +413,59 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
 
             {/* details */}
             <div class="flex flex-col border-t">
+              {!props.simUnavailable && (
+                <details class="group border-b">
+                  <summary class={summaryClass}>
+                    <LuChevronRight class="size-3.5 transition-transform group-open:rotate-90" />
+                    {t("calc.avg.heading@@Without special mechanics")}
+                    <span class="text-muted-foreground/80 font-normal tabular-nums">
+                      · {n0(res.r.totalSustainedDps)} DPS
+                      {mechanics && ` · ${mechanics}`}
+                    </span>
+                  </summary>
+                  <dl class="divide-border/60 flex flex-col divide-y pb-2">
+                    {row(
+                      t("calc.burstDps@@Burst DPS"),
+                      res.r.totalBurstDps,
+                      n0,
+                      o?.r.totalBurstDps,
+                    )}
+                    {row(
+                      t("calc.sustainedDps@@Sustained DPS"),
+                      res.r.totalSustainedDps,
+                      n0,
+                      o?.r.totalSustainedDps,
+                      true,
+                    )}
+                    {hasKwDps &&
+                      row(
+                        t("calc.avg.weaponSustained@@Weapon (sustained)"),
+                        res.r.sustainedDps,
+                        n0,
+                        o?.r.sustainedDps,
+                      )}
+                    {hasKwDps &&
+                      row(
+                        t("calc.avg.keywordSustained@@{{kwName}} (sustained)", {
+                          kwName: kwName,
+                        }),
+                        kw?.sustainedDps ?? 0,
+                        n0,
+                        okw?.sustainedDps,
+                      )}
+                  </dl>
+                  <p class="text-muted-foreground pb-2 text-xs text-pretty">
+                    {mechanics
+                      ? t(
+                          "calc.avg.mechanics@@Special mechanics bring {{mechanics}}: the simulation runs stacks, durations, last bullets, reloads and counters of the logic trees; the average model counts effects with their stacks and uptime settings and keyword procs as averages.",
+                          { mechanics: mechanics },
+                        )
+                      : t(
+                          "calc.avg.hint@@The average model counts effects with their stacks and uptime settings and keyword procs as averages, without the course of the fight.",
+                        )}
+                  </p>
+                </details>
+              )}
               <details class="group border-b">
                 <summary class={summaryClass}>
                   <LuChevronRight class="size-3.5 transition-transform group-open:rotate-90" />
@@ -533,7 +503,7 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                     o?.eff.weakspotDmg,
                   )}
                   {row(
-                    t("calc.enemyDmg@@DMG vs enemy type"),
+                    t("calc.enemyDmgTarget@@DMG vs this target"),
                     res.eff.enemyDmg,
                     p1,
                     o?.eff.enemyDmg,
@@ -567,6 +537,18 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                     res.eff.keywordDmg,
                     p1,
                     o?.eff.keywordDmg,
+                  )}
+                  {row(
+                    t("calc.bucket.finalDmg@@Final DMG"),
+                    res.eff.finalDmg,
+                    p1,
+                    o?.eff.finalDmg,
+                  )}
+                  {row(
+                    t("calc.vsStatusDmg@@DMG vs status (by uptime)"),
+                    res.eff.vsStatusDmg,
+                    p1,
+                    o?.eff.vsStatusDmg,
                   )}
                 </dl>
                 <p class="text-muted-foreground pb-2 text-xs text-pretty">
@@ -607,12 +589,12 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                   </p>
                   <p>
                     {t(
-                      "calc.model@@Hit = attack value × (1 + Weapon DMG or Status DMG) × (1 + keyword DMG) × (1 + Elemental DMG) × (1 + Crit DMG + Weakspot DMG) × (1 + DMG vs enemy type) × falloff × (1 + Vulnerability). Crit and weakspot are additive; Vulnerability is a factor of its own. Bullets: Damage × (1 + Attack %), with Weapon DMG. Mods, armor, hides, the cradle and the weapon trait's keyword are included; the DPS values include the keyword damage.",
+                      "calc.model2@@Hit = attack value × (1 + Weapon DMG or Status DMG) × (1 + keyword DMG) × body part × (1 + Crit DMG + Weakspot DMG) × (1 + Elemental DMG) × (1 + DMG vs the target: enemy class, species, status) × falloff × (1 + Final DMG) × (1 + Vulnerability − DMG reduction) × (1 − resistance of the element) × (1 − resistance of the attack type) × (1 − crit / weakspot DMG reduction). Crit and weakspot are additive; Vulnerability is a factor of its own. Bullets: Damage × (1 + Attack %), with Weapon DMG. Mods, armor, hides, the cradle and the weapon trait's keyword are included.",
                     )}
                   </p>
                   <p>
                     {t(
-                      "calc.target@@Target: a training dummy (no damage reduction, no resistances, body part ×1). DMG vs enemy type counts for the enemy class with the highest bonus.",
+                      "calc.targetModel@@The target (section 4) decides which bonuses against an enemy class, a species or a status count. DPS, the split by source and the comparison come from the simulation; the damage per hit comes from the formula.",
                     )}
                   </p>
                   {p && (

@@ -15,7 +15,7 @@ export interface SimResultProps {
   settings: SimSettingsState;
   /** The build's weakspot hit rate (placeholder of the weakspot field). */
   weakspotDefault: string;
-  /** Sustained DPS of the average model (line in the chart). */
+  /** Sustained DPS of the average model without special mechanics (line in the chart). */
   averageDps: number;
   /** Simulation of build B, null = no comparison. */
   other: SimView | null;
@@ -123,10 +123,6 @@ export const SimResult = component$<SimResultProps>((props) => {
 
   // values for the texts (simple variables for the translations)
   const runs = sim?.runs ?? 0;
-  const diff =
-    sim && props.averageDps > 0
-      ? signed(((sim.dps - props.averageDps) / props.averageDps) * 100, 1)
-      : "";
   const shots = sim ? n0(sim.shots) : "";
   const procs = sim ? n1(sim.procs) : "";
   const extra = sim ? n1(sim.extraHits) : "";
@@ -216,19 +212,30 @@ export const SimResult = component$<SimResultProps>((props) => {
         </div>
         <div class="bg-background rounded-md border px-3 py-2">
           <div class="text-muted-foreground flex items-center gap-1.5 text-xs">
-            {t("calc.sim.vsAverage@@Average model")}
+            {t("calc.sim.totalDamage@@Total damage")}
             <Hint
               text={t(
-                "calc.sim.vsAverageHint@@Sustained DPS of the average model (magazine and reload cycles, effects as averages), for comparison.",
+                "calc.sim.totalHint@@Damage of the whole fight (all sources), in the duration of the simulation settings.",
               )}
             />
           </div>
           <div class="text-[1.7rem] leading-9 font-semibold tracking-tight tabular-nums">
-            {n0(props.averageDps)}
+            {sim ? n0(sim.total) : "…"}
           </div>
-          {sim && props.averageDps > 0 && (
-            <div class="text-muted-foreground text-xs tabular-nums">
-              {t("calc.sim.diff@@Simulation {{diff}} %", { diff: diff })}
+          {sim && o && Math.round(sim.total) !== Math.round(o.total) && (
+            <div
+              title={`${t("calc.cmp.valueB@@Build B:")} ${n0(o.total)}`}
+              class={cn(
+                "text-xs tabular-nums",
+                sim.total > o.total ? "text-emerald-400" : "text-red-400",
+              )}
+            >
+              {`${signed(sim.total - o.total)}${o.total ? ` · ${signed(((sim.total - o.total) / o.total) * 100, 1)} %` : ""}`}
+            </div>
+          )}
+          {sim && (
+            <div class="text-muted-foreground text-[11px] tabular-nums">
+              {t("calc.sim.inSeconds@@in {{secs}} s", { secs: secs })}
             </div>
           )}
         </div>
@@ -317,7 +324,7 @@ export const SimResult = component$<SimResultProps>((props) => {
               </span>
               <span class="flex items-center gap-1">
                 <span class="inline-block w-3 border-t border-dashed border-amber-300" />
-                {t("calc.sim.avgLine@@average model")}
+                {t("calc.sim.avgLine2@@without special mechanics")}
               </span>
             </span>
             <span>{n0(sim.settings.duration)} s</span>
@@ -486,7 +493,7 @@ export const SimResult = component$<SimResultProps>((props) => {
       )}
 
       {/* settings */}
-      <details class="group border-t" open>
+      <details class="group border-t">
         <summary class={summaryClass}>
           <LuChevronRight class="size-3.5 transition-transform group-open:rotate-90" />
           {t("calc.sim.settings@@Simulation settings")}

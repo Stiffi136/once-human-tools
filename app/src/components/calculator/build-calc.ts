@@ -5,7 +5,12 @@
  * No Qwik code here, so the logic can be tested.
  */
 import type { BuffEvaluator } from "../../lib/buff-effects";
-import type { Bonuses, BuildData } from "../../lib/builds";
+import {
+  DEFAULT_TARGET,
+  type Bonuses,
+  type BuildData,
+  type TargetState,
+} from "../../lib/builds";
 import {
   computeDamage,
   type DamageInput,
@@ -29,6 +34,7 @@ import {
   type BucketValue,
   type ModelBucket,
 } from "../../lib/mods";
+import { TARGET_STATUSES, type TargetSpec } from "../../lib/target";
 import type { GetTable, Weapon } from "../../lib/weapons";
 import {
   armorResult,
@@ -123,6 +129,28 @@ export const typedNumber = (s: string): number =>
 
 const pct = (s: string) => typedNumber(s) / 100;
 
+/** The target of a build as numbers (empty body part field: 100 %). */
+export function targetSpecOf(t: TargetState = DEFAULT_TARGET): TargetSpec {
+  return {
+    enemyClass: t.enemyClass,
+    species: t.species,
+    damageReduction: pct(t.damageReduction),
+    resist: {
+      physics: pct(t.physicsResist),
+      blaze: pct(t.blazeResist),
+      frost: pct(t.frostResist),
+      shock: pct(t.shockResist),
+      blast: pct(t.blastResist),
+    },
+    weaponResist: pct(t.weaponResist),
+    statusResist: pct(t.statusResist),
+    critDmgReduction: pct(t.critDmgReduction),
+    weakspotDmgReduction: pct(t.weakspotDmgReduction),
+    partRate: t.partRate.trim() ? Math.max(0, pct(t.partRate)) : 1,
+    statuses: [...t.statuses],
+  };
+}
+
 /** The values that go into the damage model: weapon + mods + armor + trait + manual bonuses. */
 export interface EffectiveValues {
   /** Damage per bullet after tier, stars and Attack %. */
@@ -143,6 +171,10 @@ export interface EffectiveValues {
   elementalDmg: number;
   /** DMG bonus of the weapon's keyword (0 without a keyword). */
   keywordDmg: number;
+  /** Final DMG (E98). */
+  finalDmg: number;
+  /** DMG against the target's status, weighted with the share of time (weapon hit). */
+  vsStatusDmg: number;
 }
 
 /** The numbers of a build (plain data, serializable). */
@@ -172,7 +204,7 @@ export interface BuildNumbers {
  */
 export function computeBuild(
   w: Weapon,
-  b: { tier: number; star: number; bonuses: Bonuses },
+  b: { tier: number; star: number; bonuses: Bonuses; target?: TargetState },
   tv: TraitView | null,
   bonusValues: BucketValue[],
   armor: ArmorResult,
@@ -186,12 +218,13 @@ export function computeBuild(
   const distance = bonuses.distance.trim()
     ? Number.parseFloat(bonuses.distance.replace(",", "."))
     : undefined;
-  // mods, armor and the weapon's own trait: one sum (DMG vs enemy class counts once)
-  const m = sumBuckets([
-    ...bonusValues,
-    ...armor.bonuses,
-    ...(tv?.bonuses ?? []),
-  ]);
+  // mods, armor and the weapon's own trait: one sum (DMG vs enemy class and species: only
+  // what fits the target)
+  const target = targetSpecOf(b.target);
+  const m = sumBuckets(
+    [...bonusValues, ...armor.bonuses, ...(tv?.bonuses ?? [])],
+    target,
+  );
   const psiFlat =
     typedNumber(bonuses.psi) + armor.psiIntensity + m.psiIntensity;
   const kp = tv?.params ?? null;
@@ -243,6 +276,11 @@ export function computeBuild(
     elementalDmg,
     keyword,
     formula,
+    finalDmg: m.finalDmg,
+    vsStatus: Object.fromEntries(
+      [...TARGET_STATUSES, "all" as const].map((x) => [x, m[`vs.${x}`]]),
+    ),
+    target,
   } satisfies DamageInput;
   const r = computeDamage(input);
   const psi = psiFlat * (1 + m.psiPct);
@@ -273,6 +311,8 @@ export function computeBuild(
       statusDmg: input.statusDmg,
       elementalDmg: kwElem ? elementalDmg[kwElem] : 0,
       keywordDmg,
+      finalDmg: input.finalDmg,
+      vsStatusDmg: r.statusBonus,
     },
     input,
     totals: m,

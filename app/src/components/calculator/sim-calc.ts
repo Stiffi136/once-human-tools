@@ -466,7 +466,8 @@ export async function simPlan(
     }
     for (const set of armor.view.sets)
       for (const bo of set.bonuses) if (bo.active) push(bo.source, bo.effects);
-    for (const h of armor.view.hideSets) if (h.active) push(h.source, h.effects);
+    for (const h of armor.view.hideSets)
+      if (h.active) push(h.source, h.effects);
     const active = new Set<string>();
     for (const p of armor.view.parts) {
       if (p?.skill) active.add(p.skill.source);
@@ -589,6 +590,10 @@ export async function simPlan(
     roots,
     track: track.slice(0, 6),
     weaponType: w.weaponType,
+    target: {
+      enemyClass: b.target?.enemyClass ?? "any",
+      species: b.target?.species ?? "any",
+    },
   };
   return { input, effects, trackNames };
 }

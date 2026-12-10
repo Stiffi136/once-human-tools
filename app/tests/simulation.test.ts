@@ -611,7 +611,7 @@ describe.skipIf(!haveGameData)("simulation of real weapons", () => {
 
   it("keeps old builds: the simulation settings get defaults", () => {
     const b = restoreBuild({ weaponId: "13512301" });
-    expect(b.sim.view).toBe("average");
+    expect("view" in b.sim).toBe(false);
     expect(b.sim.mode).toBe("expected");
     expect(simSettingsOf(b).duration).toBe(60);
   });

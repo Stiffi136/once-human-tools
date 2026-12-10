@@ -7,6 +7,7 @@ import { ITEM_QUALITY, qualityOf } from "../common/quality";
 import { Button } from "../ui";
 import { fieldClass } from "./effect-controls";
 import type { BuildEvalSim } from "./sim-calc";
+import { targetLabeler } from "./target-labels";
 
 /** Value of the build on screen in the build selection. */
 export const COMPARE_CURRENT = "current";
@@ -49,6 +50,9 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
   const signed = (x: number, digits: number) =>
     `${x > 0 ? "+" : "−"}${fn(Math.abs(x), { maximumFractionDigits: digits })}`;
   const points = t("calc.cmp.points@@pp");
+  const tl = targetLabeler();
+  const pctText = (x: number) =>
+    `${fn(x * 100, { maximumFractionDigits: 1 })} %`;
 
   /** One line: values of A and B, difference absolute and in percent, coloured. */
   const row = (
@@ -137,6 +141,14 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
           <span class="text-muted-foreground text-pretty">
             <span class="text-foreground">{t("cradle.heading@@Cradle")}:</span>{" "}
             {e.cradle?.length ? e.cradle.join(", ") : "–"}
+          </span>
+          <span class="text-muted-foreground text-pretty">
+            <span class="text-foreground">
+              {t("calc.target.heading@@Target")}:
+            </span>{" "}
+            {e.numbers.input.target
+              ? tl.summary(e.numbers.input.target, pctText)
+              : tl.preset.dummy}
           </span>
         </>
       ) : (
@@ -250,13 +262,45 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
               </tr>
             </thead>
             <tbody>
-              {group(t("calc.cmp.dps@@Damage per second"))}
+              {group(t("calc.cmp.simDps@@Damage per second (simulation)"))}
+              {row(
+                t("calc.sim.dps@@Simulated DPS"),
+                sa?.dps,
+                sb?.dps,
+                "number",
+                true,
+              )}
+              {row(
+                t("calc.sim.totalDamage@@Total damage"),
+                sa?.total,
+                sb?.total,
+              )}
+              {row(
+                t("calc.weapon@@Weapon"),
+                simDps(sa, "weapon"),
+                simDps(sb, "weapon"),
+              )}
+              {row(
+                t("calc.keyword@@Keyword"),
+                simDps(sa, "keyword"),
+                simDps(sb, "keyword"),
+              )}
+              {row(
+                t("calc.sim.dot@@Damage over time"),
+                simDps(sa, "dot"),
+                simDps(sb, "dot"),
+              )}
+              {row(
+                t("calc.sim.extra@@Extra triggers"),
+                simDps(sa, "extra"),
+                simDps(sb, "extra"),
+              )}
+
+              {group(t("calc.avg.heading@@Without special mechanics"))}
               {row(
                 t("calc.kw.totalBurst@@Total burst DPS"),
                 a?.r.totalBurstDps,
                 b?.r.totalBurstDps,
-                "number",
-                true,
               )}
               {row(
                 t("calc.kw.totalSustained@@Total sustained DPS"),
@@ -286,52 +330,19 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
                 b ? (b.r.keyword?.sustainedDps ?? 0) : undefined,
               )}
               {row(
-                t("calc.cmp.keywordShare@@Keyword share of burst DPS"),
-                a && a.r.totalBurstDps > 0
-                  ? (a.r.keyword?.burstDps ?? 0) / a.r.totalBurstDps
+                t(
+                  "calc.cmp.mechanics@@Special mechanics (simulation vs. average)",
+                ),
+                sa && a && a.r.totalSustainedDps > 0
+                  ? sa.dps / a.r.totalSustainedDps - 1
                   : undefined,
-                b && b.r.totalBurstDps > 0
-                  ? (b.r.keyword?.burstDps ?? 0) / b.r.totalBurstDps
+                sb && b && b.r.totalSustainedDps > 0
+                  ? sb.dps / b.r.totalSustainedDps - 1
                   : undefined,
                 "percent",
                 false,
                 true,
               )}
-
-              {(sa || sb) &&
-                group(t("calc.cmp.sim@@Simulation (DPS over the fight)"))}
-              {(sa || sb) &&
-                row(
-                  t("calc.sim.dps@@Simulated DPS"),
-                  sa?.dps,
-                  sb?.dps,
-                  "number",
-                  true,
-                )}
-              {(sa || sb) &&
-                row(
-                  t("calc.weapon@@Weapon"),
-                  simDps(sa, "weapon"),
-                  simDps(sb, "weapon"),
-                )}
-              {(sa || sb) &&
-                row(
-                  t("calc.keyword@@Keyword"),
-                  simDps(sa, "keyword"),
-                  simDps(sb, "keyword"),
-                )}
-              {(sa || sb) &&
-                row(
-                  t("calc.sim.dot@@Damage over time"),
-                  simDps(sa, "dot"),
-                  simDps(sb, "dot"),
-                )}
-              {(sa || sb) &&
-                row(
-                  t("calc.sim.extra@@Extra triggers"),
-                  simDps(sa, "extra"),
-                  simDps(sb, "extra"),
-                )}
 
               {group(t("calc.hits@@Damage per hit"))}
               {row(t("calc.normal@@Normal hit"), a?.r.normal, b?.r.normal)}
@@ -393,9 +404,21 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
                 "percent",
               )}
               {row(
-                t("calc.enemyDmg@@DMG vs enemy type"),
+                t("calc.enemyDmgTarget@@DMG vs this target"),
                 a?.eff.enemyDmg,
                 b?.eff.enemyDmg,
+                "percent",
+              )}
+              {row(
+                t("calc.vsStatusDmg@@DMG vs status (by uptime)"),
+                a?.eff.vsStatusDmg,
+                b?.eff.vsStatusDmg,
+                "percent",
+              )}
+              {row(
+                t("calc.bucket.finalDmg@@Final DMG"),
+                a?.eff.finalDmg,
+                b?.eff.finalDmg,
                 "percent",
               )}
               {row(

@@ -118,6 +118,8 @@ import {
   type SlotView,
 } from "./mod-view";
 import { ResultPanel } from "./result-panel";
+import { TargetPanel } from "./target-panel";
+import { STATUS_OF_KEYWORD } from "../../lib/target";
 import {
   simOfBuild,
   simulateView,
@@ -434,7 +436,9 @@ export const Calculator = component$(() => {
     );
   });
 
-  // combat simulation of the build on screen (only in the simulation view)
+  // combat simulation of the build on screen: the result shows it. It waits a moment after
+  // an input, so fast typing runs it once (a run of 60 s takes a few ms; many random runs
+  // go to a web worker, see lib/run-sim.ts)
   useTask$(async ({ track, cleanup }) => {
     const w = track(() => selected.value);
     const tv = track(() => traitView.value);
@@ -445,12 +449,14 @@ export const Calculator = component$(() => {
     const cradle = track(() => cradleCtx.value);
     const json = track(() => JSON.stringify(build));
     const b = JSON.parse(json) as BuildData;
-    if (!w || !kw || b.sim.view !== "sim") {
+    if (!w || !kw) {
       simView.value = null;
       return;
     }
     let stale = false;
     cleanup(() => (stale = true));
+    await new Promise((r) => setTimeout(r, 120));
+    if (stale) return;
     const r = await simulateView(
       { keywords: kw, mods: mods ?? null },
       w,
@@ -752,6 +758,33 @@ export const Calculator = component$(() => {
   const wd = weapons.value;
   const res = result.value;
   const kwName = traitView.value?.keyword ? traitView.value.keywordName : "";
+  // target section: DMG vs the target, and the status of the keyword on the target
+  const enemyPct = res ? p1(res.eff.enemyDmg) : "";
+  const targetSummary =
+    res && res.eff.enemyDmg !== 0
+      ? t("calc.target.summary@@DMG vs target +{{enemyPct}}", {
+          enemyPct: enemyPct,
+        })
+      : "";
+  const kwStatus = traitView.value?.keyword
+    ? STATUS_OF_KEYWORD[traitView.value.keyword]
+    : undefined;
+  const simShare =
+    kwStatus && simView.value
+      ? p1(simView.value.statusShare[kwStatus] ?? 0)
+      : "";
+  const avgShare = kwStatus && res ? p1(res.r.statusShare[kwStatus] ?? 0) : "";
+  const keywordStatusText = !kwStatus
+    ? ""
+    : simShare
+      ? t(
+          "calc.target.kwStatusSim@@{{kwName}} of your weapon: on the target {{simShare}} of the fight (simulation), {{avgShare}} in the average model.",
+          { kwName: kwName, simShare: simShare, avgShare: avgShare },
+        )
+      : t(
+          "calc.target.kwStatusAvg@@{{kwName}} of your weapon: on the target {{avgShare}} of the time (average model).",
+          { kwName: kwName, avgShare: avgShare },
+        );
   const psiArmor = n0(armorResult.value.psiIntensity);
   const psiTotal = n0(res?.psi ?? armorResult.value.psiIntensity);
   const trig = traitView.value?.trigger;
@@ -1080,9 +1113,16 @@ export const Calculator = component$(() => {
             labels={bucketLabels(bucketLabel)}
           />
 
-          {/* 4: manual bonuses */}
+          {/* 4: target */}
+          <TargetPanel
+            target={build.target}
+            summary={targetSummary}
+            keywordStatus={keywordStatusText}
+          />
+
+          {/* 5: manual bonuses */}
           <Section
-            step="4"
+            step="5"
             title={t("calc.bonuses@@Bonuses")}
             hint={t(
               "calc.bonusHint@@Add your bonuses from calibrations, buffs and effects the calculator cannot read. They add to the values of the weapon, the mods, the armor and the cradle.",
@@ -1135,12 +1175,12 @@ export const Calculator = component$(() => {
                 />
                 <NumberField
                   id="b-en"
-                  label={t("calc.enemyDmg@@DMG vs enemy type")}
+                  label={t("calc.enemyDmgTarget@@DMG vs this target")}
                   unit="%"
                   store={build.bonuses}
                   field="enemyDmg"
                   hint={t(
-                    "calc.enemyHint@@DMG against the kind of enemy you fight (normal, elite, boss). It counts once.",
+                    "calc.enemyTargetHint@@DMG against the target you chose (its class or species) from sources the calculator cannot read. It always counts: it is meant for the target in section 4.",
                   )}
                 />
                 <NumberField
@@ -1154,7 +1194,7 @@ export const Calculator = component$(() => {
             </fieldset>
             <fieldset class="flex flex-col gap-2">
               <legend class="pb-2 text-xs font-semibold tracking-wide uppercase">
-                {t("calc.group.target@@Target")}
+                {t("calc.group.hits@@Hits")}
               </legend>
               <div class="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-2.5">
                 <NumberField
@@ -1258,6 +1298,7 @@ export const Calculator = component$(() => {
           other={link.compare ? evalB.value : null}
           simSettings={build.sim}
           sim={simView.value}
+          simUnavailable={unreadable.value.includes("keywords")}
           otherSim={link.compare ? (evalB.value?.sim ?? null) : null}
           weakspotDefault={build.bonuses.weakspotHitRate}
         >

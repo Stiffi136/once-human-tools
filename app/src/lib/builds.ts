@@ -3,9 +3,11 @@
  * migration of older settings, and the export / import as JSON.
  *
  * A build is everything the calculator needs: the weapon (tier, stars), the mods of the 7
- * slots, the 6 armor parts (with their hides), the cradle overrides, the effect settings and
- * the manual bonuses. It is plain JSON. Fields added later (hides, cradle, simulation) are
- * optional in stored data: older builds get the defaults.
+ * slots, the 6 armor parts (with their hides), the cradle overrides, the effect settings,
+ * the manual bonuses and the target. It is plain JSON. Fields added later (hides, cradle,
+ * simulation, target) are optional in stored data: older builds get the defaults (the
+ * default target is the training dummy of older versions, so their numbers stay the same).
+ * Removed fields are ignored (sim.view: the result always shows the simulation now).
  *
  * localStorage keys (the number is the format version of that key):
  *   oh-current-v2    the build in the calculator, the saved build it belongs to, the comparison
@@ -20,6 +22,7 @@
 import { ARMOR_SLOTS, type ArmorSlot } from "./armor";
 import type { EffectSetting } from "./buff-effects";
 import { MOD_SLOTS, type ModelBucket, type ModSlot } from "./mods";
+import { ENEMY_CLASSES, SPECIES, TARGET_STATUSES, type EnemyClass, type Species, type TargetStatus } from "./target";
 
 // ---------------------------------------------------------------- build data
 
@@ -225,10 +228,12 @@ export function restoreBonuses(raw: unknown): Bonuses {
   return out;
 }
 
-/** Settings of the combat simulation of a build (numbers as typed; see lib/simulation.ts). */
+/**
+ * Settings of the combat simulation of a build (numbers as typed; see lib/simulation.ts).
+ * The result always shows the simulation; older builds had a field "view" ("average" or
+ * "sim"): it is dropped.
+ */
 export interface SimSettingsState {
-  /** Which numbers the result shows: the averages or the simulation. */
-  view: "average" | "sim";
   /** Seconds. */
   duration: string;
   /** Hit rate in %. */
@@ -242,7 +247,6 @@ export interface SimSettingsState {
 }
 
 export const DEFAULT_SIM: SimSettingsState = {
-  view: "average",
   duration: "60",
   hitRate: "100",
   weakspotRate: "",
@@ -254,13 +258,85 @@ export const DEFAULT_SIM: SimSettingsState = {
 export function restoreSim(raw: unknown): SimSettingsState {
   const out = { ...DEFAULT_SIM };
   if (!isObject(raw)) return out;
-  if (raw.view === "sim" || raw.view === "average") out.view = raw.view;
   if (raw.mode === "random" || raw.mode === "expected") out.mode = raw.mode;
   for (const k of ["duration", "hitRate", "weakspotRate", "runs"] as const) {
     const v = raw[k];
     if (typeof v === "string") out[k] = v;
     else if (typeof v === "number" && Number.isFinite(v)) out[k] = String(v);
   }
+  return out;
+}
+
+/** Number inputs of the target (percent as typed; partRate: damage of the hit body part in %). */
+export type TargetNumber =
+  | "damageReduction"
+  | "physicsResist"
+  | "blazeResist"
+  | "frostResist"
+  | "shockResist"
+  | "blastResist"
+  | "weaponResist"
+  | "statusResist"
+  | "critDmgReduction"
+  | "weakspotDmgReduction"
+  | "partRate";
+
+export const TARGET_NUMBERS: TargetNumber[] = [
+  "damageReduction",
+  "physicsResist",
+  "blazeResist",
+  "frostResist",
+  "shockResist",
+  "blastResist",
+  "weaponResist",
+  "statusResist",
+  "critDmgReduction",
+  "weakspotDmgReduction",
+  "partRate",
+];
+
+/** The target of a build (see lib/target.ts). */
+export type TargetState = Record<TargetNumber, string> & {
+  /** Enemy class; "any": not set, the highest enemy-type bonus counts (as in older versions). */
+  enemyClass: EnemyClass;
+  species: Species;
+  /** Statuses that the target always has. */
+  statuses: TargetStatus[];
+};
+
+/** The training dummy: class and species not set, no reduction, no resistance, body part 100 %. */
+export const DEFAULT_TARGET: TargetState = {
+  enemyClass: "any",
+  species: "any",
+  damageReduction: "0",
+  physicsResist: "0",
+  blazeResist: "0",
+  frostResist: "0",
+  shockResist: "0",
+  blastResist: "0",
+  weaponResist: "0",
+  statusResist: "0",
+  critDmgReduction: "0",
+  weakspotDmgReduction: "0",
+  partRate: "100",
+  statuses: [],
+};
+
+export const defaultTarget = (): TargetState => ({ ...DEFAULT_TARGET, statuses: [] });
+
+/** Restore the target (missing in builds of older versions: the training dummy). */
+export function restoreTarget(raw: unknown): TargetState {
+  const out = defaultTarget();
+  if (!isObject(raw)) return out;
+  if (ENEMY_CLASSES.includes(raw.enemyClass as EnemyClass)) out.enemyClass = raw.enemyClass as EnemyClass;
+  if (SPECIES.includes(raw.species as Species)) out.species = raw.species as Species;
+  for (const k of TARGET_NUMBERS) {
+    const v = raw[k];
+    if (typeof v === "string") out[k] = v;
+    else if (typeof v === "number" && Number.isFinite(v)) out[k] = String(v);
+  }
+  if (Array.isArray(raw.statuses))
+    out.statuses = TARGET_STATUSES.filter((s) => (raw.statuses as unknown[]).includes(s));
   return out;
 }
 
@@ -278,6 +354,8 @@ export interface BuildData {
   cradle: CradleState;
   /** Combat simulation (added later: older builds get the defaults). */
   sim: SimSettingsState;
+  /** The target (added later: older builds get the training dummy). */
+  target: TargetState;
 }
 
 export const defaultBuild = (): BuildData => ({
@@ -289,6 +367,7 @@ export const defaultBuild = (): BuildData => ({
   armor: defaultArmorState(),
   cradle: defaultCradleState(),
   sim: { ...DEFAULT_SIM },
+  target: defaultTarget(),
 });
 
 /** A complete, independent build from stored or imported data (broken parts get defaults). */
@@ -303,6 +382,7 @@ export function restoreBuild(raw: unknown): BuildData {
   out.armor = restoreArmorState(raw.armor);
   out.cradle = restoreCradleState(raw.cradle);
   out.sim = restoreSim(raw.sim);
+  out.target = restoreTarget(raw.target);
   return out;
 }
 
