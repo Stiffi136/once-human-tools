@@ -66,6 +66,20 @@ interface Tree {
 
 const num = (v: Value | undefined, d = 0): number => (typeof v === "number" ? v : Number(v ?? d) || d);
 
+/** Value of a "weaponType" condition for melee weapons (ranged weapons use their weapon_type 1..8). */
+export const MELEE_WEAPON = 100;
+
+/**
+ * Whether an effect holds for a weapon type (weapon_prototype_data.weapon_type): the effect has
+ * no weapon conditions, or one of them names this type ("while holding a pistol or an LMG").
+ * Unknown weapon (0) or conditions without a type: true (the user decides).
+ */
+export function weaponTypeOk(e: { conditions: Condition[] }, weaponType: number): boolean {
+  const typed = e.conditions.filter((c) => c.id === "weaponType" && !!c.value);
+  if (!weaponType || !typed.length) return true;
+  return typed.some((c) => c.value === weaponType);
+}
+
 /** Condition id of a checker type (trigger_checker[].type, condition[].type). */
 function checkerCondition(c: Obj, selfBuff: number): Condition | null {
   const type = String(c.type ?? "");
@@ -107,6 +121,12 @@ function checkerCondition(c: Obj, selfBuff: number): Condition | null {
       return { id: "shield" };
     case "attacker_hit_angle_checker":
       return { id: "behind" };
+    case "hold_item_check": {
+      // the held weapon: hold_type 1 = gun with hold_sub_type = weapon_type (1 pistol … 8 heavy), 2 = melee
+      if (p.check_negate) return { id: "weaponType" };
+      const kind = num(p.hold_type);
+      return { id: "weaponType", value: kind === 1 ? num(p.hold_sub_type) : kind === 2 ? MELEE_WEAPON : 0 };
+    }
     default:
       return { id: type || "other" };
   }
@@ -285,7 +305,7 @@ export class BuffEvaluator {
     let r = this.results.get(key);
     if (!r) {
       r = run().then(({ effects, unresolved }) => {
-        const merged = mergeEffects(effects);
+        const merged = mergeEffects(sumRandomShares(effects));
         const auto = merged.some((e) => e.bucket !== "other" && e.target === "self");
         return { kind: auto ? "auto" : "text", effects: merged, unresolved };
       });
@@ -450,6 +470,9 @@ export class BuffEvaluator {
         fixed = 0;
       }
       const extraCond = targetCondition(attr);
+      // a branch of a random choice counts with its share (the expected value)
+      fixed *= curShare;
+      perStack *= curShare;
       effects.push({
         attr,
         bucket,
@@ -461,16 +484,19 @@ export class BuffEvaluator {
         // a vulnerability debuff on the target raises our damage; keyword attributes are
         // attributes of the attacker (the holder of a keyword sub-buff is not always clear)
         target: attr === "hurt_deepen_rate" || (link && bucket.startsWith("kw.")) ? "self" : target,
-        source: `${buffId}:${curNode}`,
+        // the branches of one random node share a source: their shares add up (see sumRandomShares)
+        source: curShare < 1 ? `${buffId}:r${curShareNode}` : `${buffId}:${curNode}`,
       });
     };
 
     let curNode = 0;
+    let curShare = 1;
+    let curShareNode = 0;
     const gate = link?.gate ?? 0;
     const visited = new Set<string>();
     const casts: Promise<void>[] = [];
     // gated: on a path behind the check "gate buff exists" (always true without a gate)
-    const walk = (id: number, conds: Condition[], gated: boolean) => {
+    const walk = (id: number, conds: Condition[], gated: boolean, share = 1, shareNode = 0) => {
       const key = `${id}/${gated}`;
       if (visited.has(key)) return;
       visited.add(key);
@@ -484,6 +510,8 @@ export class BuffEvaluator {
       const here = own ? dedupe([...conds, ...own]) : conds;
 
       curNode = id;
+      curShare = share;
+      curShareNode = shareNode;
       if (gated) {
         switch (type) {
           case "NodeChangeAttr": {
@@ -572,17 +600,29 @@ export class BuffEvaluator {
               if (!r.effects.length && r.unresolved && lv !== given) {
                 r = await this.collect(sub, given, here, t, depth + 1, seen, subLink, subCaster);
               }
-              effects.push(...r.effects);
+              effects.push(
+                ...(share < 1
+                  ? r.effects.map((e) => ({
+                      ...e,
+                      value: e.value * share,
+                      perStack: e.perStack * share,
+                      source: `${buffId}:r${shareNode}`,
+                    }))
+                  : r.effects),
+              );
               if (r.unresolved && gated) unresolved = true;
             }),
           );
         }
       }
       const nextGated = gated || opensGate;
+      const branchShare = randomShares(type, p);
       for (const out in n.event_action ?? {}) {
         // a gate check only opens its "True" branch
         const g = opensGate && out === "False" ? gated : nextGated;
-        for (const next of n.event_action![out] ?? []) walk(next, here, g);
+        const s = branchShare?.[out];
+        for (const next of n.event_action![out] ?? [])
+          walk(next, here, g, s === undefined ? share : share * s, s === undefined ? shareNode : id);
       }
     };
 
@@ -621,6 +661,57 @@ function dedupe(conds: Condition[]): Condition[] {
     seen.add(k);
     return true;
   });
+}
+
+/**
+ * Share of each branch of a random choice: NodeBuffRandomTask picks process_k with the weight
+ * probability_dict[k]; NodeBuffRandomSelectTask picks random_num of the random_nodes_dict
+ * branches with equal chance. Null for other nodes.
+ */
+function randomShares(type: string, p: Obj): Record<string, number> | null {
+  if (type === "NodeBuffRandomTask") {
+    const dict = (p.probability_dict ?? {}) as Obj;
+    const total = Object.values(dict).reduce<number>((s, v) => s + Math.max(0, num(v)), 0);
+    if (!total) return null;
+    const out: Record<string, number> = {};
+    for (const k in dict) out[`process_${k}`] = Math.max(0, num(dict[k])) / total;
+    return out;
+  }
+  if (type === "NodeBuffRandomSelectTask") {
+    const keys = Object.keys((p.random_nodes_dict ?? {}) as Obj);
+    if (!keys.length) return null;
+    const share = Math.min(1, Math.max(1, num(p.random_num, 1)) / keys.length);
+    const out: Record<string, number> = {};
+    for (const k of keys) out[`process_${k}`] = share;
+    return out;
+  }
+  return null;
+}
+
+/**
+ * Add up the branches of a random choice that change the same attribute in the same way
+ * (Golden Wool: Weapon DMG 0 %, 2 % … 12 % at random every second = 6 % on average).
+ */
+function sumRandomShares(list: AttrEffect[]): AttrEffect[] {
+  const out: AttrEffect[] = [];
+  const byKey = new Map<string, AttrEffect>();
+  for (const e of list) {
+    if (!/:r\d+$/.test(e.source ?? "")) {
+      out.push(e);
+      continue;
+    }
+    const key = JSON.stringify({ ...e, value: 0, perStack: e.perStack ? 1 : 0 });
+    const prev = byKey.get(key);
+    if (prev) {
+      prev.value += e.value;
+      prev.perStack += e.perStack;
+    } else {
+      const copy = { ...e };
+      byKey.set(key, copy);
+      out.push(copy);
+    }
+  }
+  return out;
 }
 
 /** Drop exact duplicates (the same sub-buff cast from two places with the same trigger). */
@@ -701,4 +792,44 @@ function entryEffectOwn(ev: BuffEvaluator, entry: EntryLike): Promise<BuffEffect
   }
   if (entry.buffId) return ev.evaluate(entry.buffId, entry.level);
   return Promise.resolve({ kind: "text", effects: [], unresolved: false });
+}
+
+/**
+ * Conditions that only say how a buff is started (event triggers). The evaluator reports one effect
+ * per start path (e.g. "after a reload" and "after using a syringe" for the same Bastille buff);
+ * these are alternatives for the same value, not additive.
+ */
+const TRIGGER_IDS = new Set([
+  "hit",
+  "kill",
+  "hurt",
+  "death",
+  "reload",
+  "keyword",
+  "item",
+  "counter",
+  "buff",
+  "use_heal_item_pre_effect_check",
+  "scene_checker",
+  "skill_checker",
+  "on_air_dist_trigger",
+]);
+
+const OBSCURE_IDS = new Set(["use_heal_item_pre_effect_check", "scene_checker", "skill_checker", "on_air_dist_trigger"]);
+
+/** Merge effects with the same numbers and the same non-trigger conditions: they are alternative start paths. */
+export function dedupeAlternatives(list: AttrEffect[]): AttrEffect[] {
+  const out = new Map<string, AttrEffect>();
+  for (const e of list) {
+    const rest = e.conditions
+      .filter((c) => !TRIGGER_IDS.has(c.id))
+      .map((c) => `${c.id}/${c.value ?? ""}`)
+      .sort();
+    const key = [e.attr, e.value, e.perStack, e.maxStacks, e.duration, e.target, ...rest].join("|");
+    const prev = out.get(key);
+    // keep the most general path: fewest conditions, then ids that have a readable label
+    const score = (x: AttrEffect) => x.conditions.length * 10 + x.conditions.filter((c) => OBSCURE_IDS.has(c.id)).length;
+    if (!prev || score(e) < score(prev)) out.set(key, e);
+  }
+  return [...out.values()];
 }

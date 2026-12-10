@@ -245,7 +245,7 @@ export type ModSlot = "weapon" | "helmet" | "mask" | "top" | "gloves" | "bottoms
 export const MOD_SLOTS: ModSlot[] = ["weapon", "helmet", "mask", "top", "gloves", "bottoms", "shoes"];
 
 /** mod_apply_range_data.apply_list item types of armor (21 helmet … 27 mask). */
-const ARMOR_SLOT: Record<number, ModSlot> = { 21: "helmet", 22: "top", 23: "bottoms", 24: "shoes", 25: "gloves", 27: "mask" };
+export const ARMOR_SLOT: Record<number, ModSlot> = { 21: "helmet", 22: "top", 23: "bottoms", 24: "shoes", 25: "gloves", 27: "mask" };
 
 /** One affix of a sub-attribute (direct attribute change). */
 export interface ModAttr {
