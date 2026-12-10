@@ -195,8 +195,10 @@ export interface PartView {
     kind: "auto" | "text";
     effects: EffectView[];
     source: string;
-    /** Bonus on the base HP and Psi Intensity of the part (fraction; assumption, see hides.ts). */
+    /** Bonus on the base HP and Psi Intensity of the part (fraction, from the game data; see hides.ts). */
     statBonus: number;
+    /** The bonus is the fallback (global parameters missing in the cache), not from the game data. */
+    statBonusAssumed: boolean;
   } | null;
 }
 
@@ -320,6 +322,7 @@ export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
         effects: effectViews(hs),
         source: hs,
         statBonus: h.statBonus,
+        statBonusAssumed: !!ctx.data.hides?.bonusAssumed,
       };
     }
   });

@@ -13,7 +13,8 @@ import {
 } from "../src/lib/armor";
 import { BuffEvaluator, type AttrEffect } from "../src/lib/buff-effects";
 import {
-  HIDE_QUALITY_BONUS,
+  HIDE_QUALITY_BONUS_FALLBACK,
+  hideBonusFromParams,
   hideStatBonus,
   loadHides,
   type HideData,
@@ -69,8 +70,42 @@ describe.skipIf(!haveGameData)("hides from the game data", () => {
     const helmet = h.effects.helmet!;
     expect(en(helmet.text)).toBe("Crit DMG Reduction +10%.");
     expect(helmet.effect.kind).toBe("text");
-    // legendary hide: +40 % base HP and Psi Intensity (assumption)
-    expect(h.statBonus).toBe(HIDE_QUALITY_BONUS[4]);
+    // legendary hide: +40 % base HP and Psi Intensity (global parameters of the game)
+    expect(h.statBonus).toBe(0.4);
+  });
+
+  it("reads the stat bonus per quality from the game's global parameters", async () => {
+    expect(data.bonusAssumed).toBe(false);
+    // craft_make_basic_attribute_{hp,chaogan}_bonus_<quality> of game_common/data/global_params_data
+    const gp = (await getTable("module/global_params_data")) as {
+      data: Record<string, { value: number }>;
+    };
+    for (const q of [1, 2, 3, 4]) {
+      expect(gp.data[`craft_make_basic_attribute_hp_bonus_${q}`].value).toBe(
+        gp.data[`craft_make_basic_attribute_chaogan_bonus_${q}`].value,
+      );
+    }
+    const bonus = [1, 2, 3, 4].map(
+      (q) =>
+        data.hides.find((h) => h.subType === 31 && h.quality === q)?.statBonus,
+    );
+    expect(bonus).toEqual([0.16, 0.25, 0.33, 0.4]);
+    // fabrics and other items get no bonus
+    const other = data.hides.filter((h) => h.subType !== 31);
+    expect(other.length).toBeGreaterThan(0);
+    expect(other.every((h) => h.statBonus === 0)).toBe(true);
+  });
+
+  it("falls back to the reported values and says so if the module is missing", async () => {
+    const noModule = (name: string) =>
+      name.startsWith("module/")
+        ? Promise.reject(new Error("not in the cache"))
+        : getTable(name);
+    const d = await loadHides(noModule, new BuffEvaluator(getTable));
+    expect(d.bonusAssumed).toBe(true);
+    expect(d.byId.get("30310119")!.statBonus).toBe(
+      HIDE_QUALITY_BONUS_FALLBACK[4],
+    );
   });
 
   it("Golden Wool: the random split counts with its average (6 % + 6 %)", async () => {
@@ -90,6 +125,46 @@ describe.skipIf(!haveGameData)("hides from the game data", () => {
     expect(crit).toHaveLength(1);
     expect(crit[0].value).toBeCloseTo(0.05, 6);
     expect(crit[0].conditions.map((c) => c.id)).toEqual(["combat"]);
+  });
+});
+
+describe("hide bonus from the global parameters", () => {
+  const params = (hp: number[], psi: number[]) => ({
+    data: {
+      ...Object.fromEntries(
+        hp.map((v, i) => [
+          `craft_make_basic_attribute_hp_bonus_${i + 1}`,
+          { value: v },
+        ]),
+      ),
+      ...Object.fromEntries(
+        psi.map((v, i) => [
+          `craft_make_basic_attribute_chaogan_bonus_${i + 1}`,
+          { value: v },
+        ]),
+      ),
+      other_param: { value: 5 },
+    },
+  });
+
+  it("reads the factor per quality", () => {
+    const r = hideBonusFromParams(params([0.1, 0.2], [0.1, 0.2]))!;
+    expect(r.bonus).toEqual({ 1: 0.1, 2: 0.2 });
+    expect(r.split).toEqual([]);
+    expect(hideStatBonus({ quality: 2, subType: 31 }, r.bonus)).toBe(0.2);
+    expect(hideStatBonus({ quality: 2, subType: 36 }, r.bonus)).toBe(0);
+    expect(hideStatBonus({ quality: 3, subType: 31 }, r.bonus)).toBe(0);
+  });
+
+  it("reports qualities where HP and Psi Intensity differ", () => {
+    const r = hideBonusFromParams(params([0.1, 0.2], [0.1, 0.3]))!;
+    expect(r.split).toEqual([2]);
+  });
+
+  it("gives null without the parameters", () => {
+    expect(hideBonusFromParams({})).toBeNull();
+    expect(hideBonusFromParams(undefined)).toBeNull();
+    expect(hideBonusFromParams({ data: { x: { value: 1 } } })).toBeNull();
   });
 });
 

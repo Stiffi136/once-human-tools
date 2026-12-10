@@ -98,7 +98,7 @@ describe.skipIf(!haveGameData)("numbers of a build", () => {
     const build = migrateLegacy(CALCULATOR, ARMOR)!;
     const base = (await evaluateBuild(g, build))!;
     // Dreamfused Wool in the mask: Status DMG +4 %, doubled in the Dream Zone (both on);
-    // legendary: base HP and Psi Intensity of the mask +40 % (assumption)
+    // legendary: base HP and Psi Intensity of the mask +40 % (global parameters of the game)
     build.armor.slots.find((s) => s.slot === "mask")!.hide = "30310128";
     // Heavy Weapon Mastery (shotguns: +15 % Weapon and Status DMG), Status Enhancement
     // (+15 % Status DMG), Light Weapon Mastery (not for shotguns: 0)

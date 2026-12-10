@@ -357,31 +357,42 @@ Fox Skin (Crit Rate +5 % out of combat).
 ### HP and Psi Intensity of the part
 
 The item texts say that a hide raises the HP and the Psi Intensity of the crafted part by its
-quality ("Basic … fundamental boost", "Lore-quality … Epic-level HP"). **The numbers are not
-in the client data.** Searched: `forge_choice_material_data` (no stat fields), `forge_data`
-(`attrs` empty for armor), `equip_data` / `equip_origin_data` (one item and one stat row per
-blueprint and tier, no quality variants), `equip_blueprint_attr_data` (stars), `affix_rand_*`
-and `gun_blueprint_terms_pool` (the percent affixes A0201 "Gear HP Bonus" and D4102 "Current
-Gear Psi Intensity Bonus" exist, but only in random pools and blueprint terms), `armor_star_param`,
-`equip_global_params_data`, and the strings of `ForgeDataHelper`, `EquipHelper`, `ItemHelper`.
-The bonus is probably computed on the server.
+quality ("Basic … fundamental boost", "Lore-quality … Epic-level HP"). The numbers are not in a
+bindict table (searched: `forge_choice_material_data`, `forge_data`, `equip_data`,
+`equip_origin_data`, `equip_blueprint_attr_data`, `affix_rand_*`, `armor_star_param`,
+`equip_global_params_data`), but in the global parameters, which are a plain Python module:
+`game_common/data/global_params_data.pyc` (read by `pymodule.ts`, see `data-format.md`,
+"Python modules"; cache key `module/global_params_data`). The game reads them in
+`ui/data_model/UIEquipCraftPCDataModel._craft_make_get_equip_affix_val_by_quality` (also
+`UICarryWithProduceDataModel`; caller `EquipMakeRightPartPC.refresh_base_info`, affixes A02 and
+D41), per `item_data.quality` of the hide:
 
-The calculator uses the values that players report (meta-builds.net codex: "Basic +15 %, Epic
-+30 %, Legendary +40 %, Legendary confirmed"); quality 2 is not reported and set to +20 %:
+| Parameter (`data[<name>]["value"]`) | Quality 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| `craft_make_basic_attribute_hp_bonus_<q>` (HP, A0200) | 0.16 | 0.25 | 0.33 | 0.40 |
+| `craft_make_basic_attribute_chaogan_bonus_<q>` (Psi Intensity, D4100) | 0.16 | 0.25 | 0.33 | 0.40 |
 
 ```
 part HP  = HP(tier, star)  × (1 + b)      part Psi = Psi(tier, star) × (1 + b)
-b = HIDE_QUALITY_BONUS[hide quality] = {1: 0.15, 2: 0.20, 3: 0.30, 4: 0.40}, only hides and furs (sub_type 31)
+b = the parameter of the hide's quality, only hides and furs (sub_type 31)
 ```
 
-The Psi Intensity goes into the sum of the parts (the base of status damage) like the Psi
-Intensity of the parts; the HP is shown at the part and in the sum (for HP conditions later).
-The panel marks the values as an assumption.
+(The values that players reported, +15 / +30 / +40 % for Basic / Epic / Legendary, were close
+but not exact; the Rare value was a guess.) HP and Psi Intensity have separate parameters;
+the app uses one factor for both because the values are equal (`tests/hides.test.ts` checks it;
+`hideBonusFromParams` lists a quality where they differ in `split`). The Psi Intensity goes into
+the sum of the parts (the base of status damage) like the Psi Intensity of the parts; the HP is
+shown at the part and in the sum (for HP conditions later).
+
+Without the module in the cache (data read by an older version, or the module cannot be read)
+`HIDE_QUALITY_BONUS_FALLBACK` ({1: 0.15, 2: 0.20, 3: 0.30, 4: 0.40}) is used, and the panel marks
+the values as an assumption (`HideData.bonusAssumed`); reading the game data again fixes it.
 
 ### Assumptions and open points
 
-- The HP / Psi Intensity bonus (above): assumed numbers, quality 2 guessed, not verified in game.
-  Fabrics (Velvet, Starfall Down) and items (Blanket, Machine Core …) get no bonus.
+- The HP / Psi Intensity bonus (above) comes from the game data; not compared with the in-game
+  craft screen. Fabrics (Velvet, Starfall Down) and items (Blanket, Machine Core …) get no bonus
+  (assumed from the item texts: only `sub_type` 31 gets it).
 - A hide belongs to the part: the build keeps it per armor slot (`hide`), the inventory per armor
   item. A hide without an effect for the slot does not count.
 - Same as for armor: all effects on by default (also "in the Dream Zone" and "HP below 30 %"

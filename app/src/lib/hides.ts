@@ -15,12 +15,13 @@
  *   item_data[item_id]                  -> name, quality, icon, sub_type (31 hide, 36 fabric, 42 item)
  *   buff/buff_data, buff_level_data     -> the effect tree (BuffEvaluator)
  *
- * Base stat bonus (HP and Psi Intensity of the part): the item texts say that a hide raises
- * the HP and the Psi Intensity of the crafted part by its quality ("Basic … fundamental boost",
- * "Lore-quality … Epic-level HP"). No client table has the numbers (checked: forge_choice_
- * material_data, forge_data, equip_data, equip_origin_data, affix_rand_*, global params, the
- * forge and equip helpers). HIDE_QUALITY_BONUS uses the values that players report (see
- * docs/research.md, "Hides"): an assumption, shown as such in the app.
+ * Base stat bonus (HP and Psi Intensity of the part): a hide raises both by a factor that depends
+ * on the quality of the hide. The numbers are in the Python module game_common/data/global_params_data
+ * (not a bindict table; read with pymodule.ts, cache key "module/global_params_data"):
+ * craft_make_basic_attribute_hp_bonus_<q> and craft_make_basic_attribute_chaogan_bonus_<q>
+ * (q = item_data.quality 1..4; value 0.16 / 0.25 / 0.33 / 0.40). Without the module (an old
+ * cache, or the module could not be read) HIDE_QUALITY_BONUS_FALLBACK is used and shown as an
+ * assumption (`HideData.bonusAssumed`). See docs/research.md, "Hides".
  *
  * The identity 80XY is the group of slot X (1 helmet, 2 top, 3 bottoms, 4 shoes, 5 gloves,
  * 6 mask) for tier Y; the effect of a hide is the same for all tiers of a slot. The slot is
@@ -65,7 +66,7 @@ export interface Hide {
   quality: number;
   /** item_data sub_type: 31 hide or fur, 36 fabric, 42 other item. */
   subType: number;
-  /** Bonus on the base HP and Psi Intensity of the part (fraction, see hideStatBonus; assumption). */
+  /** Bonus on the base HP and Psi Intensity of the part (fraction, see hideStatBonus). */
   statBonus: number;
   icons: string[];
   /** The effect per slot (a hide can lack a slot). */
@@ -75,6 +76,8 @@ export interface Hide {
 export interface HideData {
   hides: Hide[];
   byId: Map<string, Hide>;
+  /** The stat bonus per quality is the fallback (the game module is missing), not from the game data. */
+  bonusAssumed?: boolean;
 }
 
 export const EMPTY_HIDES: HideData = { hides: [], byId: new Map() };
@@ -83,18 +86,51 @@ export const EMPTY_HIDES: HideData = { hides: [], byId: new Map() };
 export const HIDE_SUB_TYPE = 31;
 
 /**
- * Bonus on the base HP and Psi Intensity of the part by the quality of the hide (fraction).
- * Assumption: players report Basic +15 %, Epic +30 %, Legendary +40 %; the value of quality 2
- * (Rare) is not reported and is set between (+20 %). Not in the client data.
+ * Fallback only (the global parameters are not in the cache): the bonus that players reported
+ * before the numbers were read from the game data (Basic +15 %, Epic +30 %, Legendary +40 %;
+ * Rare guessed). The game has 16 / 25 / 33 / 40 %.
  */
-export const HIDE_QUALITY_BONUS: Record<number, number> = { 1: 0.15, 2: 0.2, 3: 0.3, 4: 0.4 };
+export const HIDE_QUALITY_BONUS_FALLBACK: Record<number, number> = { 1: 0.15, 2: 0.2, 3: 0.3, 4: 0.4 };
 
 /** Affixes the hide bonus raises: base HP (A0200) and Psi Intensity (D4100). */
 export const HIDE_STAT_AFFIXES = ["A0200", "D4100"];
 
-/** Bonus (fraction) of a hide on the base HP and Psi Intensity of its part. */
-export const hideStatBonus = (h: { quality: number; subType: number }): number =>
-  h.subType === HIDE_SUB_TYPE ? (HIDE_QUALITY_BONUS[h.quality] ?? 0) : 0;
+/** Global parameters (game_common/data/global_params_data) with the hide bonus per quality. */
+const PARAM_HP = /^craft_make_basic_attribute_hp_bonus_(\d+)$/;
+const PARAM_PSI = /^craft_make_basic_attribute_chaogan_bonus_(\d+)$/;
+
+/**
+ * Bonus per quality from the module `global_params_data` (`{data: {<param>: {value}}}`), or null
+ * if the parameters are not there. HP and Psi Intensity have separate parameters; the app uses
+ * one factor for both, so a quality where they differ takes the HP value and is listed in
+ * `split` (they are equal in the game data; a test checks it).
+ */
+export function hideBonusFromParams(
+  module: unknown,
+): { bonus: Record<number, number>; split: number[] } | null {
+  const data = (module as { data?: Record<string, { value?: unknown } | undefined> } | null | undefined)?.data;
+  if (!data || typeof data !== "object") return null;
+  const hp: Record<number, number> = {};
+  const psi: Record<number, number> = {};
+  for (const k in data) {
+    const value = data[k]?.value;
+    if (typeof value !== "number") continue;
+    const h = PARAM_HP.exec(k);
+    if (h) hp[Number(h[1])] = value;
+    const p = PARAM_PSI.exec(k);
+    if (p) psi[Number(p[1])] = value;
+  }
+  const qualities = Object.keys(hp).map(Number);
+  if (!qualities.length) return null;
+  const split = qualities.filter((q) => psi[q] !== undefined && psi[q] !== hp[q]);
+  return { bonus: hp, split };
+}
+
+/** Bonus (fraction) of a hide on the base HP and Psi Intensity of its part; `bonus`: per quality. */
+export const hideStatBonus = (
+  h: { quality: number; subType: number },
+  bonus: Record<number, number> = HIDE_QUALITY_BONUS_FALLBACK,
+): number => (h.subType === HIDE_SUB_TYPE ? (bonus[h.quality] ?? 0) : 0);
 
 const num = (v: Value | undefined, d = 0): number => (typeof v === "number" ? v : Number(v ?? d) || d);
 const str = (v: Value | undefined): string => (v === null || v === undefined ? "" : String(v));
@@ -128,15 +164,19 @@ function groupSlots(forge: Table, equip: Table, blueprints: Table, groups: Set<n
 
 /** All hides with their effect per slot. Empty if the tables are missing. */
 export async function loadHides(getTable: GetTable, ev: BuffEvaluator = new BuffEvaluator(getTable)): Promise<HideData> {
-  const [choices, forge, equip, blueprints, items] = (await Promise.all(
+  const [choices, forge, equip, blueprints, items, params] = (await Promise.all(
     [
       "data/forge_choice_material_data",
       "data/forge_data",
       "data/equip_data",
       "data/equip_blueprint_data",
       "data/item_data",
+      "module/global_params_data",
     ].map((n) => getTable(n).catch(() => ({}))),
   )) as Table[];
+  // the hide bonus from the game data; the fallback (assumption) only if the module is missing
+  const fromGame = hideBonusFromParams(params);
+  const bonus = fromGame?.bonus ?? HIDE_QUALITY_BONUS_FALLBACK;
 
   // choice groups that have effects (identity -> rows)
   const rowsOf = new Map<number, Row[]>();
@@ -168,7 +208,7 @@ export async function loadHides(getTable: GetTable, ev: BuffEvaluator = new Buff
           name: item.name ?? itemId,
           quality: num(item.quality),
           subType: num(item.sub_type),
-          statBonus: hideStatBonus({ quality: num(item.quality), subType: num(item.sub_type) }),
+          statBonus: hideStatBonus({ quality: num(item.quality), subType: num(item.sub_type) }, bonus),
           icons: [str(item.icon), str(item.forge_icon)].filter(Boolean),
           effects: {},
         };
@@ -204,6 +244,6 @@ export async function loadHides(getTable: GetTable, ev: BuffEvaluator = new Buff
   await Promise.all(pending);
   const hides = [...byId.values()].filter((h) => Object.keys(h.effects).length > 0);
   hides.sort((a, b) => b.quality - a.quality || Number(a.id) - Number(b.id));
-  return { hides, byId: new Map(hides.map((h) => [h.id, h])) };
+  return { hides, byId: new Map(hides.map((h) => [h.id, h])), bonusAssumed: !fromGame };
 }
 

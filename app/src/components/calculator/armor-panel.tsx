@@ -543,9 +543,15 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                         {x.hide > 0 && (
                           <span
                             class="ml-1 text-xs font-normal text-emerald-300"
-                            title={t(
-                              "armor.hideStatHint@@Bonus of the hide's quality on the base HP and Psi Intensity. The numbers are not in the game data: values reported by players (assumption).",
-                            )}
+                            title={
+                              part.hide?.statBonusAssumed
+                                ? t(
+                                    "armor.hideStatHintAssumed@@Bonus of the hide's quality on the base HP and Psi Intensity. The game data module with the numbers is missing: values reported by players are used instead (assumption). Read the game data again.",
+                                  )
+                                : t(
+                                    "armor.hideStatHint@@Bonus of the hide's quality on the base HP and Psi Intensity (from the game data).",
+                                  )
+                            }
                           >
                             {hideTag(x.hide)}
                           </span>
@@ -638,10 +644,15 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                     />
                     {part.hide.statBonus > 0 && (
                       <p class="text-muted-foreground text-xs">
-                        {t(
-                          "armor.hideStats@@Quality bonus: HP and Psi Intensity of the part {{v}} (assumed, not in the game data).",
-                          { v: hideBonusText },
-                        )}
+                        {part.hide.statBonusAssumed
+                          ? t(
+                              "armor.hideStatsAssumed@@Quality bonus: HP and Psi Intensity of the part {{v}} (assumed: the game data module with the numbers is missing, read the game data again).",
+                              { v: hideBonusText },
+                            )
+                          : t(
+                              "armor.hideStats@@Quality bonus: HP and Psi Intensity of the part {{v}}.",
+                              { v: hideBonusText },
+                            )}
                       </p>
                     )}
                     {effectList(part.hide.effects)}
