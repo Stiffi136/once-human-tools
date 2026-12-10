@@ -174,42 +174,84 @@ function setPath(obj: Obj, path: Value[], value: number): void {
   if (o && typeof o === "object") (o as Record<string, Value>)[String(path[path.length - 1])] = value;
 }
 
+const MISSING = /is not in the (cache|new data)/;
+
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 /** Evaluates buffs with one table source; caches trees and results. */
 export class BuffEvaluator {
-  private buffData: Promise<Record<string, Obj>>;
-  private levelData: Promise<Record<string, Obj>>;
+  private buffData: Promise<Record<string, Obj>> | null = null;
+  private levelData: Promise<Record<string, Obj>> | null = null;
   private trees = new Map<string, Promise<Obj | null>>();
   private results = new Map<string, Promise<BuffEffect>>();
+  /** Reads that failed for another reason than a missing table: results built on them are not kept. */
+  private readErrors = 0;
 
-  constructor(private getTable: GetTable) {
-    this.buffData = getTable("buff/buff_data").then(
-      (t) => t as Record<string, Obj>,
-      async () => {
-        // older caches: the shards buff_data_0 … buff_data_6
-        const out: Record<string, Obj> = {};
-        for (let i = 0; i < 16; i++) {
-          const t = (await getTable(`buff/buff_data_${i}`).catch(() => null)) as Record<string, Obj> | null;
-          if (!t) break;
-          Object.assign(out, t);
+  constructor(private getTable: GetTable) {}
+
+  /**
+   * A table read with retries. A missing table gives null (that answer may be kept); any other
+   * failure (database busy or upgrading) is retried and then counted, and gives null for this call only.
+   */
+  private async read(key: string): Promise<{ table: unknown; kept: boolean }> {
+    for (let i = 0; ; i++) {
+      try {
+        return { table: await this.getTable(key), kept: true };
+      } catch (e) {
+        if (MISSING.test(String((e as Error)?.message))) return { table: null, kept: true };
+        if (i >= 2) {
+          this.readErrors++;
+          return { table: null, kept: false };
         }
-        return out;
-      },
-    );
-    this.levelData = getTable("data/buff_level_data").then(
-      (t) => t as Record<string, Obj>,
-      () => ({}),
-    );
+        await new Promise((r) => setTimeout(r, 50 * (i + 1)));
+      }
+    }
+  }
+
+  private kept<T>(map: "buffData" | "levelData", run: () => Promise<{ value: T; kept: boolean }>): Promise<T> {
+    const cur = this[map] as Promise<T> | null;
+    if (cur) return cur;
+    const p = run().then(({ value, kept }) => {
+      if (!kept && this[map] === p) this[map] = null; // try again at the next access
+      return value;
+    });
+    (this as unknown as Record<string, unknown>)[map] = p;
+    return p;
+  }
+
+  private loadBuffData(): Promise<Record<string, Obj>> {
+    return this.kept("buffData", async () => {
+      const main = await this.read("buff/buff_data");
+      if (main.table) return { value: main.table as Record<string, Obj>, kept: true };
+      if (!main.kept) return { value: {}, kept: false };
+      // older caches: the shards buff_data_0 … buff_data_6
+      const out: Record<string, Obj> = {};
+      let kept = true;
+      for (let i = 0; i < 16; i++) {
+        const t = await this.read(`buff/buff_data_${i}`);
+        if (!t.kept) kept = false;
+        if (!t.table) break;
+        Object.assign(out, t.table);
+      }
+      return { value: out, kept };
+    });
+  }
+
+  private loadLevelData(): Promise<Record<string, Obj>> {
+    return this.kept("levelData", async () => {
+      const t = await this.read("data/buff_level_data");
+      return { value: (t.table ?? {}) as Record<string, Obj>, kept: t.kept };
+    });
   }
 
   private rawTree(name: string): Promise<Obj | null> {
     let t = this.trees.get(name);
     if (!t) {
-      t = this.getTable("tree/" + name).then(
-        (v) => (v && typeof v === "object" ? (v as Obj) : null),
-        () => null,
-      );
+      const p: Promise<Obj | null> = this.read("tree/" + name).then(({ table, kept }) => {
+        if (!kept && this.trees.get(name) === p) this.trees.delete(name); // try again at the next access
+        return table && typeof table === "object" ? (table as Obj) : null;
+      });
+      t = p;
       this.trees.set(name, t);
     }
     return t;
@@ -217,7 +259,7 @@ export class BuffEvaluator {
 
   /** Buff record (life time, stacks, tree names) and the tree of a buff level. */
   private async resolve(buffId: number, level: number): Promise<{ info: Obj | null; tree: Tree | null }> {
-    const bd = await this.buffData;
+    const bd = await this.loadBuffData();
     // level variant: buff 589720000 level 5 -> buff 58972000500
     const variant = bd[`(${(buffId + level) * 100}, 1)`];
     const info = bd[`(${buffId}, ${level})`] ?? bd[`(${buffId}, 1)`] ?? variant ?? null;
@@ -237,7 +279,7 @@ export class BuffEvaluator {
       raw = base;
     }
     // dynamic params: node field <- params[i + 1] of this level
-    const levels = await this.levelData;
+    const levels = await this.loadLevelData();
     let params: Obj | null = null;
     for (let l = level; l >= 1 && !params; l--) params = (levels[`(${buffId}, ${l})`]?.params ?? null) as Obj | null;
     const dyn = (treeInfo.dynamic_params ?? {}) as Record<string, Value[][]>;
@@ -304,11 +346,15 @@ export class BuffEvaluator {
   private cached(key: string, run: () => Promise<{ effects: AttrEffect[]; unresolved: boolean }>): Promise<BuffEffect> {
     let r = this.results.get(key);
     if (!r) {
-      r = run().then(({ effects, unresolved }) => {
+      const errors = this.readErrors;
+      const p: Promise<BuffEffect> = run().then(({ effects, unresolved }) => {
+        // a read failed while this was evaluated: the answer may be incomplete, do not keep it
+        if (this.readErrors !== errors && this.results.get(key) === p) this.results.delete(key);
         const merged = mergeEffects(sumRandomShares(effects));
         const auto = merged.some((e) => e.bucket !== "other" && e.target === "self");
         return { kind: auto ? "auto" : "text", effects: merged, unresolved };
       });
+      r = p;
       this.results.set(key, r);
     }
     return r;
@@ -348,7 +394,7 @@ export class BuffEvaluator {
     seen = new Set(seen).add(buffId);
     const { info, tree } = await this.resolve(buffId, level);
     if (!tree) return { effects, unresolved: true };
-    const levels = await this.levelData;
+    const levels = await this.loadLevelData();
     const bp = (info?.buff_params ?? {}) as Obj;
     const life = num(bp.life_time, -1);
     const duration = life > 0 ? life : 0;

@@ -48,7 +48,7 @@ const SLOT_STORES: Record<SlotId, { blobs: string; icons: string; meta: string }
 const STATE_KEY = "slots";
 const ALL_STORES = ["blobs", "kv", "icons", "blobs_b", "icons_b"];
 
-function open(): Promise<IDBDatabase> {
+function openOnce(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const r = indexedDB.open(DB, VERSION);
     r.onupgradeneeded = () => {
@@ -73,8 +73,26 @@ function open(): Promise<IDBDatabase> {
       resolve(r.result);
     };
     r.onerror = () => reject(r.error);
-    r.onblocked = () => reject(new Error("the data store is in use by another tab; close it and reload"));
+    // blocked is only a notice: the request goes on when the other tab lets go; wait a while for it
+    r.onblocked = () =>
+      setTimeout(() => reject(new Error("the data store is in use by another tab; close it and reload")), BLOCKED_WAIT_MS);
   });
+}
+
+const BLOCKED_WAIT_MS = 3000;
+const OPEN_TRIES = 3;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Open the database; a failure (e.g. while another connection upgrades it) is tried again. */
+async function open(): Promise<IDBDatabase> {
+  for (let i = 1; ; i++) {
+    try {
+      return await openOnce();
+    } catch (e) {
+      if (i >= OPEN_TRIES) throw e;
+      await wait(50 * i);
+    }
+  }
 }
 
 function done(tx: IDBTransaction): Promise<void> {
@@ -92,11 +110,17 @@ function req<T>(r: IDBRequest<T>): Promise<T> {
 }
 
 async function withDb<T>(fn: (db: IDBDatabase) => Promise<T>): Promise<T> {
-  const db = await open();
-  try {
-    return await fn(db);
-  } finally {
-    db.close();
+  for (let i = 1; ; i++) {
+    const db = await open();
+    try {
+      return await fn(db);
+    } catch (e) {
+      // the connection was closed under us (another tab or an upgrade): open it again
+      if (i >= OPEN_TRIES || (e as Error)?.name !== "InvalidStateError") throw e;
+    } finally {
+      db.close();
+    }
+    await wait(50 * i);
   }
 }
 

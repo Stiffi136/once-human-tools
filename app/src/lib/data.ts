@@ -34,13 +34,25 @@ export function tableByKey(key: string): Promise<Value> {
   if (key.startsWith("module/")) return moduleByKey(key) as Promise<Value>;
   let t = tables.get(key);
   if (!t) {
-    t = getBlob(key).then((blob) => {
+    const p: Promise<Value> = getBlob(key).then((blob) => {
       if (!blob) throw new Error(`table ${key} is not in the cache`);
       return decode(blob);
     });
-    tables.set(key, t);
+    t = keepAnswers(tables, key, p);
   }
   return t;
+}
+
+/**
+ * Keep the promise of a read in the cache. "Not in the cache" is an answer and stays; any other
+ * failure (database busy or upgrading, broken data) is dropped so that the next access tries again.
+ */
+function keepAnswers<T>(map: Map<string, Promise<T>>, key: string, p: Promise<T>): Promise<T> {
+  map.set(key, p);
+  p.catch((e: unknown) => {
+    if (!/is not in the (cache|new data)/.test(String((e as Error)?.message)) && map.get(key) === p) map.delete(key);
+  });
+  return p;
 }
 
 /** Decoded table game_common/data/<name>, e.g. table("gun_base_params_data"). */
@@ -55,7 +67,7 @@ export function table(name: string): Promise<Value> {
  */
 export function opcodeMap(): Promise<OpcodeMap> {
   if (!opcodes) {
-    opcodes = (async () => {
+    const p = (opcodes = (async () => {
       const blobs = await getBlobs(REFERENCE_MODULES.map((r) => "pyref/" + r.key));
       const refs = new Map<string, Uint8Array>();
       REFERENCE_MODULES.forEach((r, i) => {
@@ -65,7 +77,10 @@ export function opcodeMap(): Promise<OpcodeMap> {
       const map = resolveOpcodes(refs);
       if (map.status.problem) console.warn("[pymodule] " + map.status.problem);
       return map;
-    })();
+    })());
+    p.catch(() => {
+      if (opcodes === p) opcodes = null; // try again at the next access
+    });
   }
   return opcodes;
 }
@@ -80,12 +95,15 @@ export function moduleByKey(name: string): Promise<Record<string, unknown>> {
   const key = name.startsWith("module/") ? name : "module/" + name;
   let m = modules.get(key);
   if (!m) {
-    m = (async () => {
-      const [pyc, map] = await Promise.all([getBlob(key), opcodeMap()]);
-      if (!pyc) throw new PyModuleError(`module ${key} is not in the cache`);
-      return readModule(pyc, map.names);
-    })();
-    modules.set(key, m);
+    m = keepAnswers(
+      modules,
+      key,
+      (async () => {
+        const [pyc, map] = await Promise.all([getBlob(key), opcodeMap()]);
+        if (!pyc) throw new PyModuleError(`module ${key} is not in the cache`);
+        return readModule(pyc, map.names);
+      })(),
+    );
   }
   return m;
 }
@@ -94,7 +112,7 @@ export function moduleByKey(name: string): Promise<Record<string, unknown>> {
 export function translator(lang: string): Promise<Translate | null> {
   let t = translators.get(lang);
   if (!t) {
-    t = (async () => {
+    const p: Promise<Translate | null> = (async () => {
       const meta = await loadMeta();
       const re = new RegExp(`^translate/translate_data_${lang}(?:_v(\\d+))?$`);
       const version = (k: string) => Number(re.exec(k)?.[1] ?? 0);
@@ -115,7 +133,7 @@ export function translator(lang: string): Promise<Translate | null> {
         return map.get(s) ?? s;
       };
     })();
-    translators.set(lang, t);
+    t = keepAnswers(translators, lang, p);
   }
   return t;
 }
