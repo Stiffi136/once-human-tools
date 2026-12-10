@@ -9,7 +9,7 @@
       "weaponSustained": "Waffe (Dauer)"
     },
     "basicStats": "Grundwerte",
-    "bonusHint": "Trage deine Boni aus Kalibrierungen, Buffs und Effekten ein, die der Rechner nicht lesen kann. Sie kommen zu den Werten der Waffe, der Mods, der Rüstung und der Wiege dazu.",
+    "bonusHint": "Trage Boni ein, die der Rechner nicht kennt, z. B. Buffs von Mitspielern oder Spezialfälle. Sie kommen zu den Werten der Waffe, der Mods, der Rüstung und der Wiege dazu.",
     "bonuses": "Boni",
     "bucket": {
       "attackPct": "Angriff",

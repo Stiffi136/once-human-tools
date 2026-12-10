@@ -78,6 +78,7 @@
       "auto": "Automatisch (bester)"
     },
     "timingLabel": "Wann die Simulation sie einsetzt",
+    "traitsFull": "3 Eigenschaften sind gewählt: Nimm zuerst eine weg.",
     "traitRule": "Bis zu 3 Eigenschaften, eine je Gruppe: Eine Eigenschaft derselben Gruppe ersetzt die andere.",
     "traits": "Eigenschaften",
     "type": {

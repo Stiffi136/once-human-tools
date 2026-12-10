@@ -9,7 +9,7 @@
       "weaponSustained": "Weapon (sustained)"
     },
     "basicStats": "Basic stats",
-    "bonusHint": "Add your bonuses from calibrations, buffs and effects the calculator cannot read. They add to the values of the weapon, the mods, the armor and the cradle.",
+    "bonusHint": "Add bonuses the calculator does not know, such as buffs from teammates or special cases. They add to the values of the weapon, the mods, the armor and the cradle.",
     "bonuses": "Bonuses",
     "bucket": {
       "attackPct": "Attack",

@@ -78,6 +78,7 @@
       "auto": "Automatic (best)"
     },
     "timingLabel": "When the simulation casts it",
+    "traitsFull": "3 traits are chosen: take one off first.",
     "traitRule": "Up to 3 traits, one of each group: a trait of the same group replaces the other.",
     "traits": "Traits",
     "type": {

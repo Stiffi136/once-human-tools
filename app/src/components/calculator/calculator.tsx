@@ -1654,7 +1654,7 @@ export const Calculator = component$(() => {
             step="5"
             title={t("calc.bonuses@@Bonuses")}
             hint={t(
-              "calc.bonusHint@@Add your bonuses from calibrations, buffs and effects the calculator cannot read. They add to the values of the weapon, the mods, the armor and the cradle.",
+              "calc.bonusHint@@Add bonuses the calculator does not know, such as buffs from teammates or special cases. They add to the values of the weapon, the mods, the armor and the cradle.",
             )}
             contentClass="flex flex-col gap-4"
           >
