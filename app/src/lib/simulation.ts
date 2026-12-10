@@ -31,7 +31,7 @@ import {
   type DamageResult,
   type KeywordBuffValues,
 } from "./damage";
-import { FAST_GUNNER_ATTACK_PER_STACK, type KeywordId } from "./keywords";
+import { FAST_GUNNER_ATTACK_PER_STACK, type KeywordId, type KeywordParams } from "./keywords";
 import {
   bucketOf,
   bucketOfBase,
@@ -45,6 +45,7 @@ import {
 import {
   buffKey,
   TreeRuntime,
+  type BuffInst,
   WEAPON_SWITCH_STATE,
   type AttrChange,
   type RuntimeHost,
@@ -121,6 +122,125 @@ export interface SimInput {
   muted?: string[];
   /** Effects whose activity the result reports (SimResult.effectStats). */
   watch?: SimWatch[];
+  /**
+   * Weapon switches (see docs/research.md, "Weapon swap"). Without a secondary and a melee
+   * weapon the fight is the one of older versions (one weapon, one weapon switch at the start).
+   */
+  loadout?: SimLoadout;
+}
+
+/** A weapon of the loadout besides the main weapon (the main weapon is SimInput itself). */
+export interface SimArm {
+  base: DamageInput;
+  totals: BucketTotals;
+  keywordStatus: number;
+  keywordBuffId: number;
+  trigger: "tree" | "chance";
+  /** Roots bound to this weapon (trait, weapon mod): they run while it is in hand. */
+  roots: SimRoot[];
+  weaponType: number;
+  /** Seconds to draw and to put away the weapon in a switch (without speed bonuses). */
+  equipTime: number;
+  unequipTime: number;
+  /** Seconds after a shot before a switch can start (shoot_back_swing_time; at most the shot interval). */
+  recovery: number;
+}
+
+/** The melee weapon: heavy attacks before the fight (see SwapPlan.meleeHeavies). */
+export interface SimMeleeArm extends SimArm {
+  /** Damage of one heavy attack (rough: Attack × heavy factor with crit; see sim-calc.ts). */
+  heavyDamage: number;
+}
+
+export interface SimLoadout {
+  /** Roots of SimInput.roots that belong to the main weapon (trait, weapon mod). */
+  mainRoots: SimRoot[];
+  mainEquipTime: number;
+  mainUnequipTime: number;
+  mainRecovery: number;
+  secondary: SimArm | null;
+  melee: SimMeleeArm | null;
+  /** "auto": the simulation searches the best plan (SimResult.plan); "manual": this plan. */
+  plan: { mode: "auto" } | { mode: "manual"; plan: SwapPlan };
+}
+
+/**
+ * When the simulation switches weapons. One plan for all fights: the optimizer tries a small set
+ * of these (see searchPlans).
+ */
+export interface SwapPlan {
+  /** Heavy attacks of the melee weapon before the fight (0 = no melee). */
+  meleeHeavies: number;
+  /** Shots of the secondary weapon at the start of the fight (0 = start with the main weapon). */
+  openShots: number;
+  /** A phase with the secondary ends as soon as the status of its keyword is on the target. */
+  untilStatus: boolean;
+  /**
+   * Take the secondary again when the status of its keyword on the target ends in less than this
+   * many seconds (or is not there); null = never.
+   */
+  refreshBelow: number | null;
+  /** Shots of the secondary in such a phase (with untilStatus: at most). */
+  refreshShots: number;
+  /** With an empty main magazine: fire the secondary's magazine first, then reload the main weapon. */
+  onEmpty: boolean;
+}
+
+/** Only the main weapon. */
+export const MAIN_ONLY: SwapPlan = {
+  meleeHeavies: 0,
+  openShots: 0,
+  untilStatus: true,
+  refreshBelow: null,
+  refreshShots: 1,
+  onEmpty: false,
+};
+
+/** Seconds between two heavy attacks before the fight (no data: assumption). */
+export const MELEE_HEAVY_INTERVAL = 1.5;
+/** Seconds from drawing the melee weapon to the first heavy hit (assumption). */
+export const MELEE_WINDUP = 1;
+/** Seconds without a new refresh after a phase that did not put the status on the target. */
+export const REFRESH_RETRY = 3;
+
+export type ArmKey = "main" | "secondary" | "melee";
+
+/** A weapon switch in the fight. */
+export interface SimSwap {
+  /** Start of the switch (s; negative: before the fight). */
+  at: number;
+  /** Seconds until the next weapon is in hand. */
+  time: number;
+  from: ArmKey;
+  to: ArmKey;
+  /** Buffs on the player that the switch ended or reduced (id, stacks before and after). */
+  reset: { id: number; before: number; after: number }[];
+}
+
+/** Which weapon is in hand from `from` to `to` (s); "switch": between two weapons. */
+export interface SimSegment {
+  from: number;
+  to: number;
+  arm: ArmKey | "switch";
+}
+
+/** A status on the target or a buff keyword on the player, from `from` to `to` (s). */
+export interface SimWindow {
+  kind: TargetStatus | "fortress";
+  from: number;
+  to: number;
+}
+
+/** The plan of a fight with weapon switches. */
+export interface SimPlanResult {
+  mode: "auto" | "manual";
+  plan: SwapPlan;
+  /** DPS with only the main weapon (same mode and settings). */
+  baselineDps: number;
+  /** Plans the optimizer tried (auto). */
+  tried: number;
+  /** Milliseconds of the search (auto). */
+  searchMs: number;
 }
 
 /** An effect of the calculator that the simulation follows: its changes of one attribute. */
@@ -154,6 +274,16 @@ export interface SourceSplit {
 
 export interface SimResult {
   settings: SimSettings;
+  /** Damage in the fight by weapon (weapon hits and the keyword damage of its keyword). */
+  byWeapon: Record<ArmKey, number>;
+  /** Damage of the melee attacks before the fight (not in total and DPS). */
+  preFight: number;
+  /** Weapon switches, weapons in hand and windows of statuses / Fortress Warfare (first run). */
+  swaps: SimSwap[];
+  segments: SimSegment[];
+  windows: SimWindow[];
+  /** The plan of a loadout (null: one weapon). */
+  plan: SimPlanResult | null;
   /** Mean over the runs. */
   total: number;
   dps: number;
@@ -295,6 +425,11 @@ interface RunOut {
   statusTime: Partial<Record<TargetStatus, number>>;
   /** Followed effects: seconds active, integral of the stacks (while active) and of the value. */
   effectTime: Record<string, { active: number; stacks: number; value: number }>;
+  byWeapon: Record<ArmKey, number>;
+  preFight: number;
+  swaps: SimSwap[];
+  segments: SimSegment[];
+  windows: SimWindow[];
 }
 
 /** Value of a change as a fraction of its bucket (as AttrEffect.value: percent units / 100). */
@@ -394,23 +529,52 @@ function inputWith(
   };
 }
 
-/** Attribute of the player for the trees: init value + build + changes of the trees. */
-function attrValue(input: SimInput, rt: TreeRuntime, unit: Unit, attr: string): number {
-  const init = input.program.attrInit[attr] ?? 0;
+/** Attribute of the player for the trees: init value + build (of the weapon in hand) + changes of the trees. */
+function attrValue(program: SimProgram, totals: BucketTotals, rt: TreeRuntime, unit: Unit, attr: string): number {
+  const init = program.attrInit[attr] ?? 0;
   let stat = 0;
   if (unit === "self") {
     const b = bucketOf(attr);
     if (b !== "other" && b !== "enemyDmg") {
-      stat = input.totals[b] ?? 0;
+      stat = totals[b] ?? 0;
       const k = parseKeywordBucket(b);
-      if (k && k.id !== "all") stat += input.totals[keywordBucket("all", k.stat)] ?? 0;
+      if (k && k.id !== "all") stat += totals[keywordBucket("all", k.stat)] ?? 0;
     }
   }
   const d = rt.attrDelta(unit, attr);
   return (init + stat + d.flat) * (1 + d.pct / 100);
 }
 
-function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
+/** A weapon in the fight with its own magazine, reload and keyword state. */
+interface Arm extends SimArm {
+  key: ArmKey;
+  melee: boolean;
+  heavyDamage: number;
+  kwp: KeywordParams | null;
+  kwStatus: TargetStatus | undefined;
+  clip: number;
+  magazine: number;
+  /** Token of the reload in progress (0: none); a switch cancels it. */
+  reload: number;
+  /** Stacks / traps (expiry times), buff keyword expiry, next DoT tick. */
+  kwStacks: number[];
+  kwBuffUntil: number;
+  kwTickNext: number;
+  insts: BuffInst[];
+  cache: { key: string; weapon: DamageResult; other: DamageResult; critRate: number; count: number } | null;
+}
+
+/** A phase with the secondary weapon. */
+interface Phase {
+  kind: "open" | "refresh" | "empty";
+  shots: number;
+  untilStatus: boolean;
+  start: number;
+}
+
+const keyOf = (r: SimRoot) => buffKey(r.buffId, r.level);
+
+function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan | null): RunOut {
   const duration = Math.max(1, s.duration);
   const bins = Math.ceil(duration);
   const timeline = Array.from({ length: bins }, emptySplit);
@@ -418,7 +582,9 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
   const streams = new Streams(s.mode, seed);
   const timers = new Timers();
   let now = 0;
-  const kwp = input.base.keyword?.params ?? null;
+  const lo = input.loadout ?? null;
+  // with a loadout the fight has weapon switches; without one it is the fight of older versions
+  const multi = !!lo && !!plan;
   const out: RunOut = {
     total: 0,
     split,
@@ -432,6 +598,11 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
     missing: new Set(),
     statusTime: {},
     effectTime: {},
+    byWeapon: { main: 0, secondary: 0, melee: 0 },
+    preFight: 0,
+    swaps: [],
+    segments: [],
+    windows: [],
   };
   // followed effects by source
   const watchBySource = new Map<string, SimWatch[]>();
@@ -440,136 +611,196 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
     for (const src of w.sources) watchBySource.set(src, [...(watchBySource.get(src) ?? []), w]);
   }
   const target = input.target ?? ANY_TARGET;
-  // the status that the weapon's keyword puts on the target, and until when it lasts
-  const kwStatus = kwp ? STATUS_OF_KEYWORD[kwp.id] : undefined;
-  let statusUntil = -Infinity;
-  const statusOn = () => statusUntil > now;
-  const fixed = new Set(input.base.target?.statuses ?? []);
 
-  // keyword state: stacks / traps (expiry times), buff keyword expiry
-  let kwStacks: number[] = [];
-  let kwBuffUntil = -Infinity;
-  let kwTickNext = Infinity;
+  // ---- the weapons
+  const mkArm = (key: ArmKey, a: SimArm, heavyDamage = 0): Arm => {
+    const kwp = a.base.keyword?.params ?? null;
+    return {
+      ...a,
+      key,
+      melee: key === "melee",
+      heavyDamage,
+      kwp,
+      kwStatus: kwp ? STATUS_OF_KEYWORD[kwp.id] : undefined,
+      clip: 0,
+      magazine: 1,
+      reload: 0,
+      kwStacks: [],
+      kwBuffUntil: -Infinity,
+      kwTickNext: Infinity,
+      insts: [],
+      cache: null,
+    };
+  };
+  const mainRootKeys = new Set((lo?.mainRoots ?? []).map(keyOf));
+  const main = mkArm("main", {
+    base: input.base,
+    totals: input.totals,
+    keywordStatus: input.keywordStatus,
+    keywordBuffId: input.keywordBuffId,
+    trigger: input.trigger,
+    roots: multi ? input.roots.filter((r) => mainRootKeys.has(keyOf(r))) : input.roots,
+    weaponType: input.weaponType,
+    equipTime: lo?.mainEquipTime ?? 0.5,
+    unequipTime: lo?.mainUnequipTime ?? 0.2,
+    recovery: lo?.mainRecovery ?? 0,
+  });
+  const commonRoots = multi ? input.roots.filter((r) => !mainRootKeys.has(keyOf(r))) : [];
+  const sec = multi && lo!.secondary ? mkArm("secondary", lo!.secondary) : null;
+  const melee =
+    multi && lo!.melee && plan!.meleeHeavies > 0 ? mkArm("melee", lo!.melee, lo!.melee.heavyDamage) : null;
+  const arms = [main, sec, melee].filter((x): x is Arm => !!x);
+  let held: Arm | null = main;
+  const anyBuffKeyword = arms.some((a) => a.kwp?.kind === "buff");
+
+  // ---- statuses on the target: until when each one lasts, when it was last put on
+  const statusUntil = new Map<TargetStatus, number>();
+  const lastApplied = new Map<TargetStatus, number>();
+  const kwStatuses = [...new Set(arms.map((a) => a.kwStatus).filter((x): x is TargetStatus => !!x))];
+  const statusOn = (st: TargetStatus) => (statusUntil.get(st) ?? -Infinity) > now;
+  const fixed = new Set(input.base.target?.statuses ?? []);
   let kwVersion = 0;
 
-  // ammunition
-  let clip = 0;
-  let magazine = 1;
-
-  const deal = (source: keyof SourceSplit, dmg: number) => {
+  const deal = (source: keyof SourceSplit, dmg: number, arm: Arm) => {
     if (!(dmg > 0) || now >= duration) return;
+    if (now < 0) {
+      out.preFight += dmg;
+      return;
+    }
     split[source] += dmg;
     timeline[Math.min(bins - 1, Math.floor(now))][source] += dmg;
     out.total += dmg;
+    out.byWeapon[arm.key] += dmg;
   };
 
+  const handArm = () => held ?? main;
   let rt: TreeRuntime;
   const host: RuntimeHost = {
     now: () => now,
     chance: (stream, p) => streams.chance(stream, p),
     pick: (stream, w) => streams.pick(stream, w),
-    attr: (unit, attr) => attrValue(input, rt, unit, attr),
+    attr: (unit, attr) => attrValue(input.program, handArm().totals, rt, unit, attr),
     property: (name) =>
       name === "cur_clip_left"
-        ? clip
+        ? handArm().clip
         : name === "weapon_magazine_size" || name === "magazine"
-          ? magazine
+          ? handArm().magazine
           : undefined,
     addAmmo: (n, ignoreLimit) => {
-      const before = clip;
-      clip = Math.max(0, ignoreLimit ? clip + n : Math.min(magazine, clip + n));
-      if (clip !== before) rt.emit({ kind: "property", name: "cur_clip_left" });
+      const a = handArm();
+      const before = a.clip;
+      a.clip = Math.max(0, ignoreLimit ? a.clip + n : Math.min(a.magazine, a.clip + n));
+      if (a.clip !== before) rt.emit({ kind: "property", name: "cur_clip_left" });
     },
-    keywordProc: (_kw, holder) => {
-      if (input.trigger === "tree") proc(holder);
+    keywordProc: (kw, holder) => {
+      if (!multi) {
+        if (input.trigger === "tree") proc(main, holder);
+        return;
+      }
+      // the keyword of the weapon in hand, else the weapon with this keyword
+      const a = held?.kwp?.id === kw ? held : arms.find((x) => x.kwp?.id === kw);
+      if (a && a.trigger === "tree") proc(a, holder);
     },
+    trapKeyword: multi
+      ? (kw) => {
+          // only the melee weapon's trap (Fortress Warfare of the Long Axe); guns as before
+          const a = arms.find((x) => x.melee && x.kwp?.id === kw);
+          if (a) proc(a, "enemy");
+        }
+      : undefined,
     schedule: (at, fn) => timers.add(at, fn),
-    weaponType: input.weaponType,
+    get weaponType() {
+      return handArm().weaponType;
+    },
+    switching: multi,
   };
   rt = new TreeRuntime(input.program, host, new Set(input.muted ?? []));
 
-  // damage values: recomputed when the trees or the keyword buff change something
-  let cache: {
-    key: string;
-    weapon: DamageResult;
-    other: DamageResult;
-    critRate: number;
-    count: number;
-  } | null = null;
-  const values = () => {
-    const on = statusOn();
-    const key = `${rt.version}/${kwVersion}/${on ? 1 : 0}`;
-    if (cache?.key === key) return cache;
-    const buff = buffValues();
-    const st = kwStatus ? { [kwStatus]: on ? 1 : 0 } : undefined;
-    const dw = bucketDeltas(rt, input.program.attrInit, true, target);
-    const wIn = inputWith(input.base, dw, buff, st);
-    const weapon = computeDamage(wIn);
-    const hasWeaponOnly = rt.attrChanges("self", true).length !== rt.attrChanges("self", false).length;
-    const oIn = hasWeaponOnly
-      ? inputWith(input.base, bucketDeltas(rt, input.program.attrInit, false, target), buff, st)
-      : wIn;
-    const other = hasWeaponOnly ? computeDamage(oIn) : weapon;
-    const count = oIn.keyword ? Math.max(1, Math.round(oIn.keyword.params.count + oIn.keyword.bonuses.count)) : 1;
-    cache = { key, weapon, other, critRate: Math.min(1, Math.max(0, wIn.critRate)), count };
-    return cache;
-  };
-
-  /** Values of a buff keyword at this moment (null without one: no change). */
-  const buffValues = (): KeywordBuffValues | null => {
-    if (!kwp || kwp.kind !== "buff") return null;
+  /** Values of the buff keywords at this moment for the hits of a weapon (null: no buff keyword). */
+  const buffValues = (arm: Arm): KeywordBuffValues | null => {
+    if (!anyBuffKeyword) return null;
     const v = { weaponDmg: 0, vulnerability: 0, fireRate: 0, attackPct: 0 };
-    const b = input.base.keyword!.bonuses;
-    const base = Math.max(0, kwp.base + b.base);
-    if (kwp.id === "fastGunner") {
-      const n = kwStacks.filter((t) => t > now).length;
-      v.fireRate = base * n;
-      v.attackPct = FAST_GUNNER_ATTACK_PER_STACK * n;
-    } else if (kwBuffUntil > now) {
-      if (kwp.id === "bullseye") v.vulnerability = base;
-      else if (kwp.id === "fortress") v.weaponDmg = base;
+    for (const x of arms) {
+      const p = x.kwp;
+      if (!p || p.kind !== "buff") continue;
+      const base = Math.max(0, p.base + x.base.keyword!.bonuses.base);
+      if (p.id === "fastGunner") {
+        // stacks on the weapon that made them
+        if (x !== arm) continue;
+        const n = x.kwStacks.filter((t) => t > now).length;
+        v.fireRate = base * n;
+        v.attackPct = FAST_GUNNER_ATTACK_PER_STACK * n;
+      } else if (x.kwBuffUntil > now) {
+        // the mark is on the target, Fortress Warfare on the player: every weapon gets it
+        if (p.id === "bullseye") v.vulnerability = Math.max(v.vulnerability, base);
+        else if (p.id === "fortress") v.weaponDmg = Math.max(v.weaponDmg, base);
+      }
     }
     return v;
   };
 
-  const kwRates = () => values().other.keyword!;
+  // damage values: recomputed when the trees, the keywords or the statuses change something
+  const values = (arm: Arm) => {
+    const flags = kwStatuses.map((st) => (statusOn(st) ? 1 : 0)).join("");
+    const key = `${rt.version}/${kwVersion}/${flags}`;
+    if (arm.cache?.key === key) return arm.cache;
+    const buff = buffValues(arm);
+    const st = kwStatuses.length
+      ? (Object.fromEntries(kwStatuses.map((x) => [x, statusOn(x) ? 1 : 0])) as Partial<Record<TargetStatus, number>>)
+      : undefined;
+    const dw = bucketDeltas(rt, input.program.attrInit, true, target);
+    const wIn = inputWith(arm.base, dw, buff, st);
+    const weapon = computeDamage(wIn);
+    const hasWeaponOnly = rt.attrChanges("self", true).length !== rt.attrChanges("self", false).length;
+    const oIn = hasWeaponOnly
+      ? inputWith(arm.base, bucketDeltas(rt, input.program.attrInit, false, target), buff, st)
+      : wIn;
+    const other = hasWeaponOnly ? computeDamage(oIn) : weapon;
+    const count = oIn.keyword ? Math.max(1, Math.round(oIn.keyword.params.count + oIn.keyword.bonuses.count)) : 1;
+    arm.cache = { key, weapon, other, critRate: Math.min(1, Math.max(0, wIn.critRate)), count };
+    return arm.cache;
+  };
 
-  /** One proc of the keyword (a cast of the keyword buff, or the chance of the average model). */
-  const proc = (holder: Unit) => {
+  /** One proc of a weapon's keyword (a cast of the keyword buff, or the chance of the average model). */
+  const proc = (arm: Arm, holder: Unit) => {
+    const kwp = arm.kwp;
     if (!kwp) return;
     out.procs++;
-    const v = values();
+    const v = values(arm);
     const k = v.other.keyword!;
     const b = v.other;
-    const baseCount = Math.max(1, Math.round(kwp.count + input.base.keyword!.bonuses.count));
+    const baseCount = Math.max(1, Math.round(kwp.count + arm.base.keyword!.bonuses.count));
     const count = v.count;
     // the keyword buff on its holder (for checks of the trees: buff exists, target status)
-    const def = rt.def(input.keywordBuffId);
+    const def = rt.def(arm.keywordBuffId);
     if (def) rt.addBuff(def, holder, "self", 1, k.duration > 0 ? k.duration : def.life);
     // the status on the target (Burn, Power Surge, Frost Vortex, mark) lasts as the keyword buff
-    if (kwStatus) {
+    if (arm.kwStatus) {
       const life = k.duration > 0 ? k.duration : (kwp.statusLife ?? def?.life ?? 0);
-      statusUntil = Math.max(statusUntil, now + life);
+      statusUntil.set(arm.kwStatus, Math.max(statusUntil.get(arm.kwStatus) ?? -Infinity, now + life));
+      lastApplied.set(arm.kwStatus, now);
     }
-    rt.emit({ kind: "keyword", id: keywordEventId(input.keywordBuffId), unit: "self" });
+    rt.emit({ kind: "keyword", id: keywordEventId(arm.keywordBuffId), unit: "self" });
     if (kwp.kind === "hit" || kwp.kind === "burst") {
       // Shrapnel: hit parts (NodeCreateHitInfoEx select_count) × repeats (keyword_proc_time)
       const parts =
-        kwp.id === "shrapnel" ? Math.max(1, Math.floor(attrValue(input, rt, "self", "tag_bullet_body_type_num_shrap"))) : 1;
+        kwp.id === "shrapnel"
+          ? Math.max(1, Math.floor(attrValue(input.program, arm.totals, rt, "self", "tag_bullet_body_type_num_shrap")))
+          : 1;
       const hits = count * parts;
       const baseHits = Math.min(hits, baseCount);
       for (let i = 0; i < hits; i++) {
         const crit = k.hit.critRate > 0 && streams.chance("kwcrit", k.hit.critRate);
         const weak = kwp.kind === "hit" && streams.chance("kwweak", s.weakspotRate);
         const dmg = s.mode === "random" ? keywordHit(k.hit, crit, weak) : k.perTick;
-        deal(i < baseHits ? "keyword" : "extra", dmg);
+        deal(i < baseHits ? "keyword" : "extra", dmg, arm);
         rt.emit({
           kind: "attack",
           attacker: "self",
           victim: "enemy",
           weak,
           crit,
-          keyword: input.keywordStatus,
+          keyword: arm.keywordStatus,
           formula: kwp.kind === "hit" ? 2 : 4,
           damage: dmg,
           falloff: b.falloffFactor,
@@ -579,62 +810,66 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
     } else if (kwp.kind === "dot") {
       // stacks / traps with their own duration; at the limit the oldest one is replaced
       for (let i = 0; i < count; i++) {
-        kwStacks = kwStacks.filter((t) => t > now);
-        if (kwStacks.length >= k.maxStacks) kwStacks.shift();
-        kwStacks.push(now + k.duration);
+        arm.kwStacks = arm.kwStacks.filter((t) => t > now);
+        if (arm.kwStacks.length >= k.maxStacks) arm.kwStacks.shift();
+        arm.kwStacks.push(now + k.duration);
       }
-      if (kwTickNext === Infinity && k.tick > 0) {
-        kwTickNext = now + k.tick;
-        timers.add(kwTickNext, dotTick);
+      if (arm.kwTickNext === Infinity && k.tick > 0) {
+        arm.kwTickNext = now + k.tick;
+        timers.add(arm.kwTickNext, () => dotTick(arm));
       }
     } else {
       if (kwp.id === "fastGunner") {
         for (let i = 0; i < count; i++) {
-          kwStacks = kwStacks.filter((t) => t > now);
-          if (kwStacks.length >= k.maxStacks) kwStacks.shift();
-          kwStacks.push(now + k.duration);
+          arm.kwStacks = arm.kwStacks.filter((t) => t > now);
+          if (arm.kwStacks.length >= k.maxStacks) arm.kwStacks.shift();
+          arm.kwStacks.push(now + k.duration);
         }
         timers.add(now + k.duration, () => kwVersion++);
       } else {
-        kwBuffUntil = now + k.duration;
-        const until = kwBuffUntil;
+        arm.kwBuffUntil = now + k.duration;
+        const until = arm.kwBuffUntil;
         timers.add(until, () => {
-          if (kwBuffUntil === until) kwVersion++;
+          if (arm.kwBuffUntil === until) kwVersion++;
         });
       }
       kwVersion++;
     }
   };
 
-  const dotTick = () => {
-    const k = kwRates();
-    kwStacks = kwStacks.filter((t) => t > now + 1e-9);
-    if (!kwStacks.length) {
-      kwTickNext = Infinity;
+  const dotTick = (arm: Arm) => {
+    const k = values(arm).other.keyword!;
+    arm.kwStacks = arm.kwStacks.filter((t) => t > now + 1e-9);
+    if (!arm.kwStacks.length) {
+      arm.kwTickNext = Infinity;
       return;
     }
     let dmg = 0;
-    for (let i = 0; i < kwStacks.length; i++) {
+    for (let i = 0; i < arm.kwStacks.length; i++) {
       const crit = s.mode === "random" && k.hit.critRate > 0 && streams.chance("dotcrit", k.hit.critRate);
       dmg += s.mode === "random" ? keywordHit(k.hit, crit, false) : k.perTick;
     }
-    deal("dot", dmg);
-    kwTickNext = now + k.tick;
-    timers.add(kwTickNext, dotTick);
+    deal("dot", dmg, arm);
+    arm.kwTickNext = now + k.tick;
+    timers.add(arm.kwTickNext, () => dotTick(arm));
   };
 
-  // stacks over time: samples every 0.1 s
+  // ---- samples every 0.1 s: stacks, statuses, followed effects, windows (first run)
   const sampleStep = 0.1;
   const perBin = Math.round(1 / sampleStep);
+  const windowKinds: SimWindow["kind"][] = multi
+    ? [...kwStatuses, ...(arms.some((a) => a.kwp?.id === "fortress") ? (["fortress"] as const) : [])]
+    : [];
+  const openWindow = new Map<SimWindow["kind"], SimWindow>();
   const sample = () => {
     const bin = Math.min(bins - 1, Math.floor(now + 1e-9));
     input.track.forEach((tr, i) => {
       let v = 0;
       if (tr.key === "kw") {
         v =
-          kwp?.kind === "dot" || kwp?.id === "fastGunner"
-            ? kwStacks.filter((t) => t > now).length
-            : kwBuffUntil > now
+          main.kwp?.kind === "dot" || main.kwp?.id === "fastGunner"
+            ? main.kwStacks.filter((t) => t > now).length
+            : main.kwBuffUntil > now
               ? 1
               : 0;
       } else v = rt.stacks("self", tr.id) || rt.stacks("enemy", tr.id);
@@ -642,8 +877,23 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
     });
     if (now < duration)
       for (const st of TARGET_STATUSES)
-        if (fixed.has(st) || (st === kwStatus && statusOn()))
+        if (fixed.has(st) || (kwStatuses.includes(st) && statusOn(st)))
           out.statusTime[st] = (out.statusTime[st] ?? 0) + sampleStep;
+    for (const kind of windowKinds) {
+      const on =
+        kind === "fortress"
+          ? arms.some((a) => a.kwp?.id === "fortress" && a.kwBuffUntil > now)
+          : statusOn(kind);
+      const w = openWindow.get(kind);
+      if (on && !w) {
+        const nw = { kind, from: Math.max(0, now - sampleStep / 2), to: duration };
+        out.windows.push(nw);
+        openWindow.set(kind, nw);
+      } else if (!on && w) {
+        w.to = Math.max(w.from, now - sampleStep / 2);
+        openWindow.delete(kind);
+      }
+    }
     if (watchBySource.size && now < duration) {
       const seen = new Map<string, { stacks: number; value: number }>();
       for (const unit of ["self", "enemy"] as const)
@@ -669,34 +919,102 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
   };
   for (let i = 0; i < bins * perBin; i++) timers.add(i * sampleStep + sampleStep / 2, sample);
 
-  // start: the magazine is full, the root buffs run on the player
-  magazine = values().weapon.magazine;
-  clip = magazine;
-  for (const r of input.roots) {
-    const def = rt.def(r.buffId, r.level);
-    if (def) rt.addBuff(def, "self", "self", 1, def.life);
-  }
-  // the player draws the weapon: one weapon switch at the start (Weapon Symphony; assumption)
-  rt.emit({ kind: "state", state: WEAPON_SWITCH_STATE, unit: "self" });
-
+  // ---- ammunition and reloads
   let nextShot = 0;
-  let reloading = false;
-  const shoot = () => {
-    const v = values();
+  let reloadSeq = 0;
+  const startReload = (arm: Arm, delay: number) => {
+    const token = ++reloadSeq;
+    arm.reload = token;
+    const done = now + delay + Math.max(0, arm.base.reloadSeconds);
+    nextShot = done;
+    timers.add(done, () => {
+      if (arm.reload !== token) return; // a switch cancelled the reload
+      arm.reload = 0;
+      out.reloads++;
+      arm.magazine = values(arm).weapon.magazine;
+      arm.clip = arm.magazine;
+      rt.emit({ kind: "reload" });
+      rt.emit({ kind: "property", name: "cur_clip_left" });
+    });
+  };
+
+  // ---- weapon switches
+  let phase: Phase | null = null;
+  let pendingSwitch: Arm | null = null;
+  let refreshBlockedUntil = -Infinity;
+  const secStatus = sec?.kwStatus;
+  let segment: SimSegment | null = null;
+  const startSegment = (arm: SimSegment["arm"]) => {
+    if (segment) segment.to = now;
+    segment = { from: now, to: duration, arm };
+    out.segments.push(segment);
+  };
+  /** Draw a weapon: its bound roots start, the switch state ends. */
+  const draw = (arm: Arm, first: boolean) => {
+    held = arm;
+    startSegment(arm.key);
+    for (const r of arm.roots) {
+      const def = rt.def(r.buffId, r.level);
+      if (def) arm.insts.push(rt.addBuff(def, "self", "self", 1, def.life));
+    }
+    if (first) rt.emit({ kind: "state", state: WEAPON_SWITCH_STATE, unit: "self" });
+    rt.emit({ kind: "state", state: WEAPON_SWITCH_STATE, unit: "self", enter: false });
+    rt.emit({ kind: "property", name: "cur_clip_left" });
+    kwVersion++;
+    nextShot = now;
+  };
+  const speed = (from: Arm, attr: string) =>
+    Math.max(-0.9, attrValue(input.program, from.totals, rt, "self", attr));
+  /** Start a switch: the old weapon's buffs end (and what the data ends on a switch). */
+  const switchTo = (to: Arm) => {
+    const from = held ?? main;
+    const time =
+      from.unequipTime / (1 + speed(from, "weapon_holster_speed_add_rate")) +
+      to.equipTime / (1 + speed(from, "weapon_draw_speed_add_rate"));
+    const rootIds = new Set(from.roots.map((r) => r.buffId));
+    const before = new Map<number, number>();
+    for (const b of rt.buffsOn("self")) if (!rootIds.has(b.id)) before.set(b.id, (before.get(b.id) ?? 0) + b.stacks);
+    from.reload = 0; // a switch cancels the reload; the magazine keeps its bullets
+    held = null;
+    startSegment("switch");
+    rt.emit({ kind: "state", state: WEAPON_SWITCH_STATE, unit: "self" });
+    rt.emit({ kind: "switch" });
+    rt.endOnSwitch();
+    for (const inst of from.insts) rt.removeBuff(inst);
+    from.insts = [];
+    const after = new Map<number, number>();
+    for (const b of rt.buffsOn("self")) after.set(b.id, (after.get(b.id) ?? 0) + b.stacks);
+    const reset: SimSwap["reset"] = [];
+    for (const [id, n] of before) if ((after.get(id) ?? 0) < n) reset.push({ id, before: n, after: after.get(id) ?? 0 });
+    out.swaps.push({ at: now, time, from: from.key, to: to.key, reset });
+    timers.add(now + time, () => draw(to, false));
+  };
+  const statusApplied = (p: Phase) =>
+    !!secStatus && p.untilStatus && (lastApplied.get(secStatus) ?? -Infinity) >= p.start;
+  const phaseDone = (p: Phase) => p.shots <= 0 || statusApplied(p) || (p.kind === "empty" && sec!.clip <= 0);
+  const endPhase = () => {
+    if (phase && phase.kind === "refresh" && phase.untilStatus && !statusApplied(phase))
+      refreshBlockedUntil = now + REFRESH_RETRY;
+    phase = null;
+  };
+
+  // ---- shots
+  const shoot = (arm: Arm) => {
+    const v = values(arm);
     const w = v.weapon;
     out.shots++;
-    clip = Math.max(0, clip - 1);
+    arm.clip = Math.max(0, arm.clip - 1);
     rt.emit({ kind: "property", name: "cur_clip_left" });
     rt.emit({ kind: "shoot" });
     const hit = streams.chance("hit", s.hitRate);
     if (hit) {
       out.hits++;
-      const cur = values().weapon; // the shot events may have changed values
+      const cur = values(arm).weapon; // the shot events may have changed values
       const weak = streams.chance("weak", s.weakspotRate);
-      const critRate = values().critRate;
+      const critRate = values(arm).critRate;
       let crit = false;
       let dmg = 0;
-      const pellets = Math.max(1, input.base.pellets);
+      const pellets = Math.max(1, arm.base.pellets);
       if (s.mode === "random") {
         for (let i = 0; i < pellets; i++) {
           const c = streams.chance("crit", critRate);
@@ -707,7 +1025,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
         crit = streams.chance("crit", critRate);
         dmg = cur.averageShot;
       }
-      deal("weapon", dmg);
+      deal("weapon", dmg, arm);
       rt.emit({
         kind: "attack",
         attacker: "self",
@@ -720,56 +1038,237 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
         falloff: cur.falloffFactor,
       });
       rt.consumeWeaponEffects();
-      if (input.trigger === "chance" && kwp) {
-        const k = values().other.keyword;
-        if (k && streams.chance("kw", k.chancePerShot)) proc("enemy");
+      if (arm.trigger === "chance" && arm.kwp) {
+        const k = values(arm).other.keyword;
+        if (k && streams.chance("kw", k.chancePerShot)) proc(arm, "enemy");
       }
     } else rt.emit({ kind: "miss" });
-    const interval = 60 / Math.max(1, values().weapon.rpm || w.rpm);
-    if (clip <= 0) {
-      reloading = true;
-      const done = now + interval + Math.max(0, input.base.reloadSeconds);
-      nextShot = done;
-      timers.add(done, () => {
-        reloading = false;
-        out.reloads++;
-        magazine = values().weapon.magazine;
-        clip = magazine;
-        rt.emit({ kind: "reload" });
-        rt.emit({ kind: "property", name: "cur_clip_left" });
-      });
-    } else nextShot = now + interval;
+    const interval = 60 / Math.max(1, values(arm).weapon.rpm || w.rpm);
+    if (!multi) {
+      if (arm.clip <= 0) startReload(arm, interval);
+      else nextShot = now + interval;
+      return;
+    }
+    const soon = now + Math.min(interval, Math.max(0, arm.recovery));
+    if (arm === sec && phase) {
+      phase.shots--;
+      if (phaseDone(phase)) {
+        endPhase();
+        pendingSwitch = main;
+        nextShot = soon;
+        return;
+      }
+    } else if (arm === main && arm.clip <= 0 && plan!.onEmpty && sec && sec.clip > 0) {
+      phase = { kind: "empty", shots: sec.clip, untilStatus: false, start: now };
+      pendingSwitch = sec;
+      nextShot = soon;
+      return;
+    }
+    if (arm.clip <= 0) startReload(arm, interval);
+    else nextShot = now + interval;
   };
+
+  /** The weapon in hand is ready: switch (plan) or shoot. */
+  const act = () => {
+    const arm = held!;
+    if (multi) {
+      if (pendingSwitch) {
+        const to = pendingSwitch;
+        pendingSwitch = null;
+        switchTo(to);
+        return;
+      }
+      if (
+        arm === main &&
+        sec &&
+        secStatus &&
+        plan!.refreshBelow !== null &&
+        now >= refreshBlockedUntil &&
+        (statusUntil.get(secStatus) ?? -Infinity) - now < plan!.refreshBelow
+      ) {
+        phase = { kind: "refresh", shots: Math.max(1, plan!.refreshShots), untilStatus: plan!.untilStatus, start: now };
+        switchTo(sec);
+        return;
+      }
+    }
+    if (arm.clip > 0) shoot(arm);
+    // empty magazine without a reload (ammunition taken by a tree, or back from a switch): reload now
+    else startReload(arm, 0);
+  };
+
+  // ---- start
+  for (const a of arms) {
+    if (a.melee) continue;
+    a.magazine = values(a).weapon.magazine;
+    a.clip = a.magazine;
+  }
+  if (!multi) {
+    // the magazine is full, the root buffs run on the player; the player draws the weapon: one
+    // weapon switch at the start (Weapon Symphony; assumption)
+    for (const r of input.roots) {
+      const def = rt.def(r.buffId, r.level);
+      if (def) rt.addBuff(def, "self", "self", 1, def.life);
+    }
+    rt.emit({ kind: "state", state: WEAPON_SWITCH_STATE, unit: "self" });
+  } else {
+    const first = plan!.openShots > 0 && sec ? sec : main;
+    if (first === sec) phase = { kind: "open", shots: plan!.openShots, untilStatus: plan!.untilStatus, start: 0 };
+    if (melee) {
+      // before the fight: heavy attacks, then the switch to the first gun ends at about t = 0
+      const n = Math.max(1, Math.round(plan!.meleeHeavies));
+      const sw = melee.unequipTime + first.equipTime;
+      const lastHit = -sw;
+      const firstHit = lastHit - (n - 1) * MELEE_HEAVY_INTERVAL;
+      now = firstHit - MELEE_WINDUP;
+      for (const r of commonRoots) {
+        const def = rt.def(r.buffId, r.level);
+        if (def) rt.addBuff(def, "self", "self", 1, def.life);
+      }
+      draw(melee, true);
+      held = melee;
+      for (let i = 0; i < n; i++) {
+        timers.add(firstHit + i * MELEE_HEAVY_INTERVAL, () => {
+          const dmg = melee.heavyDamage;
+          deal("weapon", dmg, melee);
+          rt.emit({ kind: "custom", name: "axe_field", unit: "self", data: null });
+          rt.emit({
+            kind: "attack",
+            attacker: "self",
+            victim: "enemy",
+            weak: false,
+            crit: false,
+            keyword: 0,
+            formula: 1,
+            damage: dmg,
+            falloff: 1,
+            melee: 2,
+          });
+        });
+      }
+      timers.add(lastHit, () => switchTo(first));
+    } else {
+      for (const r of commonRoots) {
+        const def = rt.def(r.buffId, r.level);
+        if (def) rt.addBuff(def, "self", "self", 1, def.life);
+      }
+      draw(first, true);
+    }
+  }
 
   for (let guard = 0; guard < 2_000_000; guard++) {
     const tTimer = timers.peek();
-    const tShot = reloading ? Infinity : nextShot;
+    const tShot = held && !held.melee && held.reload === 0 ? nextShot : Infinity;
     const t = Math.min(tTimer, tShot);
     // a small margin: sums of intervals have rounding errors
     if (!(t < duration - 1e-9)) break;
     now = t;
     if (tTimer <= tShot) timers.pop()!.fn();
-    else if (clip > 0) shoot();
-    else {
-      // empty magazine without a reload (ammunition taken by a tree): reload now
-      reloading = true;
-      const done = now + Math.max(0, input.base.reloadSeconds);
-      nextShot = done;
-      timers.add(done, () => {
-        reloading = false;
-        out.reloads++;
-        magazine = values().weapon.magazine;
-        clip = magazine;
-        rt.emit({ kind: "reload" });
-        rt.emit({ kind: "property", name: "cur_clip_left" });
-      });
-    }
+    else act();
   }
+  now = duration;
+  if (segment) (segment as SimSegment).to = duration;
   for (const m of rt.missing) out.missing.add(m);
   return out;
 }
 
 // ---------------------------------------------------------------- runs
+
+/** At most this many plans per search (deterministic: no time limit). */
+export const PLAN_SEARCH_LIMIT = 80;
+
+/** A plan with valid numbers. */
+export function cleanPlan(p: Partial<SwapPlan>): SwapPlan {
+  const int = (x: unknown, min: number, max: number, d: number) =>
+    typeof x === "number" && Number.isFinite(x) ? Math.min(max, Math.max(min, Math.round(x))) : d;
+  const below = p.refreshBelow;
+  return {
+    meleeHeavies: int(p.meleeHeavies, 0, 3, 0),
+    openShots: int(p.openShots, 0, 50, 0),
+    untilStatus: p.untilStatus !== false,
+    refreshBelow:
+      typeof below === "number" && Number.isFinite(below) ? Math.min(60, Math.max(0, below)) : null,
+    refreshShots: int(p.refreshShots, 1, 50, 1),
+    onEmpty: !!p.onEmpty,
+  };
+}
+
+const planKey = (p: SwapPlan) => JSON.stringify(p);
+
+/**
+ * Search the plan with the most damage (expected values, one run each): a few starting plans,
+ * then one setting after the other (coordinate search) until nothing improves. A plan must beat
+ * the best one so far by more than 0.01 % (ties keep the simpler, earlier plan).
+ */
+export function searchPlans(
+  input: SimInput,
+  s: SimSettings,
+): { plan: SwapPlan; total: number; tried: number } {
+  const lo = input.loadout!;
+  const exp: SimSettings = { ...s, mode: "expected", runs: 1 };
+  const memo = new Map<string, number>();
+  const score = (p: SwapPlan): number => {
+    const k = planKey(p);
+    let v = memo.get(k);
+    if (v === undefined) {
+      v = memo.size < PLAN_SEARCH_LIMIT ? runOnce(input, exp, exp.seed, p).total : -Infinity;
+      memo.set(k, v);
+    }
+    return v;
+  };
+  const secKw = lo.secondary?.base.keyword?.params;
+  const secStatus = !!secKw && !!STATUS_OF_KEYWORD[secKw.id];
+  const dims: { key: keyof SwapPlan; values: (number | boolean | null)[] }[] = [];
+  if (lo.melee) dims.push({ key: "meleeHeavies", values: [0, 1, 2, 3] });
+  if (lo.secondary) {
+    dims.push({ key: "openShots", values: [0, 1, 2, 3] });
+    if (secStatus) {
+      dims.push({ key: "refreshBelow", values: [null, 0, 1, 2, 4] });
+      dims.push({ key: "refreshShots", values: [1, 2, 3] });
+      dims.push({ key: "untilStatus", values: [true, false] });
+    }
+    dims.push({ key: "onEmpty", values: [false, true] });
+  }
+  const seeds: SwapPlan[] = [MAIN_ONLY];
+  const mark = { ...MAIN_ONLY, openShots: 1, untilStatus: true, refreshBelow: 1, refreshShots: 3 };
+  if (lo.secondary && secStatus) seeds.push(mark);
+  if (lo.melee) {
+    seeds.push({ ...MAIN_ONLY, meleeHeavies: 1 });
+    if (lo.secondary && secStatus) seeds.push({ ...mark, meleeHeavies: 1 });
+  }
+  let best = seeds[0];
+  let bestV = score(best);
+  const better = (v: number) => v > bestV + Math.abs(bestV) * 1e-4;
+  for (const p of seeds.slice(1)) {
+    const v = score(p);
+    if (better(v)) {
+      best = p;
+      bestV = v;
+    }
+  }
+  for (let pass = 0; pass < 4; pass++) {
+    let improved = false;
+    for (const d of dims) {
+      for (const x of d.values) {
+        const p = { ...best, [d.key]: x } as SwapPlan;
+        const v = score(p);
+        if (better(v)) {
+          best = p;
+          bestV = v;
+          improved = true;
+        }
+      }
+    }
+    if (!improved || memo.size >= PLAN_SEARCH_LIMIT) break;
+  }
+  return { plan: best, total: bestV, tried: [...memo.values()].filter((v) => v > -Infinity).length };
+}
+
+/** Runs of a plan (one run in the expected mode, `runs` runs in the random mode). */
+const runsOf = (inp: SimInput, s: SimSettings, plan: SwapPlan | null): RunOut[] => {
+  const outs: RunOut[] = [];
+  for (let i = 0; i < s.runs; i++) outs.push(runOnce(inp, s, s.seed + i * 7919, plan));
+  return outs;
+};
 
 /** Run the simulation (one run in the expected mode, `runs` runs in the random mode). */
 export function simulate(input: SimInput, settings: SimSettings): SimResult {
@@ -782,9 +1281,43 @@ export function simulate(input: SimInput, settings: SimSettings): SimResult {
     runs: settings.mode === "random" ? Math.min(1000, Math.max(1, Math.round(settings.runs))) : 1,
   };
   // the weakspot rate of the simulation is also the share in the expected damage of a hit
-  const inp: SimInput = { ...input, base: { ...input.base, weakspotHitRate: s.weakspotRate } };
-  const outs: RunOut[] = [];
-  for (let i = 0; i < s.runs; i++) outs.push(runOnce(inp, s, s.seed + i * 7919));
+  const ws = (b: DamageInput): DamageInput => ({ ...b, weakspotHitRate: s.weakspotRate });
+  const lo = input.loadout;
+  const inp: SimInput = {
+    ...input,
+    base: ws(input.base),
+    ...(lo
+      ? {
+          loadout: {
+            ...lo,
+            secondary: lo.secondary ? { ...lo.secondary, base: ws(lo.secondary.base) } : null,
+            melee: lo.melee ? { ...lo.melee, base: ws(lo.melee.base) } : null,
+          },
+        }
+      : {}),
+  };
+  let plan: SwapPlan | null = null;
+  let planResult: SimPlanResult | null = null;
+  if (inp.loadout) {
+    const ts = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const l = inp.loadout;
+    let tried = 0;
+    if (l.plan.mode === "auto") {
+      const r = searchPlans(inp, s);
+      plan = r.plan;
+      tried = r.tried;
+    } else plan = cleanPlan(l.plan.plan);
+    const te = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const base = runsOf(inp, s, MAIN_ONLY);
+    planResult = {
+      mode: l.plan.mode,
+      plan,
+      baselineDps: base.reduce((a, o) => a + o.total, 0) / base.length / s.duration,
+      tried,
+      searchMs: l.plan.mode === "auto" ? te - ts : 0,
+    };
+  }
+  const outs = runsOf(inp, s, plan);
   const n = outs.length;
   const bins = outs[0].timeline.length;
   const mean = (f: (o: RunOut) => number) => outs.reduce((a, o) => a + f(o), 0) / n;
@@ -822,8 +1355,16 @@ export function simulate(input: SimInput, settings: SimSettings): SimResult {
     };
   }
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const byWeapon: Record<ArmKey, number> = { main: 0, secondary: 0, melee: 0 };
+  for (const o of outs) for (const k of Object.keys(byWeapon) as ArmKey[]) byWeapon[k] += o.byWeapon[k] / n;
   return {
     settings: s,
+    byWeapon,
+    preFight: mean((o) => o.preFight),
+    swaps: outs[0].swaps,
+    segments: outs[0].segments,
+    windows: outs[0].windows,
+    plan: planResult,
     total: mean((o) => o.total),
     dps,
     split,
