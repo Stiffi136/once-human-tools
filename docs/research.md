@@ -477,6 +477,34 @@ Result (game version svn 2464723), counted at core effect level 5:
 | core effects, weapon | 19 of 36 (before the keywords: 1, Shooting Blitz) | 17 (HP, ammo refill, spreading, area size, ...) |
 | sub-attribute entries | 71 of 83 entries (highest level; before: 32 of 88, counted differently) | 12 (HP, DMG reduction, ...) |
 
+**Courses and duplicates.** The walk keeps the time of each node after the start of the buff
+(`NodeBuffDelayTask` `delay_time`, the first run of `NodeBuffLoopTask` after `loop_time`
+unless `start_trigger`). Changes of the same attribute by the same buff with the same
+conditions that come later and work against the start value are folded into one effect with a
+course (`AttrEffect.course`: steps `{at, delta}`; `sources` lists every change node). Effects of
+one buff with the same step times share a `group`: one row in the calculator. Found in the
+game data (svn 2464723):
+
+| Effect | Course | Shown as |
+|---|---|---|
+| Weapon Symphony (helmet core, buff 589119000 → 589119100) | after a weapon switch Fire Rate +10 %, Weapon DMG +25 %; a chain of 6 delays of 1 s adds −1 % / −2.5 % each; stays at +4 % / +10 % until the next switch | "Fire rate +10 %, Weapon DMG +25 % · after a weapon switch · −1 % / −2.5 % every 1 s, 6×, to +4 % / +10 %" |
+| Healing Fortification / Ruthless Reaper ⟨Phantasmal⟩ and ⟨Phantasmal Deviant Energy⟩ sub-attributes (4 entries) | after a weapon switch +X %; a loop of 10 s adds −X % | "… · ends after 10 s" |
+
+`buff_params.degrade_*` (`degrade_stack`, `degrade_time`, `degrade_stack_percent`) are the stack
+decay of a buff, not a course: 1 is the default of `degrade_stack` (2,911 buffs). Effects with
+stacks and a duration show it ("then −1 stack every 8 s"): Heavy Duty set 3 (−1 per 8 s),
+Stormweaver set 3 (−1 per 10 s), Ghost Link set 3 (`degrade_stack` 2, `degrade_time` 1: after
+5 s −2 stacks every second), Renegade set 3 (`degrade_stack_percent` 0.5: "switching the target
+halves the stacks"; Protector set 3, 370103200: "reload removes half the stacks").
+
+The same change node reached on several paths (Cryo Catalyst: after a keyword proc and while a
+buff exists) is one effect (the path with the fewest conditions). Two nodes that add the same
+value, one with an extra condition ("doubles while airborne": Starfall hides, Elemental Havoc,
+Slow and Steady with an HP threshold), stay two effects: both count; the calculator marks the
+second one "additional". States of `enter_state_checker` / `state_checker` keep their id
+(`StateAction` of `dcs_extend/const/state_const`: 45 weapon switch, 2/29/40/83/95/110/111
+airborne, 11 roll, 13 swim, 18 reload, 21 scope, 68 throw); "not in state X" is no condition.
+
 Checked against the English texts (tests in `app/tests/buff-effects.test.ts`, more by
 hand): Bullet Siphon, Precise Strike, First-Move Advantage, Fortune's Favor, Momentum Up,
 Three Strikes, Deadshot, Distant Strike, Critical Surge, Covered Advance, Rush Hour,
@@ -489,9 +517,12 @@ Crescent, Mirror, Rhythm, Aero.
 
 - Damage formula: mod bonuses go into the same buckets as the manual bonuses (additive).
   Not verified in game.
-- Calculator defaults: every effect is on with all stacks and 100 % uptime; the user sets
-  stacks and uptime. Effects with a cooldown or a decay (Weapon Symphony: −10 %/s) are
-  not modelled.
+- Calculator defaults: every effect is on with all stacks and 100 % uptime. Stacks and uptime
+  are settings only for assumptions; simulated effects get their activity from the fight (see
+  "Simulation", "Simulated effects and assumptions").
+- Courses: Weapon Symphony and the Phantasmal sub-attributes are folded into one effect each
+  (see "Courses and duplicates" below); other time patterns (a loop that adds and removes) are
+  not folded.
 - Text and data differ sometimes; the calculator uses the data: Deadshot levels 1–3
   (params 0.8/1.6/2.4 % per crit, text 4 %), Wild sub-attributes (level 5 data: +12 % at
   ≤ 5 m, −0.8 %/m to 15 m; text: +4 % … +8 %), stack limits set at runtime (Resonance: tree
@@ -877,7 +908,9 @@ Structure in the raw text (parsed by `lib/rich-text.ts`, shown by `game-text.tsx
 Code: `app/src/lib/sim-tree.ts` (logic tree interpreter), `app/src/lib/simulation.ts` (fight,
 damage, random modes), `app/src/lib/run-sim.ts` + `sim.worker.ts` (many random runs in a web
 worker), `app/src/components/calculator/sim-calc.ts` (which buffs of a build run, static
-input without them, effect list), `sim-result.tsx` (UI), tests in `app/tests/simulation.test.ts`.
+input without them, effect list, simulated effects and assumptions), `sim-result.tsx` (UI),
+`effect-controls.tsx` + `effect-rows.ts` + `effect-texts.ts` (effect rows of the panels), tests in
+`app/tests/simulation.test.ts` and `app/tests/effect-modes.test.ts`.
 
 The result of the calculator is the simulation: the large DPS numbers, the split by source
 and the comparison A/B come from it (expected values by default; the random mode with N runs
@@ -895,7 +928,9 @@ hit", cooldowns, "a weakspot hit always triggers", extra triggers.
 ### Course of the fight
 
 1. Start: full magazine (`computeDamage` magazine with bonuses); the root buffs (trait buff,
-   mod and armor buffs) are added to the player and run their entry flow.
+   mod and armor buffs) are added to the player and run their entry flow. Then the player
+   enters the state "weapon switch" once (`StateAction.HOLD_CHANGE` 45: the player draws the
+   weapon; assumption): Weapon Symphony and the Phantasmal sub-attributes start their course.
 2. Shot: the magazine loses a bullet (event `cur_clip_left` changed), then "shot fired"
    (`shoot_once_checker`). Hit or miss (hit rate), weakspot (weakspot rate), crit.
 3. Weapon damage of the shot with the values of this moment (`computeDamage` with the bucket
@@ -963,8 +998,11 @@ Runtime rules:
   event checkers are true only at their event, state checkers are evaluated.
 - Buffs: a second cast adds `buff_stack` (default 1) up to `buff_max_stack` (≤ 0: 1) and
   restarts the life time; `multi_buff_limit` > 1 gives independent copies (the oldest one
-  ends). At the end of the life time a buff with `degrade_stack` loses that many stacks and
-  starts again (assumption), else it ends. 0 stacks end a buff (assumption).
+  ends). At the end of the life time a buff with `degrade_stack` loses that many stacks (with
+  `degrade_stack_percent` > 0 that share of its stacks, rounded, at least 1) and runs again for
+  `degrade_time` (if > 0) or its life time (assumption), else it ends. A degrading
+  `NodeDispelBuff` removes 1 stack, or the share `degrade_stack_percent` (Protector set: half
+  on reload). 0 stacks end a buff (assumption).
 - `NodeGetTargetBuffStack` without the buff "fails": the nodes that need the value do nothing.
 - Random sources are per node (`buff:level#node`), so evenly spread outcomes do not interfere.
 
@@ -979,12 +1017,51 @@ trees read attributes as `init_val` + build bucket + changes; `cur_clip_left` an
 
 - Weapon trait: its tree always runs (the supported branches); the static trait bonuses of
   the average model are left out (the entry flow adds them again).
-- Mod entries and armor set bonuses / part effects with a buff and a conditional effect (a
-  condition, a duration or stacks): the tree runs if every reachable node is supported and
-  not all its effects are switched off; then their averages (stacks and uptime settings) are
-  left out of the static values. Else the averages stay ("average" in the effect list).
+- Mod entries, armor set bonuses / part effects, hides, hide set bonuses and cradle overrides
+  with a buff and a conditional effect (a condition, a duration, stacks or a course): the tree
+  runs if every reachable node is supported and not all its effects are switched off. Which of
+  its effects the simulation decides is a rule per effect (next section). A root that runs but
+  has only assumptions shows "average" in the effect list.
 - Weapon mod branches inside the keyword trees (`evaluateLinked`) and keyword sub-buffs
-  (`1101xxxxx` … `1109xxxxx`, e.g. 110305000) are not run: averages / "keyword effect".
+  (`1101xxxxx` … `1109xxxxx`, e.g. 110305000) are not run: assumptions / "keyword effect".
+
+### Simulated effects and assumptions
+
+Every effect row of the calculator (mods, armor, hides, cradle) is one of two kinds; the rule is
+the same everywhere (`sim-calc.ts` `classify`, `EffectMode`):
+
+- **Simulated**: the simulation runs the effect from the logic tree: trigger, stacks, duration,
+  course. Its root runs, every change node of the effect (`AttrEffect.sources`) is in the
+  closure of the root, and it is reached on a path that the simulation can decide. The static
+  values leave it out; the stacks and uptime settings do not exist for it. The row shows the
+  activity of the last run instead (`SimResult.effectStats`, sampled every 0.1 s): "Ø 3.2
+  stacks · 78 % active", for a course the mean value ("Ø +4.4 % / +10.9 % · 100 % active").
+  The switch stays: "off" mutes the change nodes of the effect in the simulation
+  (`SimInput.muted`, "buff:node|attribute"), the rest of the tree runs on.
+- **Assumption**: the simulation cannot decide when the effect holds. Paths behind
+  `kill_checker` / `NodeKillEvent` (the target does not die), `enter_state_checker` (every
+  state but the weapon switch at the start), `state_checker` with `in_state` (airborne,
+  rolling, aiming, …) and `attr_value_checker` / `attr_percent_comp_checker` (HP, stamina,
+  sanity thresholds) are assumptions (`analyzeBuff` → `TreeSupport.assumed`); so are all
+  conditional effects of a root that does not run (an unsupported node, a keyword branch, a
+  `NodeRelateAttrChange` that grows with an attribute). The static input of the simulation
+  counts the effect with the user's setting: (value + per stack × stacks) × uptime, an
+  expected value in both modes (also in the random mode: no random on/off phases). If its root
+  runs, the simulation mutes its change nodes, so it does not count twice (the tree runs with
+  full health, so an "HP ≥ 90 %" branch would fire there).
+- Without a condition, duration, stacks or course an effect is static (no control).
+
+Example (KAM - Pioneer, Shatter Them All in the weapon slot, an assumption: "Shrapnel DMG
++45 %" grows with the hit parts; 60 s, expected values): uptime 0 % → 2,079 DPS, 50 % →
+2,145, 100 % → 2,210: the gain is linear in the uptime (test `tests/effect-modes.test.ts`:
+Ferocious Charge, "after a kill", gain at 50 % = half the gain at 100 %, within 0.1 %).
+Weapon Symphony in the helmet of the same build: simulated, Weapon DMG 25 % → 10 % over the
+first 6 s, mean 10.9 % over 60 s; switched off 2,007 DPS, on 2,210 DPS.
+
+Effect rows of one course are one row with one setting (the switch sets all members). Mode and
+activity reach the panels through `SimView.effectInfo` (keys `mod:<slot>:<effect key>`,
+`armor:<effect key>`, `cradle:…`); before the first run the rows show the controls of an
+assumption.
 
 Result (game version svn 2464723, test "runs most weapon traits completely"):
 
@@ -1043,7 +1120,10 @@ comparison are simulated when they change.
 ### Assumptions and open points
 
 - A training dummy: one target that does not die (no kill events), no character states
-  (aiming, weapon switch), full health / stamina / sanity, no shield, no diseases.
+  (aiming, airborne) except one weapon switch at the start, full health / stamina / sanity,
+  no shield, no diseases. Effects behind these are assumptions with the user's uptime.
+- The weapon switch at the start is the only one: Weapon Symphony stays at its end value
+  (+4 % / +10 %) after 6 s. Switching back and forth during a fight is not simulated.
 - The evenly spread outcomes of the expected mode are not the mean of random fights when an
   effect needs several triggers in a row: Finale 1,197 (expected) vs 1,349 (random mean).
   Use the random mode for such traits.
