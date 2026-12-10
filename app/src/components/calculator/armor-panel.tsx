@@ -23,6 +23,7 @@ import {
   PickerDialog,
   PickerGroup,
   UpgradeTag,
+  chipClass,
   pickRowClass,
 } from "../common/picker-dialog";
 import { ITEM_QUALITY, qualityOf } from "../common/quality";
@@ -95,6 +96,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const picking = useSignal(false);
     const pickingHide = useSignal(false);
     const hideSearch = useSignal("");
+    const hideFamily = useSignal(0);
 
     const view = useComputed$(() => {
       const c = ctx.value;
@@ -161,9 +163,44 @@ export const ArmorPanel = component$<ArmorPanelProps>(
       const slot = build.armor.slots[active.value]?.slot;
       if (!c || !slot) return [];
       const q = hideSearch.value.trim().toLowerCase();
+      const fam = hideFamily.value;
       return c.hideItems
-        .filter((x) => x.slot === slot && (!q || x.search.includes(q)))
+        .filter(
+          (x) =>
+            x.slot === slot &&
+            (!q || x.search.includes(q)) &&
+            (!fam || x.tag === fam),
+        )
         .map((x) => ({ ...x }));
+    });
+
+    /** Families with a set bonus among the hides of the active slot, for the filter. */
+    const hideFamilies = useComputed$(() => {
+      const c = ctx.value;
+      const slot = build.armor.slots[active.value]?.slot;
+      const out = new Map<number, string>();
+      if (c && slot)
+        for (const x of c.hideItems)
+          if (x.slot === slot && x.tag) out.set(x.tag, x.family);
+      return [...out].sort((a, b) => a[1].localeCompare(b[1]));
+    });
+
+    /**
+     * Hides per family in the OTHER parts (the hide of the active slot is left out: the hide
+     * chosen now replaces it). Key: family tag.
+     */
+    const hideOthers = useComputed$(() => {
+      const c = ctx.value;
+      const out: Record<number, number> = {};
+      if (!c) return out;
+      build.armor.slots.forEach((sl, i) => {
+        if (i === active.value || !sl.hide || !sl.id) return;
+        const part = c.data.partById.get(sl.id);
+        if (!part || part.slot !== sl.slot) return;
+        const tag = c.data.hides?.byId.get(sl.hide)?.effects[part.slot]?.tag;
+        if (tag) out[tag] = (out[tag] ?? 0) + 1;
+      });
+      return out;
     });
 
     /** Put a hide into the part of the active slot (null = none); a new hide starts with default settings. */
@@ -176,6 +213,19 @@ export const ArmorPanel = component$<ArmorPanelProps>(
         if (k.startsWith(prefix + ":")) delete build.armor.effects[k];
       delete build.armor.custom[prefix];
     });
+
+    /** Short name of a hide family (buff sub tags 201..208); the game's name as fallback. */
+    const familyNames: Record<number, string> = {
+      201: t("armor.family.deer@@Deer"),
+      202: t("armor.family.wolf@@Wolf"),
+      203: t("armor.family.rabbit@@Rabbit"),
+      204: t("armor.family.sheep@@Sheep"),
+      205: t("armor.family.bear@@Bear"),
+      206: t("armor.family.crocodile@@Crocodile"),
+      207: t("armor.family.fox@@Fox"),
+      208: t("armor.family.cow@@Cow"),
+    };
+    const familyName = (tag: number, game: string) => familyNames[tag] || game;
 
     const openPicker = $((i: number) => {
       active.value = i;
@@ -638,6 +688,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                           class="h-7 gap-1.5 px-2.5 text-xs"
                           onClick$={() => {
                             hideSearch.value = "";
+                            hideFamily.value = 0;
                             pickingHide.value = true;
                           }}
                         >
@@ -695,6 +746,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                       class="ml-auto h-7 gap-1.5 px-2.5 text-xs"
                       onClick$={() => {
                         hideSearch.value = "";
+                        hideFamily.value = 0;
                         pickingHide.value = true;
                       }}
                     >
@@ -1008,6 +1060,38 @@ export const ArmorPanel = component$<ArmorPanelProps>(
           count={t("armor.matches@@Matches: {{n}}", { n: hideCount })}
           closeLabel={t("armor.close@@Close")}
         >
+          {pickingHide.value && hideFamilies.value.length > 1 && (
+            <div q:slot="filters" class="flex flex-wrap items-center gap-1.5">
+              <span class="text-muted-foreground w-14 text-xs">
+                {t("armor.filterFamily@@Family")}
+              </span>
+              <button
+                type="button"
+                class={chipClass(!hideFamily.value)}
+                onClick$={() => (hideFamily.value = 0)}
+              >
+                {t("armor.filterAll@@All")}
+              </button>
+              {hideFamilies.value
+                .map(([tag, game]): [number, string] => [
+                  tag,
+                  familyName(tag, game),
+                ])
+                .sort((a, b) => a[1].localeCompare(b[1]))
+                .map(([tag, name]) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    class={chipClass(hideFamily.value === tag)}
+                    onClick$={() =>
+                      (hideFamily.value = hideFamily.value === tag ? 0 : tag)
+                    }
+                  >
+                    {name}
+                  </button>
+                ))}
+            </div>
+          )}
           {pickingHide.value && (
             <div class="flex flex-col gap-4">
               {[true, false].map((auto) => {
@@ -1026,46 +1110,84 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                       rows.length ? "" : t("armor.noHides@@No hide found.")
                     }
                   >
-                    {rows.map((x) => (
-                      <button
-                        key={x.id}
-                        type="button"
-                        class={cn(
-                          pickRowClass,
-                          "border-l-2",
-                          qualityOf(ITEM_QUALITY, x.quality).border,
-                          x.id === s?.hide && "bg-primary/10",
-                        )}
-                        onClick$={async () => {
-                          await setHide(x.id);
-                          pickingHide.value = false;
-                        }}
-                      >
-                        <GameIcon name={x.icons} class={cn("size-8", ICON_BOX)}>
-                          <SlotGlyph slot={x.slot} class="size-4" />
-                        </GameIcon>
-                        <span class="flex min-w-0 flex-1 flex-col">
-                          <span
-                            class={cn(
-                              "truncate text-sm font-medium",
-                              qualityOf(ITEM_QUALITY, x.quality).text,
-                            )}
+                    {rows.map((x) => {
+                      const others = hideOthers.value[x.tag] ?? 0;
+                      const completes = x.tag > 0 && others + 1 >= x.need;
+                      return (
+                        <button
+                          key={x.id}
+                          type="button"
+                          class={cn(
+                            pickRowClass,
+                            "border-l-2",
+                            qualityOf(ITEM_QUALITY, x.quality).border,
+                            x.id === s?.hide && "bg-primary/10",
+                            completes && "border-primary/60 bg-primary/5",
+                          )}
+                          onClick$={async () => {
+                            await setHide(x.id);
+                            pickingHide.value = false;
+                          }}
+                        >
+                          <GameIcon
+                            name={x.icons}
+                            class={cn("size-8", ICON_BOX)}
                           >
-                            {x.name}
-                            <span class="text-muted-foreground ml-2 text-xs font-normal">
-                              {x.title}
+                            <SlotGlyph slot={x.slot} class="size-4" />
+                          </GameIcon>
+                          <span class="flex min-w-0 flex-1 flex-col">
+                            <span
+                              class={cn(
+                                "truncate text-sm font-medium",
+                                qualityOf(ITEM_QUALITY, x.quality).text,
+                              )}
+                            >
+                              {x.name}
+                              <span class="text-muted-foreground ml-2 text-xs font-normal">
+                                {x.title}
+                              </span>
                             </span>
+                            <span
+                              class="text-muted-foreground truncate text-xs"
+                              title={x.text}
+                            >
+                              {x.text}
+                            </span>
+                            {x.tag > 0 && (
+                              <span
+                                class="flex min-w-0 items-center gap-1.5 text-xs"
+                                title={x.setText}
+                              >
+                                <span
+                                  class={cn(
+                                    "shrink-0 font-medium tabular-nums",
+                                    completes
+                                      ? "text-primary"
+                                      : "text-muted-foreground",
+                                  )}
+                                >
+                                  {familyName(x.tag, x.family)} {others}/
+                                  {x.need}
+                                </span>
+                                <span class="text-muted-foreground truncate">
+                                  – {x.setName}: {x.setText}
+                                </span>
+                              </span>
+                            )}
                           </span>
-                          <span
-                            class="text-muted-foreground truncate text-xs"
-                            title={x.text}
-                          >
-                            {x.text}
+                          <span class="ml-auto flex shrink-0 flex-col items-end gap-1">
+                            {x.label && <UpgradeTag text={x.label} />}
+                            {completes && (
+                              <span class="bg-primary/15 text-primary rounded-sm px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap">
+                                {x.id === s?.hide
+                                  ? t("armor.setActive@@Set active")
+                                  : t("armor.setCompletes@@Completes set")}
+                              </span>
+                            )}
                           </span>
-                        </span>
-                        {x.label && <UpgradeTag text={x.label} />}
-                      </button>
-                    ))}
+                        </button>
+                      );
+                    })}
                   </PickerGroup>
                 );
               })}

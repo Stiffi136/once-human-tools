@@ -60,6 +60,13 @@ export interface HideItem {
   text: string;
   kind: "auto" | "text";
   search: string;
+  /** Hide family of the hide in this slot (0 = none) with its set bonus; empty without a family. */
+  tag: number;
+  family: string;
+  /** Hides of the family the set bonus needs, its name and its text with the numbers. */
+  need: number;
+  setName: string;
+  setText: string;
 }
 
 /** Everything the panel needs from the game data (not serializable). */
@@ -97,13 +104,20 @@ export function armorContext(
   });
   items.sort((a, b) => a.name.localeCompare(b.name));
   const hideItems: HideItem[] = [];
+  const familySets = new Map((data.hides?.sets ?? []).map((x) => [x.tag, x]));
   for (const h of data.hides?.hides ?? []) {
     const name = gameText(h.name, tr);
     for (const slot of Object.keys(h.effects) as ArmorSlot[]) {
       const e = h.effects[slot]!;
       const title = gameText(e.title, tr);
       const text = gameText(e.text, tr);
+      const fam = e.tag ? familySets.get(e.tag) : undefined;
       hideItems.push({
+        tag: fam ? fam.tag : 0,
+        family: fam ? gameText(fam.family, tr) : "",
+        need: fam ? fam.need : 0,
+        setName: fam ? gameText(fam.name, tr) : "",
+        setText: fam ? gameText(fam.text, tr) : "",
         id: h.id,
         slot,
         name,
@@ -113,7 +127,8 @@ export function armorContext(
         label: gameText(e.label, tr),
         text,
         kind: e.effect.kind,
-        search: `${name} ${title} ${text}`.toLowerCase(),
+        search:
+          `${name} ${title} ${text} ${fam ? gameText(fam.family, tr) : ""}`.toLowerCase(),
       });
     }
   }
