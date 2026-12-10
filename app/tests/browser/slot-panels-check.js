@@ -1,5 +1,6 @@
 /*
- * Browser check of the slot panels (Mods, Armor, Cradle): after a switch of the slot tab, or of the
+ * Browser check of the slot panels (Mods, Armor, Cradle) and of the weapon tabs (main, secondary
+ * and melee weapon with the secondary weapon's mod): after a switch of the slot tab, or of the
  * item in a slot, every part of the panel must show the values of that slot: effect texts, the
  * "Calculated / Text only" marks, hide text, icons (aria-label), tier and star buttons, the shiny
  * switch, effect switches, stacks and uptime.
@@ -20,7 +21,9 @@
  *      (tests/browser/load-game.js), then open <base>/ in the same tab (same origin, own port).
  *   2. Start with an empty build (the check replaces the build in localStorage of the origin).
  *   3. Run this body in the page; the last line calls it and returns [{ name, ok, detail }].
- *      A call with a step name runs only that step ("setup", "switch", "replace"), in this order.
+ *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons"), in
+ *      this order. "weapons" chooses the main, secondary and melee weapon (and the secondary's
+ *      mod) and visits the weapon tabs.
  *
  * Use a test origin (own port): the check overwrites the current build.
  */
@@ -138,6 +141,168 @@ async function slotPanelsCheck(step = "all") {
     lbl.querySelector("input")?.click();
     await sleep(250);
     return true;
+  };
+
+  // ---- weapon tabs (section "Weapons"): main, secondary, melee weapon
+  const WEAPONS = "Weapons";
+  const weaponTabs = (doc) => [
+    ...(section(doc, WEAPONS)?.querySelectorAll("[role=tab]") ?? []),
+  ];
+  /** The content of the active weapon tab (without the tab bar and the plan of the switches). */
+  const weaponSignature = (doc) => {
+    const list = section(doc, WEAPONS)?.querySelector("[role=tablist]");
+    if (!list) return null;
+    const c = list.parentElement.cloneNode(true);
+    c.querySelector("[role=tablist]")?.remove();
+    // the plan shows the search time of the optimizer: not part of the tab
+    c.querySelector("[data-swap-plan]")?.remove();
+    return {
+      text: norm(c.textContent),
+      controls: [...c.querySelectorAll("input,select")].map((x) =>
+        x.type === "checkbox"
+          ? `${x.type}:${x.checked}`
+          : `${x.type}:${x.value}`,
+      ),
+      selected: [...c.querySelectorAll("[aria-checked=true]")].map((x) =>
+        norm(x.textContent),
+      ),
+      icons: [...c.querySelectorAll("[role=img]")].map((x) =>
+        x.getAttribute("aria-label"),
+      ),
+    };
+  };
+  const weaponTab = async (i) => {
+    weaponTabs(document)[i].click();
+    await sleep(400);
+  };
+  const pickIn = async (root, re, n) => {
+    const btn = buttonByText(root, re);
+    if (!btn) throw new Error(`no button ${re}`);
+    btn.click();
+    const dlg = await waitFor(
+      () => document.querySelector("dialog[open]"),
+      `dialog of ${re}`,
+    );
+    await sleep(300);
+    await pickRow(dlg, n);
+  };
+  const setRadio = async (label, k) => {
+    const g = section(document, WEAPONS)?.querySelector(
+      `[role=radiogroup][aria-label=${label}]`,
+    );
+    const radios = g ? [...g.querySelectorAll("[role=radio]")] : [];
+    if (radios.length) {
+      radios[k % radios.length].click();
+      await sleep(250);
+    }
+  };
+  /** Main, secondary (tier, stars, its weapon mod, shiny) and melee weapon (tier, stars). */
+  const setupWeapons = async (n) => {
+    const w = () => section(document, WEAPONS);
+    await weaponTab(0);
+    await pickIn(w(), /^(Choose a weapon|Change weapon)$/, 5 + n);
+    await setRadio("Tier", 3);
+    await weaponTab(1);
+    await pickIn(w(), /^(Choose a secondary weapon|Change weapon)$/, 9 + n);
+    await setRadio("Tier", 2);
+    await setRadio("Stars", 1);
+    await pickIn(w(), /^(Choose mod|Change)$/, 11 + 3 * n);
+    await clickSwitch(/Shiny/);
+    await weaponTab(2);
+    await pickIn(w(), /^(Choose a melee weapon|Change melee weapon)$/, 7 + n);
+    await setRadio("Tier", 1);
+    await setRadio("Stars", 3);
+    // a manual plan: the optimizer would choose another plan for the fresh pages of the slot
+    // panels (only one slot filled), and the simulated activity of the effects would differ
+    const manual = buttonByText(
+      section(document, WEAPONS).querySelector("[data-swap-plan]"),
+      /^Manual$/,
+    );
+    manual?.click();
+    await sleep(400);
+  };
+  /** Secondary and melee weapon on (the tabs show the plan of the switches and the mod effects). */
+  const setUse = async (on) => {
+    for (const i of [1, 2]) {
+      await weaponTab(i);
+      const lbl = [
+        ...section(document, WEAPONS).querySelectorAll("label"),
+      ].find((l) =>
+        /^Use the (secondary|melee) weapon$/.test(l.textContent.trim()),
+      );
+      const box = lbl?.querySelector("input");
+      if (box && box.checked !== on) {
+        box.click();
+        await sleep(300);
+      }
+    }
+    await weaponTab(0);
+    await sleep(800);
+  };
+
+  /** Expected tab contents from a fresh page: the first view of each tab cannot be stale. */
+  const weaponTruth = async (stored) => {
+    const out = [];
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+    document.body.appendChild(frame);
+    try {
+      for (let i = 0; i < 3; i++) {
+        localStorage.setItem(KEY, JSON.stringify(stored));
+        await new Promise((r) => {
+          frame.onload = r;
+          frame.src = location.href;
+        });
+        const doc = frame.contentDocument;
+        await waitFor(
+          () =>
+            weaponTabs(doc).length === 3 &&
+            weaponTabs(doc)[2].textContent.trim().length > 14,
+          `weapon tabs loaded in the fresh page`,
+        );
+        weaponTabs(doc)[i].click();
+        await sleep(1500);
+        out[i] = weaponSignature(doc);
+      }
+    } finally {
+      frame.remove();
+      localStorage.setItem(KEY, JSON.stringify(stored));
+    }
+    return out;
+  };
+  const visitWeapons = async (label) => {
+    await setUse(true);
+    const stored = JSON.parse(localStorage.getItem(KEY));
+    const l = stored.build.loadout;
+    check(
+      `${label}: ${WEAPONS}: main, secondary and melee weapon chosen`,
+      stored.build.weaponId && l?.secondary.weaponId && l?.melee.weaponId,
+      JSON.stringify([
+        stored.build.weaponId,
+        l?.secondary.weaponId,
+        l?.melee.weaponId,
+      ]),
+    );
+    const expected = await weaponTruth(stored);
+    const texts = new Set(expected.map((x) => x?.text).filter(Boolean));
+    check(
+      `${label}: ${WEAPONS}: the tabs show different texts`,
+      texts.size === 3,
+      texts.size,
+    );
+    const bad = [];
+    for (const i of [0, 1, 2, 1, 0, 2, 0, 1]) {
+      await weaponTab(i);
+      await sleep(600);
+      const d = diff(weaponSignature(document), expected[i]);
+      if (d) bad.push(`tab ${i}: ${d}`);
+    }
+    check(
+      `${label}: ${WEAPONS}: 8 visits match a fresh page`,
+      !bad.length,
+      bad.slice(0, 3).join(" | "),
+    );
   };
 
   /** Fills the slots: different items, tiers, stars, shiny, effect switches. */
@@ -295,6 +460,15 @@ async function slotPanelsCheck(step = "all") {
       for (const p of PANELS)
         for (const i of [1, 0, 2]) await choose(p, i, 40 + 7 * i);
       await visit("replace");
+    }
+    // the weapon tabs last: the slot panels are checked without a weapon (with a weapon, the
+    // simulated activity of an effect depends on the other slots, which their fresh pages leave out)
+    if (step === "all" || step === "weapons") {
+      await setupWeapons(0);
+      await visitWeapons("weapons");
+      // other weapons in the tabs that are shown
+      await setupWeapons(4);
+      await visitWeapons("weapons replaced");
     }
   } catch (e) {
     check("the check ran without an error", false, e && e.stack ? e.stack : e);
