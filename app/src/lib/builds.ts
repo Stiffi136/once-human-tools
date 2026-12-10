@@ -149,6 +149,11 @@ function restoreCustomMap(raw: unknown): Record<string, CustomBonus[]> {
 export const CRADLE_SLOTS = 8;
 
 export interface CradleState {
+  /**
+   * The cradle counts (added later: missing = on). Off: the overrides stay chosen, but give no
+   * bonus in the result, the simulation and the comparison (a scenario without the cradle).
+   */
+  on: boolean;
   /** Override per slot (cradle_override_entry_data key, see lib/cradle.ts), null = empty. */
   slots: (string | null)[];
   /** Settings per effect key ("cradle:5014:0"). Missing = default (on, all stacks, always). */
@@ -158,15 +163,17 @@ export interface CradleState {
 }
 
 export const defaultCradleState = (): CradleState => ({
+  on: true,
   slots: Array.from({ length: CRADLE_SLOTS }, () => null),
   effects: {},
   custom: {},
 });
 
-/** Restore the cradle state (missing in builds of older versions: empty). An override is kept once. */
+/** Restore the cradle state (missing in builds of older versions: empty and on). An override is kept once. */
 export function restoreCradleState(raw: unknown): CradleState {
   const out = defaultCradleState();
   if (!isObject(raw)) return out;
+  out.on = raw.on !== false;
   if (Array.isArray(raw.slots)) {
     const seen = new Set<string>();
     (raw.slots as unknown[]).slice(0, CRADLE_SLOTS).forEach((x, i) => {

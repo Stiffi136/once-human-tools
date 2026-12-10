@@ -129,6 +129,28 @@ describe.skipIf(!haveGameData)("numbers of a build", () => {
     const simB = (await simOfBuild(g, build))!;
     expect(simB.dps).toBeGreaterThan(simA.dps);
     expect(simB.effects.some((x) => x.source === "cradle")).toBe(true);
+
+    // cradle off: the result, the comparison and the simulation are those of an empty cradle;
+    // the overrides stay in the build and are named with the mark "off"
+    const empty = migrateLegacy(CALCULATOR, ARMOR)!;
+    empty.armor.slots.find((s) => s.slot === "mask")!.hide = "30310128";
+    const none = (await evaluateBuild(g, empty))!;
+    build.cradle.on = false;
+    const off = (await evaluateBuild(g, build))!;
+    expect(off.cradleOff).toBe(true);
+    expect(off.cradle).toEqual(e.cradle);
+    expect(off.numbers.eff).toEqual(none.numbers.eff);
+    expect(off.numbers.r.totalBurstDps).toBeCloseTo(
+      none.numbers.r.totalBurstDps,
+      6,
+    );
+    expect(off.numbers.r.totalBurstDps).toBeLessThan(n.r.totalBurstDps);
+    expect(e.cradleOff).toBe(false);
+    const simOff = (await simOfBuild(g, build))!;
+    const simNone = (await simOfBuild(g, empty))!;
+    expect(simOff.effects.some((x) => x.source === "cradle")).toBe(false);
+    expect(simOff.dps).toBeCloseTo(simNone.dps, 6);
+    expect(simOff.dps).toBeLessThan(simB.dps);
   });
 
   it("uses the manual bonuses and the upgrade state", async () => {

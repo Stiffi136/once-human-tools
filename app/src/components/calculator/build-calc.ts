@@ -43,7 +43,13 @@ import {
   type ArmorContext,
   type ArmorResult,
 } from "./armor-view";
-import { computeCradle, cradleNames, type CradleContext } from "./cradle-view";
+import {
+  computeCradle,
+  cradleNames,
+  cradleOn,
+  cradleView,
+  type CradleContext,
+} from "./cradle-view";
 import { slotBonuses, slotView, type ModContext } from "./mod-view";
 import { EMPTY_RICH, richLookup, richView, type RichView } from "./rich-view";
 
@@ -351,8 +357,10 @@ export interface BuildEval {
   mods: string[];
   /** Sets with the number of worn pieces, e.g. "Bastille Set (4)"; parts without a set by name. */
   armor: string[];
-  /** Names of the chosen cradle overrides. */
+  /** Names of the chosen cradle overrides (also when the cradle is off). */
   cradle: string[];
+  /** The cradle of the build is switched off: its overrides do not count. */
+  cradleOff?: boolean;
 }
 
 /** Everything of a stored build, from the game data. Null without a weapon (or an unknown one). */
@@ -374,6 +382,7 @@ export async function evaluateBuild(
   const cradle = g.cradle
     ? computeCradle(g.cradle, b.cradle, w.weaponType)
     : null;
+  const cradleOff = !cradleOn(b.cradle);
   const numbers = computeBuild(
     w,
     b,
@@ -399,6 +408,14 @@ export async function evaluateBuild(
       .filter((v): v is NonNullable<typeof v> => !!v)
       .map((v) => (v.shiny ? `${v.name} ✦` : v.name)),
     armor: armorNames,
-    cradle: cradle ? cradleNames(cradle.view) : [],
+    // off: the names of the chosen overrides, so that the comparison can show what is switched off
+    cradle: !g.cradle
+      ? []
+      : cradleNames(
+          cradleOff
+            ? cradleView(g.cradle, b.cradle, w.weaponType)
+            : cradle!.view,
+        ),
+    cradleOff,
   };
 }

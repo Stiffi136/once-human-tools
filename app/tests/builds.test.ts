@@ -178,6 +178,21 @@ describe("build data", () => {
     expect(isEmptyBuild(only)).toBe(false);
   });
 
+  it("keeps the switch of the cradle; older builds have the cradle on", () => {
+    expect(defaultBuild().cradle.on).toBe(true);
+    // a build stored before the switch existed
+    const old = JSON.parse(JSON.stringify(sample()));
+    delete old.cradle.on;
+    expect(restoreBuild(old).cradle.on).toBe(true);
+    expect(sameBuild(restoreBuild(old), sample())).toBe(true);
+    const off = sample();
+    off.cradle.on = false;
+    const copy = restoreBuild(JSON.parse(JSON.stringify(off)));
+    expect(copy.cradle.on).toBe(false);
+    expect(copy.cradle.slots).toEqual(off.cradle.slots);
+    expect(sameBuild(copy, sample())).toBe(false);
+  });
+
   it("restores broken data defensively", () => {
     expect(restoreBuild(null)).toEqual(defaultBuild());
     expect(restoreBuild("x")).toEqual(defaultBuild());

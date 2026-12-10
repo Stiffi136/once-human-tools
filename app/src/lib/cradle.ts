@@ -4,9 +4,15 @@
  * section "Cradle".
  *
  * Table chain:
- *   cradle_override_config_new_data[cfg]  -> season_no (scenario), override_unlock_lst (5 stages of
- *                                            override numbers), init_unlock_slot_num (1) +
- *                                            slot_unlock_conditions (7 more slots = 8)
+ *   cradle_override_config_new_data[cfg]  -> season_no (the override key of the scenarios),
+ *                                            override_unlock_lst (5 unlock stages, each with the
+ *                                            override numbers in the order of the game),
+ *                                            override_unlock_text (heading of each stage),
+ *                                            unlock_params (level of each stage),
+ *                                            init_unlock_slot_num (1) + slot_unlock_conditions
+ *                                            (7 more slots = 8), pre_unlock_text
+ *   client/season_template_data[template] -> override_key = season_no of the config
+ *   season_script_data[template]          -> script_name (name of the scenario)
  *   cradle_override_entry_data[no]        -> name, buff_id, style_no, key_word_no, icon_path, desc +
  *                                            desc_replace (text with the real numbers, older entries)
  *   client/cradle_override_style_data     -> override_type ("ordinary", "season", "core"), label
@@ -14,7 +20,8 @@
  *   buff/buff_data, logic trees           -> effects (BuffEvaluator)
  *
  * Only overrides that a config offers are listed (87 of 170 entries in svn 2464723; the rest
- * are old or test entries).
+ * are old or test entries). A scenario offers 20 or 25 of them: configs with the same stages are
+ * one list (`CradleData.lists`, 7 lists from 14 configs in svn 2464723).
  */
 import type { Value } from "./bindict";
 import {
@@ -57,9 +64,48 @@ export interface CradleOverride {
   seasons: number[];
 }
 
+/** One unlock stage of a list: a row of the game's override page. */
+export interface CradleStage {
+  /** Heading of the stage in the game ("Unlock when your character reaches Lv. 15 or …"). */
+  text: GameText;
+  /** Character level that unlocks the stage (unlock_params, 0 = from the start). */
+  level: number;
+  /** Override ids in the order of the game. */
+  overrides: string[];
+}
+
+/** A scenario of a list with the number of its season templates. */
+export interface CradleScenario {
+  name: GameText;
+  templates: number;
+}
+
+/**
+ * The overrides that a scenario offers, as the game shows them: stages from top to bottom, the
+ * overrides of a stage from left to right. Configs with the same stages are one list.
+ */
+export interface CradleList {
+  /** Key of the first config of the list ("13"). */
+  id: string;
+  /** Config keys and their override keys (season_no), ascending. */
+  configs: string[];
+  seasons: number[];
+  stages: CradleStage[];
+  /** Slots that the game unlocks (init_unlock_slot_num + slot_unlock_conditions). */
+  slots: number;
+  /** Scenarios whose season templates use the list, most templates first (empty: no scenario uses it). */
+  scenarios: CradleScenario[];
+  /** Number of season templates that use the list. */
+  templates: number;
+  /** How the cradle is unlocked in these scenarios (pre_unlock_text of the configs in use). */
+  unlock: GameText[];
+}
+
 export interface CradleData {
   overrides: CradleOverride[];
   byId: Map<string, CradleOverride>;
+  /** The lists of the scenarios; the first is the default (used by the most season templates). */
+  lists: CradleList[];
   /** Display name of a character attribute (char_property_data attr_chs_name). */
   attrName(attr: string): GameText;
 }
@@ -67,22 +113,109 @@ export interface CradleData {
 const num = (v: Value | undefined, d = 0): number => (typeof v === "number" ? v : Number(v ?? d) || d);
 const str = (v: Value | undefined): string => (v === null || v === undefined ? "" : String(v));
 
-/** Length of a game text without translating it (0 = empty). */
-function rawLength(v: Value | undefined): number {
-  if (typeof v === "string") return v.length;
+/** The untranslated text of a game text (the key of a lan_translate call without its id). */
+function rawText(v: Value | undefined): string {
+  if (typeof v === "string") return v;
   const s = v && typeof v === "object" && !Array.isArray(v) ? (v as Row).args : undefined;
   const t = Array.isArray(s) ? (s[0] as Value[] | undefined)?.[0] : undefined;
-  return typeof t === "string" ? t.split("_$S@")[0].length : 0;
+  return typeof t === "string" ? t.split("_$S@")[0] : "";
+}
+
+/**
+ * The lists of the scenarios. Configs with the same stages (numbers and levels) are one list.
+ * The scenario names come from the season templates: season_template_data.override_key is the
+ * season_no of a config, season_script_data has the name of the template's scenario.
+ * Order: the list that the most season templates use first, lists without a scenario last.
+ */
+export function cradleLists(configs: Table, templates: Table, scripts: Table, known: (id: string) => boolean): CradleList[] {
+  // scenario names per override key
+  const scenariosOf = new Map<number, Map<string, CradleScenario>>();
+  for (const k in templates) {
+    const key = num(templates[k]?.override_key);
+    const name = scripts[k]?.script_name as GameText | undefined;
+    if (!key || name === undefined) continue;
+    const raw = rawText(name as Value);
+    if (!raw) continue;
+    let m = scenariosOf.get(key);
+    if (!m) scenariosOf.set(key, (m = new Map()));
+    const s = m.get(raw);
+    if (s) s.templates++;
+    else m.set(raw, { name, templates: 1 });
+  }
+
+  const bySignature = new Map<string, CradleList>();
+  const keys = Object.keys(configs)
+    .filter((k) => Array.isArray(configs[k]?.override_unlock_lst))
+    .sort((a, b) => Number(a) - Number(b));
+  for (const k of keys) {
+    const c = configs[k];
+    const texts = Array.isArray(c.override_unlock_text) ? (c.override_unlock_text as Value[]) : [];
+    const levels = Array.isArray(c.unlock_params) ? (c.unlock_params as Value[]) : [];
+    const stages: CradleStage[] = (c.override_unlock_lst as Value[][]).map((l, i) => ({
+      text: (texts[i] as GameText | undefined) ?? "",
+      level: num(levels[i]),
+      overrides: (Array.isArray(l) ? l : []).map(str).filter(known),
+    }));
+    const signature = JSON.stringify(stages.map((s) => [s.level, s.overrides]));
+    let list = bySignature.get(signature);
+    if (!list) {
+      const more = c.slot_unlock_conditions;
+      list = {
+        id: k,
+        configs: [],
+        seasons: [],
+        stages,
+        slots:
+          num(c.init_unlock_slot_num, 1) +
+          (more && typeof more === "object" && !Array.isArray(more) ? Object.keys(more).length : 0),
+        scenarios: [],
+        templates: 0,
+        unlock: [],
+      };
+      bySignature.set(signature, list);
+    }
+    list.configs.push(k);
+    const season = num(c.season_no);
+    list.seasons.push(season);
+    const used = scenariosOf.get(season);
+    if (!used) continue;
+    // only the configs that a scenario uses say how the cradle is unlocked there
+    const unlock = c.pre_unlock_text as GameText | undefined;
+    if (unlock !== undefined && rawText(unlock as Value) && !list.unlock.some((u) => rawText(u as Value) === rawText(unlock as Value)))
+      list.unlock.push(unlock);
+    for (const [raw, s] of used) {
+      const old = list.scenarios.find((x) => rawText(x.name as Value) === raw);
+      if (old) old.templates += s.templates;
+      else list.scenarios.push({ ...s });
+      list.templates += s.templates;
+    }
+  }
+  const lists = [...bySignature.values()];
+  for (const l of lists) {
+    l.seasons.sort((a, b) => a - b);
+    l.scenarios.sort((a, b) => b.templates - a.templates);
+  }
+  // newest key first among equals: the game adds a new key for a changed list
+  const newest = (l: CradleList) => Math.max(0, ...l.seasons);
+  return lists.sort((a, b) => b.templates - a.templates || newest(b) - newest(a));
+}
+
+/** Whether an override does something with a weapon type: false if all its effects need another type (0 = no weapon: fits). */
+export function fitsWeapon(o: CradleOverride, weaponType: number): boolean {
+  const effects = o.effect.effects;
+  return !weaponType || !effects.length || effects.some((e) => weaponTypeOk(e, weaponType));
 }
 
 export async function loadCradle(getTable: GetTable, ev: BuffEvaluator = new BuffEvaluator(getTable)): Promise<CradleData> {
-  const [configs, entries, styles, buffLevels, charProps] = (await Promise.all(
+  const [configs, entries, styles, buffLevels, charProps, templates, scripts] = (await Promise.all(
     [
       "data/cradle_override_config_new_data",
       "data/cradle_override_entry_data",
       "client/cradle_override_style_data",
       "data/buff_level_data",
       "data/char_property_data",
+      "client/season_template_data",
+      "data/season_script_data",
     ].map((n) => getTable(n).catch(() => ({}))),
   )) as Table[];
 
@@ -111,7 +244,7 @@ export async function loadCradle(getTable: GetTable, ev: BuffEvaluator = new Buf
     // the entry's own text has the real numbers (desc_replace); newer entries use the buff text
     let text: GameText = "";
     let descValues: string[] = [];
-    if (rawLength(e.desc) > 0) {
+    if (rawText(e.desc).length > 0) {
       text = e.desc as GameText;
       descValues = Array.isArray(e.desc_replace) ? (e.desc_replace as Value[]).map(str) : [];
     } else {
@@ -145,9 +278,11 @@ export async function loadCradle(getTable: GetTable, ev: BuffEvaluator = new Buf
   }
   await Promise.all(pending);
   overrides.sort((a, b) => Number(a.id) - Number(b.id));
+  const byId = new Map(overrides.map((o) => [o.id, o]));
   return {
     overrides,
-    byId: new Map(overrides.map((o) => [o.id, o])),
+    byId,
+    lists: cradleLists(configs, templates, scripts, (id) => byId.has(id)),
     attrName: (attr: string) => charProps[attr]?.attr_chs_name ?? attr,
   };
 }
