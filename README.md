@@ -87,6 +87,65 @@ The data code in `app/src/lib/` has no framework dependency:
 Deployment: `.github/workflows/deploy.yml` builds and publishes the site on every push
 to `main` (repository settings: Pages, source "GitHub Actions").
 
+## Qwik pitfalls in this project
+
+**Rule:** in a panel where the user switches between slots, tabs or items (mods, armor, hides,
+cradle, dialogs), do not pass a store value or a member of a computed object straight as a prop
+of a child `component$` (`part.tier`, `s.shiny`, `e.rich`, `part.hide.kind`, `sv.icons`). Pass a
+plain copy and give the child a `key` that holds the slot and the item.
+
+```tsx
+// wrong: the child keeps the value of the slot that was shown first
+<GameText view={e.rich} />
+<Switch checked={s.shiny} />
+
+// right: plain copy in a local `const`, key per slot and item
+const shinyOn = !!s.shiny;
+const modKey = `${s.slot}:${v.code}`;
+<GameText key={`${modKey}:${e.key}`} view={richCopy} />
+<Switch key={`shiny-${s.slot}`} checked={shinyOn} />
+```
+
+**Why:** the Qwik optimizer marks a prop whose value is only a member access on a `const`
+(`part.tier`) as immutable (`_wrapProp` / `_fnSignal` in the output). On a re-render Qwik does
+not copy an immutable prop to the child again: a child that stays in the same place shows the
+value it got first, while the parent's own text is current. The bug shows only after a switch
+(first view: correct), and only in the child (name and title of the same slot are right). A
+`key` that changes with the slot makes a new child. A value from a function call or a local
+variable (`partTier`) is a normal prop, which Qwik updates. Props that a component got itself
+(`props.x`) and signals (`sig.value`) are reactive and safe. Items of a list need the item id as
+`key`.
+
+History: commits 27bf795 (armor tier and stars), f2e3e64 (mod shiny switch), 914c18f (hide text and
+mark), and the core effect text of the mods.
+
+**Check:** `app/tests/browser/slot-panels-check.js` fills the slots of the mod, armor and cradle
+panels with different items, switches back and forth and compares every panel with a fresh page
+that has only this slot filled. Start it like this (own port, never 5174):
+
+```bash
+cd app && BASE_PATH=/once-human-tools/ npm run build
+cd dist/once-human-tools && mkdir -p _testgame/Documents    # symlinks to the game files, see below
+cp ../../tests/browser/slot-panels-check.js _slot-check.js    # served next to the build, removed with dist
+cd .. && python3 -m http.server 5391                            # serves app/dist
+```
+
+The symlinks in `_testgame` point to `script.npk`, `ONCE_HUMAN.exe`, `package__npk__version__bin`,
+`Documents/script.npk` and `Documents/patch.npk` of `gamefiles/`. Then, in a browser at
+`http://localhost:5391/once-human-tools/data/?devtest`, run `tests/browser/load-game.js` (reads the
+game data), open `http://localhost:5391/once-human-tools/`, and run the check in the page:
+
+```js
+const code = await (await fetch("/once-human-tools/_slot-check.js")).text();
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('setup');")); // fills the slots, about 30 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('switch');")); // [{ name, ok, detail }], about 35 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('replace');")); // new items in the same slots
+```
+
+All results must have `ok: true`. A failed result names the panel, the slot and the first text that
+differs. Run it after changes to a slot panel; remove `_testgame` and `_slot-check.js` afterwards.
+`tests/browser/armor-tabs-check.js` is a smaller check for the hide text of the armor panel.
+
 ## Python tools
 
 Needs Python 3.11 and `zstandard`:
