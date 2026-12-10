@@ -876,6 +876,11 @@ export const Calculator = component$(() => {
   const w = selected.value;
   const wd = weapons.value;
   const res = result.value;
+  // plain copies for the Segmented buttons (an immutable prop would not follow a click)
+  const mainTierShown = res ? Number(res.tier) : 0;
+  const mainStarShown = res ? Number(res.star) : 0;
+  const mainTierList = w ? w.tiers.map((x) => x.tier) : [];
+  const mainStarList = w ? w.stars.map((x) => x.star) : [];
   const kwName = traitView.value?.keyword ? traitView.value.keywordName : "";
   // target section: DMG vs the target, and the status of the keyword on the target
   const enemyPct = res ? p1(res.eff.enemyDmg) : "";
@@ -1277,17 +1282,19 @@ export const Calculator = component$(() => {
                   </div>
                   <div class="ml-auto flex flex-col items-end gap-1.5">
                     <Segmented
+                      key={`main-tier-${w.id}`}
                       label={t("calc.tier@@Tier")}
-                      values={w.tiers.map((x) => x.tier)}
-                      value={res.tier}
+                      values={mainTierList}
+                      value={mainTierShown}
                       onChange$={$((x: number) => {
                         build.tier = x;
                       })}
                     />
                     <Segmented
+                      key={`main-star-${w.id}`}
                       label={t("calc.star@@Stars")}
-                      values={w.stars.map((x) => x.star)}
-                      value={res.star}
+                      values={mainStarList}
+                      value={mainStarShown}
                       onChange$={$((x: number) => {
                         build.star = x;
                       })}

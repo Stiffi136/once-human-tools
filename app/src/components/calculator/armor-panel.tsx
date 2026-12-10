@@ -575,6 +575,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
               </div>
               <div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
                 <Segmented
+                  key={`${rowKey}:tier`}
                   label={t("armor.tier@@Tier")}
                   values={partTiers}
                   value={partTier}
@@ -583,6 +584,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                   })}
                 />
                 <Segmented
+                  key={`${rowKey}:star`}
                   label={t("armor.star@@Stars")}
                   values={partStars}
                   value={partStar}

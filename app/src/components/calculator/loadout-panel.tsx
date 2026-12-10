@@ -92,7 +92,13 @@ export const SecondaryPanel = component$<SecondaryPanelProps>((props) => {
     : null;
   const damage =
     tierRow && starRow ? Math.round(tierRow.attack * starRow.attackRatio) : 0;
-  const weaponKey = `${w?.id}:${tierRow?.tier}:${starRow?.star}`;
+  // plain copies for the Segmented buttons: a member of a const (`tierRow.tier`) would be an
+  // immutable prop, and the buttons would not follow a click (README, Qwik pitfalls)
+  const tierShown = tierRow ? Number(tierRow.tier) : 0;
+  const starShown = starRow ? Number(starRow.star) : 0;
+  const tierList = w ? w.tiers.map((x) => x.tier) : [];
+  const starList = w ? w.stars.map((x) => x.star) : [];
+  const weaponKey = `${w?.id}:${tierShown}:${starShown}`;
   return (
     <div class="flex flex-col gap-3">
       <label class="flex cursor-pointer items-center gap-2 text-sm">
@@ -197,8 +203,8 @@ export const SecondaryPanel = component$<SecondaryPanelProps>((props) => {
               <Segmented
                 key={`sec-tier-${w.id}`}
                 label={t("calc.tier@@Tier")}
-                values={w.tiers.map((x) => x.tier)}
-                value={tierRow!.tier}
+                values={tierList}
+                value={tierShown}
                 onChange$={$((x: number) => {
                   s.tier = x;
                 })}
@@ -206,8 +212,8 @@ export const SecondaryPanel = component$<SecondaryPanelProps>((props) => {
               <Segmented
                 key={`sec-star-${w.id}`}
                 label={t("calc.star@@Stars")}
-                values={w.stars.map((x) => x.star)}
-                value={starRow!.star}
+                values={starList}
+                value={starShown}
                 onChange$={$((x: number) => {
                   s.star = x;
                 })}
@@ -301,7 +307,13 @@ export const MeleePanel = component$<MeleePanelProps>((props) => {
     : null;
   const damage =
     tierRow && starRow ? Math.round(tierRow.attack * starRow.attackRatio) : 0;
-  const weaponKey = `${w?.id}:${tierRow?.tier}:${starRow?.star}`;
+  // plain copies for the Segmented buttons: a member of a const (`tierRow.tier`) would be an
+  // immutable prop, and the buttons would not follow a click (README, Qwik pitfalls)
+  const tierShown = tierRow ? Number(tierRow.tier) : 0;
+  const starShown = starRow ? Number(starRow.star) : 0;
+  const tierList = w ? w.tiers.map((x) => x.tier) : [];
+  const starList = w ? w.stars.map((x) => x.star) : [];
+  const weaponKey = `${w?.id}:${tierShown}:${starShown}`;
   return (
     <div class="flex flex-col gap-3">
       <label class="flex cursor-pointer items-center gap-2 text-sm">
@@ -406,8 +418,8 @@ export const MeleePanel = component$<MeleePanelProps>((props) => {
               <Segmented
                 key={`melee-tier-${w.id}`}
                 label={t("calc.tier@@Tier")}
-                values={w.tiers.map((x) => x.tier)}
-                value={tierRow!.tier}
+                values={tierList}
+                value={tierShown}
                 onChange$={$((x: number) => {
                   s.tier = x;
                 })}
@@ -415,8 +427,8 @@ export const MeleePanel = component$<MeleePanelProps>((props) => {
               <Segmented
                 key={`melee-star-${w.id}`}
                 label={t("calc.star@@Stars")}
-                values={w.stars.map((x) => x.star)}
-                value={starRow!.star}
+                values={starList}
+                value={starShown}
                 onChange$={$((x: number) => {
                   s.star = x;
                 })}

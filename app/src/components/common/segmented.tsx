@@ -8,7 +8,14 @@ export interface SegmentedProps {
   onChange$: QRL<(value: number) => void>;
 }
 
-/** A row of joined buttons to choose one number (tier, stars). */
+/**
+ * A row of joined buttons to choose one number (tier, stars). Exactly one button is marked
+ * (`aria-checked` and the primary colors); hover and focus never use the primary colors.
+ *
+ * Qwik: pass `value` and `values` as plain copies (a local `const`, not `row.tier` or `res.star`)
+ * and a `key` with the slot or weapon. A member of a const or of a store is an immutable prop:
+ * the buttons would not follow a click. See "Qwik pitfalls in this project" in the README.
+ */
 export const Segmented = component$<SegmentedProps>(
   ({ label, values, value, onChange$ }) => (
     <div class="flex items-center gap-2">
