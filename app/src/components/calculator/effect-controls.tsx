@@ -1,16 +1,25 @@
 /**
- * Controls shared by the mod panel and the armor panel: the switch, stacks and uptime of
- * one evaluated effect, the mark "calculated / text only", and the list of own bonuses.
+ * Controls shared by the mod panel and the armor panel: the switch, stacks and uptime (or the
+ * simulated activity) of one evaluated effect, the mark "calculated / text only", and the list
+ * of own bonuses.
  */
 import { component$, type QRL } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
-import { LuCheck, LuPenLine, LuPlus, LuType, LuX } from "@qwikest/icons/lucide";
+import {
+  LuActivity,
+  LuCheck,
+  LuPenLine,
+  LuPlus,
+  LuType,
+  LuX,
+} from "@qwikest/icons/lucide";
 import { inlineTranslate } from "qwik-speak";
 import type { EffectSetting } from "../../lib/buff-effects";
 import { isAbsoluteBucket, type ModelBucket } from "../../lib/mods";
 import { Switch } from "../ui";
 import { CUSTOM_BUCKETS } from "./bucket-labels";
 import type { CustomBonus } from "./mod-view";
+import type { EffectMode } from "./sim-calc";
 
 export const fieldClass =
   "border-input bg-background focus-visible:ring-ring h-7 rounded-md border px-2 text-sm focus-visible:ring-1 focus-visible:outline-hidden";
@@ -63,32 +72,41 @@ export const KindBadge = component$<{ kind: "auto" | "text" | "own" }>(
 );
 
 export interface EffectRowProps {
-  /** Name of the effect, e.g. "Weapon DMG". */
-  label: string;
-  /** Value as text, e.g. "+10 %" or "+2 % per stack, max. 5". */
-  value: string;
-  /** Conditions and duration as short texts ("on hit", "10 s"). */
+  /** Name and value of each effect of the row, e.g. "Weapon DMG" "+10 %" (a course group has several). */
+  parts: { label: string; value: string }[];
+  /** Conditions, duration and course as short texts ("on hit", "10 s"). */
   conditions: string[];
   setting: EffectSetting;
   maxStacks: number;
-  /** The effect holds only part of the time: show the uptime control. */
+  /** The effect holds only part of the time (a condition, a duration, stacks or a course). */
   conditional: boolean;
+  /**
+   * How the simulation counts it (see sim-calc.ts EffectMode); undefined before the first run.
+   * "simulated": no stacks or uptime control, the activity of the last run instead.
+   */
+  mode?: EffectMode;
+  /** Simulated: the activity of the last run ("Ø 3.2 stacks · 78 % active"). */
+  simText?: string;
   onChange$: QRL<(next: EffectSetting) => void>;
 }
 
-/** One evaluated effect: switch, name and value, conditions, stacks and uptime. */
+/** One evaluated effect: switch, name and value, conditions, and stacks and uptime or the simulated activity. */
 export const EffectRow = component$<EffectRowProps>(
   ({
-    label,
-    value,
+    parts,
     conditions,
     setting,
     maxStacks,
     conditional,
+    mode,
+    simText,
     onChange$,
   }) => {
     const t = inlineTranslate();
     const uptime = Math.round(setting.uptime * 100);
+    const simulated = mode === "simulated";
+    const showStacks = !simulated && maxStacks > 1;
+    const showUptime = !simulated && conditional;
     return (
       <li class="flex flex-wrap items-center gap-x-4 gap-y-1 py-1">
         <label class="flex min-w-0 flex-1 basis-64 cursor-pointer items-center gap-2.5">
@@ -103,8 +121,13 @@ export const EffectRow = component$<EffectRowProps>(
             )}
           >
             <span>
-              <span class="font-medium">{label}</span>{" "}
-              <span class="text-emerald-300 tabular-nums">{value}</span>
+              {parts.map((x, i) => (
+                <span key={i}>
+                  {i > 0 && ", "}
+                  <span class="font-medium">{x.label}</span>{" "}
+                  <span class="text-emerald-300 tabular-nums">{x.value}</span>
+                </span>
+              ))}
             </span>
             {conditions.map((c) => (
               <span
@@ -116,9 +139,33 @@ export const EffectRow = component$<EffectRowProps>(
             ))}
           </span>
         </label>
-        {setting.on && (maxStacks > 1 || conditional) && (
+        {setting.on && simulated && conditional && (
+          <span
+            class="text-muted-foreground flex items-center gap-2 text-xs"
+            title={t(
+              "calc.effect.simulatedHint@@The simulation runs this effect from the game logic: trigger, stacks, duration and course come from the fight. There is no uptime to set.",
+            )}
+          >
+            <span class="inline-flex h-5 items-center gap-1 rounded-full bg-sky-500/10 px-2 text-[11px] font-medium whitespace-nowrap text-sky-300">
+              <LuActivity class="size-3" />
+              {t("calc.effect.simulated@@Simulated")}
+            </span>
+            <span class="text-foreground tabular-nums">{simText}</span>
+          </span>
+        )}
+        {setting.on && (showStacks || showUptime) && (
           <div class="text-muted-foreground flex items-center gap-4 text-xs">
-            {maxStacks > 1 && (
+            {mode === "assumed" && (
+              <span
+                class="inline-flex h-5 items-center rounded-full border border-dashed border-zinc-600 px-2 text-[11px] whitespace-nowrap"
+                title={t(
+                  "calc.effect.assumedHint@@The simulation cannot tell when this effect is active (for example airborne, an HP threshold or a kill). It counts the effect with your stacks for this share of the time.",
+                )}
+              >
+                {t("calc.effect.assumed@@Assumption")}
+              </span>
+            )}
+            {showStacks && (
               <label class="flex items-center gap-2">
                 {t("calc.effect.stacks@@Stacks")}
                 <input
@@ -137,7 +184,7 @@ export const EffectRow = component$<EffectRowProps>(
                 </span>
               </label>
             )}
-            {conditional && (
+            {showUptime && (
               <label class="flex items-center gap-2">
                 {t("calc.effect.uptime@@Uptime")}
                 <input

@@ -116,6 +116,21 @@
     "effHeading": "Werte in der Berechnung",
     "effHint": "Summen aus Waffe, Mods, Rüstung, Waffeneigenschaft und deinen Boni.",
     "effect": {
+      "assumed": "Annahme",
+      "assumedHint": "Die Simulation kann nicht wissen, wann dieser Effekt aktiv ist (z. B. in der Luft, eine LP-Schwelle oder ein Kill). Sie rechnet ihn mit deinen Stapeln für diesen Anteil der Zeit ein.",
+      "courseChanges": "ändert sich innerhalb von {{s}} s auf {{f}}",
+      "courseEnds": "endet nach {{s}} s",
+      "courseSteps": "{{d}} alle {{s}} s, {{n}}×, bis {{f}}",
+      "decayOne": "dann −1 Stapel alle {{s}} s",
+      "decayPercent": "dann −{{p}} % der Stapel alle {{s}} s",
+      "decayStacks": "dann −{{n}} Stapel alle {{s}} s",
+      "extra": "zusätzlich",
+      "simActive": "{{a}} % aktiv",
+      "simMean": "Ø {{v}} · {{a}} % aktiv",
+      "simPending": "ab dem nächsten Lauf",
+      "simStacks": "Ø {{n}} Stapel · {{a}} % aktiv",
+      "simulated": "Simuliert",
+      "simulatedHint": "Die Simulation führt diesen Effekt nach der Spiellogik aus: Auslöser, Stapel, Dauer und Verlauf ergeben sich aus dem Kampf. Ein Aktiv-Anteil ist nicht einzustellen.",
       "stacks": "Stapel",
       "uptime": "Aktiv-Anteil"
     },
@@ -353,7 +368,7 @@
         "kill": "Kills (das Ziel stirbt nicht)",
         "off": "ausgeschaltet",
         "orb": "Kugeln zum Aufsammeln",
-        "state": "Charakterzustände (Zielen, Waffenwechsel …)",
+        "state": "Charakterzustände (Zielen, in der Luft …)",
         "trap": "Flächen und Fallen"
       },
       "peak": "höchster Wert {{peakText}}",
@@ -376,6 +391,17 @@
     },
     "split": "Anteil",
     "star": "Sterne",
+    "state": {
+      "aim": "beim Zielen",
+      "air": "in der Luft",
+      "crouch": "in der Hocke",
+      "move": "in Bewegung",
+      "reload": "beim Nachladen",
+      "roll": "beim Rollen",
+      "swim": "beim Schwimmen",
+      "throw": "nach einem Wurf",
+      "weaponSwitch": "nach einem Waffenwechsel"
+    },
     "sustainedDps": "Dauer-DPS",
     "sustainedHint": "Schaden pro Sekunde über ganze Zyklen aus Magazin und Nachladen. Waffe und Stichwort zusammen.",
     "target": {

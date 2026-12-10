@@ -116,6 +116,21 @@
     "effHeading": "Values in the calculation",
     "effHint": "Sums of the weapon, the mods, the armor, the weapon trait and your bonuses.",
     "effect": {
+      "assumed": "Assumption",
+      "assumedHint": "The simulation cannot tell when this effect is active (for example airborne, an HP threshold or a kill). It counts the effect with your stacks for this share of the time.",
+      "courseChanges": "changes within {{s}} s to {{f}}",
+      "courseEnds": "ends after {{s}} s",
+      "courseSteps": "{{d}} every {{s}} s, {{n}}×, to {{f}}",
+      "decayOne": "then −1 stack every {{s}} s",
+      "decayPercent": "then −{{p}} % of the stacks every {{s}} s",
+      "decayStacks": "then −{{n}} stacks every {{s}} s",
+      "extra": "additional",
+      "simActive": "{{a}} % active",
+      "simMean": "Ø {{v}} · {{a}} % active",
+      "simPending": "from the next run",
+      "simStacks": "Ø {{n}} stacks · {{a}} % active",
+      "simulated": "Simulated",
+      "simulatedHint": "The simulation runs this effect from the game logic: trigger, stacks, duration and course come from the fight. There is no uptime to set.",
       "stacks": "Stacks",
       "uptime": "Uptime"
     },
@@ -353,7 +368,7 @@
         "kill": "kills (the target does not die)",
         "off": "switched off",
         "orb": "orbs to pick up",
-        "state": "character states (aiming, weapon switch …)",
+        "state": "character states (aiming, airborne …)",
         "trap": "areas and traps"
       },
       "peak": "highest {{peakText}}",
@@ -376,6 +391,17 @@
     },
     "split": "Share",
     "star": "Stars",
+    "state": {
+      "aim": "while aiming",
+      "air": "while airborne",
+      "crouch": "while crouching",
+      "move": "while moving",
+      "reload": "while reloading",
+      "roll": "while rolling",
+      "swim": "while swimming",
+      "throw": "after a throw",
+      "weaponSwitch": "after a weapon switch"
+    },
     "sustainedDps": "Sustained DPS",
     "sustainedHint": "Damage per second over full cycles of magazine and reload. Weapon and keyword together.",
     "target": {

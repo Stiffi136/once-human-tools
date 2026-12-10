@@ -1095,6 +1095,7 @@ export const Calculator = component$(() => {
             build={build}
             inventory={inventory}
             views={modViews}
+            sim={simView}
           />
           <ArmorPanel
             ctx={armorCtx}
@@ -1102,6 +1103,7 @@ export const Calculator = component$(() => {
             build={build}
             inventory={inventory}
             result={armorResult}
+            sim={simView}
             labels={bucketLabels(bucketLabel)}
           />
           <CradlePanel
@@ -1110,6 +1112,7 @@ export const Calculator = component$(() => {
             build={build}
             weaponType={w?.weaponType ?? 0}
             result={cradleResult}
+            sim={simView}
             labels={bucketLabels(bucketLabel)}
           />
 

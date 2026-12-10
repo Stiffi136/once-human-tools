@@ -55,7 +55,11 @@ import {
   type ModSlotState,
   type SlotView,
 } from "./mod-view";
+import { stateLabeler } from "./cond-labels";
+import { effectRows, type EffectRowModel } from "./effect-rows";
+import { effectTexts } from "./effect-texts";
 import { GameText } from "./game-text";
+import { modEffectKey, type SimView } from "./sim-calc";
 import { InventoryButton } from "./inventory-button";
 import { SlotGlyph } from "./slot-glyph";
 
@@ -69,10 +73,12 @@ export interface ModPanelProps {
   /** The player's own items: the picker offers the mods first; the panel adds mods. */
   inventory: { list: InventoryItem[] };
   views: Signal<(SlotView | null)[]>;
+  /** The last simulation: how each effect is counted (simulated or an assumption) and its activity. */
+  sim?: Signal<SimView | null>;
 }
 
 export const ModPanel = component$<ModPanelProps>(
-  ({ ctx, status, build, inventory, views }) => {
+  ({ ctx, status, build, inventory, views, sim }) => {
     const t = inlineTranslate();
     // text helpers: the inline plugin wants params as `key: variable` pairs
     const coreLevelText = (n: number) =>
@@ -172,6 +178,8 @@ export const ModPanel = component$<ModPanelProps>(
     };
     const bucketLabel = bucketLabeler(ctx.value?.keywordNames);
     const labels = bucketLabels(bucketLabel);
+    const stateLabel = stateLabeler();
+    const texts = effectTexts(fn);
     const condLabel = (c: Condition): string => {
       const n = c.value ?? "?";
       switch (c.id) {
@@ -194,7 +202,7 @@ export const ModPanel = component$<ModPanelProps>(
         case "combat":
           return t("calc.mod.cond.combat@@combat state");
         case "state":
-          return t("calc.mod.cond.state@@special state");
+          return stateLabel(c.value) ?? t("calc.mod.cond.state@@special state");
         case "buff":
           return t("calc.mod.cond.buff@@buff active");
         case "targetStatus":
@@ -236,17 +244,16 @@ export const ModPanel = component$<ModPanelProps>(
     const activeSlotName = s ? slotLabel[s.slot] : "";
     const count = list.value.length;
 
-    const effectRow = (e: EffectView) => {
-      const key = e.key;
-      const set = s.effects[key] ?? defaultSetting(e);
-      const isKeyword = !!parseKeywordBucket(e.bucket);
-      const label = isKeyword
+    const effectInfo = sim?.value?.effectInfo;
+    const effectLabel = (e: EffectView) =>
+      parseKeywordBucket(e.bucket)
         ? e.attrName
         : bucketLabel(e.bucket) +
           (MAIN_ATTR.has(e.attr) ? "" : ` (${e.attrName})`);
+    const effectValue = (e: EffectView) => {
       const perStack = bv(e.bucket, e.perStack);
       const maxStacks = e.maxStacks;
-      const value = [
+      return [
         e.value !== 0 ? bv(e.bucket, e.value) : "",
         e.perStack !== 0
           ? t("calc.mod.perStack@@{{v}} per stack, max. {{n}}", {
@@ -257,20 +264,53 @@ export const ModPanel = component$<ModPanelProps>(
       ]
         .filter(Boolean)
         .join(" ");
-      const conditions = e.conditions.map(condLabel);
+    };
+    /** One row: an effect, or the effects of one course (Weapon Symphony: Fire Rate and Weapon DMG). */
+    const effectRow = (row: EffectRowModel<EffectView>) => {
+      const e = row.items[0];
+      const key = e.key;
+      const keys = row.items.map((x) => x.key);
+      const set = s.effects[key] ?? defaultSetting(e);
+      const conditions = [...new Set(e.conditions.map(condLabel))];
       if (e.duration > 0)
         conditions.push(`${fn(e.duration, { maximumFractionDigits: 1 })} s`);
+      const course = texts.course(row.items, (x, n) => bv(x.bucket, n));
+      if (course) conditions.push(course);
+      const decay = texts.stackDecay(e);
+      if (decay) conditions.push(decay);
+      if (row.extra) conditions.push(texts.extra);
+      const info = effectInfo?.[modEffectKey(s.slot, key)];
+      const mean = e.course
+        ? row.items
+            .map((x) =>
+              bv(
+                x.bucket,
+                effectInfo?.[modEffectKey(s.slot, x.key)]?.value ?? 0,
+              ),
+            )
+            .join(" / ")
+        : undefined;
       return (
         <EffectRow
-          key={`${s.slot}:${key}`}
-          label={label}
-          value={value}
+          key={`${modKey}:${key}`}
+          parts={row.items.map((x) => ({
+            label: effectLabel(x),
+            value: effectValue(x),
+          }))}
           conditions={conditions}
           setting={{ on: set.on, stacks: set.stacks, uptime: set.uptime }}
           maxStacks={e.maxStacks}
-          conditional={e.conditions.length > 0 || e.duration > 0}
+          conditional={
+            e.conditions.length > 0 ||
+            e.duration > 0 ||
+            e.perStack !== 0 ||
+            !!e.course?.length
+          }
+          mode={info?.mode}
+          simText={texts.simulated(info, e.maxStacks, mean)}
           onChange$={$((next: EffectSetting) => {
-            s.effects[key] = next;
+            // the members of a course row share the setting
+            for (const k of keys) s.effects[k] = { ...next };
           })}
         />
       );
@@ -531,7 +571,10 @@ export const ModPanel = component$<ModPanelProps>(
                         />
                         {e.effects.some(isModelEffect) && (
                           <ul class="mt-0.5 flex flex-col">
-                            {e.effects.filter(isModelEffect).map(effectRow)}
+                            {effectRows(
+                              e.effects.filter(isModelEffect),
+                              (x) => x,
+                            ).map(effectRow)}
                           </ul>
                         )}
                         {notInModel.length > 0 && (

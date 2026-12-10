@@ -10,7 +10,11 @@ import {
 import { cn } from "@qwik-ui/utils";
 import { LuPlus, LuReplace, LuTrash2 } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
-import { defaultSetting, type EffectSetting } from "../../lib/buff-effects";
+import {
+  defaultSetting,
+  type AttrEffect,
+  type EffectSetting,
+} from "../../lib/buff-effects";
 import { isAbsoluteBucket, type Bucket } from "../../lib/mods";
 import {
   PickerDialog,
@@ -33,7 +37,10 @@ import {
   type CradleState,
 } from "./cradle-view";
 import { CustomBonuses, EffectRow, KindBadge } from "./effect-controls";
+import { effectRows, type EffectRowModel } from "./effect-rows";
+import { effectTexts } from "./effect-texts";
 import { GameText } from "./game-text";
+import type { SimView } from "./sim-calc";
 import type { RichView } from "./rich-view";
 
 /** Box of an override icon. */
@@ -73,13 +80,16 @@ export interface CradlePanelProps {
   result: Signal<CradleResult>;
   /** Display names of the buckets (see bucketLabels in bucket-labels.ts). */
   labels?: Record<string, string>;
+  /** The last simulation: how each effect is counted (simulated or an assumption) and its activity. */
+  sim?: Signal<SimView | null>;
 }
 
 export const CradlePanel = component$<CradlePanelProps>(
-  ({ ctx, status, build, weaponType, result, labels }) => {
+  ({ ctx, status, build, weaponType, result, labels, sim }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
+    const texts = effectTexts(fn);
     const slotText = (n: number) => t("cradle.slot@@Slot {{n}}", { n: n });
     const active = useSignal(0);
     const search = useSignal("");
@@ -177,40 +187,69 @@ export const CradlePanel = component$<CradlePanelProps>(
     const activeNumber = active.value + 1;
 
     /** Switch, stacks and uptime of one effect (same controls as in the mod panel). */
-    const effectRow = (e: CradleEffectView) => {
+    const effectInfo = sim?.value?.effectInfo;
+    /** One row: an effect, or the effects of one course (same controls as in the mod panel). */
+    const effectRow = (row: EffectRowModel<CradleEffectView>) => {
+      const e = row.items[0];
       const key = e.key;
+      const keys = row.items.map((r) => r.key);
       const set = state.effects[key] ?? defaultSetting(e.effect);
       const x = e.effect;
-      const perStack = pv(x.bucket, x.perStack);
-      const maxStacks = x.maxStacks;
-      const value = [
-        x.value !== 0 ? pv(x.bucket, x.value) : "",
-        x.perStack !== 0
-          ? t("armor.perStack@@{{v}} per stack, max. {{n}}", {
-              v: perStack,
-              n: maxStacks,
-            })
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" ");
+      const valueText = (y: AttrEffect) => {
+        const perStack = pv(y.bucket, y.perStack);
+        const maxStacks = y.maxStacks;
+        return [
+          y.value !== 0 ? pv(y.bucket, y.value) : "",
+          y.perStack !== 0
+            ? t("armor.perStack@@{{v}} per stack, max. {{n}}", {
+                v: perStack,
+                n: maxStacks,
+              })
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+      };
       const conditions = conditionLabels(condLabel, x.conditions);
       if (x.duration > 0)
         conditions.push(`${fn(x.duration, { maximumFractionDigits: 1 })} s`);
+      const course = texts.course(
+        row.items.map((r) => r.effect),
+        (y, n) => pv(y.bucket, n),
+      );
+      if (course) conditions.push(course);
+      const decay = texts.stackDecay(x);
+      if (decay) conditions.push(decay);
+      if (row.extra) conditions.push(texts.extra);
+      const info = effectInfo?.[key];
+      const mean = x.course
+        ? row.items
+            .map((r) => pv(r.effect.bucket, effectInfo?.[r.key]?.value ?? 0))
+            .join(" / ")
+        : undefined;
       return (
         <EffectRow
           key={`${svKey}:${key}`}
-          label={
-            bucketLabel(x.bucket) +
-            (MAIN_ATTR.has(x.attr) ? "" : ` (${e.attrName})`)
-          }
-          value={value}
+          parts={row.items.map((r) => ({
+            label:
+              bucketLabel(r.effect.bucket) +
+              (MAIN_ATTR.has(r.effect.attr) ? "" : ` (${r.attrName})`),
+            value: valueText(r.effect),
+          }))}
           conditions={conditions}
           setting={{ on: set.on, stacks: set.stacks, uptime: set.uptime }}
           maxStacks={x.maxStacks}
-          conditional={x.conditions.length > 0 || x.duration > 0}
+          conditional={
+            x.conditions.length > 0 ||
+            x.duration > 0 ||
+            x.perStack !== 0 ||
+            !!x.course?.length
+          }
+          mode={info?.mode}
+          simText={texts.simulated(info, x.maxStacks, mean)}
           onChange$={$((next: EffectSetting) => {
-            build.cradle.effects[key] = next;
+            // the members of a course row share the setting
+            for (const k of keys) build.cradle.effects[k] = { ...next };
           })}
         />
       );
@@ -397,9 +436,10 @@ export const CradlePanel = component$<CradlePanelProps>(
                   )}
                   {sv.effects.some((e) => e.inModel && !e.otherWeapon) && (
                     <ul class="mt-0.5 flex flex-col">
-                      {sv.effects
-                        .filter((e) => e.inModel && !e.otherWeapon)
-                        .map(effectRow)}
+                      {effectRows(
+                        sv.effects.filter((e) => e.inModel && !e.otherWeapon),
+                        (e) => e.effect,
+                      ).map(effectRow)}
                     </ul>
                   )}
                   {sv.effects.some((e) => e.inModel && e.otherWeapon) && (

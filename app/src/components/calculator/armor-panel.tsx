@@ -10,7 +10,11 @@ import {
 import { cn } from "@qwik-ui/utils";
 import { LuPlus, LuReplace, LuTrash2 } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
-import { defaultSetting, type EffectSetting } from "../../lib/buff-effects";
+import {
+  defaultSetting,
+  type AttrEffect,
+  type EffectSetting,
+} from "../../lib/buff-effects";
 import { HP_AFFIX, PSI_INTENSITY, type ArmorSlot } from "../../lib/armor";
 import {
   addInventoryItem,
@@ -48,8 +52,11 @@ import {
   type ArmorState,
   type EffectView,
 } from "./armor-view";
+import { effectRows, type EffectRowModel } from "./effect-rows";
+import { effectTexts } from "./effect-texts";
 import { GameText } from "./game-text";
 import type { RichView } from "./rich-view";
+import { armorEffectKey, type SimView } from "./sim-calc";
 import { InventoryButton } from "./inventory-button";
 import { SlotGlyph } from "./slot-glyph";
 
@@ -77,10 +84,12 @@ export interface ArmorPanelProps {
    * bucketLabels in bucket-labels.ts. A bucket without a name shows its id.
    */
   labels?: Record<string, string>;
+  /** The last simulation: how each effect is counted (simulated or an assumption) and its activity. */
+  sim?: Signal<SimView | null>;
 }
 
 export const ArmorPanel = component$<ArmorPanelProps>(
-  ({ ctx, status, build, inventory, result, labels }) => {
+  ({ ctx, status, build, inventory, result, labels, sim }) => {
     const t = inlineTranslate();
     // text helpers: the inline plugin wants params as `key: variable` pairs
     const piecesText = (n: number, m: number) =>
@@ -268,6 +277,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     /** Name of a bucket (from the calculator); without a name the id is shown. */
     const bucketLabel = (b: string) => labels?.[b] ?? b;
     const condLabel = conditionLabeler();
+    const texts = effectTexts(fn);
 
     const state = build.armor;
     const s = state.slots[active.value];
@@ -296,41 +306,74 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const hpHide = res.value.hideStats?.[HP_AFFIX] ?? 0;
     const psiHide = res.value.hideStats?.[PSI_INTENSITY] ?? 0;
 
-    /** Switch, stacks and uptime of one effect (same controls as in the mod panel). */
-    const effectRow = (e: EffectView) => {
+    const effectInfo = sim?.value?.effectInfo;
+    /** One row: an effect, or the effects of one course (same controls as in the mod panel). */
+    const effectRow = (row: EffectRowModel<EffectView>) => {
+      const e = row.items[0];
       const key = e.key;
+      const keys = row.items.map((r) => r.key);
       const set = state.effects[key] ?? defaultSetting(e.effect);
       const x = e.effect;
-      const perStack = pv(x.bucket, x.perStack);
-      const maxStacks = x.maxStacks;
-      const value = [
-        x.value !== 0 ? pv(x.bucket, x.value) : "",
-        x.perStack !== 0
-          ? t("armor.perStack@@{{v}} per stack, max. {{n}}", {
-              v: perStack,
-              n: maxStacks,
-            })
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" ");
+      const valueText = (y: AttrEffect) => {
+        const perStack = pv(y.bucket, y.perStack);
+        const maxStacks = y.maxStacks;
+        return [
+          y.value !== 0 ? pv(y.bucket, y.value) : "",
+          y.perStack !== 0
+            ? t("armor.perStack@@{{v}} per stack, max. {{n}}", {
+                v: perStack,
+                n: maxStacks,
+              })
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+      };
       const conditions = conditionLabels(condLabel, x.conditions);
       if (x.duration > 0)
         conditions.push(`${fn(x.duration, { maximumFractionDigits: 1 })} s`);
+      const course = texts.course(
+        row.items.map((r) => r.effect),
+        (y, n) => pv(y.bucket, n),
+      );
+      if (course) conditions.push(course);
+      const decay = texts.stackDecay(x);
+      if (decay) conditions.push(decay);
+      if (row.extra) conditions.push(texts.extra);
+      const info = effectInfo?.[armorEffectKey(key)];
+      const mean = x.course
+        ? row.items
+            .map((r) =>
+              pv(
+                r.effect.bucket,
+                effectInfo?.[armorEffectKey(r.key)]?.value ?? 0,
+              ),
+            )
+            .join(" / ")
+        : undefined;
       return (
         <EffectRow
           key={`${rowKey}:${key}`}
-          label={
-            bucketLabel(x.bucket) +
-            (MAIN_ATTR.has(x.attr) ? "" : ` (${e.attrName})`)
-          }
-          value={value}
+          parts={row.items.map((r) => ({
+            label:
+              bucketLabel(r.effect.bucket) +
+              (MAIN_ATTR.has(r.effect.attr) ? "" : ` (${r.attrName})`),
+            value: valueText(r.effect),
+          }))}
           conditions={conditions}
           setting={{ on: set.on, stacks: set.stacks, uptime: set.uptime }}
           maxStacks={x.maxStacks}
-          conditional={x.conditions.length > 0 || x.duration > 0}
+          conditional={
+            x.conditions.length > 0 ||
+            x.duration > 0 ||
+            x.perStack !== 0 ||
+            !!x.course?.length
+          }
+          mode={info?.mode}
+          simText={texts.simulated(info, x.maxStacks, mean)}
           onChange$={$((next: EffectSetting) => {
-            build.armor.effects[key] = next;
+            // the members of a course row share the setting
+            for (const k of keys) build.armor.effects[k] = { ...next };
           })}
         />
       );
@@ -341,7 +384,10 @@ export const ArmorPanel = component$<ArmorPanelProps>(
       <>
         {effects.some((e) => e.inModel) && (
           <ul class="mt-0.5 flex flex-col">
-            {effects.filter((e) => e.inModel).map(effectRow)}
+            {effectRows(
+              effects.filter((e) => e.inModel),
+              (e) => e.effect,
+            ).map(effectRow)}
           </ul>
         )}
         {effects.some((e) => !e.inModel) && (

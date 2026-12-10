@@ -82,9 +82,7 @@ export const SimResult = component$<SimResultProps>((props) => {
     if (n === "kill")
       return t("calc.sim.note.kill@@kills (the target does not die)");
     if (n === "state")
-      return t(
-        "calc.sim.note.state@@character states (aiming, weapon switch …)",
-      );
+      return t("calc.sim.note.state@@character states (aiming, airborne …)");
     if (n === "chance")
       return t(
         "calc.sim.note.chance@@trigger: chance per shot of the average model",

@@ -9,11 +9,52 @@ import { MELEE_WEAPON, type Condition } from "../../lib/buff-effects";
 export type ConditionLabel = (c: Condition) => string;
 
 /**
+ * States of the character in the trees (StateAction of dcs_extend/const/state_const):
+ * 2 jump, 29 fly, 40 fall, 83 glide, 95 updraft, 110/111 (with the other air states in the
+ * airborne checks) = airborne.
+ */
+const AIR_STATES = new Set([2, 29, 40, 83, 95, 110, 111]);
+
+/**
+ * Label of a character state (enter_state_checker / state_checker), null for one without a
+ * name. Call it in a component (inlineTranslate).
+ */
+export function stateLabeler(): (state: number | undefined) => string | null {
+  const t = inlineTranslate();
+  return (state) => {
+    if (state === undefined) return null;
+    if (AIR_STATES.has(state)) return t("calc.state.air@@while airborne");
+    switch (state) {
+      case 45:
+        return t("calc.state.weaponSwitch@@after a weapon switch");
+      case 1:
+        return t("calc.state.move@@while moving");
+      case 3:
+        return t("calc.state.crouch@@while crouching");
+      case 11:
+        return t("calc.state.roll@@while rolling");
+      case 13:
+        return t("calc.state.swim@@while swimming");
+      case 18:
+        return t("calc.state.reload@@while reloading");
+      case 20:
+      case 21:
+        return t("calc.state.aim@@while aiming");
+      case 68:
+        return t("calc.state.throw@@after a throw");
+      default:
+        return null;
+    }
+  };
+}
+
+/**
  * Labels in the current language. Call it in a component (it uses inlineTranslate, so the
  * texts are inlined at build time: pass no t function around).
  */
 export function conditionLabeler(): ConditionLabel {
   const t = inlineTranslate();
+  const stateLabel = stateLabeler();
   const weapons: Record<number, string> = {
     1: t("armor.weapon.pistol@@Pistol"),
     2: t("armor.weapon.shotgun@@Shotgun"),
@@ -47,6 +88,7 @@ export function conditionLabeler(): ConditionLabel {
       case "combat":
         return t("armor.cond.combat@@combat state");
       case "state":
+        return stateLabel(c.value) ?? t("armor.cond.state@@special state");
       case "behavior_tag_checker":
         return t("armor.cond.state@@special state");
       case "buff":
