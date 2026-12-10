@@ -278,6 +278,8 @@ export interface SourceSplit {
   dot: number;
   /** Extra keyword hits from the trees (more triggers or parts than the base). */
   extra: number;
+  /** Own hits of the combat deviation. */
+  deviation: number;
 }
 
 /** Hits of one proc of a hit keyword: `hits` = `count` triggers × `parts` hit parts per trigger. */
@@ -323,6 +325,8 @@ export interface SimResult {
   procs: number;
   /** Extra keyword hits (beyond the base count per proc). */
   extraHits: number;
+  /** Own hits of the combat deviation in the fight. */
+  deviationHits: number;
   /**
    * The largest single proc of a "hit" keyword (Shrapnel, Bounce): hits = triggers × parts. null:
    * no such keyword. Mean: the hits of a proc without bonuses (the base count).
@@ -438,7 +442,7 @@ const KEYWORD_EVENT_BASE = 110000000;
 export const keywordEventId = (keywordBuffId: number): number =>
   1000000 + Math.round((keywordBuffId - KEYWORD_EVENT_BASE) / 100000) * 1000;
 
-const emptySplit = (): SourceSplit => ({ weapon: 0, keyword: 0, dot: 0, extra: 0 });
+const emptySplit = (): SourceSplit => ({ weapon: 0, keyword: 0, dot: 0, extra: 0, deviation: 0 });
 
 interface RunOut {
   total: number;
@@ -450,6 +454,7 @@ interface RunOut {
   reloads: number;
   procs: number;
   extraHits: number;
+  deviationHits: number;
   procHits: ProcHits | null;
   missing: Set<string>;
   /** Seconds with each status on the target. */
@@ -642,6 +647,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     reloads: 0,
     procs: 0,
     extraHits: 0,
+    deviationHits: 0,
     procHits: null,
     missing: new Set(),
     statusTime: {},
@@ -709,7 +715,8 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
   const fixed = new Set(input.base.target?.statuses ?? []);
   let kwVersion = 0;
 
-  const deal = (source: keyof SourceSplit, dmg: number, arm: Arm) => {
+  /** Damage of a source; `arm`: the weapon it belongs to (null: the combat deviation). */
+  const deal = (source: keyof SourceSplit, dmg: number, arm: Arm | null) => {
     if (!(dmg > 0) || now >= duration) return;
     if (now < 0) {
       out.preFight += dmg;
@@ -718,7 +725,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     split[source] += dmg;
     timeline[Math.min(bins - 1, Math.floor(now))][source] += dmg;
     out.total += dmg;
-    out.byWeapon[arm.key] += dmg;
+    if (arm) out.byWeapon[arm.key] += dmg;
   };
 
   const handArm = () => held ?? main;
@@ -976,6 +983,23 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     }
   };
   for (let i = 0; i < bins * perBin; i++) timers.add(i * sampleStep + sampleStep / 2, sample);
+
+  // ---- the combat deviation: one hit every `interval` s, the first after half an interval (so a
+  // fight has duration / interval hits), with the player's values of this moment (the hit takes the
+  // owner's snapshot); no hit events for the trees
+  const dev = input.base.deviation;
+  if (dev && dev.interval > 0) {
+    const devHit = () => {
+      const r = values(handArm()).other.deviation;
+      if (r) {
+        out.deviationHits++;
+        const crit = s.mode === "random" && r.hit.critRate > 0 && streams.chance("devcrit", r.hit.critRate);
+        deal("deviation", s.mode === "random" ? keywordHit(r.hit, crit, false) : r.average, null);
+      }
+      if (now + dev.interval < duration) timers.add(now + dev.interval, devHit);
+    };
+    timers.add(dev.interval / 2, devHit);
+  }
 
   // ---- ammunition and reloads
   let nextShot = 0;
@@ -1488,6 +1512,7 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
     reloads: mean((o) => o.reloads),
     procs: mean((o) => o.procs),
     extraHits: mean((o) => o.extraHits),
+    deviationHits: mean((o) => o.deviationHits),
     procHits: mergeProcHits(outs.map((o) => o.procHits)),
     runs: n,
     dpsStd: Math.sqrt(variance),

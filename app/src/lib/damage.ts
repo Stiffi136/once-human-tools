@@ -25,6 +25,10 @@
  *
  * Triggers per second = shots per second × chance × (1 + trigger chance bonus). DoT stacks
  * and buff uptime are averages over time (see keywordResult).
+ *
+ *   combat deviation:    Psi Intensity × its attack per point of Psi Intensity, its attack type
+ *                        (remote: Weapon DMG, dot: Status DMG, skill) and element, the player's
+ *                        bonuses (the hit uses the owner's snapshot), no weakspot (see deviations.ts)
  */
 import {
   averageOf,
@@ -79,6 +83,30 @@ export const NO_KEYWORD_BONUSES: KeywordBonuses = {
   critEnable: 0,
   count: 0,
 };
+
+/** The own hits of a combat deviation (see deviations.ts DeviationOwnDamage). */
+export interface DeviationHitInput {
+  /** Attack value of a hit = Psi Intensity (with percent bonuses) × attackPerPsi. */
+  attackPerPsi: number;
+  /** formula_attack_type (2 remote, 4 dot, 5 skill) and element_type (0 physics, 1 fire, 2 ice, 3 lightning, 6 explode). */
+  attackType: number;
+  element: number;
+  /** Seconds between two hits. */
+  interval: number;
+}
+
+/** Damage of the deviation's hit. */
+export interface DeviationHitResult {
+  hit: HitOutcomes;
+  /** Expected damage of a hit and per second (one hit every `interval` s). */
+  average: number;
+  dps: number;
+  /** Attack value of a hit. */
+  attack: number;
+}
+
+/** The element name of an element_type of the formula. */
+const ELEMENT_OF_TYPE: Record<number, ResistElement> = { 0: "physics", 1: "blaze", 2: "frost", 3: "shock", 6: "blast" };
 
 export interface KeywordInput {
   params: KeywordParams;
@@ -141,6 +169,8 @@ export interface DamageInput {
    * itself (TargetSpec.statuses) always count.
    */
   statusUptime?: Partial<Record<TargetStatus, number>>;
+  /** The own hits of the combat deviation (null / missing: none). */
+  deviation?: DeviationHitInput | null;
 }
 
 /** What a buff keyword adds to the weapon damage. */
@@ -208,7 +238,7 @@ export interface DamageResult {
   magazine: number;
   rpm: number;
   keyword: KeywordResult | null;
-  /** Weapon + keyword. */
+  /** Weapon + keyword + the combat deviation's own hits. */
   totalBurstDps: number;
   totalSustainedDps: number;
   /** The formula used: the graph of the game data or the built-in copy, and its version. */
@@ -217,6 +247,8 @@ export interface DamageResult {
   statusShare: Partial<Record<TargetStatus, number>>;
   /** DMG against the target's status of a weapon hit, weighted with the shares (fraction). */
   statusBonus: number;
+  /** The combat deviation's own hits (null: none). */
+  deviation: DeviationHitResult | null;
 }
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
@@ -286,6 +318,7 @@ export function computeDamage(i: DamageInput): DamageResult {
     : null;
 
   const bullet = hb("physics", "remote", true);
+  const deviation = i.deviation ? deviationHit(i, i.deviation, formula, hb, weaponDmg) : null;
   return {
     falloffFactor: f,
     normal: o.normal,
@@ -302,12 +335,48 @@ export function computeDamage(i: DamageInput): DamageResult {
     magazine,
     rpm,
     keyword,
-    totalBurstDps: burstDps + (keyword?.burstDps ?? 0),
-    totalSustainedDps: sustainedDps + (keyword?.sustainedDps ?? 0),
+    // the combat deviation hits on its own rhythm: the same DPS while firing and over cycles
+    totalBurstDps: burstDps + (keyword?.burstDps ?? 0) + (deviation?.dps ?? 0),
+    totalSustainedDps: sustainedDps + (keyword?.sustainedDps ?? 0) + (deviation?.dps ?? 0),
     formula: { source: formula.source, version: formula.version },
     statusShare: shares,
     statusBonus: (bullet.statusDmg ?? 0) + (bullet.statusAllDmg ?? 0),
+    deviation,
   };
+}
+
+/**
+ * A hit of the combat deviation: the attack value from the player's Psi Intensity, the player's
+ * bonuses of its attack type and element (the game takes the owner's snapshot as the attacker),
+ * no body part and no weakspot (assumption). Skill hits (type 5) get no attack-type bonus and no
+ * attack-type resistance (the calculator has no bucket for them).
+ */
+function deviationHit(
+  i: DamageInput,
+  d: DeviationHitInput,
+  formula: ReturnType<typeof damageFormula>,
+  hb: HitBaseOf,
+  weaponDmg: number,
+): DeviationHitResult | null {
+  const psi = Math.max(0, (i.psiIntensity ?? 0) * (1 + (i.psiPct ?? 0)));
+  const attack = psi * Math.max(0, d.attackPerPsi);
+  if (!(attack > 0)) return null;
+  const element = ELEMENT_OF_TYPE[d.element] ?? "physics";
+  const dot = d.attackType === ATTACK_TYPE.dot;
+  const remote = d.attackType === ATTACK_TYPE.remote;
+  const base = hb(element, dot ? "dot" : "remote", false);
+  const spec: HitSpec = {
+    ...base,
+    attack,
+    attackType: d.attackType,
+    element: ELEMENT_TYPE[element],
+    typeDmg: dot ? (i.statusDmg ?? 0) : remote ? weaponDmg : 0,
+    elementDmg: element === "physics" ? 0 : (i.elementalDmg?.[element as Element] ?? 0),
+    target: dot || remote ? base.target : { ...base.target, attackTypeResist: 0 },
+  };
+  const hit = hitOutcomes(formula, spec);
+  const average = averageOf(hit, 0);
+  return { hit, average, dps: d.interval > 0 ? average / d.interval : 0, attack };
 }
 
 /**
