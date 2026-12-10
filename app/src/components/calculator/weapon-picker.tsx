@@ -200,7 +200,7 @@ export const WeaponPicker = component$<WeaponPickerProps>(
                   }}
                 >
                   <GameIcon
-                    name={x.icons}
+                    name={[...x.icons]}
                     class="h-8 w-16"
                     frame={WEAPON_FRAME}
                   >
@@ -244,7 +244,7 @@ export const WeaponPicker = component$<WeaponPickerProps>(
                   }}
                 >
                   <GameIcon
-                    name={x.icons}
+                    name={[...x.icons]}
                     class="h-8 w-16"
                     frame={WEAPON_FRAME}
                   >

@@ -3,6 +3,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 import { globalIgnores } from "eslint/config";
 import { qwikEslint9Plugin } from "eslint-plugin-qwik";
+import local from "./eslint-rules/index.js";
 
 const ignores = [
   "**/*.log",
@@ -68,6 +69,14 @@ export default tseslint.config(
   {
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
+    },
+  },
+  {
+    // Qwik freezes member-access props of child components (README, "Qwik pitfalls")
+    files: ["src/**/*.tsx"],
+    plugins: { local },
+    rules: {
+      "local/no-member-prop-to-component": "error",
     },
   },
 );

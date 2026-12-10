@@ -247,6 +247,8 @@ export const ModPanel = component$<ModPanelProps>(
     // the first value (the text of the core effect of another slot stayed), so give them a key per
     // slot and mod, see "Qwik pitfalls" in the README.
     const modKey = `${s?.slot}:${v?.code}`;
+    const modIcon = v?.icon ?? "";
+    const ownBonuses = s?.custom ?? [];
     const c = ctx.value;
     const activeSlotName = s ? slotLabel[s.slot] : "";
     const count = list.value.length;
@@ -277,6 +279,8 @@ export const ModPanel = component$<ModPanelProps>(
     const effectRow = (row: EffectRowModel<EffectView>) => {
       const e = row.items[0];
       const key = e.key;
+      // plain copy (README, Qwik pitfalls): `e.maxStacks` in JSX would be an immutable prop
+      const stackCap = e.maxStacks;
       const keys = row.items.map((x) => x.key);
       const set = s.effects[key] ?? defaultSetting(e);
       const conditions = [...new Set(e.conditions.map(condLabel))];
@@ -307,7 +311,7 @@ export const ModPanel = component$<ModPanelProps>(
           }))}
           conditions={conditions}
           setting={{ on: set.on, stacks: set.stacks, uptime: set.uptime }}
-          maxStacks={e.maxStacks}
+          maxStacks={stackCap}
           conditional={
             e.conditions.length > 0 ||
             e.duration > 0 ||
@@ -331,6 +335,7 @@ export const ModPanel = component$<ModPanelProps>(
           <div class="grid grid-cols-7 gap-1.5">
             {build.mods.map((x, i) => {
               const sv = views.value[i];
+              const svIcon = sv?.icon ?? "";
               const isActive = i === active.value;
               return (
                 <button
@@ -352,7 +357,7 @@ export const ModPanel = component$<ModPanelProps>(
                   {sv ? (
                     <GameIcon
                       key={`${x.slot}:${x.code}`}
-                      name={sv.icon}
+                      name={svIcon}
                       class="size-8"
                       tint={MOD_TINT}
                     >
@@ -424,7 +429,7 @@ export const ModPanel = component$<ModPanelProps>(
               <div class="flex min-w-0 items-center gap-3">
                 <GameIcon
                   key={modKey}
-                  name={v.icon}
+                  name={modIcon}
                   class="size-9"
                   tint={MOD_TINT}
                 >
@@ -530,6 +535,8 @@ export const ModPanel = component$<ModPanelProps>(
               {v.entries.map((e) => {
                 const subNumber = Number(e.key.slice(3)) + 1;
                 const notInModel = e.effects.filter((x) => !isModelEffect(x));
+                const entryKind = e.kind;
+                const entryRich = e.rich;
                 return (
                   <li
                     key={`${modKey}:${e.key}`}
@@ -550,7 +557,7 @@ export const ModPanel = component$<ModPanelProps>(
                           </span>
                         )}
                       </span>
-                      {!e.locked && <KindBadge kind={e.kind} />}
+                      {!e.locked && <KindBadge kind={entryKind} />}
                     </div>
                     {e.locked ? (
                       <span class="text-muted-foreground/70 flex items-center gap-1.5 text-xs">
@@ -563,7 +570,7 @@ export const ModPanel = component$<ModPanelProps>(
                           <span class="text-sm font-medium">{e.title}</span>
                         )}
                         <GameText
-                          view={e.rich}
+                          view={entryRich}
                           class="text-muted-foreground text-sm"
                         />
                         {e.effects.some(isModelEffect) && (
@@ -598,7 +605,7 @@ export const ModPanel = component$<ModPanelProps>(
                 <div class="flex flex-col gap-1.5">
                   <CustomBonuses
                     key={modKey}
-                    list={s.custom}
+                    list={ownBonuses}
                     labels={labels}
                     onAdd$={$(() => {
                       s.custom.push({ bucket: "weaponDmg", value: "0" });
@@ -705,7 +712,11 @@ export const ModPanel = component$<ModPanelProps>(
                       picking.value = false;
                     }}
                   >
-                    <GameIcon name={x.icon} class="size-7" tint={MOD_TINT}>
+                    <GameIcon
+                      name={String(x.icon)}
+                      class="size-7"
+                      tint={MOD_TINT}
+                    >
                       <SlotGlyph slot={x.slot} class="size-4" />
                     </GameIcon>
                     <span class="flex min-w-0 flex-1 flex-col">
@@ -745,7 +756,11 @@ export const ModPanel = component$<ModPanelProps>(
                       picking.value = false;
                     }}
                   >
-                    <GameIcon name={x.icon} class="size-7" tint={MOD_TINT}>
+                    <GameIcon
+                      name={String(x.icon)}
+                      class="size-7"
+                      tint={MOD_TINT}
+                    >
                       <SlotGlyph slot={x.slot} class="size-4" />
                     </GameIcon>
                     <span class="flex min-w-0 flex-col">

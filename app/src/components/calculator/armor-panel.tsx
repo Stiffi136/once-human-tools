@@ -300,6 +300,9 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const hideKind = part?.hide?.kind ?? "text";
     const hideRich = part?.hide?.rich as RichView; // only used where part.hide exists
     const hideIcons = part?.hide ? [...part.hide.icons] : [];
+    const hideName = part?.hide?.name ?? "";
+    const partIcons = part ? [...part.icons] : [];
+    const partName = part?.name ?? "";
     const rowKey = `${s?.slot}:${s?.id}`;
     const hideBonusText = part?.hide ? p1(part.hide.statBonus) : "";
     const hp = res.value.hp ?? 0;
@@ -314,6 +317,8 @@ export const ArmorPanel = component$<ArmorPanelProps>(
       const keys = row.items.map((r) => r.key);
       const set = state.effects[key] ?? defaultSetting(e.effect);
       const x = e.effect;
+      // plain copy (README, Qwik pitfalls): `x.maxStacks` in JSX would be an immutable prop
+      const stackCap = x.maxStacks;
       const valueText = (y: AttrEffect) => {
         const perStack = pv(y.bucket, y.perStack);
         const maxStacks = y.maxStacks;
@@ -362,7 +367,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
           }))}
           conditions={conditions}
           setting={{ on: set.on, stacks: set.stacks, uptime: set.uptime }}
-          maxStacks={x.maxStacks}
+          maxStacks={stackCap}
           conditional={
             x.conditions.length > 0 ||
             x.duration > 0 ||
@@ -460,6 +465,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
         <div class="grid grid-cols-6 gap-1.5">
           {state.slots.map((x, i) => {
             const pv = v?.parts[i];
+            const pvIcons = pv ? [...pv.icons] : [];
             const isActive = i === active.value;
             return (
               <button
@@ -482,7 +488,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                 {pv ? (
                   <GameIcon
                     key={`${x.slot}:${x.id}`}
-                    name={pv.icons}
+                    name={pvIcons}
                     class={cn("size-8", ICON_BOX)}
                   >
                     <SlotGlyph slot={x.slot} class="size-4" />
@@ -552,8 +558,8 @@ export const ArmorPanel = component$<ArmorPanelProps>(
               <div class="flex min-w-0 items-center gap-3">
                 <GameIcon
                   key={rowKey}
-                  name={part.icons}
-                  alt={part.name}
+                  name={partIcons}
+                  alt={partName}
                   class={cn("size-9", ICON_BOX)}
                 >
                   <SlotGlyph slot={part.slot} class="size-5" />
@@ -719,7 +725,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                       <GameIcon
                         key={`${rowKey}:${part.hide.id}`}
                         name={hideIcons}
-                        alt={part.hide.name}
+                        alt={hideName}
                         class={cn("size-7 shrink-0", ICON_BOX)}
                       >
                         <SlotGlyph slot={part.slot} class="size-4" />
@@ -843,40 +849,45 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                   </span>
                 </div>
                 <ul class="flex flex-col divide-y px-3">
-                  {set.bonuses.map((b) => (
-                    <li
-                      key={b.pieces}
-                      class={cn(rowClass, !b.active && "opacity-45")}
-                    >
-                      <div class="flex flex-col items-start gap-1.5">
-                        <span
-                          class={cn(
-                            "inline-flex h-5 items-center rounded-sm px-1.5 text-[11px] font-semibold tabular-nums",
-                            b.active
-                              ? "bg-primary text-primary-foreground"
-                              : "text-muted-foreground border",
-                          )}
-                        >
-                          {piecesBadge(b.pieces)}
-                        </span>
-                        {b.active && <KindBadge kind={b.kind} />}
-                      </div>
-                      <div class="flex min-w-0 flex-col gap-1">
-                        <GameText
-                          view={b.rich}
-                          class={cn(
-                            "text-sm",
-                            b.active && "text-muted-foreground",
-                          )}
-                        />
-                        {b.active && effectList(b.effects)}
-                        {b.active &&
-                          (b.kind === "text" ||
-                            b.effects.some((e) => !e.inModel)) &&
-                          customList(b.source)}
-                      </div>
-                    </li>
-                  ))}
+                  {set.bonuses.map((b) => {
+                    // plain copies (README, Qwik pitfalls)
+                    const bonusKind = b.kind;
+                    const bonusRich = b.rich;
+                    return (
+                      <li
+                        key={`${set.id}:${b.pieces}`}
+                        class={cn(rowClass, !b.active && "opacity-45")}
+                      >
+                        <div class="flex flex-col items-start gap-1.5">
+                          <span
+                            class={cn(
+                              "inline-flex h-5 items-center rounded-sm px-1.5 text-[11px] font-semibold tabular-nums",
+                              b.active
+                                ? "bg-primary text-primary-foreground"
+                                : "text-muted-foreground border",
+                            )}
+                          >
+                            {piecesBadge(b.pieces)}
+                          </span>
+                          {b.active && <KindBadge kind={bonusKind} />}
+                        </div>
+                        <div class="flex min-w-0 flex-col gap-1">
+                          <GameText
+                            view={bonusRich}
+                            class={cn(
+                              "text-sm",
+                              b.active && "text-muted-foreground",
+                            )}
+                          />
+                          {b.active && effectList(b.effects)}
+                          {b.active &&
+                            (b.kind === "text" ||
+                              b.effects.some((e) => !e.inModel)) &&
+                            customList(b.source)}
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             ))}
@@ -889,46 +900,56 @@ export const ArmorPanel = component$<ArmorPanelProps>(
             <h3 class="text-muted-foreground text-xs font-medium tracking-wide uppercase">
               {t("armor.hideSets@@Hide set bonuses")}
             </h3>
-            {v.hideSets.map((h) => (
-              <div
-                key={h.tag}
-                class="bg-background/60 flex flex-col rounded-md border"
-              >
-                <div class="flex items-center gap-3 border-b px-3 py-2">
-                  <span class="text-sm font-semibold">{h.name}</span>
-                  <span class="text-muted-foreground text-xs">{h.family}</span>
-                  <span class="text-muted-foreground ml-auto text-xs tabular-nums">
-                    {hidesText(h.count, h.need)}
-                  </span>
-                </div>
-                <div class={cn(rowClass, "px-3", !h.active && "opacity-45")}>
-                  <div class="flex flex-col items-start gap-1.5">
-                    <span
-                      class={cn(
-                        "inline-flex h-5 items-center rounded-sm px-1.5 text-[11px] font-semibold tabular-nums",
-                        h.active
-                          ? "bg-primary text-primary-foreground"
-                          : "text-muted-foreground border",
-                      )}
-                    >
-                      {piecesBadge(h.need)}
+            {v.hideSets.map((h) => {
+              // plain copies (README, Qwik pitfalls)
+              const hideSetKind = h.kind;
+              const hideSetRich = h.rich;
+              return (
+                <div
+                  key={h.tag}
+                  class="bg-background/60 flex flex-col rounded-md border"
+                >
+                  <div class="flex items-center gap-3 border-b px-3 py-2">
+                    <span class="text-sm font-semibold">{h.name}</span>
+                    <span class="text-muted-foreground text-xs">
+                      {h.family}
                     </span>
-                    {h.active && <KindBadge kind={h.kind} />}
+                    <span class="text-muted-foreground ml-auto text-xs tabular-nums">
+                      {hidesText(h.count, h.need)}
+                    </span>
                   </div>
-                  <div class="flex min-w-0 flex-col gap-1">
-                    <GameText
-                      view={h.rich}
-                      class={cn("text-sm", h.active && "text-muted-foreground")}
-                    />
-                    {h.active && effectList(h.effects)}
-                    {h.active &&
-                      (h.kind === "text" ||
-                        h.effects.some((e) => !e.inModel)) &&
-                      customList(h.source)}
+                  <div class={cn(rowClass, "px-3", !h.active && "opacity-45")}>
+                    <div class="flex flex-col items-start gap-1.5">
+                      <span
+                        class={cn(
+                          "inline-flex h-5 items-center rounded-sm px-1.5 text-[11px] font-semibold tabular-nums",
+                          h.active
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground border",
+                        )}
+                      >
+                        {piecesBadge(h.need)}
+                      </span>
+                      {h.active && <KindBadge kind={hideSetKind} />}
+                    </div>
+                    <div class="flex min-w-0 flex-col gap-1">
+                      <GameText
+                        view={hideSetRich}
+                        class={cn(
+                          "text-sm",
+                          h.active && "text-muted-foreground",
+                        )}
+                      />
+                      {h.active && effectList(h.effects)}
+                      {h.active &&
+                        (h.kind === "text" ||
+                          h.effects.some((e) => !e.inModel)) &&
+                        customList(h.source)}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -1041,7 +1062,10 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                       picking.value = false;
                     }}
                   >
-                    <GameIcon name={x.icons} class={cn("size-8", ICON_BOX)}>
+                    <GameIcon
+                      name={[...x.icons]}
+                      class={cn("size-8", ICON_BOX)}
+                    >
                       <SlotGlyph slot={x.slot} class="size-4" />
                     </GameIcon>
                     <span class="flex min-w-0 flex-1 flex-col">
@@ -1081,7 +1105,10 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                       picking.value = false;
                     }}
                   >
-                    <GameIcon name={x.icons} class={cn("size-8", ICON_BOX)}>
+                    <GameIcon
+                      name={[...x.icons]}
+                      class={cn("size-8", ICON_BOX)}
+                    >
                       <SlotGlyph slot={x.slot} class="size-4" />
                     </GameIcon>
                     <span class="flex min-w-0 flex-col">
@@ -1184,7 +1211,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                           }}
                         >
                           <GameIcon
-                            name={x.icons}
+                            name={[...x.icons]}
                             class={cn("size-8", ICON_BOX)}
                           >
                             <SlotGlyph slot={x.slot} class="size-4" />

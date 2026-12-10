@@ -1001,6 +1001,9 @@ export const Calculator = component$(() => {
     speed: (melW && md?.speed.get(melW.id)) || "",
     reach: (melW && md?.reach.get(melW.id)) || "",
   };
+  // plain copies of the names for the plan panel (an immutable prop would keep the first name)
+  const secName = secNames.name;
+  const meleeName = meleeNames.name;
   const useSecondary = !!build.loadout.secondary.use && !!secW;
   const useMelee = !!build.loadout.melee.use && !!melW;
   const mainName = (w && wd?.names.get(w.id)) || "";
@@ -1407,8 +1410,8 @@ export const Calculator = component$(() => {
                   hasSecondary={useSecondary}
                   hasMelee={useMelee}
                   main={mainName}
-                  secondary={secNames.name}
-                  melee={meleeNames.name}
+                  secondary={secName}
+                  melee={meleeName}
                   status={secStatusName}
                   result={planResult}
                 />
