@@ -958,6 +958,44 @@ procs use the chance per shot of the average model ("average" in the effect list
 Hits beyond the base count per proc (more parts or more triggers from the trees) are "extra
 triggers" in the split by source.
 
+**Hit parts and caps (`NodeLimitAttr`).** One Shrapnel proc is `keyword_proc_time_shrap` triggers ×
+`tag_bullet_body_type_num_shrap` hit parts (the attribute grows with Reverb of the SN700 - Finale B.P.;
+the last bullet with Reverb 4: 5 triggers × 5 parts = 25 hits). `NodeLimitAttr` (`cost_attr`: list of
+`attribute`, `value`, `priority`) caps an attribute: its value is at most `value`. Several caps on
+one attribute: the highest `priority` wins, equal priorities: the smaller cap (assumption; the data
+has no case where this decides; `limitOf` in `sim-tree.ts`). 136 trees have the node. Almost all
+cap flags and rates at 1 (`keyword_proc_crit_enable_*`, `keyword_proc_crit_rate_add_rate_shrap` /
+`_proj`, in the keyword trees that the simulation does not run), `hp` / `max_hp`, movement and
+vehicle values. The only cap on the hit parts is the Gas-tight Helmet (AS21002, buff 361002000:
+"Limit the maximum hit parts of Shrapnel to 1", with +150 % `skill_dam_base_dam_shrap`, priority 5).
+- In the interpreter the node adds a cap while its buff or task lives (`TreeRuntime.attrLimit`);
+  `attrValue` (the attributes that the trees and the proc read) takes the smaller of value and cap.
+  `analyzeBuff` counts the node as supported.
+- Effects that are static in the calculator (no condition: armor part, set bonus, hide, mod, cradle,
+  switched on) set their caps from the entry flow of their buff (`staticLimits`, only
+  `NodeBuffNone` before the node); `simPlan` puts them into `SimInput.limits`. The static values
+  still count the +150 % (the tree of the Gas-tight Helmet does not run).
+- A cap on a keyword attribute with a bucket (`keyword_proc_crit_rate_add_rate_<kw>`) cuts the
+  keyword's crit rate bonus of the damage values (`inputWith`).
+- The average model has no hit parts (1 hit per trigger), so it already agrees with a cap of 1.
+- `SimResult.procHits`: the largest proc (hits, triggers, parts, parts without the cap, the cap, the
+  second). The result shows "Hits per trigger: 1 up to 25" and the cap. Numbers (SN700 - Finale,
+  weapon DMG +50 %, crit 50 % / 100 %, weakspot DMG +50 %, keyword DMG +100 %, every hit on a
+  weakspot, Gas-tight Helmet): without the cap 64,935 DPS, highest second 554,221; with it 18,271 DPS,
+  115,027 (last bullet 5 hits). The Finale without the helmet is unchanged: the last bullet is a
+  real mechanic of the game.
+
+**Chart "DPS over time".** The scale goes to the real peak (equal heights are equal values). A switch
+"Bend peaks" (kept in the browser, localStorage `oh-chart-scale-v1`, not in the build) bends the
+bars above the knee (the larger of the 90th percentile and 3 × the mean DPS) with a logarithm:
+the height rises with every value, the order stays, the knee is drawn and the values of the highest
+bars are written on them; a line says that the axis is not linear. The legend names the sources
+(weapon, keyword, damage over time, extra triggers). A note under the chart explains the peaks
+("up to 25 hits at once: 5 triggers × 5 parts") when the highest second is at least 4 × the mean
+DPS, extra hits are at least 30 % of the damage and one trigger brings 4 or more hits
+(`sim-chart.ts`: the note is no warning; the thresholds keep it away from builds without such a
+mechanic). Code: `sim-chart.ts`, tests in `tests/sim-chart.test.ts`, `tests/shrapnel-limit.test.ts`.
+
 ### Interpreter
 
 Node classes (semantics from the editor docs in `dcs_extend/command/logic_tree/**`, constants
@@ -967,7 +1005,7 @@ of the code objects; the bytecode was not decompiled):
 |---|---|
 | flow (run at once) | `NodeBuffNone`, `NodeBuffIfTask` (Condition pin), `NodeBuffCheckerTask` (`condition`, `condition_op`), `NodeBuffProbabilityTask` (`probability` %, or `use_input`: `input_rate` × `input_factor`), `NodeBuffRandomTask` (weights → `process_<k>`) |
 | task (register, run later) | `NodeAttackEvent`, `NodeAttackEventWithCount` (`attack_cnt_limit`, `*_add_cnt`), `NodeAttackEmptyEvent`, `NodeKillEvent`, `NodeReloadSucEvent`, `NodeCustomEvent`, `NodeKeywordEvent`, `NodeChecker`, `NodeBuffDelayTask`, `NodeBuffLoopTask` (`start_trigger`, `loop_max_times`) |
-| effect | `NodeChangeAttr` (`value` + `extra_value` × `extra_level`, up to `max_level`; `value_type` 2 = percent of the base), `NodeChangeAttrInputValue`, `NodeWeaponEffect` (weapon hits only, `weapon_max_times`), `NodeCastBuffToTarget` (target, caster, `buff_stack`, `buff_life_time`, blackboard params, `reset`), `NodeDispelBuff` (`dispel_type` 0 by id, 2 itself; `degrade`), `NodeChangeBuffStack`, `NodeSetBuffStack`, `NodeExtendBuffTime`, `NodeBB*` (blackboard of the buff), `NodeTriggerCustomEvent`, `NodeTriggerKeywordEvent`, `NodeAddAmmunition` |
+| effect | `NodeChangeAttr` (`value` + `extra_value` × `extra_level`, up to `max_level`; `value_type` 2 = percent of the base), `NodeChangeAttrInputValue`, `NodeWeaponEffect` (weapon hits only, `weapon_max_times`), `NodeLimitAttr` (caps, see below), `NodeCastBuffToTarget` (target, caster, `buff_stack`, `buff_life_time`, blackboard params, `reset`), `NodeDispelBuff` (`dispel_type` 0 by id, 2 itself; `degrade`), `NodeChangeBuffStack`, `NodeSetBuffStack`, `NodeExtendBuffTime`, `NodeBB*` (blackboard of the buff), `NodeTriggerCustomEvent`, `NodeTriggerKeywordEvent`, `NodeAddAmmunition` |
 | utility (data pins) | constants, `NodeGetHolderUid`, `NodeGetCasterID`, `NodeGet(Target)FloatAttr`, `NodeGetIntAttr`, `NodeIntToFloat`, `NodeCast`, `NodeMathFloor`, `NodeBB{Float,Int}Calculation`, `NodeCompare{Int,Float,Id}`, `NodeGetBuffStack`, `NodeGetTargetBuffStack`, `NodeBBLoad*`, `NodeGetTargetBBFloatData`, `NodePack/UnpackParams` |
 | skipped (no damage) | effects, materials, mounts, sounds, UI hints, positions and vectors, healing, physics on the target (`NodeExtraVelocity`, `NodeForcedPull`) |
 
