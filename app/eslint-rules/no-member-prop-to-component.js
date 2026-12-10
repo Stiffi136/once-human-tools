@@ -18,8 +18,15 @@
  *     -> a normal, mutable prop: safe
  *   - imports, module constants, globals       -> constant: safe
  *
- * Only the first group of the second line is reported.
+ * Only the `_wrapProp` group is reported. Not reported: props named `key`, `ref`, `children`,
+ * `*$` (QRL, event handlers) and `ns:name` (`bind:value`), and a member that the `key` of the
+ * same element contains too (`key={s.id}` with `data-id={s.id}`: new child when it changes).
+ * A `key` that does not contain the value does not count: after a click the child stays and the
+ * value changes (the tier buttons of 9876f5a had a `key` per weapon).
  */
+
+import fs from "node:fs";
+import path from "node:path";
 
 /** Component names: a capital first letter (`Segmented`) or a member path (`Foo.Bar`). */
 const isComponentName = (/** @type {any} */ name) => {
@@ -68,6 +75,75 @@ const staticName = (/** @type {any} */ member) => {
   }
   const p = member.property;
   return p.type === "Literal" && typeof p.value === "string" ? p.value : null;
+};
+
+/** @type {Map<string, string | null>} */
+const fileCache = new Map();
+const readSource = (/** @type {string} */ file) => {
+  if (!fileCache.has(file)) {
+    try {
+      fileCache.set(file, fs.readFileSync(file, "utf8"));
+    } catch {
+      fileCache.set(file, null);
+    }
+  }
+  return fileCache.get(file) ?? null;
+};
+
+/** Source file of a relative import (`./x`, `../y`, `~/z` = `src/z`), or null. */
+const resolveImport = (
+  /** @type {string} */ from,
+  /** @type {string} */ source,
+) => {
+  let base;
+  if (source.startsWith(".")) base = path.resolve(path.dirname(from), source);
+  else if (source.startsWith("~/")) {
+    const marker = `${path.sep}src${path.sep}`;
+    const at = from.lastIndexOf(marker);
+    if (at < 0) return null;
+    base = path.join(from.slice(0, at + marker.length), source.slice(2));
+  } else return null;
+  for (const candidate of [
+    base,
+    `${base}.tsx`,
+    `${base}.ts`,
+    path.join(base, "index.tsx"),
+    path.join(base, "index.ts"),
+  ]) {
+    if (/\.tsx?$/.test(candidate) && readSource(candidate) !== null) {
+      return candidate;
+    }
+  }
+  return null;
+};
+
+/**
+ * An inline component is a plain function (`const SlotGlyph = ({ slot }) => ...`). Qwik calls it
+ * in the render of the parent with the current props, so its props are never frozen. Only a
+ * `component$` is a child with its own props. `true` only when the declaration was found.
+ */
+const isInlineInFile = (
+  /** @type {string} */ file,
+  /** @type {string} */ name,
+) => {
+  const text = readSource(file);
+  if (text === null) return false;
+  if (
+    new RegExp(
+      `(?:^|\\n)(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\b`,
+    ).test(text)
+  ) {
+    return true;
+  }
+  const decl = new RegExp(
+    `(?:^|\\n)(?:export\\s+)?(?:const|let)\\s+${name}\\b(?:\\s*:[^=\\n]+)?\\s*=\\s*`,
+  ).exec(text);
+  if (!decl) return false; // not found (re-export, ...): treat as a `component$`
+  const value = text.slice(
+    decl.index + decl[0].length,
+    decl.index + decl[0].length + 80,
+  );
+  return /^(\(|async\b|function\b|[\w$]+\s*=>)/.test(value);
 };
 
 /** @type {import("eslint").Rule.RuleModule} */
@@ -236,9 +312,67 @@ const rule = {
       return false; // literals, `this`, ...
     };
 
+    /** `<SlotGlyph>`: a plain function declared in this file or in the imported file. */
+    const isInlineComponent = (/** @type {any} */ name) => {
+      if (name.type !== "JSXIdentifier") return false;
+      const variable = findVariable(name);
+      const def = variable?.defs[0];
+      if (!def) return false;
+      if (def.type === "FunctionName") return true;
+      if (def.type === "Variable") {
+        const init = def.node.init;
+        return (
+          def.node.id.type === "Identifier" &&
+          (init?.type === "ArrowFunctionExpression" ||
+            init?.type === "FunctionExpression")
+        );
+      }
+      if (def.type === "ImportBinding") {
+        const spec = def.node;
+        if (
+          spec.type !== "ImportSpecifier" &&
+          spec.type !== "ImportDefaultSpecifier"
+        ) {
+          return false;
+        }
+        const from = resolveImport(context.filename, def.parent.source.value);
+        if (!from) return false;
+        const exported =
+          spec.type === "ImportSpecifier"
+            ? (spec.imported.name ?? spec.imported.value)
+            : name.name;
+        return (
+          spec.type === "ImportSpecifier" && isInlineInFile(from, exported)
+        );
+      }
+      return false;
+    };
+
+    /**
+     * The `key` of the element contains the same expression (`key={`${s.id}`}` and
+     * `data-id={s.id}`): the child is a new one whenever the value changes.
+     */
+    const keyHasValue = (
+      /** @type {any} */ element,
+      /** @type {string} */ code,
+    ) => {
+      const keyAttr = element.attributes.find(
+        (/** @type {any} */ a) =>
+          a.type === "JSXAttribute" &&
+          a.name.type === "JSXIdentifier" &&
+          a.name.name === "key",
+      );
+      if (keyAttr?.value?.type !== "JSXExpressionContainer") return false;
+      const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`(?<![\\w$.])${escaped}(?![\\w$])`).test(
+        sourceCode.getText(keyAttr.value.expression),
+      );
+    };
+
     return {
       JSXOpeningElement(/** @type {any} */ element) {
         if (!isComponentName(element.name)) return;
+        if (isInlineComponent(element.name)) return;
         const component = sourceCode.getText(element.name);
         for (const attr of element.attributes) {
           if (attr.type !== "JSXAttribute") continue;
@@ -249,6 +383,7 @@ const rule = {
           const expression = attr.value.expression;
           if (!isFrozenMember(expression)) continue;
           const code = sourceCode.getText(unwrap(expression));
+          if (keyHasValue(element, code)) continue;
           const last = unwrap(expression).property;
           const lastName = last.type === "Identifier" ? last.name : prop;
           context.report({

@@ -9,6 +9,7 @@
 import tsParser from "@typescript-eslint/parser";
 import { createOptimizer } from "@builder.io/qwik/optimizer";
 import { Linter, RuleTester } from "eslint";
+import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import local from "../eslint-rules/index.js";
 import rule from "../eslint-rules/no-member-prop-to-component.js";
@@ -26,14 +27,22 @@ const tester = new RuleTester({
 });
 
 const filename = "file.tsx";
+/** A path next to `tests/lint-fixtures/components.tsx`: the rule reads imports from there. */
+const fixtureFile = fileURLToPath(
+  new URL("./lint-fixtures/page.tsx", import.meta.url),
+);
 type Case = { name?: string; code: string; errors?: number | string[] };
-const valid = (cases: Case[]) =>
-  cases.map((c) => ({ name: c.name, code: c.code, filename }));
-const invalid = (cases: Case[]) =>
+const valid = (cases: (Case & { filename?: string })[]) =>
   cases.map((c) => ({
     name: c.name,
     code: c.code,
-    filename,
+    filename: c.filename ?? filename,
+  }));
+const invalid = (cases: (Case & { filename?: string })[]) =>
+  cases.map((c) => ({
+    name: c.name,
+    code: c.code,
+    filename: c.filename ?? filename,
     errors: Array.from({ length: c.errors as number }, () => ({
       messageId: "member" as const,
     })),
@@ -211,6 +220,42 @@ describe("local/no-member-prop-to-component", () => {
       { name: "children", code: comp("", "<Child>{local.t}</Child>") },
       { name: "spread", code: comp("", "<Child {...local} />") },
       { name: "string literal", code: comp("", '<Child value="x" />') },
+      // --- the key of the same element holds the value: a new child when it changes
+      {
+        name: "key contains the member",
+        code: comp("", "<Child key={`${local.o.z}:x`} value={local.o.z} />"),
+      },
+      {
+        name: "key contains the member, other prop",
+        code: comp("", "<Child key={`${local.t}`} data-id={local.t} />"),
+      },
+      // --- inline components (plain functions) get fresh props from the render of the parent
+      ...[
+        ["imported arrow function", "Glyph"],
+        ["imported arrow function with a return type", "GlyphTyped"],
+        ["imported function", "GlyphFn"],
+      ].map(([name, tag]) => ({
+        name,
+        filename: fixtureFile,
+        code: comp("", `<${tag} slot={local.o.z} />`).replace(
+          'import { Child } from "./child";',
+          `import { ${tag} } from "./components";`,
+        ),
+      })),
+      {
+        name: "inline component in the same file",
+        code: comp(
+          "const Local = ({ a }: { a: number }) => <i>{a}</i>;",
+          "<Local a={local.t} />",
+        ),
+      },
+      {
+        name: "function declaration in the same file",
+        code: comp(
+          "function Local({ a }: { a: number }) { return <i>{a}</i>; }",
+          "<Local a={local.t} />",
+        ),
+      },
       // --- native elements
       { name: "native element", code: comp("", "<div title={local.o.z} />") },
       {
@@ -336,6 +381,30 @@ const tierShown = tierRow ? Number(tierRow.tier) : 0;`,
         code: comp("", "<Ns.Child value={local.t} />"),
         errors: 1,
       },
+      // --- component$ of another file, and of this file
+      ...[
+        ["imported component$", "Real"],
+        [
+          "imported component$ with type arguments on the next line",
+          "RealTyped",
+        ],
+      ].map(([name, tag]) => ({
+        name,
+        filename: fixtureFile,
+        errors: 1,
+        code: comp("", `<${tag} value={local.t} />`).replace(
+          'import { Child } from "./child";',
+          `import { ${tag} } from "./components";`,
+        ),
+      })),
+      {
+        name: "component$ in the same file",
+        code: comp(
+          "const Local = component$<{ a: number }>(({ a }) => <i>{a}</i>);",
+          "<Local a={local.t} />",
+        ),
+        errors: 1,
+      },
       // --- members of computed values that are not the signal itself
       {
         name: "two levels below a computed value (not inlined)",
@@ -396,8 +465,8 @@ const tierShown = tierRow ? Number(tierRow.tier) : 0;`,
       {
         name: "parameter of a helper function",
         code: `${HEAD}
-export function row(s: { id: string }) {
-  return <Child key={s.id} data={s.id} />;
+export function row(s: { id: string; name: string }) {
+  return <Child key={s.id} data={s.name} />;
 }`,
         errors: 1,
       },
@@ -455,6 +524,11 @@ const v = views.value[active.value] ?? null;`,
           "const tierRow = sig.value.t ? { tier: 3 } : null;",
           "<Child key={`sec-tier-${sig.value.t}`} value={tierRow!.tier} />",
         ),
+        errors: 1,
+      },
+      {
+        name: "the key holds another member (`local.o.zz` is not `local.o.z`)",
+        code: comp("", "<Child key={local.o.zz} value={local.o.z} />"),
         errors: 1,
       },
       {
