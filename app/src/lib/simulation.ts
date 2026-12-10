@@ -42,7 +42,15 @@ import {
   type BucketTotals,
   type ModelBucket,
 } from "./mods";
-import { buffKey, TreeRuntime, type RuntimeHost, type SimProgram, type Unit } from "./sim-tree";
+import {
+  buffKey,
+  TreeRuntime,
+  WEAPON_SWITCH_STATE,
+  type AttrChange,
+  type RuntimeHost,
+  type SimProgram,
+  type Unit,
+} from "./sim-tree";
 import { ANY_TARGET, countsAgainst, STATUS_OF_KEYWORD, TARGET_STATUSES, type TargetKind, type TargetStatus } from "./target";
 
 export type SimMode = "expected" | "random";
@@ -106,6 +114,31 @@ export interface SimInput {
    * or species do not count (default: not set, every change counts as in older versions).
    */
   target?: TargetKind;
+  /**
+   * Attribute changes ("buff:node|attribute") of the trees that do not count: effects the user
+   * switched off, and assumptions that the static input counts with their uptime (see sim-calc.ts).
+   */
+  muted?: string[];
+  /** Effects whose activity the result reports (SimResult.effectStats). */
+  watch?: SimWatch[];
+}
+
+/** An effect of the calculator that the simulation follows: its changes of one attribute. */
+export interface SimWatch {
+  id: string;
+  attr: string;
+  /** "buff:node" of the changes (all steps of a course). */
+  sources: string[];
+}
+
+/** Activity of a followed effect in the fight. */
+export interface EffectStat {
+  /** Share of the fight with the effect active (0..1). */
+  active: number;
+  /** Mean stacks while active (the level of the change, or the buff's stacks). */
+  stacks: number;
+  /** Mean value over the fight (fraction as in AttrEffect.value, e.g. 0.1 = +10 %). */
+  value: number;
 }
 
 /** Damage by source. */
@@ -144,6 +177,8 @@ export interface SimResult {
   missing: string[];
   /** Share of the fight in which the target has a status (fixed by the target or from the keyword). */
   statusShare: Partial<Record<TargetStatus, number>>;
+  /** Activity of the followed effects by SimWatch id. */
+  effectStats: Record<string, EffectStat>;
   /** Milliseconds of computing time. */
   ms: number;
 }
@@ -258,6 +293,18 @@ interface RunOut {
   missing: Set<string>;
   /** Seconds with each status on the target. */
   statusTime: Partial<Record<TargetStatus, number>>;
+  /** Followed effects: seconds active, integral of the stacks (while active) and of the value. */
+  effectTime: Record<string, { active: number; stacks: number; value: number }>;
+}
+
+/** Value of a change as a fraction of its bucket (as AttrEffect.value: percent units / 100). */
+export function changeFraction(c: AttrChange): number {
+  let v = c.pct / 100;
+  if (c.flat) {
+    const b = bucketOf(c.attr);
+    v += b !== "other" && !isAbsoluteBucket(b) && Math.abs(c.flat) >= 10 ? c.flat / 100 : c.flat;
+  }
+  return v;
 }
 
 /** Bucket changes from the live attribute changes of the trees. */
@@ -384,7 +431,14 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
     extraHits: 0,
     missing: new Set(),
     statusTime: {},
+    effectTime: {},
   };
+  // followed effects by source
+  const watchBySource = new Map<string, SimWatch[]>();
+  for (const w of input.watch ?? []) {
+    out.effectTime[w.id] = { active: 0, stacks: 0, value: 0 };
+    for (const src of w.sources) watchBySource.set(src, [...(watchBySource.get(src) ?? []), w]);
+  }
   const target = input.target ?? ANY_TARGET;
   // the status that the weapon's keyword puts on the target, and until when it lasts
   const kwStatus = kwp ? STATUS_OF_KEYWORD[kwp.id] : undefined;
@@ -432,7 +486,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
     schedule: (at, fn) => timers.add(at, fn),
     weaponType: input.weaponType,
   };
-  rt = new TreeRuntime(input.program, host);
+  rt = new TreeRuntime(input.program, host, new Set(input.muted ?? []));
 
   // damage values: recomputed when the trees or the keyword buff change something
   let cache: {
@@ -590,6 +644,28 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
       for (const st of TARGET_STATUSES)
         if (fixed.has(st) || (st === kwStatus && statusOn()))
           out.statusTime[st] = (out.statusTime[st] ?? 0) + sampleStep;
+    if (watchBySource.size && now < duration) {
+      const seen = new Map<string, { stacks: number; value: number }>();
+      for (const unit of ["self", "enemy"] as const)
+        for (const r of rt.records(unit)) {
+          for (const w of watchBySource.get(r.source) ?? []) {
+            const ch = r.changes.filter((c) => c.attr === w.attr);
+            if (!ch.length) continue;
+            const cur = seen.get(w.id) ?? { stacks: 0, value: 0 };
+            cur.stacks = Math.max(cur.stacks, r.stacks);
+            for (const c of ch) cur.value += changeFraction(c);
+            seen.set(w.id, cur);
+          }
+        }
+      for (const [id, v] of seen) {
+        const e = out.effectTime[id];
+        // a course (start value and later steps) is active while its sum is not 0
+        if (Math.abs(v.value) < 1e-9) continue;
+        e.active += sampleStep;
+        e.stacks += v.stacks * sampleStep;
+        e.value += v.value * sampleStep;
+      }
+    }
   };
   for (let i = 0; i < bins * perBin; i++) timers.add(i * sampleStep + sampleStep / 2, sample);
 
@@ -600,6 +676,8 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
     const def = rt.def(r.buffId, r.level);
     if (def) rt.addBuff(def, "self", "self", 1, def.life);
   }
+  // the player draws the weapon: one weapon switch at the start (Weapon Symphony; assumption)
+  rt.emit({ kind: "state", state: WEAPON_SWITCH_STATE, unit: "self" });
 
   let nextShot = 0;
   let reloading = false;
@@ -732,6 +810,17 @@ export function simulate(input: SimInput, settings: SimSettings): SimResult {
     const tm = outs.reduce((a, o) => a + (o.statusTime[st] ?? 0), 0) / n;
     if (tm > 0) statusShare[st] = Math.min(1, tm / s.duration);
   }
+  const effectStats: Record<string, EffectStat> = {};
+  for (const w of input.watch ?? []) {
+    const active = outs.reduce((a, o) => a + (o.effectTime[w.id]?.active ?? 0), 0) / n;
+    const stacks = outs.reduce((a, o) => a + (o.effectTime[w.id]?.stacks ?? 0), 0) / n;
+    const value = outs.reduce((a, o) => a + (o.effectTime[w.id]?.value ?? 0), 0) / n;
+    effectStats[w.id] = {
+      active: Math.min(1, active / s.duration),
+      stacks: active > 0 ? stacks / active : 0,
+      value: value / s.duration,
+    };
+  }
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
   return {
     settings: s,
@@ -754,6 +843,7 @@ export function simulate(input: SimInput, settings: SimSettings): SimResult {
     dpsMax: Math.max(...dpsList),
     missing: [...missing].sort(),
     statusShare,
+    effectStats,
     ms: t1 - t0,
   };
 }

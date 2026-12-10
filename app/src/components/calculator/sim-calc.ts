@@ -4,7 +4,12 @@
  * list of the effects with their status (simulated, average, not modelled).
  * No Qwik code here, so the logic can be tested.
  */
-import type { BuffEvaluator } from "../../lib/buff-effects";
+import {
+  defaultSetting,
+  effectValue,
+  type AttrEffect,
+  type BuffEvaluator,
+} from "../../lib/buff-effects";
 import type { BuildData, SimSettingsState } from "../../lib/builds";
 import { gameText, tableByKey } from "../../lib/data";
 import { modDetails, type BucketValue } from "../../lib/mods";
@@ -22,6 +27,7 @@ import {
   type SimRoot,
   type SimSettings,
   type SimTrack,
+  type SimWatch,
 } from "../../lib/simulation";
 import type { GetTable, Weapon } from "../../lib/weapons";
 import { runSimulation } from "../../lib/run-sim";
@@ -60,12 +66,39 @@ export interface SimEffect {
   notes: string[];
 }
 
+/**
+ * How the calculator counts an effect (see docs/research.md, "Simulated effects and assumptions"):
+ * "simulated": the simulation runs it from the logic tree (triggers, stacks, duration, course);
+ * "assumed": the simulation cannot decide it (airborne, HP threshold, kill, a tree it cannot
+ * run): it counts with the user's stacks and uptime; "static": always on.
+ */
+export type EffectMode = "simulated" | "assumed" | "static";
+
+/** An effect in the result of a simulation: its mode and, if simulated, its activity. */
+export interface EffectInfo {
+  mode: EffectMode;
+  /** Simulated: share of the fight with the effect active (0..1). */
+  active?: number;
+  /** Simulated: mean stacks while active. */
+  stacks?: number;
+  /** Simulated: mean value over the fight (fraction). */
+  value?: number;
+}
+
+/** Key of a mod effect in EffectInfo maps ("mod:helmet:core:0"). */
+export const modEffectKey = (slot: string, key: string): string =>
+  `mod:${slot}:${key}`;
+/** Key of an armor effect ("armor:hide:mask:0"); cradle effects use their own key ("cradle:…"). */
+export const armorEffectKey = (key: string): string => `armor:${key}`;
+
 /** Everything the simulation of a build needs (plain data, serializable). */
 export interface SimPlan {
   input: SimInput;
   effects: SimEffect[];
   /** Names of the tracked buffs by key ("kw" = the keyword). */
   trackNames: Record<string, string>;
+  /** Mode of every effect of the calculator by key (modEffectKey, armorEffectKey, cradle key). */
+  modes: Record<string, EffectMode>;
 }
 
 export interface SimContext {
@@ -148,12 +181,21 @@ const idsOf = (s: TreeSupport): Set<number> =>
 const sourceBuff = (source: string | undefined): number =>
   Number((source ?? "").split(":")[0]) || 0;
 
-/** An effect that the average model counts with a condition, a duration or stacks. */
+/** An effect that the average model counts with a condition, a duration, stacks or a course. */
 const conditional = (e: {
   conditions: unknown[];
   duration: number;
   perStack: number;
-}) => e.conditions.length > 0 || e.duration > 0 || e.perStack !== 0;
+  course?: unknown[];
+}) =>
+  e.conditions.length > 0 ||
+  e.duration > 0 ||
+  e.perStack !== 0 ||
+  !!e.course?.length;
+
+/** "buff:node" of the changes of an effect. */
+const sourcesOf = (e: AttrEffect): string[] =>
+  e.sources ?? (e.source ? [e.source] : []);
 
 /**
  * The simulation plan of a build: the roots, the static input without the simulated effects,
@@ -351,7 +393,8 @@ export async function simPlan(
 
   // ---- which roots run: the trait always (its supported branches); mods and armor only completely
   const roots: SimRoot[] = [];
-  const simulatedIds = new Set<number>();
+  // the entry of each root that runs in the effect list (not the trait)
+  const listed = new Map<SimRoot, SimEffect>();
   let traitSupport: TreeSupport | null = null;
   for (const cand of candidates) {
     const support = analyzeBuff(
@@ -365,13 +408,14 @@ export async function simPlan(
     if (cand.source === "trait") traitSupport = support;
     if (runs) {
       roots.push(cand.root);
-      for (const id of idsOf(support)) simulatedIds.add(id);
-      effects.push({
+      const eff: SimEffect = {
         source: cand.source,
         name: cand.name,
         status: statusOf(support),
         notes: notesOf(support),
-      });
+      };
+      effects.push(eff);
+      if (cand.source !== "trait") listed.set(cand.root, eff);
     } else {
       effects.push({
         source: cand.source,
@@ -382,41 +426,70 @@ export async function simPlan(
     }
   }
 
-  // ---- static values without the simulated effects
+  // ---- every effect of the calculator: simulated (the trees decide) or an assumption (uptime)
   const traitRuns = roots.some((r) => r.buffId === w.trait?.buffId);
   const tvStatic: TraitView | null =
     tv && traitRuns ? { ...tv, bonuses: [] } : tv;
+  // closure and assumed changes of the roots that run
+  const closureOf = new Map<SimRoot, Set<number>>();
+  const assumed = new Set<string>();
+  for (const r of roots) {
+    const sup = analyzeBuff(program, buffKey(r.buffId, r.level));
+    closureOf.set(r, idsOf(sup));
+    for (const a of sup.assumed) assumed.add(a);
+  }
+  const muted = new Set<string>();
+  const watch: SimWatch[] = [];
+  const simulatedRoots = new Set<SimRoot>();
+  const modes: Record<string, EffectMode> = {};
+  /**
+   * Mode of one effect (`root`: the buff of its entry, null without one). Simulated: the root
+   * runs and every change of the effect is in its closure on a path the simulation can decide;
+   * the static values leave it out, "off" mutes it in the simulation. Else an assumption (with a
+   * condition) or a static value: the static values count it with the user's setting, and the
+   * simulation mutes it (no double count). Returns whether the static values count it.
+   */
+  const classify = (
+    key: string,
+    e: AttrEffect,
+    root: SimRoot | null,
+    on: boolean,
+  ): boolean => {
+    const sources = sourcesOf(e);
+    const ids = root ? closureOf.get(root) : undefined;
+    const simulated =
+      !!ids &&
+      sources.length > 0 &&
+      sources.every((x) => ids.has(sourceBuff(x)) && !assumed.has(x));
+    if (simulated) {
+      modes[key] = "simulated";
+      simulatedRoots.add(root!);
+      if (!on) for (const x of sources) muted.add(`${x}|${e.attr}`);
+      else if (conditional(e)) watch.push({ id: key, attr: e.attr, sources });
+      return false;
+    }
+    modes[key] = conditional(e) ? "assumed" : "static";
+    if (ids) for (const x of sources) muted.add(`${x}|${e.attr}`);
+    return true;
+  };
+
   const modValues: BucketValue[] = [];
   for (const v of views) {
     if (!v) continue;
     const s = b.mods.find((x) => x.slot === v.slot);
     for (const e of v.entries) {
+      const root =
+        modEntries.find((m) => m.view === v && m.key === e.key)?.root ?? null;
       for (const x of e.effects) {
         if (!isModelEffect(x)) continue;
-        if (
-          x.source &&
-          simulatedIds.has(sourceBuff(x.source)) &&
-          roots.some((r) =>
-            modEntries.some(
-              (m) => m.root === r && m.view === v && m.key === e.key,
-            ),
-          )
-        )
-          continue;
-        const set = s?.effects[x.key];
-        const on = set ? set.on : true;
-        const stacks = set ? set.stacks : x.maxStacks;
-        const uptime = set ? set.uptime : 1;
-        if (!on) continue;
-        modValues.push({
-          bucket: x.bucket,
-          attr: x.attr,
-          value:
-            (x.value +
-              x.perStack *
-                Math.max(0, Math.min(x.maxStacks, Math.round(stacks)))) *
-            Math.max(0, Math.min(1, uptime)),
-        });
+        const set = s?.effects[x.key] ?? defaultSetting(x);
+        if (!classify(modEffectKey(v.slot, x.key), x, root, set.on)) continue;
+        if (set.on)
+          modValues.push({
+            bucket: x.bucket,
+            attr: x.attr,
+            value: effectValue(x, set),
+          });
       }
     }
   }
@@ -431,26 +504,28 @@ export async function simPlan(
   }
   let armorStatic: ArmorResult | null = armor?.result ?? null;
   if (armor) {
-    const runSources = new Set(
-      armorEntries
-        .filter((a) => roots.some((r) => r === a.root))
-        .map((a) => a.source),
-    );
+    const rootOf = (source: string) =>
+      armorEntries.find((a) => a.source === source)?.root ?? null;
     const bonuses: BucketValue[] = [];
     const push = (
       source: string,
       list: {
+        key: string;
         inModel: boolean;
         value: number;
-        effect: { bucket: string; attr: string; source?: string };
+        setting: { on: boolean };
+        effect: AttrEffect;
       }[],
     ) => {
       for (const x of list) {
         if (!x.inModel) continue;
         if (
-          runSources.has(source) &&
-          x.effect.source &&
-          simulatedIds.has(sourceBuff(x.effect.source))
+          !classify(
+            armorEffectKey(x.key),
+            x.effect,
+            rootOf(source),
+            x.setting.on,
+          )
         )
           continue;
         bonuses.push({
@@ -494,21 +569,13 @@ export async function simPlan(
   }
   // cradle: the effects without the simulated ones, and the own bonuses
   if (cradle) {
-    const runSources = new Set(
-      cradleEntries
-        .filter((a) => roots.some((r) => r === a.root))
-        .map((a) => a.source),
-    );
     for (const s of cradle.view.slots) {
       if (!s || s.duplicate) continue;
+      const root =
+        cradleEntries.find((a) => a.source === s.source)?.root ?? null;
       for (const x of s.effects) {
         if (!x.inModel || x.otherWeapon) continue;
-        if (
-          runSources.has(s.source) &&
-          x.effect.source &&
-          simulatedIds.has(sourceBuff(x.effect.source))
-        )
-          continue;
+        if (!classify(x.key, x.effect, root, x.setting.on)) continue;
         modValues.push({
           bucket: x.effect.bucket,
           attr: x.effect.attr,
@@ -523,6 +590,10 @@ export async function simPlan(
         });
     }
   }
+  // a root that runs but whose effects are all assumptions (airborne, HP threshold): averages
+  for (const [root, eff] of listed)
+    if (!simulatedRoots.has(root)) eff.status = "average";
+
   const numbers = computeBuild(
     w,
     b,
@@ -594,8 +665,10 @@ export async function simPlan(
       enemyClass: b.target?.enemyClass ?? "any",
       species: b.target?.species ?? "any",
     },
+    muted: [...muted],
+    watch,
   };
-  return { input, effects, trackNames };
+  return { input, effects, trackNames, modes };
 }
 
 /** passive_skill_data buff of a legendary armor part (by its item). */
@@ -621,6 +694,8 @@ async function partSkill(
 export interface SimView extends SimResult {
   effects: SimEffect[];
   trackNames: Record<string, string>;
+  /** Mode and activity of every effect of the calculator (keys: see SimPlan.modes). */
+  effectInfo: Record<string, EffectInfo>;
 }
 
 /** A build of the comparison with its simulation (null: not simulated). */
@@ -633,7 +708,15 @@ export async function runPlan(
   run: (input: SimInput, s: SimSettings) => Promise<SimResult> = runSimulation,
 ): Promise<SimView> {
   const r = await run(plan.input, settings);
-  return { ...r, effects: plan.effects, trackNames: plan.trackNames };
+  const effectInfo: Record<string, EffectInfo> = {};
+  for (const key in plan.modes)
+    effectInfo[key] = { mode: plan.modes[key], ...r.effectStats?.[key] };
+  return {
+    ...r,
+    effects: plan.effects,
+    trackNames: plan.trackNames,
+    effectInfo,
+  };
 }
 
 /** The simulation of a build on screen (the views are already there). */

@@ -59,6 +59,10 @@ export interface SimBuffDef {
   multi: number;
   /** Stacks lost when the life time ends (0 = the buff ends). */
   degradeStack: number;
+  /** Share of the stacks lost when the life time ends or on a degrading dispel (degrade_stack_percent, 0..1). */
+  degradePercent?: number;
+  /** Seconds until the next loss after the first one (degrade_time; 0 = the life time). */
+  degradeTime?: number;
   /** buff_tag: keyword status ids (301 Burn, ...). */
   tags: number[];
   tree: SimTree | null;
@@ -243,6 +247,36 @@ const SUPPORTED_CHECKERS = new Set([
 const NEVER = new Set(["kill_checker", "enter_state_checker"]);
 
 /**
+ * The weapon switch (StateAction.HOLD_CHANGE in dcs_extend/const/state_const): the simulation
+ * enters this state once at the start of the fight (the player draws the weapon). Assumption.
+ */
+export const WEAPON_SWITCH_STATE = 45;
+
+/** An enter_state_checker that the simulation fires (the weapon switch at the start). */
+const simulatedState = (p: Obj): boolean => num(p.state) === WEAPON_SWITCH_STATE && p.enter_state !== false;
+
+/**
+ * A checker whose outcome the simulation cannot know: it never fires (kill, states) or it is an
+ * assumption about the character (HP, stamina). Effects behind it are assumptions of the user
+ * (uptime in the calculator), not simulated.
+ */
+function assumedChecker(c: Obj): boolean {
+  const t = String(c.type ?? "");
+  const p = objOf(c.params);
+  if (t === "kill_checker") return true;
+  if (t === "enter_state_checker") return !simulatedState(p);
+  if (t === "state_checker") return !!p.in_state;
+  return t === "attr_value_checker" || t === "attr_percent_comp_checker";
+}
+
+/** A list of checkers with its op (1 = all, else any) depends on an assumption. */
+function assumedList(cs: Value | undefined, op: number): boolean {
+  const l = list(cs).map((c) => assumedChecker(objOf(c)));
+  if (!l.length) return false;
+  return op === 1 ? l.some(Boolean) : l.every(Boolean);
+}
+
+/**
  * The character in the simulation: full health, stamina, sanity, food and water, no shield,
  * no disease (attr_value_checker, attr_percent_comp_checker). Values in percent of the
  * maximum, or absolute values that are "large" for a full bar. Assumption.
@@ -338,6 +372,8 @@ export async function loadSimProgram(
       maxStack: num(bp.buff_max_stack, -1),
       multi: Math.max(1, num(bp.multi_buff_limit, 1)),
       degradeStack: Math.max(0, num(bp.degrade_stack)),
+      ...(num(bp.degrade_stack_percent) > 0 ? { degradePercent: Math.min(1, num(bp.degrade_stack_percent)) } : {}),
+      ...(num(bp.degrade_time) > 0 ? { degradeTime: num(bp.degrade_time) } : {}),
       tags: list(bp.buff_tag).map((x) => num(x)),
       tree,
       keyword: kw,
@@ -359,7 +395,16 @@ export interface TreeSupport {
   castsKeyword: boolean;
   /** Buff keys in the closure (the root and the buffs it casts). */
   buffs: string[];
+  /**
+   * Attribute changes ("buff:node") that the simulation cannot decide: they are reached only
+   * behind a kill, a state (airborne, rolling, ...) or an assumed character value (HP, stamina).
+   * The calculator counts them with the user's uptime and mutes them in the simulation.
+   */
+  assumed: string[];
 }
+
+/** Nodes that change attributes (sources of AttrEffect and AttrRecord). */
+const CHANGE_NODES = new Set(["NodeChangeAttr", "NodeChangeAttrInputValue", "NodeWeaponEffect"]);
 
 /**
  * Walk the nodes a buff can reach (flow outputs and data pins), also in the buffs it casts,
@@ -369,20 +414,26 @@ export function analyzeBuff(program: SimProgram, rootKey: string): TreeSupport {
   const unsupported = new Set<string>();
   const never = new Set<string>();
   const seenBuffs = new Set<string>();
+  const visitedBuffs = new Set<string>();
+  const simChanges = new Set<string>();
+  const assumedChanges = new Set<string>();
   let castsKeyword = false;
-  const visitBuff = (key: string) => {
-    if (seenBuffs.has(key)) return;
+  // sim: the path so far is one the simulation can decide (no assumed checker on it)
+  const visitBuff = (key: string, sim: boolean) => {
+    if (visitedBuffs.has(`${key}/${sim}`)) return;
+    visitedBuffs.add(`${key}/${sim}`);
     seenBuffs.add(key);
     const def = program.buffs[key];
     const tree = def?.tree;
     if (!tree) return;
-    const seen = new Set<number>();
+    const seen = new Set<string>();
     const checkers = (cs: Value | undefined) => {
       for (const c of list(cs)) {
         const o = objOf(c);
         const t = String(o.type ?? "");
         const p = objOf(o.params);
         if (!SUPPORTED_CHECKERS.has(t)) unsupported.add("checker:" + t);
+        else if (t === "enter_state_checker" && simulatedState(p)) continue;
         else if (NEVER.has(t)) never.add(t === "kill_checker" ? "kill" : "state");
         else if (t === "define_property_value_checker" && !PROPERTIES.has(String(p.check_property)))
           unsupported.add("property:" + String(p.check_property));
@@ -404,13 +455,20 @@ export function analyzeBuff(program: SimProgram, rootKey: string): TreeSupport {
         if (Array.isArray(l) && l.length >= 2 && l[1] === "utility") visitData(num(l[0]), depth + 1);
       }
     };
-    const visit = (id: number, supportedPath: boolean) => {
-      if (seen.has(id)) return;
-      seen.add(id);
+    const visit = (id: number, supportedPath: boolean, simPath: boolean) => {
+      if (seen.has(`${id}/${simPath}`)) return;
+      seen.add(`${id}/${simPath}`);
       const n = tree.nodes[String(id)];
       if (!n) return;
       let ok = supportedPath;
       if (COSMETIC.has(n.type)) return;
+      if (CHANGE_NODES.has(n.type)) (simPath ? simChanges : assumedChanges).add(`${def.id}:${id}`);
+      // the outputs of a node with an assumed checker (or a kill event) are assumptions
+      const simOut =
+        simPath &&
+        n.type !== "NodeKillEvent" &&
+        !assumedList(n.params.trigger_checker, num(n.params.trigger_op, 1)) &&
+        !assumedList(n.params.condition, num(n.params.condition_op, 1));
       if (!FLOW.has(n.type) && !TASK.has(n.type) && !EFFECT.has(n.type)) {
         unsupported.add(n.type);
         ok = false;
@@ -436,16 +494,17 @@ export function analyzeBuff(program: SimProgram, rootKey: string): TreeSupport {
         const subDef = program.buffs[subKey];
         if (subDef?.keyword) castsKeyword ||= ok;
         else if (subDef?.keywordSub) unsupported.add(`keyword effect ${sub}`);
-        else visitBuff(subKey);
+        else visitBuff(subKey, simOut);
       }
-      for (const port in n.out) for (const x of n.out[port]) visit(x, ok);
+      for (const port in n.out) for (const x of n.out[port]) visit(x, ok, simOut);
     };
-    visit(tree.entry, true);
+    visit(tree.entry, true, sim);
   };
-  visitBuff(rootKey);
+  visitBuff(rootKey, true);
   return {
     unsupported: [...unsupported].sort(),
     never: [...never].sort(),
+    assumed: [...assumedChanges].filter((x) => !simChanges.has(x)).sort(),
     castsKeyword,
     buffs: [...seenBuffs],
   };
@@ -472,6 +531,8 @@ export type SimEvent =
   | { kind: "shoot" }
   | { kind: "reload" }
   | { kind: "kill" }
+  /** The unit enters a state (StateAction id; only the weapon switch at the start). */
+  | { kind: "state"; state: number; unit: Unit }
   | { kind: "property"; name: string }
   | { kind: "custom"; name: string; unit: Unit; data: Value }
   | { kind: "keyword"; id: number; unit: Unit }
@@ -512,6 +573,15 @@ interface AttrRecord {
   /** Weapon hits only (NodeWeaponEffect); left = remaining hits. */
   weapon: { left: number } | null;
   source: string;
+  /** Stacks behind the change when it was made (the level of a stacked change, else the buff's stacks). */
+  stacks: number;
+}
+
+/** A live attribute change for the statistics of the effects (see TreeRuntime.records). */
+export interface LiveRecord {
+  source: string;
+  changes: readonly AttrChange[];
+  stacks: number;
 }
 
 type Effect = AttrRecord | { kind: "cast"; inst: BuffInst } | { kind: "task"; task: Task };
@@ -635,9 +705,14 @@ export class TreeRuntime {
   /** Casts per buff id (for the statistics). */
   readonly casts = new Map<number, number>();
 
+  /**
+   * `muted`: attribute changes ("buff:node|attribute") that do not count: effects the user switched off,
+   * and assumptions that the calculator counts with their uptime instead (see analyzeBuff).
+   */
   constructor(
     readonly program: SimProgram,
     readonly host: RuntimeHost,
+    readonly muted: ReadonlySet<string> = new Set(),
   ) {}
 
   // ------------------------------------------------------------ buffs
@@ -703,12 +778,20 @@ export class TreeRuntime {
     });
   }
 
+  /** Stacks a buff loses when it degrades: the share degrade_stack_percent, else 1 (assumption). */
+  private degradeLoss(inst: BuffInst): number {
+    const pct = inst.def.degradePercent ?? 0;
+    return pct > 0 ? Math.max(1, Math.round(inst.stacks * pct)) : 1;
+  }
+
   private expire(inst: BuffInst) {
-    const d = inst.def.degradeStack;
+    const pct = inst.def.degradePercent ?? 0;
+    const d = pct > 0 ? this.degradeLoss(inst) : inst.def.degradeStack;
     if (d > 0 && inst.stacks > d && inst.def.life > 0) {
-      // degrade_stack: lose stacks and start the life time again (assumption)
+      // degrade_stack / degrade_stack_percent: lose stacks and run again for degrade_time, else
+      // the life time (assumption)
       inst.stacks -= d;
-      this.setExpiry(inst, this.host.now() + inst.def.life);
+      this.setExpiry(inst, this.host.now() + (inst.def.degradeTime ?? inst.def.life));
       this.emit({ kind: "stack", inst });
       this.emit({ kind: "buff", id: inst.def.id, unit: inst.unit, added: null, tags: inst.def.tags });
       return;
@@ -774,6 +857,11 @@ export class TreeRuntime {
         this.version++;
       }
     }
+  }
+
+  /** The live attribute changes of a unit (for the statistics of the effects). */
+  records(unit: Unit): LiveRecord[] {
+    return [...this.attrs[unit]];
   }
 
   /** Sources ("buff:node") of the live attribute changes of the player. */
@@ -973,8 +1061,11 @@ export class TreeRuntime {
       case "attacked_checker":
         return ev?.kind === "attack" && ev.victim === unit && matchAttack(args, ev);
       case "kill_checker":
-      case "enter_state_checker":
         return false;
+      case "enter_state_checker":
+        return (
+          ev?.kind === "state" && ev.unit === unit && ev.state === num(p.state) && p.enter_state !== false
+        );
       case "shoot_once_checker":
         return ev?.kind === "shoot" && unit === "self" && p.is_fire !== false;
       case "reload_once_suc_checker":
@@ -1042,6 +1133,8 @@ export class TreeRuntime {
         return ev.kind === "shoot";
       case "reload_once_suc_checker":
         return ev.kind === "reload";
+      case "enter_state_checker":
+        return ev.kind === "state";
       case "attack_empty_checker":
         return ev.kind === "miss";
       case "define_property_value_checker":
@@ -1291,7 +1384,8 @@ export class TreeRuntime {
                     : left,
             };
           }
-          this.addAttr(ctx, inst, id, changes, weapon);
+          const stacked = !!n.pins.extra_level || n.args.extra_level !== undefined;
+          this.addAttr(ctx, inst, id, changes, weapon, stacked ? level : inst.stacks);
           return;
         }
         case "NodeChangeAttrInputValue": {
@@ -1300,7 +1394,7 @@ export class TreeRuntime {
           const attr = String(p.attribute ?? "");
           const change =
             num(p.value_type, 1) === 2 ? { attr, flat: 0, pct: v } : { attr, flat: v, pct: 0 };
-          this.addAttr(ctx, inst, id, [change], null);
+          this.addAttr(ctx, inst, id, [change], null, inst.stacks);
           return;
         }
         case "NodeCastBuffToTarget": {
@@ -1342,7 +1436,7 @@ export class TreeRuntime {
             return;
           }
           for (const b of victims) {
-            if (p.degrade) this.setStacks(b, b.stacks - 1);
+            if (p.degrade) this.setStacks(b, b.stacks - this.degradeLoss(b));
             else this.removeBuff(b);
           }
           return;
@@ -1417,10 +1511,18 @@ export class TreeRuntime {
     }
   }
 
-  private addAttr(ctx: Ctx, inst: BuffInst, id: number, changes: AttrChange[], weapon: AttrRecord["weapon"]) {
-    const live = changes.filter((c) => c.flat || c.pct);
+  private addAttr(
+    ctx: Ctx,
+    inst: BuffInst,
+    id: number,
+    changes: AttrChange[],
+    weapon: AttrRecord["weapon"],
+    stacks: number,
+  ) {
+    const source = `${inst.def.id}:${id}`;
+    const live = changes.filter((c) => (c.flat || c.pct) && !this.muted.has(`${source}|${c.attr}`));
     if (!live.length) return;
-    const rec: AttrRecord = { kind: "attr", unit: inst.unit, changes: live, weapon, source: `${inst.def.id}:${id}` };
+    const rec: AttrRecord = { kind: "attr", unit: inst.unit, changes: live, weapon, source, stacks };
     this.attrs[inst.unit].add(rec);
     this.version++;
     this.record(ctx, inst, rec);
