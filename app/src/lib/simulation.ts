@@ -282,6 +282,8 @@ export interface SourceSplit {
 
 /** Hits of one proc of a hit keyword: `hits` = `count` triggers × `parts` hit parts per trigger. */
 export interface ProcHits {
+  /** Hits of a proc without bonuses (the base count of the keyword). */
+  base: number;
   hits: number;
   count: number;
   parts: number;
@@ -836,7 +838,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
           ? Math.max(1, Math.floor(attrValue(input.program, arm.totals, rt, "self", partsAttr, input.limits)))
           : 1;
       const hits = count * parts;
-      const ph = out.procHits ?? (out.procHits = { hits: 0, count: 0, parts: 0, uncapped: 0, cap: 0, boosted: 0, procs: 0, at: 0 });
+      const ph = out.procHits ?? (out.procHits = { base: baseCount, hits: 0, count: 0, parts: 0, uncapped: 0, cap: 0, boosted: 0, procs: 0, at: 0 });
       ph.procs++;
       if (hits > baseCount) ph.boosted++;
       if (hits > ph.hits) {

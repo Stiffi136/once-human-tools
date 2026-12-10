@@ -1,4 +1,4 @@
-import { component$ } from "@builder.io/qwik";
+import { component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
 import { LuChevronRight } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
@@ -6,6 +6,7 @@ import type { SimSettingsState } from "../../lib/builds";
 import type { ArmKey, SimWindow, SourceSplit } from "../../lib/simulation";
 import { Hint } from "../common/hint";
 import { STALE_DIM } from "./calc-status";
+import { chartAxis, highestBars, peakNote, type ChartScale } from "./sim-chart";
 import { fieldClass } from "./effect-controls";
 import type { SimStatus, SimView } from "./sim-calc";
 import { swapTexts } from "./swap-texts";
@@ -56,6 +57,9 @@ const COLOUR: Record<keyof SourceSplit, string> = {
   extra: "fill-violet-400 bg-violet-400",
 };
 
+/** localStorage key of the chart scale (a setting of the page, not of the build). */
+const SCALE_KEY = "oh-chart-scale-v1";
+
 const summaryClass =
   "text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 py-2 text-xs font-medium select-none";
 
@@ -66,6 +70,17 @@ const summaryClass =
 export const SimResult = component$<SimResultProps>((props) => {
   const t = inlineTranslate();
   const fn = useFormatNumber();
+  // chart scale: up to the real peak, or bent above the knee; kept in the browser
+  const scaleMode = useSignal<ChartScale>("linear");
+  // eslint-disable-next-line qwik/no-use-visible-task -- localStorage is browser-only
+  useVisibleTask$(() => {
+    try {
+      if (localStorage.getItem(SCALE_KEY) === "compress")
+        scaleMode.value = "compress";
+    } catch {
+      /* no storage: the default scale */
+    }
+  });
   const n0 = (x: number) => fn(Math.round(x));
   const n1 = (x: number) => fn(x, { maximumFractionDigits: 1 });
   const p1 = (x: number) => `${fn(x * 100, { maximumFractionDigits: 1 })} %`;
@@ -163,19 +178,46 @@ export const SimResult = component$<SimResultProps>((props) => {
   const H = 120;
   const line = sim ? sim.timeline : [];
   const totals = line.map((b) => SOURCES.reduce((a, k) => a + b[k], 0));
-  // single spikes (e.g. the last bullet of a magazine) would flatten the rest: the scale ends
-  // at 3 × the mean (at least the 90th percentile); higher bars are cut and marked
-  const sorted = [...totals].sort((a, b) => a - b);
-  const p90 = sorted.length ? sorted[Math.floor(sorted.length * 0.9)] : 0;
-  const peak = Math.max(1, ...totals);
-  const scale = Math.min(
-    peak,
-    Math.max(p90, 3 * Math.max(props.averageDps, sim?.dps ?? 0), 1),
-  );
-  const top = Math.max(scale, props.averageDps, sim?.dps ?? 0) * 1.08;
+  // the scale goes to the real peak (equal heights are equal values); the other scale bends
+  // everything above the knee with a logarithm and writes the value on the highest bars
+  const mean = Math.max(props.averageDps, sim?.dps ?? 0);
+  const axis = chartAxis(totals, mean, scaleMode.value);
+  const compressed = axis.scale === "compress";
+  const peakText = n0(Math.max(0, ...totals));
+  const kneeText = n0(axis.knee);
   const bw = line.length ? W / line.length : W;
-  const peakText = n0(peak);
-  const y = (v: number) => Math.max(0, H - (v / top) * H);
+  const y = (v: number) => H - axis.frac(v) * H;
+  const labelBars = compressed
+    ? highestBars(
+        totals,
+        axis.knee,
+        6,
+        Math.max(2, Math.ceil(line.length * 0.12)),
+      )
+    : [];
+  const pct = (x: number) => `${(x * 100).toFixed(2)}%`;
+  const chartSources = SOURCES.filter((k) => (sim?.split[k] ?? 0) > 0);
+  // hits of a trigger: the note on the peaks (see sim-chart.ts for the thresholds)
+  const hits = sim?.procHits ?? null;
+  const peakInfo = sim
+    ? peakNote({
+        peak: Math.max(0, ...totals),
+        dps: sim.dps,
+        extra: sim.split.extra,
+        total: sim.total,
+        procHits: hits,
+      })
+    : null;
+  const keywordName = props.keywordName || t("calc.keyword@@Keyword");
+  const hitsMax = peakInfo ? n0(peakInfo.hits) : "";
+  const hitsCount = peakInfo ? n0(peakInfo.count) : "";
+  const hitsParts = peakInfo ? n0(peakInfo.parts) : "";
+  const hitsAt = peakInfo ? n0(peakInfo.at) : "";
+  const capText =
+    hits && hits.cap > 0 && hits.uncapped > hits.cap ? n0(hits.cap) : "";
+  const uncappedText = hits ? n0(hits.uncapped) : "";
+  const hitsBase = hits ? n0(hits.base) : "";
+  const hitsTop = hits ? n0(hits.hits) : "";
   // plan strip: x of a time, windows by kind, switches that ended buffs
   const sx = (time: number) =>
     sim
@@ -300,91 +342,199 @@ export const SimResult = component$<SimResultProps>((props) => {
         {/* chart: DPS per second */}
         {sim && (
           <div>
-            <div class="text-muted-foreground flex items-baseline justify-between pb-1 text-[11px] tabular-nums">
+            <div class="text-muted-foreground flex items-baseline justify-between gap-2 pb-1 text-[11px] tabular-nums">
               <span>{t("calc.sim.chart@@DPS over time")}</span>
-              <span>
-                {peak > top
-                  ? t("calc.sim.peak@@highest {{peakText}}", {
-                      peakText: peakText,
-                    })
-                  : n0(top / 1.08)}
+              <span class="flex items-center gap-2">
+                <span>
+                  {t("calc.sim.peak@@highest {{peakText}}", {
+                    peakText: peakText,
+                  })}
+                </span>
               </span>
             </div>
-            <svg
-              viewBox={`0 0 ${W} ${H}`}
-              preserveAspectRatio="none"
-              class="bg-background h-32 w-full rounded-md border"
-              role="img"
-              aria-label={t("calc.sim.chart@@DPS over time")}
-            >
-              {line.map((b, i) => {
-                let acc = 0;
-                return (
-                  <g key={i}>
-                    <title>{`${i}–${i + 1} s: ${n0(totals[i])} DPS`}</title>
-                    {SOURCES.map((k) => {
-                      const v = b[k];
-                      if (!(v > 0)) return null;
-                      const y0 = y(acc + v);
-                      const h = y(acc) - y0;
-                      acc += v;
-                      return (
-                        <rect
-                          key={k}
-                          x={i * bw + bw * 0.08}
-                          y={y0}
-                          width={bw * 0.84}
-                          height={h}
-                          class={COLOUR[k].split(" ")[0]}
-                        />
-                      );
-                    })}
-                    {totals[i] > top && (
-                      <rect
-                        x={i * bw}
-                        y={0}
-                        width={bw}
-                        height={3}
-                        class="fill-foreground"
-                      />
-                    )}
-                  </g>
-                );
-              })}
-              <line
-                x1={0}
-                x2={W}
-                y1={y(sim.dps)}
-                y2={y(sim.dps)}
-                class="stroke-foreground"
-                stroke-width={1}
-                vector-effect="non-scaling-stroke"
-              />
-              <line
-                x1={0}
-                x2={W}
-                y1={y(props.averageDps)}
-                y2={y(props.averageDps)}
-                class="stroke-amber-300"
-                stroke-width={1}
-                stroke-dasharray="4 3"
-                vector-effect="non-scaling-stroke"
-              />
-            </svg>
+            <div class="relative">
+              <svg
+                viewBox={`0 0 ${W} ${H}`}
+                preserveAspectRatio="none"
+                class="bg-background h-32 w-full rounded-md border"
+                role="img"
+                aria-label={t("calc.sim.chart@@DPS over time")}
+              >
+                {line.map((b, i) => {
+                  let acc = 0;
+                  return (
+                    <g key={i}>
+                      <title>{`${i}–${i + 1} s: ${n0(totals[i])} DPS`}</title>
+                      {SOURCES.map((k) => {
+                        const v = b[k];
+                        if (!(v > 0)) return null;
+                        const y0 = y(acc + v);
+                        const h = y(acc) - y0;
+                        acc += v;
+                        return (
+                          <rect
+                            key={k}
+                            x={i * bw + bw * 0.08}
+                            y={y0}
+                            width={bw * 0.84}
+                            height={h}
+                            class={COLOUR[k].split(" ")[0]}
+                          />
+                        );
+                      })}
+                    </g>
+                  );
+                })}
+                {compressed && (
+                  <line
+                    x1={0}
+                    x2={W}
+                    y1={y(axis.knee)}
+                    y2={y(axis.knee)}
+                    class="stroke-muted-foreground"
+                    stroke-width={1}
+                    stroke-dasharray="1 3"
+                    vector-effect="non-scaling-stroke"
+                  />
+                )}
+                <line
+                  x1={0}
+                  x2={W}
+                  y1={y(sim.dps)}
+                  y2={y(sim.dps)}
+                  class="stroke-foreground"
+                  stroke-width={1}
+                  vector-effect="non-scaling-stroke"
+                />
+                <line
+                  x1={0}
+                  x2={W}
+                  y1={y(props.averageDps)}
+                  y2={y(props.averageDps)}
+                  class="stroke-amber-300"
+                  stroke-width={1}
+                  stroke-dasharray="4 3"
+                  vector-effect="non-scaling-stroke"
+                />
+              </svg>
+              {compressed && (
+                <span
+                  class="text-muted-foreground pointer-events-none absolute right-1 -translate-y-full text-[10px] tabular-nums"
+                  style={{ top: pct(1 - axis.frac(axis.knee)) }}
+                >
+                  {`${kneeText} ▲`}
+                </span>
+              )}
+              {labelBars.map((i) => (
+                <span
+                  key={`peak${i}`}
+                  class="text-foreground pointer-events-none absolute -translate-x-1/2 -translate-y-full text-[10px] font-medium tabular-nums"
+                  style={{
+                    left: pct(
+                      Math.min(0.94, Math.max(0.06, (i + 0.5) / line.length)),
+                    ),
+                    top: pct(1 - axis.frac(totals[i])),
+                  }}
+                >
+                  {n0(totals[i])}
+                </span>
+              ))}
+            </div>
             <div class="text-muted-foreground flex items-center justify-between pt-1 text-[11px] tabular-nums">
               <span>0 s</span>
-              <span class="flex items-center gap-3">
-                <span class="flex items-center gap-1">
-                  <span class="bg-foreground inline-block h-px w-3" />
-                  {t("calc.sim.mean@@mean")}
+              {axis.bends && (
+                <span
+                  class="bg-muted inline-flex rounded-md p-0.5 whitespace-nowrap"
+                  role="group"
+                  aria-label={t("calc.sim.scale@@Scale of the chart")}
+                >
+                  {(["linear", "compress"] as ChartScale[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={scaleMode.value === m}
+                      title={
+                        m === "linear"
+                          ? t(
+                              "calc.sim.scaleLinearHint@@The axis goes up to the highest bar. Equal heights are equal values.",
+                            )
+                          : t(
+                              "calc.sim.scaleBentHint@@Bars above the marked line are bent with a logarithm, so high peaks do not flatten the rest. The order of the bars stays; the values of the highest bars are written on them.",
+                            )
+                      }
+                      class={cn(
+                        "rounded-sm px-1.5 py-0.5 text-[11px] font-medium",
+                        scaleMode.value === m
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                      onClick$={() => {
+                        scaleMode.value = m;
+                        try {
+                          localStorage.setItem(SCALE_KEY, m);
+                        } catch {
+                          /* no storage */
+                        }
+                      }}
+                    >
+                      {m === "linear"
+                        ? t("calc.sim.scaleLinear@@Linear")
+                        : t("calc.sim.scaleBent@@Bend peaks")}
+                    </button>
+                  ))}
                 </span>
-                <span class="flex items-center gap-1">
-                  <span class="inline-block w-3 border-t border-dashed border-amber-300" />
-                  {t("calc.sim.avgLine2@@without special mechanics")}
-                </span>
-              </span>
+              )}
               <span>{n0(sim.settings.duration)} s</span>
             </div>
+            <div class="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-0.5 text-[11px]">
+              {chartSources.map((k) => (
+                <span key={k} class="flex items-center gap-1">
+                  <span
+                    class={cn(
+                      "inline-block size-2 rounded-xs",
+                      COLOUR[k].split(" ")[1],
+                    )}
+                  />
+                  {sourceName(k)}
+                </span>
+              ))}
+              <span class="flex items-center gap-1">
+                <span class="bg-foreground inline-block h-px w-3" />
+                {t("calc.sim.mean@@mean")}
+              </span>
+              <span class="flex items-center gap-1">
+                <span class="inline-block w-3 border-t border-dashed border-amber-300" />
+                {t("calc.sim.avgLine2@@without special mechanics")}
+              </span>
+            </div>
+            {compressed && (
+              <p class="text-muted-foreground pt-1 text-[11px] text-pretty">
+                {t(
+                  "calc.sim.bentAxis@@The axis is not linear above {{kneeText}}: heights there only show the order of the bars. The values of the highest bars are written on them.",
+                  { kneeText: kneeText },
+                )}
+              </p>
+            )}
+            {peakInfo && (
+              <p class="text-muted-foreground pt-1 text-[11px] text-pretty">
+                {t(
+                  "calc.sim.peakNote@@The tall bars come from single triggers of {{keywordName}} with many hits: up to {{hitsMax}} hits at once ({{hitsCount}} triggers × {{hitsParts}} parts each, at {{hitsAt}} s).",
+                  {
+                    keywordName: keywordName,
+                    hitsMax: hitsMax,
+                    hitsCount: hitsCount,
+                    hitsParts: hitsParts,
+                    hitsAt: hitsAt,
+                  },
+                )}
+                {capText &&
+                  " " +
+                    t(
+                      "calc.sim.peakCap@@An effect of the build limits the hit parts to {{capText}} (otherwise {{uncappedText}}).",
+                      { capText: capText, uncappedText: uncappedText },
+                    )}
+              </p>
+            )}
           </div>
         )}
 
@@ -607,6 +757,21 @@ export const SimResult = component$<SimResultProps>((props) => {
                 secs: secs,
               },
             )}
+          </p>
+        )}
+
+        {hits && hits.hits > hits.base && (
+          <p class="text-muted-foreground text-[11px] tabular-nums">
+            {t(
+              "calc.sim.hitsPerTrigger@@Hits per trigger: {{hitsBase}} up to {{hitsTop}}.",
+              { hitsBase: hitsBase, hitsTop: hitsTop },
+            )}
+            {capText &&
+              " " +
+                t(
+                  "calc.sim.partsCapped@@Hit parts per trigger are limited to {{capText}} (otherwise {{uncappedText}}).",
+                  { capText: capText, uncappedText: uncappedText },
+                )}
           </p>
         )}
 
