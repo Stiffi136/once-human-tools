@@ -11,6 +11,11 @@
  * "E" marks, counter, tooltip, limit of 8, other scenario list), the switch "Use cradle" and
  * "Unequip all".
  *
+ * The combat deviation has one card: the check chooses a deviation with a trait, another one, and
+ * the first one again, and compares the card with a fresh page each time; it clicks the Skill Rating
+ * (one marked button, the stored value, the numbers of the text), sets the level, and checks the
+ * switch "Use deviation", the result row of its own hits and "Remove deviation".
+ *
  * Why: Qwik passes a store value or a computed object member (`part.tier`, `s.shiny`, `e.rich`) as
  * a prop of a child component$ as an immutable prop. The child keeps the value it got first, while
  * other parts of the panel are updated. This broke the armor tiers, the mod shiny switch, the hide
@@ -30,7 +35,8 @@
  *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented"), in
  *      this order. "weapons" chooses the main, secondary and melee weapon (and the secondary's
  *      mod) and visits the weapon tabs. "cradle" runs the cradle part alone (about 45 s; it
- *      starts with an empty cradle).
+ *      starts with an empty cradle). "deviation" runs the deviation part alone (about 30 s; with
+ *      a weapon in the build it also checks the result row of the deviation's own hits).
  *
  * Use a test origin (own port): the check overwrites the current build.
  */
@@ -944,7 +950,215 @@ async function slotPanelsCheck(step = "all") {
     await equipAt([22, 13]);
   };
 
+  // ---- combat deviation (section "Combat deviation"): one card, the pickers, rating and switch
+  const DEVIATION = "Combat deviation";
+  const devSec = (doc) => section(doc, DEVIATION);
+  const devCard = (doc) => devSec(doc)?.querySelector("[data-deviation-card]");
+  const devState = () => JSON.parse(localStorage.getItem(KEY)).build.deviation;
+  /** The card without the simulated activity (it depends on the last run of the simulation). */
+  const devSignature = (doc) => {
+    const c = devCard(doc);
+    if (!c) return null;
+    const x = c.cloneNode(true);
+    for (const n of x.querySelectorAll("[title]"))
+      if (/simulation/i.test(n.getAttribute("title") || "")) n.remove();
+    return signatureOf(x);
+  };
+  const pickDeviation = async (id) => {
+    const btn =
+      devSec(document).querySelector("[data-deviation-pick]") ||
+      buttonByText(devSec(document), /^Change deviation$/);
+    if (!btn) throw new Error("no deviation picker button");
+    btn.click();
+    const dlg = await waitFor(
+      () => document.querySelector("dialog[open]"),
+      "deviation dialog",
+    );
+    const row = await waitFor(
+      () => dlg.querySelector(`[data-deviation-option="${id}"]`),
+      `deviation ${id} in the dialog`,
+    );
+    row.click();
+    await waitFor(
+      () => !document.querySelector("dialog[open]"),
+      "dialog closes",
+    );
+    await waitFor(
+      () => devCard(document)?.dataset.deviationCard === id,
+      `card ${id}`,
+    );
+    await sleep(500);
+  };
+  const toggleDeviationTrait = async (id) => {
+    devSec(document).querySelector("[data-deviation-traits]").click();
+    const dlg = await waitFor(
+      () => document.querySelector("dialog[open]"),
+      "trait dialog",
+    );
+    const row = await waitFor(
+      () => dlg.querySelector(`[data-deviation-trait="${id}"]`),
+      `trait ${id}`,
+    );
+    row.click();
+    await sleep(300);
+    dlg.querySelector("button[aria-label=Close]")?.click();
+    await waitFor(
+      () => !document.querySelector("dialog[open]"),
+      "dialog closes",
+    );
+    await sleep(400);
+  };
+  /** The card of a fresh page with the stored build (its first view cannot be stale). */
+  const devTruth = async () => {
+    const stored = localStorage.getItem(KEY);
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+    document.body.appendChild(frame);
+    try {
+      await new Promise((r) => {
+        frame.onload = r;
+        frame.src = location.href;
+      });
+      const doc = frame.contentDocument;
+      const id = JSON.parse(stored).build.deviation.id;
+      await waitFor(
+        () => devCard(doc)?.dataset.deviationCard === id,
+        `deviation card ${id} in the fresh page`,
+      );
+      await sleep(1500);
+      return devSignature(doc);
+    } finally {
+      frame.remove();
+      localStorage.setItem(KEY, stored);
+    }
+  };
+  const ratingButtons = () => [
+    ...devSec(document).querySelectorAll("[role=radiogroup] [role=radio]"),
+  ];
+  const visitDeviation = async (label) => {
+    const name = (x) => `${label}: ${DEVIATION}: ${x}`;
+    await waitFor(
+      () =>
+        devSec(document)?.querySelector("[data-deviation-pick]") ||
+        devCard(document),
+      "the deviation section",
+    );
+    const hasWeapon = !!JSON.parse(localStorage.getItem(KEY) ?? "{}").build
+      ?.weaponId;
+    // A: Butterfly's Emissary with Crack Shot
+    await pickDeviation("99000001");
+    if (!devState().traits.includes("300010"))
+      await toggleDeviationTrait("300010");
+    await sleep(1500);
+    const a = await devTruth();
+    check(
+      name("Butterfly's Emissary with a trait matches a fresh page"),
+      !diff(devSignature(document), a) &&
+        !!devCard(document).querySelector(
+          '[data-deviation-trait-card="300010"]',
+        ),
+      diff(devSignature(document), a),
+    );
+    // B: Lonewolf's Whisper in the same place
+    await pickDeviation("99000011");
+    await sleep(1500);
+    const b = await devTruth();
+    check(
+      name(
+        "Lonewolf's Whisper after Butterfly's Emissary matches a fresh page",
+      ),
+      !diff(devSignature(document), b) &&
+        devState().traits.length === 0 &&
+        /Lonewolf/.test(
+          devCard(document).querySelector("[data-deviation-name]").textContent,
+        ),
+      diff(devSignature(document), b),
+    );
+    // the Skill Rating: one marked button, the stored value, the numbers of the text
+    const r2 = ratingButtons().find((x) => x.textContent.trim() === "2");
+    r2.click();
+    await sleep(500);
+    const marked = ratingButtons().filter(
+      (x) => x.getAttribute("aria-checked") === "true",
+    );
+    check(
+      name("Skill Rating 2: one marked button, stored, text 31.25 %"),
+      marked.length === 1 &&
+        marked[0].textContent.trim() === "2" &&
+        devState().rating === 2 &&
+        /31\.25%/.test(devCard(document).innerText),
+      `marked [${marked.map((x) => x.textContent.trim())}], stored ${devState().rating}`,
+    );
+    const r2b = await devTruth();
+    check(
+      name("rating 2 matches a fresh page"),
+      !diff(devSignature(document), r2b),
+      diff(devSignature(document), r2b),
+    );
+    // the level of the attack table
+    const lvl = devSec(document).querySelector("select[data-deviation-level]");
+    lvl.value = "30";
+    lvl.dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(400);
+    check(
+      name("level 30 is stored"),
+      devState().level === 30,
+      devState().level,
+    );
+    // A again: the card follows
+    await pickDeviation("99000001");
+    await sleep(1500);
+    const a2 = await devTruth();
+    check(
+      name("Butterfly's Emissary again matches a fresh page"),
+      !diff(devSignature(document), a2) && devState().traits.length === 0,
+      diff(devSignature(document), a2) + ` traits ${devState().traits}`,
+    );
+    // the switch: off keeps the deviation, the result has no row of its own hits
+    const sw = devSec(document).querySelector("input[data-deviation-switch]");
+    const row = () => document.querySelector("[data-result-deviation]");
+    if (hasWeapon)
+      await waitFor(() => row(), "result row of the deviation", 8000).catch(
+        () => null,
+      );
+    const rowOn = !!row();
+    sw.click();
+    await sleep(600);
+    check(
+      name("off: stored, the card stays dimmed with a note, no result row"),
+      devState().on === false &&
+        devState().id === "99000001" &&
+        !!devSec(document).querySelector("[data-deviation-off]") &&
+        !row() &&
+        (!hasWeapon || rowOn),
+      `on ${devState().on}; result row before ${rowOn}, after ${!!row()}`,
+    );
+    devSec(document).querySelector("input[data-deviation-switch]").click();
+    await sleep(600);
+    check(
+      name("on again"),
+      devState().on === true &&
+        !devSec(document).querySelector("[data-deviation-off]") &&
+        (!hasWeapon ||
+          !!(await waitFor(() => row(), "row", 8000).catch(() => null))),
+      `on ${devState().on}`,
+    );
+    // remove: the empty state with the picker button
+    devSec(document).querySelector("[data-deviation-remove]").click();
+    await sleep(400);
+    check(
+      name("remove: none chosen, switch off"),
+      devState().id === null &&
+        devState().on === false &&
+        !!devSec(document).querySelector("[data-deviation-pick]"),
+      JSON.stringify(devState()),
+    );
+  };
+
   try {
+    if (step === "deviation" || step === "all")
+      await visitDeviation("deviation");
     if (step === "cradle") {
       await setupCradle();
       await visitCradle("cradle");
