@@ -46,6 +46,31 @@ export interface AttrEffect {
   target: "self" | "enemy";
   /** "buff:node" of the change: equal effects of different nodes add up (e.g. +15 % each second). */
   source?: string;
+  /**
+   * All "buff:node" changes behind the effect when there are several: the steps of a course, the
+   * branches of a random choice. The simulation mutes and follows them (default: [source]).
+   */
+  sources?: string[];
+  /**
+   * Change of the value over time after the start (delays and loops of the tree), e.g. Weapon
+   * Symphony: +25 %, then −2.5 % after 1 s, 2 s, … 6 s. `value` is the start value.
+   */
+  course?: CourseStep[];
+  /** Effects of one buff with the same course: one row in the calculator ("Fire rate, Weapon DMG"). */
+  group?: string;
+  /**
+   * Stack decay of the buff (buff_params): at the end of the duration the buff loses `stacks`
+   * stacks (or the share `percent`) and runs again for `every` seconds.
+   */
+  stackDecay?: { stacks: number; percent: number; every: number };
+  /** Internal while evaluating: seconds after the start of the buff (delays, loops). */
+  at?: number;
+}
+
+/** One step of a course: `at` seconds after the start the value changes by `delta`. */
+export interface CourseStep {
+  at: number;
+  delta: number;
 }
 
 export type BuffEffect =
@@ -101,7 +126,13 @@ function checkerCondition(c: Obj, selfBuff: number): Condition | null {
     case "fight_status_checker":
       return { id: "combat" };
     case "enter_state_checker":
-    case "state_checker":
+    case "state_checker": {
+      // state ids of dcs_extend/const/state_const StateAction (45 weapon switch, 40 falling, ...);
+      // "not in state X" is no condition for the calculator
+      if (type === "state_checker" && p.in_state === false) return null;
+      const state = num(p.state);
+      return state ? { id: "state", value: state } : { id: "state" };
+    }
     case "buff_tag_type_checker":
       return { id: "state" };
     case "buff_checker":
@@ -350,7 +381,7 @@ export class BuffEvaluator {
       const p: Promise<BuffEffect> = run().then(({ effects, unresolved }) => {
         // a read failed while this was evaluated: the answer may be incomplete, do not keep it
         if (this.readErrors !== errors && this.results.get(key) === p) this.results.delete(key);
-        const merged = mergeEffects(sumRandomShares(effects));
+        const merged = mergeEffects(mergeSameNode(foldCourses(sumRandomShares(effects)))).map(({ at: _at, ...e }) => e);
         const auto = merged.some((e) => e.bucket !== "other" && e.target === "self");
         return { kind: auto ? "auto" : "text", effects: merged, unresolved };
       });
@@ -519,6 +550,17 @@ export class BuffEvaluator {
       // a branch of a random choice counts with its share (the expected value)
       fixed *= curShare;
       perStack *= curShare;
+      // stacks of the buff itself that decay at the end of the duration (degrade_stack, see sim-tree)
+      const decayStacks = num(bp.degrade_stack);
+      const decayPercent = num(bp.degrade_stack_percent);
+      const stackDecay =
+        perStack && buffStacks > 1 && duration > 0 && (decayStacks > 0 || decayPercent > 0)
+          ? {
+              stacks: decayStacks,
+              percent: decayPercent,
+              every: num(bp.degrade_time) > 0 ? num(bp.degrade_time) : duration,
+            }
+          : undefined;
       effects.push({
         attr,
         bucket,
@@ -532,17 +574,21 @@ export class BuffEvaluator {
         target: attr === "hurt_deepen_rate" || (link && bucket.startsWith("kw.")) ? "self" : target,
         // the branches of one random node share a source: their shares add up (see sumRandomShares)
         source: curShare < 1 ? `${buffId}:r${curShareNode}` : `${buffId}:${curNode}`,
+        ...(curShare < 1 ? { sources: [`${buffId}:${curNode}`] } : {}),
+        ...(stackDecay ? { stackDecay } : {}),
+        at: curAt,
       });
     };
 
     let curNode = 0;
     let curShare = 1;
     let curShareNode = 0;
+    let curAt = 0;
     const gate = link?.gate ?? 0;
     const visited = new Set<string>();
     const casts: Promise<void>[] = [];
     // gated: on a path behind the check "gate buff exists" (always true without a gate)
-    const walk = (id: number, conds: Condition[], gated: boolean, share = 1, shareNode = 0) => {
+    const walk = (id: number, conds: Condition[], gated: boolean, share = 1, shareNode = 0, at = 0) => {
       const key = `${id}/${gated}`;
       if (visited.has(key)) return;
       visited.add(key);
@@ -558,6 +604,7 @@ export class BuffEvaluator {
       curNode = id;
       curShare = share;
       curShareNode = shareNode;
+      curAt = at;
       if (gated) {
         switch (type) {
           case "NodeChangeAttr": {
@@ -647,14 +694,18 @@ export class BuffEvaluator {
                 r = await this.collect(sub, given, here, t, depth + 1, seen, subLink, subCaster);
               }
               effects.push(
-                ...(share < 1
-                  ? r.effects.map((e) => ({
-                      ...e,
-                      value: e.value * share,
-                      perStack: e.perStack * share,
-                      source: `${buffId}:r${shareNode}`,
-                    }))
-                  : r.effects),
+                ...r.effects.map((e) =>
+                  share < 1
+                    ? {
+                        ...e,
+                        value: e.value * share,
+                        perStack: e.perStack * share,
+                        source: `${buffId}:r${shareNode}`,
+                        sources: e.sources ?? (e.source ? [e.source] : []),
+                        at: (e.at ?? 0) + at,
+                      }
+                    : { ...e, at: (e.at ?? 0) + at },
+                ),
               );
               if (r.unresolved && gated) unresolved = true;
             }),
@@ -663,12 +714,14 @@ export class BuffEvaluator {
       }
       const nextGated = gated || opensGate;
       const branchShare = randomShares(type, p);
+      // time of the outputs: a delay runs them later, a loop first after its interval
+      const later = at + delayOf(type, n);
       for (const out in n.event_action ?? {}) {
         // a gate check only opens its "True" branch
         const g = opensGate && out === "False" ? gated : nextGated;
         const s = branchShare?.[out];
         for (const next of n.event_action![out] ?? [])
-          walk(next, here, g, s === undefined ? share : share * s, s === undefined ? shareNode : id);
+          walk(next, here, g, s === undefined ? share : share * s, s === undefined ? shareNode : id, later);
       }
     };
 
@@ -746,11 +799,12 @@ function sumRandomShares(list: AttrEffect[]): AttrEffect[] {
       out.push(e);
       continue;
     }
-    const key = JSON.stringify({ ...e, value: 0, perStack: e.perStack ? 1 : 0 });
+    const key = JSON.stringify({ ...e, value: 0, perStack: e.perStack ? 1 : 0, sources: null });
     const prev = byKey.get(key);
     if (prev) {
       prev.value += e.value;
       prev.perStack += e.perStack;
+      prev.sources = [...new Set([...(prev.sources ?? []), ...(e.sources ?? [])])];
     } else {
       const copy = { ...e };
       byKey.set(key, copy);
@@ -758,6 +812,83 @@ function sumRandomShares(list: AttrEffect[]): AttrEffect[] {
     }
   }
   return out;
+}
+
+/** Seconds until a node runs its outputs: the delay of NodeBuffDelayTask, the first loop of NodeBuffLoopTask. */
+function delayOf(type: string, n: TreeNode): number {
+  const p = n.effect_params?.params ?? {};
+  if (type === "NodeBuffDelayTask") {
+    const arg = n.in_data_args?.delay_time;
+    return Math.max(0, typeof arg === "number" ? arg : num(p.delay_time, 0.1));
+  }
+  if (type === "NodeBuffLoopTask" && !p.start_trigger) {
+    const arg = n.in_data_args?.loop_time;
+    return Math.max(0, typeof arg === "number" ? arg : num(p.loop_time, 0.5));
+  }
+  return 0;
+}
+
+const buffOf = (source: string | undefined): string => (source ?? "").split(":")[0];
+
+/**
+ * Fold the steps of a course into one effect: changes of the same attribute by the same buff,
+ * with the same conditions, that come later (delays, loops) and work against the start value
+ * (Weapon Symphony: Fire Rate +10 %, then −1 % after each second for 6 s; Healing Fortification:
+ * +10 % and −10 % after 10 s). Effects of one buff with the same step times get one group.
+ */
+export function foldCourses(list: AttrEffect[]): AttrEffect[] {
+  const groups = new Map<string, AttrEffect[]>();
+  const keyOf = (e: AttrEffect) =>
+    JSON.stringify([e.attr, e.bucket, e.target, e.maxStacks, e.duration, e.conditions, buffOf(e.source)]);
+  for (const e of list) {
+    if (e.perStack) continue;
+    const k = keyOf(e);
+    groups.set(k, [...(groups.get(k) ?? []), e]);
+  }
+  const drop = new Set<AttrEffect>();
+  const out = new Map<AttrEffect, AttrEffect>();
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const start = Math.min(...g.map((e) => e.at ?? 0));
+    const first = g.filter((e) => (e.at ?? 0) === start);
+    const steps = g.filter((e) => (e.at ?? 0) > start);
+    if (first.length !== 1 || !steps.length) continue;
+    const base = first[0];
+    // only changes against the start value: a decay or an end
+    if (!base.value || steps.some((s) => Math.sign(s.value) !== -Math.sign(base.value))) continue;
+    steps.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+    const course = steps.map((s) => ({ at: Math.round(((s.at ?? 0) - start) * 1000) / 1000, delta: s.value }));
+    const sources = [base, ...steps].flatMap((e) => e.sources ?? (e.source ? [e.source] : []));
+    out.set(base, { ...base, course, sources });
+    for (const s of steps) drop.add(s);
+  }
+  const folded = list.filter((e) => !drop.has(e)).map((e) => out.get(e) ?? e);
+  // one group per buff and step times
+  for (const e of folded) {
+    if (e.course) e.group = `${buffOf(e.source)}@${e.course.map((s) => s.at).join(",")}`;
+  }
+  return folded;
+}
+
+/**
+ * The same change node reached on several paths (Cryo Catalyst: after a keyword proc and while
+ * a buff exists): one effect, the path with the fewest conditions.
+ */
+function mergeSameNode(list: AttrEffect[]): AttrEffect[] {
+  const out = new Map<string, AttrEffect>();
+  const rest: AttrEffect[] = [];
+  for (const e of list) {
+    if (!e.source || /:r\d+$/.test(e.source)) {
+      rest.push(e);
+      continue;
+    }
+    const key = JSON.stringify([e.source, e.attr, e.value, e.perStack, e.maxStacks, e.duration, e.target, e.course ?? null]);
+    const prev = out.get(key);
+    if (!prev || e.conditions.length < prev.conditions.length) out.set(key, e);
+  }
+  // keep the order of the list
+  const keep = new Set([...out.values(), ...rest]);
+  return list.filter((e) => keep.has(e));
 }
 
 /** Drop exact duplicates (the same sub-buff cast from two places with the same trigger). */
