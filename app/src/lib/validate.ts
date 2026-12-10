@@ -8,7 +8,8 @@
  *
  *  1. decodes every bindict blob (a format change throws here),
  *  2. reads the Python data modules,
- *  3. runs the loaders of the calculator (weapons, mods, armor with hides, cradle, keywords) with a
+ *  3. runs the loaders of the calculator (weapons, mods, armor with hides, cradle, combat deviations,
+ *     keywords) with a
  *     `getTable` that points to the new data, and
  *  4. compares the counts with loose minimums (see LIMITS).
  *
@@ -20,6 +21,7 @@ import { decode, type Value } from "./bindict";
 import { BuffEvaluator } from "./buff-effects";
 import { loadArmor } from "./armor";
 import { loadCradle } from "./cradle";
+import { BEHAVIOR_PREFIX, loadDeviations } from "./deviations";
 import { RES_ARCHIVE } from "./icons";
 import { loadKeywords } from "./keywords";
 import { loadMods } from "./mods";
@@ -108,6 +110,12 @@ export interface Loaders {
   mods(getTable: GetTable): Promise<{ mods: unknown[]; levels: unknown[] }>;
   armor(getTable: GetTable, ev: BuffEvaluator): Promise<{ parts: unknown[]; sets: unknown[]; hides?: { hides: unknown[] } }>;
   cradle(getTable: GetTable, ev: BuffEvaluator): Promise<{ overrides: unknown[] }>;
+  /** `treeKeys`: cache keys of the deviations' behaviour trees in the new data. */
+  deviations(
+    getTable: GetTable,
+    ev: BuffEvaluator,
+    treeKeys: string[],
+  ): Promise<{ list: { skill: unknown[]; attacks: unknown[] }[]; traits: unknown[] }>;
   keywords(getTable: GetTable): Promise<{ list: unknown[]; glossary: Map<unknown, unknown> }>;
 }
 
@@ -116,6 +124,7 @@ const REAL_LOADERS: Loaders = {
   mods: loadMods,
   armor: loadArmor,
   cradle: loadCradle,
+  deviations: loadDeviations,
   keywords: loadKeywords,
 };
 
@@ -288,6 +297,21 @@ export async function validateExtract(input: ValidateInput): Promise<ValidationR
   if (cradle) {
     counts.cradle = cradle.overrides.length;
     if (cradle.overrides.length === 0) warnings.push({ code: "cradle-none", target: "cradle", message: "no cradle overrides found" });
+  }
+  const treeKeys = [...blobs.keys()].filter((k) => k.startsWith(BEHAVIOR_PREFIX));
+  const deviations = await run("deviations", "warning", () => loaders.deviations(getTable, ev, treeKeys));
+  if (deviations) {
+    counts.deviations = deviations.list.length;
+    counts.deviationTrees = treeKeys.length;
+    counts.deviationTraits = deviations.traits.length;
+    if (deviations.list.length === 0)
+      warnings.push({ code: "deviations-none", target: "deviations", message: "no combat deviations found" });
+    else if (!deviations.list.some((d) => d.skill.length || d.attacks.length))
+      warnings.push({
+        code: "deviation-trees",
+        target: "deviations",
+        message: `the behaviour trees of the deviations were not found (${treeKeys.length} trees)`,
+      });
   }
   const keywords = await run("keywords", "warning", () => loaders.keywords(getTable));
   if (keywords) {

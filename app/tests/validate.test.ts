@@ -51,6 +51,10 @@ describe("thresholds (injected loaders, no game data)", () => {
       hides: { hides: [1] },
     }),
     cradle: async () => ({ overrides: [1] }),
+    deviations: async () => ({
+      list: [{ skill: [1], attacks: [] }],
+      traits: [1],
+    }),
     keywords: async () => ({ list: [1], glossary: new Map([[1, 1]]) }),
     ...over,
   });
@@ -113,6 +117,7 @@ describe("thresholds (injected loaders, no game data)", () => {
       mods: boom,
       armor: boom,
       cradle: boom,
+      deviations: boom,
       keywords: boom,
     });
     expect(
@@ -120,7 +125,7 @@ describe("thresholds (injected loaders, no game data)", () => {
     ).toEqual(expect.arrayContaining(["weapons", "mods", "armor"]));
     expect(
       r.warnings.filter((i) => i.code === "loader-failed").map((i) => i.target),
-    ).toEqual(["cradle", "keywords"]);
+    ).toEqual(["cradle", "deviations", "keywords"]);
   });
 
   it("icons: many missing is a warning", async () => {

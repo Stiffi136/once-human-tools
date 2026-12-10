@@ -1,0 +1,893 @@
+/**
+ * Combat deviations: the companion that the player takes into a fight (one at a time). The
+ * calculator reads what a deviation does to the player's damage: the debuff of its automatic
+ * attack on the target (rated by the Skill Rating 1–5), the combat traits that it can have, and
+ * its own damage where the logic tree of its attack can be read. See docs/research.md, section
+ * "Combat deviations".
+ *
+ * Table chain:
+ *   deviation_combat_config_data[id]       -> the deviations that can fight (56 rows; one per
+ *                                             combat config); normal_skill_* (automatic attack:
+ *                                             name, text with {0}, {1} … and the formulas
+ *                                             normal_skill_val_desc, e.g. "18.9+deviation_degree*6.3"),
+ *                                             control_skill_* (the command skill)
+ *   deviation_base_data[id]                -> name, deviation_type (3 = combat), pal_icon, unit_id
+ *   deviation_combat_skill_data[id]        -> a_skill_behavior_name ("me30_skill01_pve"): the model
+ *                                             number "me30" of the deviation's behaviour trees
+ *   data/unit_data/base_npc_data[unit_id]  -> combat_unit_no (e.g. 92000600501)
+ *   combat_inherit_property_data[unit no]  -> attack of the summon: "2.5*skill_power" (a factor of
+ *                                             the player's Psi Intensity); the digits 7–9 of the
+ *                                             number are a level (001, 005 … 060)
+ *   tree/behavior_sco_me<NN>_*             -> behaviour trees of the deviation: NodeAttack (its own
+ *                                             hits: attack value = its attack × a constant) and
+ *                                             NodeCastBuffToTarget (debuffs; NodeGetDeviationDegree
+ *                                             = the Skill Rating as the level of the change)
+ *   deviation_quality_data[id]             -> traits (type 3 "Combat", 7 "Skill"; group = one per
+ *                                             mutex group), buff_id -> BuffEvaluator
+ *   deviation_type_data[type]              -> name of a trait type
+ *
+ * The Skill Rating ("deviation_degree", 异能评级) is 1–5. The deviation's level (1–50,
+ * deviation_level_data) belongs to the deviation battles ("Deviation: Survive, Capture,
+ * Preserve") and does not change the values here.
+ */
+import type { Value } from "./bindict";
+import {
+  type AttrEffect,
+  type BuffEffect,
+  type BuffEvaluator,
+  type EffectSetting,
+  dedupeAlternatives,
+  defaultSetting,
+  effectValue,
+} from "./buff-effects";
+import { bucketOf, type BucketValue } from "./mods";
+import type { ResistElement, TargetSpec } from "./target";
+import type { GameText, GetTable } from "./weapons";
+
+type Row = Record<string, Value>;
+type Table = Record<string, Row>;
+
+const num = (v: Value | undefined, d = 0): number => (typeof v === "number" ? v : Number(v ?? d) || d);
+const str = (v: Value | undefined): string => (v === null || v === undefined ? "" : String(v));
+const obj = (v: Value | undefined): Row =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Row) : {};
+
+/** Skill Ratings of the game (deviation_degree). */
+export const DEVIATION_RATINGS = [1, 2, 3, 4, 5];
+export const MAX_RATING = 5;
+/** Traits a deviation can have at most in the calculator (assumption; one per mutex group). */
+export const MAX_TRAITS = 3;
+/** Seconds between two hits of the deviation's own attack when the build has no value (assumption). */
+export const DEFAULT_HIT_INTERVAL = 2;
+/** deviation_base_data.deviation_type of combat deviations. */
+export const COMBAT_TYPE = 3;
+/** Trait types (deviation_quality_data.type = deviation_type_data key) that the calculator offers. */
+export const TRAIT_TYPES = [3, 7];
+
+/** formula_attack_type of the own hits the calculator counts: remote (Weapon DMG), dot (Status DMG), skill. */
+export const OWN_ATTACK_TYPES = [2, 4, 5];
+
+/** What a deviation does in a fight. */
+export type DeviationRole = "damage" | "buff" | "support";
+
+/** Prefix of the behaviour tree keys in the cache. */
+export const BEHAVIOR_PREFIX = "tree/behavior_sco_me";
+
+/** Trees that are not the automatic attack of the companion (deviation battles, skins, events, skills). */
+const NOT_AUTO_ATTACK =
+  /sco_cs|pvp|devbigskill|devskill|anniv|guide|wild|kol_|_dead|_born|cosplay|test|boss|ghost|teleport|bigskill|nian/;
+
+/**
+ * The value of a formula of normal_skill_val_desc ("18.9+deviation_degree*6.3", "5") at a Skill
+ * Rating. Numbers, the name deviation_degree, + − * / and brackets; anything else gives NaN.
+ */
+export function formulaValue(formula: string, rating: number): number {
+  const tokens = formula.replace(/\s+/g, "").match(/\d+(?:\.\d+)?|deviation_degree|[-+*/()]|./g) ?? [];
+  let i = 0;
+  const peek = () => tokens[i];
+  const factor = (): number => {
+    const t = tokens[i++];
+    if (t === undefined) return NaN;
+    if (t === "deviation_degree") return rating;
+    if (t === "(") {
+      const v = expr();
+      return tokens[i++] === ")" ? v : NaN;
+    }
+    if (t === "-") return -factor();
+    const n = Number(t);
+    return Number.isFinite(n) ? n : NaN;
+  };
+  const term = (): number => {
+    let v = factor();
+    while (peek() === "*" || peek() === "/") v = tokens[i++] === "*" ? v * factor() : v / factor();
+    return v;
+  };
+  const expr = (): number => {
+    let v = term();
+    while (peek() === "+" || peek() === "-") v = tokens[i++] === "+" ? v + term() : v - term();
+    return v;
+  };
+  const v = expr();
+  return i === tokens.length ? v : NaN;
+}
+
+/** A formula as fixed part and part per rating ("18.9+deviation_degree*6.3" -> 18.9, 6.3); null if not linear. */
+export function formulaParts(formula: string): { fixed: number; perRating: number } | null {
+  const a = formulaValue(formula, 0);
+  const b = formulaValue(formula, 1);
+  const c = formulaValue(formula, 2);
+  if (![a, b, c].every(Number.isFinite) || Math.abs(c - b - (b - a)) > 1e-9) return null;
+  return { fixed: a, perRating: b - a };
+}
+
+/** The debuff (or buff) of the automatic attack, from the behaviour trees. */
+export interface DeviationSkillEffect {
+  attr: string;
+  /** "enemy": on the target that the deviation hits; "self": on the player. */
+  target: "self" | "enemy";
+  /** Value of the attribute at a rating r: fixed + perRating × r (fraction). */
+  fixed: number;
+  perRating: number;
+  /** Seconds the debuff lasts after a hit (buff life time), 0 = while the deviation is there. */
+  duration: number;
+  /**
+   * "tree": the numbers of the logic tree; "text": the tree computes the value with a formula of
+   * the deviation battles (pve_rate, NodeCustomCalculate) that the calculator cannot evaluate,
+   * the numbers come from the text (normal_skill_val_desc).
+   */
+  from: "tree" | "text";
+  /** The text shows the same numbers (a formula of normal_skill_val_desc). */
+  matchesText: boolean;
+  buffId: number;
+}
+
+/** A hit of the deviation's own attack. */
+export interface DeviationAttack {
+  tree: string;
+  /** formula_attack_type (2 remote, 4 dot, 5 skill) and element_type of the hit. */
+  attackType: number;
+  element: number;
+  keyword: number;
+  /** Attack value = multiplier × the deviation's attack; 0: the calculator cannot read it. */
+  multiplier: number;
+  /** Values the calculator assumes in the attack value ("factor" = 1, "stacks" = 0). */
+  assumed: string[];
+}
+
+export interface CombatDeviation {
+  /** deviation_combat_config_data key. */
+  id: string;
+  name: GameText;
+  icons: string[];
+  /** Model number of the behaviour trees ("01" for behavior_sco_me01_*), "" if unknown. */
+  model: string;
+  roles: DeviationRole[];
+  normal: { name: GameText; text: GameText; values: string[] };
+  control: { name: GameText; text: GameText };
+  /**
+   * The player's skills of the deviation (character_active_skill_data, since the combat update of
+   * December 2025): battle skill and ultimate, with the formulas of their texts. Text only.
+   */
+  skills: { kind: "battle" | "ultimate"; name: GameText; text: GameText; values: string[] }[];
+  skill: DeviationSkillEffect[];
+  /** The text has rated values (a formula with deviation_degree) that no effect of the trees explains. */
+  textOnly: boolean;
+  attacks: DeviationAttack[];
+  /** Attack of the deviation per point of the player's Psi Intensity, by level (empty: unknown). */
+  inherit: { level: number; factor: number }[];
+  /** Other combat configs with the same name (variants in other scenarios). */
+  variants: string[];
+}
+
+export interface DeviationTrait {
+  /** deviation_quality_data key. */
+  id: string;
+  name: GameText;
+  text: GameText;
+  /** deviation_type_data key (3 Combat, 7 Skill) and its name. */
+  type: number;
+  typeName: GameText;
+  quality: number;
+  /** Mutex group: a deviation has at most one trait of a group. */
+  group: number;
+  buffId: number;
+  effect: BuffEffect;
+  /** Only for this deviation (a trait with the deviation's name, "Lonewolf's Whisper - Lunar Oracle"), null: any. */
+  only: string | null;
+}
+
+export interface DeviationData {
+  list: CombatDeviation[];
+  byId: Map<string, CombatDeviation>;
+  traits: DeviationTrait[];
+  traitById: Map<string, DeviationTrait>;
+  /** Levels of the attack table (combat_inherit_property_data), ascending. */
+  levels: number[];
+  attrName(attr: string): GameText;
+}
+
+/** The untranslated text of a game text (the key of a lan_translate call without its id). */
+function rawText(v: Value | undefined): string {
+  if (typeof v === "string") return v;
+  const s = obj(v).args;
+  const t = Array.isArray(s) ? (s[0] as Value[] | undefined)?.[0] : undefined;
+  return typeof t === "string" ? t.split("_$S@")[0] : "";
+}
+
+type Node = {
+  effect_params?: { type?: string; params?: Row };
+  event_action?: Record<string, Value[]>;
+  in_data_pin?: Record<string, Value[]>;
+  in_data_args?: Row;
+};
+type Nodes = Record<string, Node>;
+
+const nodesOf = (tree: Value | null | undefined): Nodes => obj(obj(tree).node_list) as unknown as Nodes;
+const typeOf = (n: Node | undefined): string => n?.effect_params?.type ?? "";
+const paramsOf = (n: Node | undefined): Row => n?.effect_params?.params ?? {};
+const pinSource = (nodes: Nodes, n: Node | undefined, pin: string): Node | undefined => {
+  const l = n?.in_data_pin?.[pin];
+  return Array.isArray(l) && l.length ? nodes[String(num(l[0]))] : undefined;
+};
+
+/** A value of a data pin: fixed part and part per Skill Rating; "formula" for a battle formula, null: unknown. */
+type Sym = { fixed: number; perRating: number } | "formula" | null;
+
+function symOf(nodes: Nodes, n: Node | undefined, guard = 0): Sym {
+  if (!n || guard > 12) return null;
+  const t = typeOf(n);
+  const p = paramsOf(n);
+  const pin = (name: string): Sym => {
+    const src = pinSource(nodes, n, name);
+    if (src) return symOf(nodes, src, guard + 1);
+    const arg = n.in_data_args?.[name];
+    return typeof arg === "number" ? { fixed: arg, perRating: 0 } : null;
+  };
+  switch (t) {
+    case "NodeConstFloat":
+    case "NodeConstInt":
+      return { fixed: num(p.value), perRating: 0 };
+    case "NodeGetDeviationDegree":
+      return { fixed: 0, perRating: 1 };
+    case "NodeGetDeviationAttr":
+      // attr_type 1 = DeviationAttrType.deviation_degree
+      return num(p.attr_type) === 1 ? { fixed: 0, perRating: 1 } : null;
+    case "NodeIntToFloat":
+      return pin("data");
+    case "NodeCast":
+      return pin("value");
+    case "NodeCustomCalculate":
+      return /deviation_degree/.test(str(p.formula)) ? "formula" : null;
+    case "NodeBBFloatCalculation": {
+      const a = pin("data1");
+      const b = pin("data2");
+      if (a === "formula" || b === "formula") return "formula";
+      if (!a || !b) return null;
+      switch (num(p.operation)) {
+        case 0:
+          return { fixed: a.fixed + b.fixed, perRating: a.perRating + b.perRating };
+        case 1:
+          if (!a.perRating) return { fixed: a.fixed * b.fixed, perRating: a.fixed * b.perRating };
+          if (!b.perRating) return { fixed: a.fixed * b.fixed, perRating: a.perRating * b.fixed };
+          return null;
+        case 2:
+          return { fixed: a.fixed - b.fixed, perRating: a.perRating - b.perRating };
+        case 3:
+          return b.fixed && !b.perRating ? { fixed: a.fixed / b.fixed, perRating: a.perRating / b.fixed } : null;
+        default:
+          return null;
+      }
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * A constant leaf of an attack value. Blackboard values ("factor", set by the AI) count 1 and buff
+ * stacks 0: they are listed as assumptions. null: another node.
+ */
+function constLeaf(nodes: Nodes, n: Node, assumed: Set<string>, guard: number): number | null {
+  const p = paramsOf(n);
+  switch (typeOf(n)) {
+    case "NodeConstFloat":
+    case "NodeConstInt":
+      return num(p.value);
+    case "NodeIntToFloat":
+    case "NodeCast": {
+      const src = pinSource(nodes, n, typeOf(n) === "NodeCast" ? "value" : "data");
+      return src && guard < 12 ? constLeaf(nodes, src, assumed, guard + 1) : null;
+    }
+    case "NodeGetBuffStack":
+    case "NodeGetTargetBuffStack":
+    case "NodeGetTargetBuffTagStack":
+      assumed.add("stacks");
+      return 0;
+    case "NodeBBLoadFloatData":
+      assumed.add(str(p.bb_key) || "blackboard");
+      return 1;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Attack value of a hit as a multiple of the deviation's own attack (NodeGetTargetFloatAttr or
+ * NodeGetSnapshotProperty "attack" of the holder): the expression must hold the attack exactly
+ * once as a factor. Returns 0 if it cannot be read (other forms, battle formulas).
+ */
+function attackValueOf(nodes: Nodes, n: Node, assumed: Set<string>): number {
+  const src = pinSource(nodes, n, "attack_value");
+  if (!src) return 0;
+  // walk: a product of constants and one "attack" leaf
+  let hasAttack = false;
+  const walk = (x: Node | undefined, guard = 0): number | null => {
+    if (!x || guard > 12) return null;
+    const t = typeOf(x);
+    const p = paramsOf(x);
+    const pin = (name: string): number | null => {
+      const s = pinSource(nodes, x, name);
+      if (s) return walk(s, guard + 1);
+      const arg = x.in_data_args?.[name];
+      return typeof arg === "number" ? arg : null;
+    };
+    if (t === "NodeGetTargetFloatAttr" || t === "NodeGetFloatAttr" || t === "NodeGetSnapshotProperty") {
+      if (p.attr_name !== "attack" || hasAttack) return null;
+      hasAttack = true;
+      return 1;
+    }
+    if (t === "NodeBBFloatCalculation") {
+      const before = hasAttack;
+      const a = pin("data1");
+      const afterA = hasAttack;
+      const b = pin("data2");
+      if (a === null || b === null) return null;
+      const op = num(p.operation);
+      const aHas = afterA && !before;
+      const bHas = hasAttack && !afterA;
+      if (op === 1) return a * b;
+      if (op === 3) return !bHas && b ? a / b : null;
+      // a sum or difference: only of constants (a factor like 1 + 0.05 × stacks)
+      if (aHas || bHas) return null;
+      return op === 0 ? a + b : op === 2 ? a - b : null;
+    }
+    return constLeaf(nodes, x, assumed, guard);
+  };
+  const v = walk(src);
+  return v !== null && hasAttack && Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+/** Model number of a deviation: from the behaviour name of its combat skill, else from the icon. */
+function modelOf(skill: Row | undefined, base: Row): string {
+  const m = /^me(\d+)/.exec(str(skill?.a_skill_behavior_name)) ?? /sco_me(\d+)/.exec(str(base.pal_icon));
+  return m ? m[1] : "";
+}
+
+/** Who gets a buff cast in a behaviour tree: the hit target, the owner (player), else the deviation. */
+function castTarget(nodes: Nodes, n: Node): "self" | "enemy" | "deviation" {
+  const src = pinSource(nodes, n, "target_uid");
+  const l = n.in_data_pin?.target_uid;
+  const field = Array.isArray(l) ? str(l[l.length - 1]) : "";
+  const t = typeOf(src);
+  if (t === "NodeGetSummonOwnerID" || field === "owner_uid") return "self";
+  if (t === "NodeGetHolderUid") return "deviation";
+  if (field === "target_uid" || field === "victim" || field === "target") return "enemy";
+  return "deviation";
+}
+
+export interface FoundEffect {
+  attr: string;
+  target: "self" | "enemy";
+  sym: Exclude<Sym, null>;
+  duration: number;
+  buffId: number;
+}
+
+/**
+ * Rated effects of the buffs that a behaviour tree casts (and the buffs these cast): changes whose
+ * level is the Skill Rating. Changes on the deviation itself are left out; buffs that the deviation
+ * holds are followed (they cast the debuff on the hit target, and some of them attack: `held`).
+ */
+async function ratedEffects(
+  ev: BuffEvaluator,
+  tree: Nodes,
+  seen: Set<string>,
+  held: { name: string; nodes: Nodes }[],
+): Promise<FoundEffect[]> {
+  const out: FoundEffect[] = [];
+  const visit = async (buffId: number, target: "self" | "enemy" | "deviation", depth: number) => {
+    // the same buff can be cast on the hit target in one tree and on the summon's owner in another
+    const key = `${buffId}/${target}`;
+    if (!buffId || seen.has(key) || depth > 2) return;
+    seen.add(key);
+    const [t, info] = await Promise.all([ev.treeOf(buffId, 1), ev.infoOf(buffId, 1)]);
+    if (!t) return;
+    const nodes = t.nodes as unknown as Nodes;
+    if (target === "deviation") held.push({ name: `buff_${buffId}`, nodes });
+    const life = num(obj(obj(info).buff_params).life_time, -1);
+    const duration = life > 0 ? life : 0;
+    for (const id in nodes) {
+      const n = nodes[id];
+      const type = typeOf(n);
+      const p = paramsOf(n);
+      if (type === "NodeCastBuffToTarget") {
+        const sub = castTarget(nodes, n);
+        // a buff of the deviation that casts on its holder keeps the holder
+        await visit(num(p.buff_id), sub === "deviation" ? target : sub, depth + 1);
+        continue;
+      }
+      if (target === "deviation") continue;
+      if (type === "NodeChangeAttr") {
+        const lvl = symOf(nodes, pinSource(nodes, n, "extra_level"));
+        if (!lvl || lvl === "formula" || !lvl.perRating) continue;
+        for (const c of (p.change_attr as Row[] | undefined) ?? []) {
+          // value + extra_value × level; the level is the rating (perRating 1)
+          const fixed = num(c.value) + num(c.extra_value) * lvl.fixed;
+          const perRating = num(c.extra_value) * lvl.perRating;
+          out.push({ attr: str(c.attribute), target, sym: { fixed, perRating }, duration, buffId });
+        }
+      } else if (type === "NodeChangeAttrInputValue") {
+        const v = symOf(nodes, pinSource(nodes, n, "value"));
+        if (v === "formula" || (v && v.perRating))
+          out.push({ attr: str(p.attribute), target, sym: v, duration, buffId });
+      }
+    }
+  };
+  for (const id in tree) {
+    const n = tree[id];
+    if (typeOf(n) !== "NodeCastBuffToTarget") continue;
+    await visit(num(paramsOf(n).buff_id), castTarget(tree, n), 0);
+  }
+  return out;
+}
+
+/** Percent formula of the text that has these numbers (fraction: 0.189 + 0.063 r <-> "18.9+deviation_degree*6.3"). */
+const sameNumbers = (a: { fixed: number; perRating: number }, f: { fixed: number; perRating: number }) =>
+  Math.abs(Math.abs(a.fixed) * 100 - f.fixed) < 1e-6 && Math.abs(Math.abs(a.perRating) * 100 - f.perRating) < 1e-6;
+
+/** Attributes on the target that make the player's hits stronger when they fall (resistances). */
+const REDUCTIONS = /^(ignore_dam_rate|ignore_weak_dam_rate|ignore_crit_dam_rate|element_type_ignore_dam_rate_\w+|attack_type_ignore_dam_rate_\w+)$/;
+
+/**
+ * The skill effects of a deviation from its trees, checked against the formulas of its text. A
+ * reduction (resistance) counts only on the target (a summoned object casts it on its owner, the
+ * deviation, too). When a change of the trees has the numbers of the text, changes with other
+ * numbers are left out: they belong to other modes (Pyro Dino: "_pve" trees with Status DMG
+ * reduction −18 % − 6 % × rating for 10 s, text and the other trees: Blaze DMG +14.7 % + 4.9 % × rating).
+ */
+export function skillEffects(found: FoundEffect[], values: string[]): { skill: DeviationSkillEffect[]; textOnly: boolean } {
+  const rated = values.map(formulaParts).filter((f): f is NonNullable<typeof f> => !!f && f.perRating !== 0);
+  const list = found.filter((f) => !(f.target === "self" && REDUCTIONS.test(f.attr)));
+  const out: DeviationSkillEffect[] = [];
+  const seen = new Set<string>();
+  const used = new Set<number>();
+  for (const f of list) {
+    const key = `${f.attr}|${f.target}`;
+    if (seen.has(key)) continue;
+    if (f.sym === "formula") {
+      // the battle formula: the numbers of the text, if it has exactly one rated formula
+      if (rated.length !== 1) continue;
+      const sign = REDUCTIONS.test(f.attr) ? -1 : 1;
+      seen.add(key);
+      out.push({
+        attr: f.attr,
+        target: f.target,
+        fixed: (sign * rated[0].fixed) / 100,
+        perRating: (sign * rated[0].perRating) / 100,
+        duration: f.duration,
+        from: "text",
+        matchesText: true,
+        buffId: f.buffId,
+      });
+      continue;
+    }
+    seen.add(key);
+    const sym = f.sym;
+    const i = rated.findIndex((r) => sameNumbers(sym, r));
+    if (i >= 0) used.add(i);
+    out.push({
+      attr: f.attr,
+      target: f.target,
+      fixed: sym.fixed,
+      perRating: sym.perRating,
+      duration: f.duration,
+      from: "tree",
+      matchesText: i >= 0,
+      buffId: f.buffId,
+    });
+  }
+  // the trees' own numbers when they match the text, else the text's numbers, else what the trees have
+  const treeMatch = out.filter((x) => x.from === "tree" && x.matchesText);
+  const fromText = out.filter((x) => x.from === "text");
+  const skill = treeMatch.length ? treeMatch : fromText.length ? fromText : out;
+  const covered = skill.some((x) => x.from === "text") ? 1 : Math.min(used.size, rated.length);
+  return { skill, textOnly: rated.length > covered };
+}
+
+/** The attack factor (× Psi Intensity) per level of a combat unit (combat_inherit_property_data). */
+function inheritOf(table: Table, unitNo: string): { level: number; factor: number }[] {
+  if (unitNo.length < 9) return [];
+  const prefix = unitNo.slice(0, 6);
+  const out: { level: number; factor: number }[] = [];
+  for (const k in table) {
+    if (k.length !== unitNo.length || !k.startsWith(prefix)) continue;
+    const m = /^\s*(\d+(?:\.\d+)?)\s*\*\s*skill_power\s*$/.exec(str(table[k].attack));
+    if (!m) continue;
+    out.push({ level: Number(k.slice(6, 9)), factor: Number(m[1]) });
+  }
+  return out.sort((a, b) => a.level - b.level);
+}
+
+/**
+ * Load the combat deviations and their traits. `treeKeys`: the cache keys of the behaviour trees
+ * ("tree/behavior_sco_me01_attack_attack", …); without them the deviations have no tree effects.
+ */
+export async function loadDeviations(
+  getTable: GetTable,
+  ev: BuffEvaluator,
+  treeKeys: string[] = [],
+): Promise<DeviationData> {
+  const [configs, bases, skills, qualities, types, inherit, npcs, charProps, active] = (await Promise.all(
+    [
+      "data/deviation_combat_config_data",
+      "data/deviation_base_data",
+      "data/deviation_combat_skill_data",
+      "data/deviation_quality_data",
+      "data/deviation_type_data",
+      "data/combat_inherit_property_data",
+      "data/unit_data/base_npc_data",
+      "data/char_property_data",
+      "data/character_active_skill_data",
+    ].map((n) => getTable(n).catch(() => ({}))),
+  )) as Table[];
+
+  // one deviation per name: the lowest config id of the 990… range first (991…, 999… are copies for
+  // other scenarios), the others are variants
+  const ids = Object.keys(configs)
+    .filter((k) => num(bases[k]?.deviation_type) === COMBAT_TYPE && configs[k]?.normal_skill_desc !== undefined)
+    .sort((a, b) => Number(!a.startsWith("990")) - Number(!b.startsWith("990")) || Number(a) - Number(b));
+  const byName = new Map<string, string[]>();
+  for (const k of ids) {
+    const n = rawText(bases[k].name) || k;
+    byName.set(n, [...(byName.get(n) ?? []), k]);
+  }
+
+  const levels = new Set<number>();
+  const list: CombatDeviation[] = [];
+  for (const [, group] of byName) {
+    const id = group[0];
+    const c = configs[id];
+    const b = bases[id];
+    const model = modelOf(skills[id], b);
+    const values = Array.isArray(c.normal_skill_val_desc) ? (c.normal_skill_val_desc as Value[]).map(str) : [];
+    // behaviour trees of the automatic attack
+    const trees = model
+      ? treeKeys.filter((k) => k.startsWith(`${BEHAVIOR_PREFIX}${model}_`) && !NOT_AUTO_ATTACK.test(k)).sort()
+      : [];
+    const found: FoundEffect[] = [];
+    const attacks: DeviationAttack[] = [];
+    const seen = new Set<string>();
+    const hits = new Set<string>();
+    for (const key of trees) {
+      const tree = await getTable(key).catch(() => null);
+      if (!tree) continue;
+      const nodes = nodesOf(tree);
+      const held: { name: string; nodes: Nodes }[] = [];
+      found.push(...(await ratedEffects(ev, nodes, seen, held)));
+      for (const src of [{ name: key.slice(5), nodes }, ...held]) {
+        for (const nid in src.nodes) {
+          const n = src.nodes[nid];
+          const t = typeOf(n);
+          if (t !== "NodeAttack" && t !== "NodeDurativeAttack") continue;
+          const p = paramsOf(n);
+          const assumed = new Set<string>();
+          const multiplier = attackValueOf(src.nodes, n, assumed);
+          const sig = `${num(p.formula_attack_type)}/${num(p.element_type)}/${multiplier}`;
+          if (hits.has(sig)) continue; // the same hit in two branches or trees
+          hits.add(sig);
+          attacks.push({
+            tree: src.name,
+            attackType: num(p.formula_attack_type),
+            element: num(p.element_type),
+            keyword: num(p.keyword),
+            multiplier,
+            assumed: [...assumed].sort(),
+          });
+        }
+      }
+    }
+    const { skill, textOnly } = skillEffects(found, values);
+    // battle skill (a_skill) and ultimate (b_skill) of the player with this deviation
+    const playerSkills: CombatDeviation["skills"] = [];
+    for (const [kind, field] of [
+      ["battle", "a_skill_behavior_name"],
+      ["ultimate", "b_skill_behavior_name"],
+    ] as const) {
+      const behavior = str(skills[id]?.[field]);
+      if (!behavior) continue;
+      const row = Object.values(active).find(
+        (r) => str(r?.behavior_name) === behavior && num(r?.combat_skill_id) === Number(id),
+      ) ?? Object.values(active).find((r) => str(r?.behavior_name) === behavior);
+      if (!row) continue;
+      playerSkills.push({
+        kind,
+        name: row.skill_name ?? "",
+        text: row.skill_desc ?? "",
+        values: Array.isArray(row.skill_value_desc) ? (row.skill_value_desc as Value[]).map(str) : [],
+      });
+    }
+    const unitNo = str(obj(npcs[str(b.unit_id)]).combat_unit_no);
+    const inh = inheritOf(inherit, unitNo);
+    for (const x of inh) levels.add(x.level);
+    const roles: DeviationRole[] = [];
+    if (attacks.length) roles.push("damage");
+    if (skill.length) roles.push("buff");
+    if (!roles.length) roles.push("support");
+    list.push({
+      id,
+      name: b.name ?? id,
+      icons: [str(b.pal_icon)].filter(Boolean),
+      model,
+      roles,
+      normal: { name: c.normal_skill_name ?? "", text: c.normal_skill_desc ?? "", values },
+      control: { name: c.control_skill_name ?? "", text: c.control_skill_desc ?? "" },
+      skills: playerSkills,
+      skill,
+      textOnly,
+      attacks,
+      inherit: inh,
+      variants: group.slice(1),
+    });
+  }
+  list.sort((a, b) => Number(a.id) - Number(b.id));
+
+  // traits of the types "Combat" and "Skill" with a buff
+  const names = list.map((d) => ({ id: d.id, raw: rawText(d.name) }));
+  const traits: DeviationTrait[] = [];
+  const pending: Promise<void>[] = [];
+  for (const k in qualities) {
+    const q = qualities[k];
+    const type = num(q?.type);
+    const buffId = num(q?.buff_id);
+    if (!TRAIT_TYPES.includes(type) || !buffId) continue;
+    const name = q.quality_name ?? k;
+    // "Lonewolf's Whisper - Lunar Oracle": only for that deviation; the exclusive skills 385MM0xxx
+    // ("(Exclusive)" in the text) belong to the model MM (Butterfly's Emissary 01, Pyro Dino 30)
+    const raw = rawText(name);
+    const exclusive = /^385(\d\d)0\d{3}$/.exec(String(buffId));
+    const owner = exclusive
+      ? list.find((d) => d.model === exclusive[1])
+      : names.find((d) => d.raw && raw.startsWith(d.raw) && raw.length > d.raw.length);
+    const t: DeviationTrait = {
+      id: k,
+      name,
+      text: q.effect_str_format ?? q.effect_name ?? "",
+      type,
+      typeName: types[String(type)]?.type_name ?? "",
+      quality: num(q.quality),
+      group: num(q.group),
+      buffId,
+      effect: { kind: "text", effects: [], unresolved: false },
+      only: owner?.id ?? null,
+    };
+    traits.push(t);
+    pending.push(
+      ev.evaluate(buffId, 1).then((r) => {
+        // "the deviation is summoned" holds while it fights at the player's side (the switch of the build)
+        const effects = dedupeAlternatives(
+          r.effects.map((e) => ({ ...e, conditions: e.conditions.filter((c) => c.id !== "summer_checker") })),
+        );
+        const auto = effects.some((e) => inModel(e));
+        t.effect = { kind: auto ? "auto" : "text", effects, unresolved: r.unresolved };
+      }),
+    );
+  }
+  await Promise.all(pending);
+  traits.sort((a, b) => a.type - b.type || Number(a.id) - Number(b.id));
+  return {
+    list,
+    byId: new Map(list.map((d) => [d.id, d])),
+    traits,
+    traitById: new Map(traits.map((t) => [t.id, t])),
+    levels: [...levels].sort((a, b) => a - b),
+    attrName: (attr: string) => charProps[attr]?.attr_chs_name ?? attr,
+  };
+}
+
+// ---------------------------------------------------------------- calculation
+
+/** Numbers of the target that a deviation changes (added to the target of the build). */
+export type TargetDeltaKey =
+  | "damageReduction"
+  | ResistElement
+  | "weaponResist"
+  | "statusResist"
+  | "critDmgReduction"
+  | "weakspotDmgReduction";
+
+export type TargetDelta = Partial<Record<TargetDeltaKey, number>>;
+
+const ENEMY_ATTR: Record<string, TargetDeltaKey> = {
+  ignore_dam_rate: "damageReduction",
+  element_type_ignore_dam_rate_physics: "physics",
+  element_type_ignore_dam_rate_fire: "blaze",
+  element_type_ignore_dam_rate_ice: "frost",
+  element_type_ignore_dam_rate_lightning: "shock",
+  element_type_ignore_dam_rate_explode: "blast",
+  attack_type_ignore_dam_rate_remote: "weaponResist",
+  attack_type_ignore_dam_rate_dot: "statusResist",
+  ignore_crit_dam_rate: "critDmgReduction",
+  ignore_weak_dam_rate: "weakspotDmgReduction",
+};
+
+/** The target number that an attribute on the enemy changes (null: not in the damage model). */
+export const targetKeyOf = (attr: string): TargetDeltaKey | null => ENEMY_ATTR[attr] ?? null;
+
+/** An effect counts in the damage model: a bucket on the player, or a number of the target. */
+export function inModel(e: Pick<AttrEffect, "attr" | "bucket" | "target">): boolean {
+  if (e.target === "enemy") return !!targetKeyOf(e.attr) || e.bucket === "vulnerability";
+  return e.bucket !== "other";
+}
+
+/** The target of a build with the changes of the deviation. */
+export function targetWith(t: TargetSpec, d: TargetDelta | null | undefined): TargetSpec {
+  if (!d) return t;
+  const g = (k: TargetDeltaKey) => d[k] ?? 0;
+  return {
+    ...t,
+    damageReduction: t.damageReduction + g("damageReduction"),
+    resist: {
+      physics: t.resist.physics + g("physics"),
+      blaze: t.resist.blaze + g("blaze"),
+      frost: t.resist.frost + g("frost"),
+      shock: t.resist.shock + g("shock"),
+      blast: t.resist.blast + g("blast"),
+    },
+    weaponResist: t.weaponResist + g("weaponResist"),
+    statusResist: t.statusResist + g("statusResist"),
+    critDmgReduction: t.critDmgReduction + g("critDmgReduction"),
+    weakspotDmgReduction: t.weakspotDmgReduction + g("weakspotDmgReduction"),
+  };
+}
+
+/** Key prefix of the settings and own bonuses of a deviation ("deviation"). */
+export const DEVIATION_SOURCE = "deviation";
+export const skillKey = (i: number): string => `${DEVIATION_SOURCE}:skill:${i}`;
+/** Setting of the own hits: on / off and the share of the fight in which the deviation attacks. */
+export const OWN_KEY = `${DEVIATION_SOURCE}:own`;
+export const traitSourceKey = (id: string): string => `${DEVIATION_SOURCE}:trait:${id}`;
+
+/** The skill effect at a rating as an effect of the calculator (a debuff with a duration: conditional). */
+export function skillAttrEffect(s: DeviationSkillEffect, rating: number, i: number): AttrEffect {
+  const enemy = s.target === "enemy";
+  const vuln = s.attr === "hurt_deepen_rate";
+  return {
+    attr: s.attr,
+    bucket: vuln ? "vulnerability" : enemy ? "other" : bucketOf(s.attr),
+    value: s.fixed + s.perRating * rating,
+    perStack: 0,
+    maxStacks: 0,
+    duration: s.duration,
+    conditions: enemy ? [{ id: "deviationHit" }] : [],
+    target: vuln ? "self" : s.target,
+    source: `${s.buffId}:skill${i}`,
+  };
+}
+
+/** A chosen deviation's own hits: attack per point of Psi Intensity and the kind of hit. */
+export interface DeviationOwnDamage {
+  /** Attack value of a hit = Psi Intensity × attackPerPsi. */
+  attackPerPsi: number;
+  attackType: number;
+  element: number;
+  /** Seconds between two hits (assumption of the user). */
+  interval: number;
+  /** Assumed values of the attack value ("factor", "stacks"). */
+  assumed: string[];
+  /** Tree of the hit (for display). */
+  tree: string;
+}
+
+/** An effect of the chosen deviation (its skill or a trait). */
+export interface DeviationEffectInstance {
+  key: string;
+  /** "skill" or the trait id. */
+  owner: string;
+  effect: AttrEffect;
+  setting: EffectSetting;
+  inModel: boolean;
+  /** The number of the target it changes, null for a bucket on the player. */
+  targetKey: TargetDeltaKey | null;
+  /** Average value with the setting (fraction); 0 if not in the model. */
+  value: number;
+}
+
+/** What the deviation settings of a build need (see builds.ts DeviationState). */
+export interface DeviationChoice {
+  id: string | null;
+  rating: number;
+  level: number;
+  traits: string[];
+  /** Seconds between own hits, as typed ("" = default). */
+  interval: string;
+  effects: Record<string, EffectSetting>;
+}
+
+export interface DeviationBonuses {
+  deviation: CombatDeviation | null;
+  effects: DeviationEffectInstance[];
+  /** Bucket values on the player (without own bonuses). */
+  bonuses: BucketValue[];
+  /** Changes of the target's numbers (resistances; negative = more damage). */
+  target: TargetDelta;
+  own: DeviationOwnDamage | null;
+  /** Traits that count (known, allowed for the deviation, one per group, at most MAX_TRAITS). */
+  traits: string[];
+}
+
+/** The attack factor of a level: the row of the highest level up to it (the lowest row below all). */
+export function inheritFactor(d: CombatDeviation, level: number): number {
+  let f = d.inherit[0]?.factor ?? 0;
+  for (const x of d.inherit) if (x.level <= level) f = x.factor;
+  return f;
+}
+
+/** Traits that count for a deviation, in the order of the list. */
+export function validTraits(data: DeviationData, id: string | null, list: string[]): string[] {
+  const out: string[] = [];
+  const groups = new Set<number>();
+  for (const t of list) {
+    const tr = data.traitById.get(t);
+    if (!tr || (tr.only && tr.only !== id) || groups.has(tr.group) || out.length >= MAX_TRAITS) continue;
+    groups.add(tr.group);
+    out.push(t);
+  }
+  return out;
+}
+
+/** Bonuses of a chosen deviation. Settings by effect key (missing = on, always). */
+export function deviationBonuses(data: DeviationData, c: DeviationChoice): DeviationBonuses {
+  const d = c.id ? (data.byId.get(c.id) ?? null) : null;
+  const empty: DeviationBonuses = { deviation: d, effects: [], bonuses: [], target: {}, own: null, traits: [] };
+  if (!d) return empty;
+  const rating = Math.min(MAX_RATING, Math.max(1, Math.round(c.rating) || MAX_RATING));
+  const effects: DeviationEffectInstance[] = [];
+  const add = (key: string, owner: string, effect: AttrEffect) => {
+    const setting = c.effects[key] ?? defaultSetting(effect);
+    const model = inModel(effect);
+    const targetKey = effect.target === "enemy" ? targetKeyOf(effect.attr) : null;
+    effects.push({ key, owner, effect, setting, inModel: model, targetKey, value: model ? effectValue(effect, setting) : 0 });
+  };
+  d.skill.forEach((s, i) => add(skillKey(i), "skill", skillAttrEffect(s, rating, i)));
+  const traits = validTraits(data, d.id, c.traits);
+  for (const id of traits) {
+    const t = data.traitById.get(id)!;
+    t.effect.effects.forEach((e, i) => add(`${traitSourceKey(id)}:${i}`, id, e));
+  }
+  const bonuses: BucketValue[] = [];
+  const target: TargetDelta = {};
+  for (const x of effects) {
+    if (!x.inModel) continue;
+    if (x.targetKey) target[x.targetKey] = (target[x.targetKey] ?? 0) + x.value;
+    else bonuses.push({ bucket: x.effect.bucket, attr: x.effect.attr, value: x.value });
+  }
+  const attack = d.attacks.find((a) => a.multiplier > 0 && OWN_ATTACK_TYPES.includes(a.attackType));
+  const factor = inheritFactor(d, c.level);
+  const typed = Number.parseFloat(c.interval.replace(",", "."));
+  const interval = Number.isFinite(typed) && typed > 0 ? Math.max(0.1, typed) : DEFAULT_HIT_INTERVAL;
+  // the own hits: off, or attacking only part of the fight (fewer hits: a longer interval)
+  const ownSet = c.effects[OWN_KEY];
+  const share = ownSet ? (ownSet.on ? Math.min(1, Math.max(0, ownSet.uptime)) : 0) : 1;
+  const own =
+    attack && factor > 0 && share > 0
+      ? {
+          attackPerPsi: attack.multiplier * factor,
+          attackType: attack.attackType,
+          element: attack.element,
+          interval: interval / share,
+          assumed: attack.assumed,
+          tree: attack.tree,
+        }
+      : null;
+  return { deviation: d, effects, bonuses, target, own, traits };
+}

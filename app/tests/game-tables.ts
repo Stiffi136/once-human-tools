@@ -10,7 +10,18 @@ import { bindictBlob } from "../src/lib/marshal";
 
 const GF = path.resolve(__dirname, "../../gamefiles");
 const JSON_DIR = path.join(GF, "json");
-const TREE_DIR = path.join(GF, "scripts_out/game_common/data/logic_tree");
+const DATA_PYC = path.join(GF, "scripts_out/game_common/data");
+const TREE_DIR = path.join(DATA_PYC, "logic_tree");
+
+/** Cache keys of the logic trees whose name starts with a prefix ("behavior_sco_me"), like the browser cache. */
+export function treeKeys(prefix: string): string[] {
+  if (!fs.existsSync(TREE_DIR)) return [];
+  return fs
+    .readdirSync(TREE_DIR)
+    .filter((f) => f.startsWith(prefix) && f.endsWith(".pyc"))
+    .map((f) => "tree/" + f.slice(0, -4))
+    .sort();
+}
 
 export const haveGameData =
   fs.existsSync(
@@ -29,6 +40,14 @@ export function getTable(key: string): Promise<Value> {
       const i = key.indexOf("/");
       const kind = key.slice(0, i);
       const name = key.slice(i + 1);
+      // tables in a sub folder of game_common/data (unit_data/base_npc_data): no reference JSON
+      if (kind === "data" && name.includes("/")) {
+        const file = path.join(DATA_PYC, name + ".pyc");
+        if (!fs.existsSync(file)) throw new Error(`no table ${key}`);
+        const blob = bindictBlob(new Uint8Array(fs.readFileSync(file)));
+        if (!blob) throw new Error(`no bindict in ${name}`);
+        return decode(blob);
+      }
       if (kind === "tree") {
         const file = path.join(TREE_DIR, name + ".pyc");
         if (!fs.existsSync(file)) throw new Error(`no tree ${name}`);
