@@ -3,17 +3,17 @@
  * migration of older settings, and the export / import as JSON.
  *
  * A build is everything the calculator needs: the weapon (tier, stars), the mods of the 7
- * slots, the 6 armor parts (with their hides), the cradle overrides, the effect settings,
- * the manual bonuses and the target. It is plain JSON. Fields added later (hides, cradle,
- * simulation, target, loadout) are optional in stored data: older builds get the defaults (the
- * default target is the training dummy of older versions, and the secondary and melee weapon
- * are off, so their numbers stay the same).
+ * slots, the 6 armor parts (with their hides), the cradle overrides, the combat deviation, the
+ * effect settings, the manual bonuses and the target. It is plain JSON. Fields added later (hides,
+ * cradle, simulation, target, loadout, deviation) are optional in stored data: older builds get the
+ * defaults (the default target is the training dummy of older versions, the secondary and melee
+ * weapon are off and there is no deviation, so their numbers stay the same).
  * Removed fields are ignored (sim.view: the result always shows the simulation now).
  *
  * localStorage keys (the number is the format version of that key):
  *   oh-current-v2    the build in the calculator, the saved build it belongs to, the comparison
  *   oh-builds-v1     the saved builds
- *   oh-inventory-v1  the player's own items (weapons, mods, armor parts)
+ *   oh-inventory-v1  the player's own items (weapons, mods, armor parts, combat deviations)
  * Older keys, read once when oh-current-v2 does not exist yet (they are not changed):
  *   oh-calculator-v1 weapon, tier, stars, bonuses, mod slots
  *   oh-armor-v1      armor slots, effect settings, own bonuses
@@ -182,6 +182,66 @@ export function restoreCradleState(raw: unknown): CradleState {
       out.slots[i] = x;
     });
   }
+  out.effects = restoreEffects(raw.effects);
+  out.custom = restoreCustomMap(raw.custom);
+  return out;
+}
+
+/** Skill Rating of a deviation (deviation_degree, 1–5) and the highest level of the attack table. */
+export const MAX_DEVIATION_RATING = 5;
+export const MAX_DEVIATION_LEVEL = 60;
+/** Traits of a deviation that a build keeps at most (see lib/deviations.ts MAX_TRAITS). */
+export const DEVIATION_TRAITS = 3;
+
+/**
+ * The combat deviation of a build (one at a time, as in the game). Added later: older builds get
+ * none and the switch off, so their numbers stay the same.
+ */
+export interface DeviationState {
+  /** The deviation counts. Off: it stays chosen, but gives no bonus and no damage. */
+  on: boolean;
+  /** deviation_combat_config_data key (see lib/deviations.ts), null = none. */
+  id: string | null;
+  /** Skill Rating 1–5 (deviation_degree): the values of its automatic attack. */
+  rating: number;
+  /** Level of the attack table (combat_inherit_property_data: 1 … 60): its own damage. */
+  level: number;
+  /** Traits (deviation_quality_data keys). */
+  traits: string[];
+  /** Seconds between two hits of its own attack, as typed ("" = the default, an assumption). */
+  interval: string;
+  /** Settings per effect key ("deviation:skill:0", "deviation:trait:300010:0"). Missing = on, always. */
+  effects: Record<string, EffectSetting>;
+  /** Own bonuses per source key ("deviation:skill", "deviation:trait:300010"). */
+  custom: Record<string, CustomBonus[]>;
+}
+
+export const defaultDeviationState = (): DeviationState => ({
+  on: false,
+  id: null,
+  rating: MAX_DEVIATION_RATING,
+  level: MAX_DEVIATION_LEVEL,
+  traits: [],
+  interval: "",
+  effects: {},
+  custom: {},
+});
+
+/** Restore the deviation of a build (missing in builds of older versions: none, off). */
+export function restoreDeviationState(raw: unknown): DeviationState {
+  const out = defaultDeviationState();
+  if (!isObject(raw)) return out;
+  out.id = typeof raw.id === "string" && raw.id ? raw.id : null;
+  out.on = raw.on === true && !!out.id;
+  out.rating = clampInt(raw.rating, 1, MAX_DEVIATION_RATING, MAX_DEVIATION_RATING);
+  out.level = clampInt(raw.level, 1, 99, MAX_DEVIATION_LEVEL);
+  if (Array.isArray(raw.traits))
+    out.traits = [...new Set((raw.traits as unknown[]).filter((x): x is string => typeof x === "string" && !!x))].slice(
+      0,
+      DEVIATION_TRAITS,
+    );
+  if (typeof raw.interval === "string") out.interval = raw.interval;
+  else if (typeof raw.interval === "number" && Number.isFinite(raw.interval)) out.interval = String(raw.interval);
   out.effects = restoreEffects(raw.effects);
   out.custom = restoreCustomMap(raw.custom);
   return out;
@@ -460,6 +520,8 @@ export interface BuildData {
   target: TargetState;
   /** Secondary and melee weapon, plan of the switches (added later: older builds get both off). */
   loadout: LoadoutState;
+  /** The combat deviation (added later: older builds get none). */
+  deviation: DeviationState;
 }
 
 export const defaultBuild = (): BuildData => ({
@@ -473,6 +535,7 @@ export const defaultBuild = (): BuildData => ({
   sim: { ...DEFAULT_SIM },
   target: defaultTarget(),
   loadout: defaultLoadout(),
+  deviation: defaultDeviationState(),
 });
 
 /** A complete, independent build from stored or imported data (broken parts get defaults). */
@@ -489,6 +552,7 @@ export function restoreBuild(raw: unknown): BuildData {
   out.sim = restoreSim(raw.sim);
   out.target = restoreTarget(raw.target);
   out.loadout = restoreLoadout(raw.loadout);
+  out.deviation = restoreDeviationState(raw.deviation);
   return out;
 }
 
@@ -499,14 +563,15 @@ export const cloneBuild = (b: BuildData): BuildData => restoreBuild(JSON.parse(J
 export const sameBuild = (a: BuildData, b: BuildData): boolean =>
   JSON.stringify(cloneBuild(a)) === JSON.stringify(cloneBuild(b));
 
-/** Whether a build has no weapon, no mod, no armor part and no cradle override (bonuses do not count). */
+/** Whether a build has no weapon, no mod, no armor part, no cradle override and no deviation (bonuses do not count). */
 export const isEmptyBuild = (b: BuildData): boolean =>
   !b.weaponId &&
   !b.loadout.secondary.weaponId &&
   !b.loadout.melee.weaponId &&
   b.mods.every((m) => !m.code) &&
   b.armor.slots.every((s) => !s.id) &&
-  b.cradle.slots.every((s) => !s);
+  b.cradle.slots.every((s) => !s) &&
+  !b.deviation.id;
 
 // ---------------------------------------------------------------- saved builds
 
@@ -673,14 +738,25 @@ export interface ArmorItem extends InventoryBase {
   hide?: string;
 }
 
-export type InventoryItem = WeaponItem | MeleeItem | ModItem | ArmorItem;
+/** A combat deviation with its Skill Rating and traits (see DeviationState). */
+export interface DeviationItem extends InventoryBase {
+  kind: "deviation";
+  /** deviation_combat_config_data key. */
+  deviationId: string;
+  rating: number;
+  /** Trait ids, sorted. */
+  traits: string[];
+}
+
+export type InventoryItem = WeaponItem | MeleeItem | ModItem | ArmorItem | DeviationItem;
 
 /** An item without id and note: what is added to the inventory. */
 export type NewInventoryItem =
   | Omit<WeaponItem, "id" | "note">
   | Omit<MeleeItem, "id" | "note">
   | Omit<ModItem, "id" | "note">
-  | Omit<ArmorItem, "id" | "note">;
+  | Omit<ArmorItem, "id" | "note">
+  | Omit<DeviationItem, "id" | "note">;
 
 /** Key of the game item with its upgrade state: two inventory entries with the same key are the same item. */
 export function inventoryKey(i: NewInventoryItem): string {
@@ -693,6 +769,8 @@ export function inventoryKey(i: NewInventoryItem): string {
       return `mod:${i.code}:${i.level}:${i.shiny ? 1 : 0}`;
     case "armor":
       return `armor:${i.partId}:${i.tier}:${i.star}${i.hide ? `:${i.hide}` : ""}`;
+    case "deviation":
+      return `deviation:${i.deviationId}:${i.rating}:${[...i.traits].sort().join(",")}`;
   }
 }
 
@@ -732,6 +810,18 @@ function restoreItem(r: unknown, id: IdSource): InventoryItem | null {
       star: clampInt(r.star, 1, 9, 1),
       ...(typeof r.hide === "string" && r.hide ? { hide: r.hide } : {}),
     };
+  if (r.kind === "deviation" && typeof r.deviationId === "string" && r.deviationId)
+    return {
+      ...base,
+      kind: "deviation",
+      deviationId: r.deviationId,
+      rating: clampInt(r.rating, 1, MAX_DEVIATION_RATING, MAX_DEVIATION_RATING),
+      traits: Array.isArray(r.traits)
+        ? [...new Set((r.traits as unknown[]).filter((x): x is string => typeof x === "string" && !!x))]
+            .slice(0, DEVIATION_TRAITS)
+            .sort()
+        : [],
+    };
   return null;
 }
 
@@ -765,9 +855,14 @@ export function addInventoryItem(
   return { list: [...list, { ...item, id: freshId(id, list), note: "" } as InventoryItem], added: true };
 }
 
+/** The deviation of a build as an inventory item (null: none). */
+export function deviationItem(d: DeviationState | undefined): Omit<DeviationItem, "id" | "note"> | null {
+  return d?.id ? { kind: "deviation", deviationId: d.id, rating: d.rating, traits: [...d.traits].sort() } : null;
+}
+
 /**
- * The weapons (main, secondary, melee), the mods and the armor parts (with their hides) of a build
- * as inventory items.
+ * The weapons (main, secondary, melee), the mods, the armor parts (with their hides) and the
+ * deviation of a build as inventory items.
  */
 export function buildItems(b: BuildData): NewInventoryItem[] {
   const out: NewInventoryItem[] = [];
@@ -781,6 +876,8 @@ export function buildItems(b: BuildData): NewInventoryItem[] {
   for (const s of b.armor.slots)
     if (s.id)
       out.push({ kind: "armor", partId: s.id, tier: s.tier, star: s.star, ...(s.hide ? { hide: s.hide } : {}) });
+  const dev = deviationItem(b.deviation);
+  if (dev) out.push(dev);
   return out;
 }
 
