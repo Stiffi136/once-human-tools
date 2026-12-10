@@ -123,12 +123,17 @@ variable (`partTier`) is a normal prop, which Qwik updates. Props that a compone
 `key`.
 
 History: commits 27bf795 (armor tier and stars), f2e3e64 (mod shiny switch), 914c18f (hide text and
-mark), and the core effect text of the mods.
+mark), and the core effect text of the mods. Later: the tier and star buttons (`Segmented`) of the
+secondary and melee weapon did not follow a click (`value={tierRow.tier}`: a member of a const);
+the clicked button only got the hover color, the old one stayed marked. The callers of `Segmented`
+now pass plain copies and a `key`.
 
 **Check:** `app/tests/browser/slot-panels-check.js` fills the slots of the mod, armor and cradle
 panels with different items, switches back and forth and compares every panel with a fresh page
 that has only this slot filled; then it chooses the main, secondary and melee weapon (and the
-secondary's mod) and compares the weapon tabs with fresh pages. Start it like this (own port, never 5174):
+secondary's mod) and compares the weapon tabs with fresh pages. It also clicks the tier and star
+buttons of the weapon tabs and the armor slots and checks that exactly one button of a group is
+marked and that it is the stored value (steps "segmented" and "armor-segmented" run this alone). Start it like this (own port, never 5174):
 
 ```bash
 cd app && BASE_PATH=/once-human-tools/ npm run build

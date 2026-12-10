@@ -21,7 +21,7 @@
  *      (tests/browser/load-game.js), then open <base>/ in the same tab (same origin, own port).
  *   2. Start with an empty build (the check replaces the build in localStorage of the origin).
  *   3. Run this body in the page; the last line calls it and returns [{ name, ok, detail }].
- *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons"), in
+ *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented"), in
  *      this order. "weapons" chooses the main, secondary and melee weapon (and the secondary's
  *      mod) and visits the weapon tabs.
  *
@@ -305,6 +305,139 @@ async function slotPanelsCheck(step = "all") {
     );
   };
 
+  /**
+   * The tier and star buttons of every weapon tab: after each click and after each switch of the
+   * tab, exactly ONE button of a group is marked (aria-checked and the primary colors), it is
+   * the button of the stored value, and the number shown for the clicked button is the one stored.
+   * Why: a Segmented that got its value as an immutable prop kept the old mark after a click.
+   */
+  const checkSegmented = async (label) => {
+    const groupOf = (name) =>
+      section(document, WEAPONS)?.querySelector(
+        `[role=radiogroup][aria-label=${name}]`,
+      );
+    const stateOf = (i, name) => {
+      const b = JSON.parse(localStorage.getItem(KEY)).build;
+      const o = [b, b.loadout?.secondary, b.loadout?.melee][i];
+      return o?.[name === "Tier" ? "tier" : "star"];
+    };
+    const marks = (g) => {
+      const radios = [...g.querySelectorAll("[role=radio]")];
+      const text = (b) => b.textContent.trim();
+      return {
+        all: radios.map(text),
+        checked: radios
+          .filter((b) => b.getAttribute("aria-checked") === "true")
+          .map(text),
+        primary: radios
+          .filter((b) => /(^| )bg-primary( |$)/.test(b.className))
+          .map(text),
+      };
+    };
+    const bad = [];
+    const verify = (where, i, name, expectShown) => {
+      const g = groupOf(name);
+      if (!g) return bad.push(`${where}: no ${name} group`);
+      const m = marks(g);
+      if (m.checked.length !== 1 || m.primary.length !== 1)
+        bad.push(
+          `${where} ${name}: checked [${m.checked}], highlighted [${m.primary}] of [${m.all}]`,
+        );
+      else if (m.checked[0] !== m.primary[0])
+        bad.push(
+          `${where} ${name}: checked ${m.checked[0]} but highlighted ${m.primary[0]}`,
+        );
+      const stored = stateOf(i, name);
+      // the stored value is a number of the list, or a value the weapon does not have (then the
+      // first or last button is shown): compare when the list has it
+      if (m.all.includes(String(stored)) && m.checked[0] !== String(stored))
+        bad.push(`${where} ${name}: shows ${m.checked[0]}, stored ${stored}`);
+      if (expectShown !== undefined && m.checked[0] !== String(expectShown))
+        bad.push(
+          `${where} ${name}: clicked ${expectShown}, shows ${m.checked[0]}`,
+        );
+    };
+    // tabs back and forth; on every visit click a button (first, last, middle, ...) per group
+    let n = 0;
+    for (const i of [0, 1, 2, 1, 0, 2, 0, 1, 2]) {
+      await weaponTab(i);
+      await sleep(400);
+      for (const name of ["Tier", "Stars"]) verify(`tab ${i} (visit)`, i, name);
+      for (const name of ["Tier", "Stars"]) {
+        const radios = [
+          ...(groupOf(name)?.querySelectorAll("[role=radio]") ?? []),
+        ];
+        if (!radios.length) continue;
+        const pick = [0, radios.length - 1, 1, radios.length >> 1][n++ % 4];
+        const want = radios[pick].textContent.trim();
+        radios[pick].click();
+        await sleep(500);
+        verify(`tab ${i} (click ${name} ${want})`, i, name, want);
+        // the other group keeps its single mark
+        const other = name === "Tier" ? "Stars" : "Tier";
+        verify(`tab ${i} (after ${name} ${want})`, i, other);
+      }
+    }
+    // after the clicks: the visits show the stored values on every tab
+    for (const i of [2, 0, 1, 0, 2, 1]) {
+      await weaponTab(i);
+      await sleep(400);
+      for (const name of ["Tier", "Stars"])
+        verify(`tab ${i} (revisit)`, i, name);
+    }
+    check(
+      `${label}: ${WEAPONS}: tier and star buttons: one mark, the stored value`,
+      !bad.length,
+      bad.slice(0, 4).join(" | "),
+    );
+  };
+
+  /** Tier and star buttons of the armor slots: one mark, clicked value stored. */
+  const checkArmorSegmented = async (label) => {
+    const bad = [];
+    const slots = JSON.parse(localStorage.getItem(KEY)).build.armor.slots;
+    const filledSlots = slots.flatMap((x, i) => (x.id ? [i] : []));
+    let n = 0;
+    for (const i of [...filledSlots, ...filledSlots.slice().reverse()]) {
+      tiles(document, "Armor")[i].click();
+      await sleep(450);
+      for (const name of ["Tier", "Stars"]) {
+        const g = box(document, "Armor")?.querySelector(
+          `[role=radiogroup][aria-label=${name}]`,
+        );
+        const radios = [...(g?.querySelectorAll("[role=radio]") ?? [])];
+        if (!radios.length) continue;
+        const pick = [0, radios.length - 1, 1][n++ % 3];
+        const want = radios[pick].textContent.trim();
+        radios[pick].click();
+        await sleep(450);
+        const now = [...g.querySelectorAll("[role=radio]")];
+        const on = now.filter((b) => b.getAttribute("aria-checked") === "true");
+        const hi = now.filter((b) => /(^| )bg-primary( |$)/.test(b.className));
+        const stored = JSON.parse(localStorage.getItem(KEY)).build.armor.slots[
+          i
+        ][name === "Tier" ? "tier" : "star"];
+        if (
+          on.length !== 1 ||
+          hi.length !== 1 ||
+          on[0] !== hi[0] ||
+          on[0].textContent.trim() !== want ||
+          String(stored) !== want
+        )
+          bad.push(
+            `slot ${i} ${name}: clicked ${want}, checked [${on.map((b) => b.textContent.trim())}], highlighted [${hi.map((b) => b.textContent.trim())}], stored ${stored}`,
+          );
+      }
+    }
+    check(
+      `${label}: Armor: tier and star buttons: one mark, the clicked value`,
+      filledSlots.length >= 3 && !bad.length,
+      filledSlots.length < 3
+        ? `only ${filledSlots.length} slots filled`
+        : bad.slice(0, 4).join(" | "),
+    );
+  };
+
   /** Fills the slots: different items, tiers, stars, shiny, effect switches. */
   const setup = async () => {
     // mods: items far apart in the list; shiny and the first effect switch by slot
@@ -455,6 +588,7 @@ async function slotPanelsCheck(step = "all") {
   try {
     if (step === "all" || step === "setup") await setup();
     if (step === "all" || step === "switch") await visit("switch");
+    if (step === "all" || step === "switch") await checkArmorSegmented("armor");
     if (step === "all" || step === "replace") {
       // another item in the slot that is shown: same tab, new content
       for (const p of PANELS)
@@ -466,10 +600,15 @@ async function slotPanelsCheck(step = "all") {
     if (step === "all" || step === "weapons") {
       await setupWeapons(0);
       await visitWeapons("weapons");
+      await checkSegmented("weapons");
       // other weapons in the tabs that are shown
       await setupWeapons(4);
       await visitWeapons("weapons replaced");
+      await checkSegmented("weapons replaced");
     }
+    // the buttons only (about 20 s): with the weapons of the last "weapons" step
+    if (step === "segmented") await checkSegmented("segmented");
+    if (step === "armor-segmented") await checkArmorSegmented("segmented");
   } catch (e) {
     check("the check ran without an error", false, e && e.stack ? e.stack : e);
   }
