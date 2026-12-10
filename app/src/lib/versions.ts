@@ -91,9 +91,13 @@ export function decideUpdate(state: VersionState, report: ValidationReport | nul
   return state.active ? "reject" : "activate-broken";
 }
 
-/** State after the new version was written to `targetSlot(state)`. */
-export function afterActivate(state: VersionState): VersionState {
-  return { active: targetSlot(state), previous: state.active, failed: null };
+/**
+ * State after the new version was written to `targetSlot(state)`. The version so far becomes the
+ * previous one, unless it was unusable (`keepActive` false: stored with critical problems because
+ * nothing else existed): a fallback that does not work is of no use.
+ */
+export function afterActivate(state: VersionState, keepActive = true): VersionState {
+  return { active: targetSlot(state), previous: keepActive ? state.active : null, failed: null };
 }
 
 /** State while the new version is written: the old previous version is gone. */

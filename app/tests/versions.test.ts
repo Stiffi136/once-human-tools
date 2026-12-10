@@ -85,6 +85,16 @@ describe("which version becomes active", () => {
     });
   });
 
+  it("an unusable active version is not kept as the previous one", () => {
+    expect(
+      afterActivate({ active: "a", previous: null, failed: null }, false),
+    ).toEqual({
+      active: "b",
+      previous: null,
+      failed: null,
+    });
+  });
+
   it("a missing report counts as good (no validation, e.g. older callers)", () => {
     expect(
       decideUpdate({ active: "a", previous: null, failed: null }, undefined),
