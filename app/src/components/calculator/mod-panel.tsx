@@ -228,6 +228,10 @@ export const ModPanel = component$<ModPanelProps>(
     const v = views.value[active.value] ?? null;
     // plain copy: `s.shiny` in JSX would be wrapped as a store prop and not update the child switch
     const shinyOn = !!s?.shiny;
+    // Key of the selected mod: child components that get store or computed values as props keep
+    // the first value (the text of the core effect of another slot stayed), so give them a key per
+    // slot and mod, see "Qwik pitfalls" in the README.
+    const modKey = `${s?.slot}:${v?.code}`;
     const c = ctx.value;
     const activeSlotName = s ? slotLabel[s.slot] : "";
     const count = list.value.length;
@@ -376,7 +380,12 @@ export const ModPanel = component$<ModPanelProps>(
             {/* selected mod */}
             <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-3 py-2.5">
               <div class="flex min-w-0 items-center gap-3">
-                <GameIcon name={v.icon} class="size-9" tint={MOD_TINT}>
+                <GameIcon
+                  key={modKey}
+                  name={v.icon}
+                  class="size-9"
+                  tint={MOD_TINT}
+                >
                   <SlotGlyph slot={v.slot} class="size-5" />
                 </GameIcon>
                 <div class="flex min-w-0 flex-col">
@@ -481,7 +490,7 @@ export const ModPanel = component$<ModPanelProps>(
                 const notInModel = e.effects.filter((x) => !isModelEffect(x));
                 return (
                   <li
-                    key={e.key}
+                    key={`${modKey}:${e.key}`}
                     class="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3 py-2.5"
                   >
                     <div class="flex flex-col items-start gap-1.5">
@@ -543,6 +552,7 @@ export const ModPanel = component$<ModPanelProps>(
                 </span>
                 <div class="flex flex-col gap-1.5">
                   <CustomBonuses
+                    key={modKey}
                     list={s.custom}
                     labels={labels}
                     onAdd$={$(() => {
