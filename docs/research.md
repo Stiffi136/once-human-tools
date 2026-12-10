@@ -191,15 +191,18 @@ final DMG, Vulnerability − damage reduction, every resistance.
 | `crit_rate`, `attack_type_crit_rate_add_rate` | `crit_rate` E01, `attack_type_crit_rate_add_rate_remote` E146 … | `critRate` |
 | `BB.bound_crit_dam_rate`, `attack_type_crit_dam_add_rate` | `crit_dam_rate` E02, `attack_type_crit_dam_add_rate_remote` E151 … | `critDmg` |
 | `weak_dam_rate` | `weak_dam_rate` E03 | `weakspotDmg` |
-| `BB.unit_prototype_dam_add_rate`, `BB.species_dam_add_rate` | `unit_prototype_dam_add_rate_<elite E99, boss E100, creeps E101, leader E102>`, `species_dam_add_rate_<…>` E54–E61 | `enemyDmg` |
-| `BB.debuff_type_*`, `debuff_type_*_all` | `debuff_type_dam_add_rate_<status>` F71–F76, `_all` F11; crit rate F81–F86 / F15; crit DMG F91–F96 / F19; weakspot F101–F106 / F23 | DMG: `other` (not in the model); crit rate, crit DMG, weakspot DMG: `critRate`, `critDmg`, `weakspotDmg` |
+| `BB.unit_prototype_dam_add_rate`, `BB.species_dam_add_rate` | `unit_prototype_dam_add_rate_<elite E99, boss E100, creeps E101, leader E102>`, `species_dam_add_rate_<…>` E54–E61 | `enemyDmg`, only against a fitting target (see "Target") |
+| `BB.species_type_crit_rate_add_rate`, `BB.species_type_crit_dam_add_rate` | `species_type_crit_rate_add_rate_<species>` E80–E87, `species_type_crit_dam_add_rate_<species>` E88–E95 | `critRate`, `critDmg`, only against that species |
+| `BB.debuff_type`, `BB.debuff_type_dam_add_rate`, `debuff_type_dam_add_rate_all` | `debuff_type_dam_add_rate_<status>` F71–F76, `_all` F11 | `vs.<status>` (`vs.burn`, `vs.surge`, `vs.vortex`, `vs.mark`, `vs.frozen`, `vs.tearer`, `vs.all`): only while the target has the status |
+| `BB.debuff_type_*` (crit, weakspot), `debuff_type_*_all` | crit rate F81–F86 / F15; crit DMG F91–F96 / F19; weakspot F101–F106 / F23 | `critRate`, `critDmg`, `weakspotDmg` with the effect condition "target status" (as before) |
 | `part_dam_add_rate` | `part_dam_add_rate_<head E71, body E72, limbs E73>` | `other` |
-| `final_dam_add_rate` | `final_dam_add_rate` E98 | `other` (no player source found; `DamageInput.finalDmg`) |
+| `final_dam_add_rate` | `final_dam_add_rate` E98 (game text "Last-hit Bonus") | `finalDmg` |
 | `BB.hurt_deepen_rate` | `hurt_deepen_rate` G13 (of the target, 0..1) | `vulnerability` |
-| `BB.ignore_dam_rate`, `ignore_dam_penetration_rate` | `ignore_dam_rate` G11 (target, −1..0.9), `ignore_dam_penetration_rate` G12 | target: training dummy 0 |
-| resistances | `element_type_ignore_dam_rate_*` G41–G45, `attack_type_ignore_dam_rate_*` G51–G55, `species_dam_ignore_rate_*` G61–G68, `part_dam_ignore_rate_*` G81–G83, `ignore_crit_rate` E04, `ignore_crit_dam_rate` E05, `ignore_weak_dam_rate` E06 | target: 0 |
+| `BB.ignore_dam_rate`, `ignore_dam_penetration_rate` | `ignore_dam_rate` G11 (target, −1..0.9), `ignore_dam_penetration_rate` G12 | target: DMG reduction; penetration: `other` |
+| resistances | `element_type_ignore_dam_rate_*` G41–G45, `attack_type_ignore_dam_rate_*` G51–G55, `ignore_crit_dam_rate` E05, `ignore_weak_dam_rate` E06 | target section |
+| other resistances | `species_dam_ignore_rate_*` G61–G68 (DMG from an attacker species), `part_dam_ignore_rate_*` G81–G83, `ignore_crit_rate` E04, `non_weak_ignore_dam_rate` G14, `element_type_ignore_dam_*` G101–G105 | 0 |
 | `dis_dam_rate` | falloff (`gun_base_params_data`) | falloff |
-| `unit_part_weak_dam_rate` | `dam_rate` of the hit body part (model data, not in the tables) | target: 1 |
+| `unit_part_weak_dam_rate` | `dam_rate` of the hit body part (model data, not in the tables) | target: body part (default 100 %) |
 
 The attributes have limits (`min_val`, `max_val`): e.g. `crit_rate` 0..1, `crit_dam_rate` and
 `weak_dam_rate` 0..5, DMG bonuses −0.9..10, `hurt_deepen_rate` 0..1. `hitLeaves` clamps the
@@ -224,10 +227,14 @@ bucket sums to these limits.
 - Functions: `random` = lo + (hi − lo) × `_RANDOM`; `get_expect_rate` = the rate itself (the
   game's pseudo-random correction, see below); `get_final_is_crit` = a fixed crit wins.
 
-Target (training dummy): no damage reduction, no resistances, body part ×1, not in a field,
-no status (debuff bonuses that the build has count as before: crit rate, crit DMG and
-weakspot DMG against a target with a status are in the buckets). DMG vs enemy class: the
-class with the highest bonus (as before). Vulnerability: the user's value + The Bull's Eye.
+The target comes from the target section of the build (see "Target"): DMG reduction,
+resistances of the element and the attack type, crit / weakspot DMG reduction and the body
+part go into the `BB.*` leaves of the hit; class, species and status decide which bonuses
+count. Never in a field (shield). Vulnerability: the user's value + The Bull's Eye. Leaves
+that the calculator sets since this change: `BB.attack_type_ignore_dam_rate`,
+`BB.ignore_crit_dam_rate`, `BB.ignore_weak_dam_rate`, `BB.debuff_type`,
+`BB.debuff_type_dam_add_rate`, `debuff_type_dam_add_rate_all` (`FED_LEAVES`; the built-in copy
+follows them).
 
 ### Differences to the earlier model (community)
 
@@ -246,9 +253,12 @@ damage had it as a factor already. Without Vulnerability the numbers are the sam
 Confirmed by the graph: crit and weakspot DMG add up in one bucket; Weapon DMG and Status DMG
 are the same attribute family (per attack type); Elemental DMG, keyword DMG and DMG vs enemy
 type are separate factors; status damage has no weakspot and crits only with the keyword's
-crit enable; Shrapnel and Bounce are remote damage (Weapon DMG). New and not in the
-buckets yet: final DMG (E98), DMG against a target with a status (`debuff_type_dam_add_rate_*`,
-in the same sum as DMG vs enemy class), part DMG; the attribute limits.
+crit enable; Shrapnel and Bounce are remote damage (Weapon DMG). Since then in buckets:
+final DMG (E98, `finalDmg`), DMG against a target with a status (`vs.<status>`, in the same
+sum as DMG vs enemy class), crit against a species; the attribute limits. Not in buckets:
+part DMG (E71–E73), DMG reduction penetration (G12), shield DMG (`*_field_dam_add_rate`,
+E46–E53, E62–E66), tower gameplay DMG (E124), height crit DMG (`highland_` / `lowland_crit_dam_rate`),
+position DMG, melee and special-bullet terms, `non_weak_convert_to_weak_rate` (D57).
 
 ### Assumptions and open points
 
@@ -266,6 +276,87 @@ in the same sum as DMG vs enemy class), part DMG; the attribute limits.
   them (e.g. `attack_type_crit_rate_add_rate_remote` E146 is in `critRate` and so also
   counts for status damage that can crit).
 - Not verified in the game.
+
+## Target
+
+Code: `app/src/lib/target.ts` (classes, species, statuses, presets, which bonus counts),
+`app/src/lib/mods.ts` (`sumBuckets` with a target), `app/src/lib/damage.ts` (target values of
+a hit, status shares), `app/src/components/calculator/target-panel.tsx` (UI), tests in
+`app/tests/target.test.ts`.
+
+### Inputs (leaves of the formula)
+
+| Input | Leaf | Note |
+|---|---|---|
+| enemy class | `BB.unit_prototype_dam_add_rate` (the bonus of the target's class) | normal, elite, leader, boss; "not set" |
+| species | `BB.species_dam_add_rate`, `BB.species_type_crit_*` | 8 species; "none"; "not set" |
+| status | `BB.debuff_type` (≠ 0: the target has a status), `BB.debuff_type_dam_add_rate`, `debuff_type_dam_add_rate_all` | Burn, Power Surge, Frost Vortex, The Bull's Eye, frozen, Tearer |
+| DMG reduction | `BB.ignore_dam_rate` (G11) | in `(1 + Vulnerability − max(0, DR − penetration))` |
+| resistance per element | `BB.element_type_ignore_dam_rate` (G41–G45) | physical (bullets, Shrapnel, Bounce), Blaze, Frost, Shock, Blast |
+| weapon / status DMG reduction | `BB.attack_type_ignore_dam_rate` (G52 remote, G53 dot) | |
+| crit / weakspot DMG reduction | `BB.ignore_crit_dam_rate` (E05), `BB.ignore_weak_dam_rate` (E06) | |
+| body part | `unit_part_weak_dam_rate` | bullets, Shrapnel, Bounce; not status damage (assumption) |
+
+Not offered: fields (shields), `BB.species_dam_ignore_rate` (DMG from the attacker's species:
+players have none), `BB.part_dam_ignore_rate`, `BB.ignore_crit_rate`, `BB.non_weak_ignore_dam_rate`.
+
+### Classes and species in the game data
+
+| Value | Source |
+|---|---|
+| class of an enemy | `combat_prototype_data[unit].unit_prototype`: 1 normal (777 units), 2 elite (291), 3 boss (106), 5 leader (139); also 0, 4, 9 (player, destructible, logic objects) |
+| class names | `dcs_extend/const/unit_const.pyc`: `MONSTER_S` 1, `MONSTER_M` 2, `MONSTER_BOSS` 3, `DESTRUCTIBLE` 4, `MONSTER_LEADER` 5; `UNIT_PROTOTYPE_INDEX_TYPE_NAME` = {1: creeps, 2: elite, 3: boss, 5: leader} (read from the constants and the bytecode of the module) |
+| attribute per class | `unit_prototype_dam_add_rate_<creeps E101, elite E99, boss E100, leader E102>` |
+| species of an enemy | `combat_prototype_data[unit].unit_species`, `UnitSpeciesType`: 0 default, 1 ascender (Metas), 2 alters (Deviants), 3 rosetta, 4 vulcher (Vultures), 5 creatures (Animals), 6 machina (Machines), 7 master (Great Ones), 8 deviation (Deviations) |
+| attribute per species | `species_dam_add_rate_<suffix>` E54–E61, crit E80–E95 |
+| statuses | `debuff_type_dam_add_rate_<scorch F71, vortex F72, mark F73, frozen F74, bleeding F75 (Tearer), surge F76>`, `_all` F11 |
+
+The ambiguity "Boss" twice: the English game text names both E100 and E102 "DMG Bonus to
+Boss Enemies" (German "SDN-Bonus an Bossgegnern"). The Chinese names differ: E100 对boss伤害加成
+(boss), E102 对首领伤害加成 (leader, "chief"). Class 5 units are the enemies of
+`combat_property_inner_chief_elite` (`combat_unit_type` 5: between elite and boss in HP), class 3
+those of `combat_property_inner_boss` (`combat_unit_type` 3). The calculator calls them "Leader"
+(German "Anführer") and "Boss". The mod sub-attribute "DMG against Enemies" (entry 7405, buff
+589719000) raises all four classes; entry 4402 raises elite and leader together.
+
+The training dummies of the game (`combat_prototype_data` 9000 木桩, 700009 测试假人) are class 1
+(normal), species 0.
+
+### Presets and their values
+
+The enemy tables `combat_property_inner_boss`, `_chief_elite`, `_elite`, `_mob` have attack, HP,
+shield, stun, `weak_dam_rate` 0.5 (of the enemy's own attacks), but no DMG reduction and no
+resistance. Single enemies get them from their own buffs (`combat_prototype_data.init_buff_dict`,
+e.g. 530032015 on 18 normal enemies changes `ignore_dam_rate`; 413002100 resistances of an ore
+monster); there is no value per class. So the presets (training dummy, normal, elite, leader,
+boss) set the class and reset reduction and resistances to 0; the user enters known values.
+
+Training dummy (default, and the target of builds of older versions): class and species "not
+set". Then the highest DMG bonus of all classes and species counts, the rule of the older
+versions, so older builds give the same numbers. With a class set: only the bonus of that
+class counts; with a species set: that species' DMG and crit bonuses; class and species add
+up (one sum in the formula). With only one of them "not set", the highest bonus of that family
+counts. Crit bonuses against a species only count with that species set. The manual input
+"DMG vs this target" always counts (it is meant for the chosen target).
+
+### Status of the target
+
+The bonus `vs.<status>` counts only while the target has the status:
+
+- statuses checked in the target section: always (a team mate keeps the target burning);
+- the status of the weapon's keyword (Burn, Power Surge, Frost Vortex, The Bull's Eye):
+  - simulation: while it lasts after a proc (Burn and Frost Vortex: the keyword duration; Power
+    Surge: the life time of the keyword buff 110300000, 3 s; mark: 12 s); the result shows the
+    share of the fight;
+  - average model: its share of time `1 − e^(−triggers per second while firing × duration)`;
+    the expected bonus is share × bonus (the damage is linear in the bonus); `vs.all` with the
+    chance of at least one status (independent shares);
+  - a tick of Burn / Frost Vortex always hits a target with that status.
+
+Assumptions: with several statuses the game binds one `BB.debuff_type_dam_add_rate`; the
+calculator adds the bonuses of all statuses the target has. Crit rate, crit DMG and weakspot
+DMG against a status (F81–F106) stay in the crit and weakspot buckets with the effect
+condition "target status" (the user's uptime), as before. Not verified in the game.
 
 ## Damage formulas (community knowledge, historical)
 
@@ -365,7 +456,10 @@ Attribute → calculator bucket: `attack_type_dam_add_rate_remote` (E42) → Wea
 `crit_rate` (E01), `attack_type_crit_rate_add_rate_remote` → crit rate; `crit_dam_rate`
 (E02), `attack_type_crit_dam_add_rate_remote` → crit DMG; `weak_dam_rate` (E03) →
 weakspot DMG; `unit_prototype_dam_add_rate_*` (E99–E102), `species_dam_add_rate_*` →
-DMG vs enemy type (only the highest enemy class counts: one target is one class);
+DMG vs enemy type (only against a fitting target, see "Target"; with the target's class not set
+the highest bonus counts); `species_type_crit_*` (E80–E95) → crit rate / crit DMG against that
+species; `debuff_type_dam_add_rate_*` (F71–F76, F11) → DMG against a target with a status
+(`vs.<status>`); `final_dam_add_rate` (E98) → final DMG;
 `debuff_type_{crit_rate,crit_dam,weak_dam}_add_rate_*` (against targets with Burn, The
 Bull's Eye, ...) → crit rate / crit DMG / weakspot DMG with the condition "target status";
 `attack_type_dam_add_rate_dot` (E43) → Status DMG; `element_type_dam_add_rate_{fire,ice,
@@ -373,8 +467,7 @@ lightning,explode}` → Blaze / Frost / Shock / Blast DMG; `weapon_rpm_add_rate`
 `skill_power` → Psi Intensity; percent of the base value (affix type 2, `value_type` 2):
 `attack` → Attack %, `weapon_magazine_size` → magazine %, `skill_power` → Psi Intensity %;
 keyword attributes → keyword buckets `kw.<keyword>.<stat>` (see "Keywords and status
-damage"). Everything else (DMG reduction, HP, movement, final DMG, ...) is shown but not
-calculated.
+damage"). Everything else (DMG reduction, HP, movement, ...) is shown but not calculated.
 
 Result (game version svn 2464723), counted at core effect level 5:
 
@@ -405,8 +498,8 @@ Crescent, Mirror, Rhythm, Aero.
   `max_level` 10, text 5).
 - Weapon mods: all fit every weapon (`apply_list` = all weapon types). `genre_lib` equals
   the trait's `keyword_status_id`; the picker does not filter by the weapon's keyword yet.
-- Not in the model: final-DMG effects, DMG against targets with a status
-  (`debuff_type_dam_add_rate_*`), effects on allies (Fortress Warfare area buffs).
+- Not in the model: effects on allies (Fortress Warfare area buffs). Final DMG and DMG
+  against a target with a status have buckets now (see "Target").
 - The calculator has one slot per equipment piece (weapon + 6 armor). A second weapon
   mod slot and the deviation bonuses are not covered (the cradle is: see "Cradle").
 
@@ -786,6 +879,13 @@ damage, random modes), `app/src/lib/run-sim.ts` + `sim.worker.ts` (many random r
 worker), `app/src/components/calculator/sim-calc.ts` (which buffs of a build run, static
 input without them, effect list), `sim-result.tsx` (UI), tests in `app/tests/simulation.test.ts`.
 
+The result of the calculator is the simulation: the large DPS numbers, the split by source
+and the comparison A/B come from it (expected values by default; the random mode with N runs
+is a setting). The damage per hit (normal, crit, weakspot, both; per bullet or pellet) is a
+table from the formula. The average model is in the details as "without special mechanics",
+with the difference "special mechanics bring +X %" = simulated DPS / average sustained DPS − 1.
+Older builds stored a view setting (`sim.view`: "average" or "sim"); it is dropped.
+
 The average model (above) gives values per shot. The simulation plays a fight shot by shot
 over a time span (default 60 s) and runs the logic trees of the weapon trait, the mods and
 the armor. Effects that depend on the course of the fight come from the trees: stacks and
@@ -869,7 +969,8 @@ Runtime rules:
 - Random sources are per node (`buff:level#node`), so evenly spread outcomes do not interfere.
 
 Attributes: the trees' changes go into the same buckets as the static values (`bucketOf`,
-`bucketOfBase`; `value_type` 2 of a keyword base multiplier: percent of its `init_val`, e.g.
+`bucketOfBase`; changes against another enemy class or species than the target's do not count,
+`countsAgainst`; `value_type` 2 of a keyword base multiplier: percent of its `init_val`, e.g.
 Kumawink Bounce base 0.4 × 1.75). `hurt_deepen_rate` on the target = vulnerability. The
 trees read attributes as `init_val` + build bucket + changes; `cur_clip_left` and
 `weapon_magazine_size` come from the fight.
@@ -915,6 +1016,21 @@ Bullet Siphon (Weapon DMG per missing rounds, against a formula, 0.1 %); Pyrocla
 mechanics (total within 1 % of the average model over 30 full cycles); 60 s of Finale in less
 than 50 ms (about 5 ms in Node).
 
+### Target and status
+
+The simulation takes the target of the build (see "Target"): reduction and resistances are in
+every hit. The status of the weapon's keyword lasts from a proc for its duration; while it
+lasts, `vs.<status>` counts for the hits (the damage values are recomputed when the status
+starts or ends). Statuses of the target section count all the time. `SimResult.statusShare`:
+the share of the fight with each status.
+
+### Performance
+
+The calculator recomputes the simulation after every input, 120 ms after the last one (fast
+typing runs it once). A run of 60 s takes a few milliseconds (Finale: about 5 ms in Node);
+more than 600 run-seconds (random mode with many runs) go to a web worker. Builds of the
+comparison are simulated when they change.
+
 ### Modes
 
 - Expected values (default): chances use a low-discrepancy sequence per random source
@@ -953,5 +1069,5 @@ than 50 ms (about 5 ms in Node).
 2. The HP / Psi Intensity bonus of hides: find the numbers (server side?) or check in game.
 3. Simulation: own damage nodes of the traits (`NodeAttack`), traps (Fortress Warfare),
    kills and target switches as options.
-4. Damage formula: the target as an option (enemy class, species, damage reduction,
-   resistances); buckets for final DMG and DMG against a target with a status.
+4. Target: resistances of single enemies from their buffs (`init_buff_dict`), part DMG
+   (E71–E73) with a body part choice, shields (fields).
