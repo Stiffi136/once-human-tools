@@ -44,8 +44,14 @@ Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 `/de/...`. The app is made for desktop screens (1024 px and wider): the game runs on a
 desktop PC.
 
-The calculator page goes from left to right: weapon, mods, armor (with the hide of each
-part), cradle overrides, the target and manual bonuses in the left column, the result in the right column (always in view). A build can be saved under a
+The calculator page goes from left to right: weapons, mods, armor (with the hide of each
+part), cradle overrides, the target and manual bonuses in the left column, the result in the right column (always in view).
+The weapon section has three tabs: the main weapon, a secondary weapon (any gun, with its own
+weapon mod) and a melee weapon, each with a switch "use". With them the simulation switches
+weapons, automatically with the best plan it finds or with the user's plan (for example: mark the
+target with AWS.338 - Bullseye, back to the main weapon; Fortress Warfare with the Long Axe before
+the fight), and shows the damage by weapon and the switches (see
+[research notes](docs/research.md#weapon-swap)). A build can be saved under a
 name, and two builds can be compared (the result shows the difference to build B). The
 target (training dummy, normal, elite, leader, boss; species; status; DMG reduction and
 resistances) decides which bonuses count (see [research notes](docs/research.md#target)).
@@ -70,10 +76,10 @@ The data code in `app/src/lib/` has no framework dependency:
 | `folder.ts` | folder access (File System Access API or `webkitdirectory`) |
 | `data.ts` | `table(name)`, `translator(lang)`, `localize()`, `iconUrl(name)` for the UI |
 | `icons.ts` | weapon and mod icons from the resource archives (PVR/DXT5 to PNG) |
-| `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets |
+| `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets, switch times; melee weapons |
 | `damage.ts` | damage model: hits, keyword damage, averages, burst and sustained DPS |
 | `target.ts` | the target: enemy classes, species, statuses, presets, which bonuses count |
-| `sim-tree.ts`, `simulation.ts`, `run-sim.ts`, `sim.worker.ts` | combat simulation: logic tree interpreter, a fight shot by shot, Monte Carlo runs in a worker |
+| `sim-tree.ts`, `simulation.ts`, `run-sim.ts`, `sim.worker.ts` | combat simulation: logic tree interpreter, a fight shot by shot (with weapon switches and the search for the best plan), Monte Carlo runs in a worker |
 | `mods.ts` | mods: slots, levels, sub-attributes, core effects, shiny effects |
 | `buff-effects.ts` | mod effects evaluated from the buff logic trees |
 | `keywords.ts` | weapon trait keywords (Shrapnel, Burn, ...): base values, triggers |
@@ -82,7 +88,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `cradle.ts` | cradle overrides (8 slots): texts, effects, weapon-type checks |
 | `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
 | `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
-| `builds.ts` | builds, saved builds and inventory: data, `localStorage` (with migration), export / import |
+| `builds.ts` | builds (with secondary and melee weapon and the plan of the switches), saved builds and inventory (also melee weapons): data, `localStorage` (with migration), export / import |
 
 Deployment: `.github/workflows/deploy.yml` builds and publishes the site on every push
 to `main` (repository settings: Pages, source "GitHub Actions").
@@ -121,7 +127,8 @@ mark), and the core effect text of the mods.
 
 **Check:** `app/tests/browser/slot-panels-check.js` fills the slots of the mod, armor and cradle
 panels with different items, switches back and forth and compares every panel with a fresh page
-that has only this slot filled. Start it like this (own port, never 5174):
+that has only this slot filled; then it chooses the main, secondary and melee weapon (and the
+secondary's mod) and compares the weapon tabs with fresh pages. Start it like this (own port, never 5174):
 
 ```bash
 cd app && BASE_PATH=/once-human-tools/ npm run build
@@ -140,6 +147,7 @@ const code = await (await fetch("/once-human-tools/_slot-check.js")).text();
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('setup');")); // fills the slots, about 30 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('switch');")); // [{ name, ok, detail }], about 35 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('replace');")); // new items in the same slots
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('weapons');")); // weapon tabs, about 60 s
 ```
 
 All results must have `ok: true`. A failed result names the panel, the slot and the first text that

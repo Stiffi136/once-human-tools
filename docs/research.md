@@ -931,6 +931,7 @@ hit", cooldowns, "a weakspot hit always triggers", extra triggers.
    mod and armor buffs) are added to the player and run their entry flow. Then the player
    enters the state "weapon switch" once (`StateAction.HOLD_CHANGE` 45: the player draws the
    weapon; assumption): Weapon Symphony and the Phantasmal sub-attributes start their course.
+   With a secondary or melee weapon the fight has real switches (see "Weapon swap").
 2. Shot: the magazine loses a bullet (event `cur_clip_left` changed), then "shot fired"
    (`shoot_once_checker`). Hit or miss (hit rate), weakspot (weakspot rate), crit.
 3. Weapon damage of the shot with the values of this moment (`computeDamage` with the bucket
@@ -978,7 +979,8 @@ Checkers: `attack_checker` and the hit nodes (`check_args`: `keyword` + `keyword
 `buff_stack_checker`, `bb_data_checker`, `keyword_event_checker`, `custom_event_checker`,
 `unit_prototype_checker`, `target_buff_tag_checker`, `buff_tag_type_checker`, `state_checker`,
 `attr_value_checker` / `attr_percent_comp_checker` (assumed character state, see below);
-`kill_checker` and `enter_state_checker` never fire.
+`kill_checker` never fires, `enter_state_checker` only for the weapon switch (state 45; "leave"
+and `state_checker` of state 45 and `switch_gun_checker` only in a fight with switches).
 
 Enums from the scripts: `OpType` (`dcs_extend/checker/common`) GE 0, LE 1, GREATER 2, LESS 3,
 EQUAL 4, NE 5 (Finale: `cur_clip_left` LESS 1 = the last bullet was fired, EQUAL 1 = one
@@ -1122,8 +1124,9 @@ comparison are simulated when they change.
 - A training dummy: one target that does not die (no kill events), no character states
   (aiming, airborne) except one weapon switch at the start, full health / stamina / sanity,
   no shield, no diseases. Effects behind these are assumptions with the user's uptime.
-- The weapon switch at the start is the only one: Weapon Symphony stays at its end value
-  (+4 % / +10 %) after 6 s. Switching back and forth during a fight is not simulated.
+- Without a secondary or melee weapon the weapon switch at the start is the only one: Weapon
+  Symphony stays at its end value (+4 % / +10 %) after 6 s. With them the simulation switches
+  weapons as the plan says (see "Weapon swap").
 - The evenly spread outcomes of the expected mode are not the mean of random fights when an
   effect needs several triggers in a row: Finale 1,197 (expected) vs 1,349 (random mean).
   Use the random mode for such traits.
@@ -1143,11 +1146,145 @@ comparison are simulated when they change.
 - `NodeWeaponEffect` counts per weapon type (`weapon_max_times` keys 0, 2, 5) with the
   weapon's `weapon_type`; the mapping is not checked.
 
+## Weapon swap
+
+Code: `app/src/lib/simulation.ts` (`SimLoadout`, `SwapPlan`, `searchPlans`, the fight in
+`runOnce`), `app/src/lib/sim-tree.ts` (switch state, `switchEnds`, `switch_gun_checker`, traps of
+the melee keyword), `app/src/components/calculator/sim-calc.ts` (`loadoutPlan`),
+`loadout-panel.tsx` + `swap-texts.ts` (UI), `sim-result.tsx` (plan strip, damage by weapon), tests
+in `app/tests/weapon-swap.test.ts`.
+
+A build can have a secondary weapon (any gun, with its own weapon mod) and a melee weapon, each
+with a switch "use". Both off (the default, and every build of older versions): the fight is the
+one of older versions, the numbers do not change (checked for all 99 guns with a weapon mod).
+
+### Data
+
+| Value | Source |
+|---|---|
+| time of a switch | `hand_hold_utility.get_hold_change_behavior_runtime_dict`: `unequip_gun_time` of the old gun (TakeBack) + `equip_gun_time` of the new one (TakeOut), each divided by (1 + `weapon_holster_speed_add_rate` / `weapon_draw_speed_add_rate`); the `independent_*` times (1.2 × longer) are used for a draw from empty hands. Melee: `equip_posture_data[item_data.posture]` `change_take_in_time` / `change_take_out_time` (Long Axe 0.36 / 0.5 s) |
+| example | SN700 - Finale 0.2271 s put away, 0.55265 s draw; AWS.338 - Bullseye 0.22 / 0.53 s: a switch Finale → AWS 0.76 s |
+| a shot before a switch | `shoot_back_swing_time` (Finale 0.3 s, AWS 0.26 s), at most the shot interval |
+| the switch state | `StateAction.HOLD_CHANGE` 45: `enter_state_checker` with `enter_state` true fires when a switch starts, false when the next weapon is drawn; `state_checker` (`in_state`) is true during the switch |
+| buffs that end on a switch | `buff_data.buff_params.destroy_condition_list` with `DestroyCondition.SWITCH_GUN` 9 (`dcs_extend/component/buff/buff_const`: DYING 1, DIE 2, BE_HIT 3, HURT 4, SHOOT 5, STEALTH 6, ATTACK 7, ATTACK_EMPTY 8, SWITCH_GUN 9, REVIVE 10, EXIT_COSPLAY 11; event `on_switch_gun`): 39 buff records, e.g. Reverb 354508010 (Finale), 354508020/030, Shield Breaker and Brutal Strike sub-buffs, Rifle / Shotgun DMG Transformation |
+| trees that react to a switch | `enter_state_checker` state 45: 37 trees on "enter" (Weapon Symphony, Momentum Up, Three Strikes, Deadshot, Precision Charge, Elemental Resonance, the Phantasmal top and shoe mods, Hit Bonus 354503100 of AWS.338 - Bullseye: "switching weapons removes half the stacks"), 16 on "leave" (AWS.338 - Bullseye: the first hit after the draw marks; Raining Cash; Sandstorm); `state_checker` state 45: Finale (dispels Reverb 354508010/020/030); `switch_gun_checker`: 9 trees (Fateful Strike and non-player buffs; params `hold_gun_type`, `is_cur_gun`, `take_gun_time_type`, `time` not decoded: true at the switch) |
+| bound to the held weapon | `CompSkillMgrPlayer._on_hold_item_change` → `equip_skills` / `unload_skills`: the passive skills (trait buffs) of the item in hand are cast with its `hold_item_id` and destroyed when it is put away (`_remove_buff_imp`; `passive_skill_data.buff_switch_type` 2 pauses instead, only Pyroclasm Starter) |
+
+Counted with the trees of the game version svn 2464723: 5 weapon traits react to a switch
+(Finale: state + destroy; AWS.338 - Bullseye: enter + leave; Raining Cash, Sandstorm: leave;
+Firey Trees and Silver Flowers: destroy) and 102 mods (26 effects in their variants: Weapon
+Symphony, Momentum Up, Three Strikes, Deadshot, Precision Charge, Elemental Resonance, 10 top and
+8 shoe Phantasmal mods; all "enter").
+
+### Course of a fight with switches
+
+1. Before the fight (melee, if the plan has heavy attacks): the melee weapon is drawn, its trait
+   runs; each heavy attack is a melee hit (`formula_attack_type` 1, `sub_melee_attack_type` 2) and
+   the custom event `axe_field` (the heavy attack behaviour sends it, `melee_heavy_attack`); then the
+   switch to the first gun, which ends at t = 0. Damage before t = 0 is `SimResult.preFight`, not in
+   the total or the DPS.
+2. The first gun is drawn at t = 0 (switch state enter and leave): the main weapon, or the
+   secondary if the plan opens with it. Common roots (armor, armor mods, cradle, hides) run from
+   the start; the roots of a weapon (its trait and its weapon mod) run only while it is in hand.
+3. A switch: enter the switch state (trees react), event `switch`, the buffs with SWITCH_GUN end,
+   the roots of the old weapon end (their tasks and changes; buffs they cast stay unless the data
+   ends them); a reload in progress is cancelled. After the switch time the new weapon's roots
+   start and the switch state ends.
+4. Each gun keeps its magazine; a holstered gun does not reload. Back with an empty magazine:
+   the reload starts then.
+5. Statuses on the target (Burn stacks, Frost Vortex traps, the mark) and Fortress Warfare stay
+   over a switch and tick with the values of the weapon that made them. The mark of any weapon
+   raises the vulnerability of every hit; Fortress Warfare (an area on the player) gives every
+   gun its Weapon DMG.
+
+The result shows the weapons in hand, the switches, the windows of the statuses and Fortress
+Warfare (strip below the DPS chart), the damage by weapon, the DPS with only the main weapon, and
+which switches ended buffs (`SimSwap.reset`: buff, stacks before and after).
+
+### The plan
+
+`SwapPlan`: heavy attacks before the fight (0–3), shots of the secondary at the start, "until the
+status of its keyword is on the target", again when that status ends in less than x s (or never),
+shots per phase, and "the secondary's magazine first when the main magazine is empty". After a
+phase that did not put the status on the target, no new phase for 3 s (`REFRESH_RETRY`).
+
+Manual: the user's plan. Automatic: `searchPlans` runs plans with expected values (one run each)
+and takes the one with the most damage: a few starting plans (main only; mark at the start and
+1 s before it ends; one heavy attack), then one setting after the other (coordinate search:
+heavy attacks 0–3, opening shots 0–3, refresh never / 0 / 1 / 2 / 4 s, shots 1–3, until status
+yes/no, instead of reloading yes/no) until nothing improves, at most 80 plans; a plan must be 0.01 %
+better (ties keep the simpler one). Deterministic. Typical: 13–23 plans, 50–200 ms in Node for
+60 s; the browser runs it in the web worker. The DPS with only the main weapon is a run of the
+same fight without switches (`SimPlanResult.baselineDps`).
+
+Examples (T5, ★1, no mods or armor, 30 % weakspot hits, 60 s, expected values; secondary
+AWS.338 - Bullseye, melee Long Axe; automatic plan):
+
+| Main weapon | only main | + Bullseye mark | + Long Axe | both |
+|---|---|---|---|---|
+| KAM - Pioneer | 1,660 | 1,764 (+6.3 %) | 1,747 (+5.2 %) | 1,855 (+11.7 %) |
+| SN700 - Finale | 1,197 | 1,344 (+12.3 %) | 1,251 (+4.5 %) | 1,397 (+16.7 %) |
+| ACS12 - Pyroclasm Starter (+1,000 Psi Intensity) | 2,502 | 2,569 (+2.7 %) | 2,588 (+3.4 %) | 2,668 (+6.6 %) |
+
+The mark plan: one AWS shot at the start (the first hit after the draw always marks), again when
+the mark has less than 1 s left. The Long Axe plan: 2 heavy attacks (2 stacks of Crit Rate +8 %,
+15 s; the first one makes the Fortress Warfare area 1 s later, 5.11 s, about 3.7 s of it in the
+fight); one heavy attack gives Fortress Warfare until about 5.2 s but one Crit stack. Finale with
+every hit on a weakspot: 4,005 DPS only main, 4,439 with the automatic plan; a manual plan that
+marks again 6 s before the mark ends switches in the middle of the magazine, loses the Reverb
+stacks every time and falls to 1,831 DPS.
+
+### Assumptions and open points
+
+- Weapon mods (the weapon slot) and their sub-attributes belong to their gun: the static values
+  of a gun are the build with its own weapon mod; armor, armor mods, cradle, hides and the manual
+  bonuses count for every gun. The cradle is checked with each gun's weapon type.
+- The roots of a weapon are removed and added again (a new entry flow) on each switch; only
+  Pyroclasm Starter (`buff_switch_type` 2) would be paused in the game.
+- `switch_gun_checker` is true at each switch; its parameters are not decoded.
+- No reload while holstered, a switch cancels a reload, the magazine stays (not checked in
+  the game).
+- A shot can be followed by a switch after `shoot_back_swing_time`.
+- The melee weapon is used only before the fight (a heavy attack during the fight costs about
+  2–3 s of switching and attacking for 5 s of +20 %: not offered). The time between heavy attacks
+  (1.5 s) and from the draw to the first hit (1 s) are assumptions (the animations are not in the
+  tables).
+- The player stands in the Fortress Warfare area (2 m) for its whole duration.
+- The first gun is drawn at t = 0 without a switch time.
+
+## Melee weapons
+
+Code: `app/src/lib/weapons.ts` (`loadMeleeWeapons`), tests in `app/tests/weapons.test.ts`.
+
+| Value | Source |
+|---|---|
+| list | `gun_blueprint_data` with `blueprint_template_no` 10 and `weapon_prototype_data[prototype_no].weapon_type` 9, no `gun_base_params_data` record; test items (no `corr_forge_lv`, or 测试 "test" in the name) left out: 22 weapons |
+| damage per tier | `equip_origin_data[equip_origin_id].gun_preset_attack` (Long Axe 216 / 332 / 531 / 830 / 1,262) |
+| stars | `gun_blueprint_attr_data[(bp, star)]`: `preset_attack_radio` (×1.0 … ×1.223), crit rate 5 %, crit DMG 25 %, weakspot DMG 20 % |
+| attack factors | `close_weapon_data[item].close_weapon_type` → `melee_skill_rate_index_data[(type, step)].skill_rate`: `atk_01`… light combo, `atk_h` heavy, `atk_d` dash (Long Axe, type 4: 1.2 / 1.2 / 1.3 / 1.5, heavy 2.5) |
+| attack types | `melee_type_data`: 1 combo, 2 heavy, 3 dash, 4 backstab (`sub_melee_attack_type` of the hit checkers); `tag_melee_data`: 1 cut, 2 blunt |
+| speed, reach | `equip_origin_data` `melee_attack_speed`, `melee_attack_range` (texts: "Slow", "Far"); no times in the tables |
+| trait | `passive_skill_data[fixed_skill_code]` as for guns: Long Axe "Hack Rage" (Fortress Warfare 305), Warning Sign "Avalanche" (The Bull's Eye 304, light combos 2 and 3), Torch (Burn), Stun Baton (Power Surge), Frozen Northern Pike (Frost Vortex), several Blunt DMG (310) |
+| mods | the general weapon mods (`mod_apply_range_data` 14xx) list type 10 (melee) too, 1109 / 1112 are melee-only ranges without mods; the calculator offers no melee mod |
+
+Fortress Warfare of the Long Axe (tree `buff_590001900`): a heavy hit casts 599002200 on the
+player (Crit Rate +8 % × stacks, Melee Swing Speed +5 %, up to 3 stacks, 15 s, one stack less at
+the end), and the custom event `axe_field` with no cooldown buff 599003700 (10 s) casts 599000200:
+after 1 s `NodeBuffCreateTrap` with 110600000 (the Fortress Warfare area, 5.11 s). Allies inside
+get 110600100 every 0.5 s (0.6 s life): `attack_type_dam_add_rate_remote` (Weapon DMG of guns) and
+`_melee` = `keyword_base_multiplier_armed` (0.2) × stacks. The simulation takes the trap of a
+melee keyword as a proc (Weapon DMG +20 % for 5.11 s for every gun); traps of gun traits stay as
+before (the chance of the average model).
+
+The melee damage is rough: Attack of the tier × star × heavy factor, with the weapon's crit values
+and the build's crit bonuses, through the damage formula as a bullet (attack type remote, no
+Weapon DMG); melee DMG bonuses are not counted. It is shown apart (before the fight).
+
 ## Next steps
 
 1. Calibrations, deviations from the game data instead of manual bonuses.
 2. The HP / Psi Intensity bonus of hides: find the numbers (server side?) or check in game.
-3. Simulation: own damage nodes of the traits (`NodeAttack`), traps (Fortress Warfare),
-   kills and target switches as options.
+3. Simulation: own damage nodes of the traits (`NodeAttack`), traps of gun traits (Fortress
+   Warfare), kills and target switches as options; melee attacks during the fight.
 4. Target: resistances of single enemies from their buffs (`init_buff_dict`), part DMG
    (E71–E73) with a body part choice, shields (fields).
