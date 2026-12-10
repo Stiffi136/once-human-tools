@@ -40,6 +40,12 @@
  *      starts with an empty cradle). "deviation" runs the deviation part alone (about 30 s; with
  *      a weapon in the build it also checks the result row of the deviation's own hits).
  *
+ * Calibrations ("calib", also in "all" after "weapons"): a blueprint on the main and the secondary
+ * weapon (chooses weapons if the build has none), another sub-attribute and the lowest roll, tab
+ * switches, each compared with a fresh page; the inventory item keeps the calibration; "Remove".
+ * Food ("food"): search, the drink filter, a food and a drink, a second food replaces the first,
+ * the Chef switch (two foods), "Use food" off and on; the cards compared with a fresh page.
+ *
  * Use a test origin (own port): the check overwrites the current build.
  */
 async function slotPanelsCheck(step = "all") {
@@ -1250,6 +1256,388 @@ async function slotPanelsCheck(step = "all") {
     );
   };
 
+  // ---- calibrations (the weapon tabs "Main weapon" and "Secondary weapon")
+  const calibState = (slot) => {
+    const b = JSON.parse(localStorage.getItem(KEY)).build;
+    return slot === "main" ? b.calib : b.loadout.secondary.calib;
+  };
+  const calibPanel = (doc, slot) =>
+    section(doc, WEAPONS)?.querySelector(`[data-calib-panel="${slot}"]`);
+  const calibSignature = (doc, slot) => {
+    const c = calibPanel(doc, slot);
+    if (!c) return null;
+    const x = c.cloneNode(true);
+    for (const n of x.querySelectorAll("q\\:template")) n.remove();
+    return signatureOf(x);
+  };
+  const setSelect = async (sel, value) => {
+    sel.value = value;
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(500);
+  };
+  const setRange = async (el, value) => {
+    el.value = String(value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(500);
+  };
+  /** The calibration panel of a weapon tab in a fresh page (first view: not stale). */
+  const calibTruth = async (tab, slot) => {
+    const stored = localStorage.getItem(KEY);
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+    document.body.appendChild(frame);
+    try {
+      await new Promise((r) => {
+        frame.onload = r;
+        frame.src = location.href;
+      });
+      const doc = frame.contentDocument;
+      await waitFor(
+        () => weaponTabs(doc).length === 3,
+        "tabs in the fresh page",
+      );
+      weaponTabs(doc)[tab].click();
+      const print =
+        JSON.parse(stored).build[slot === "main" ? "calib" : "loadout"];
+      const want = slot === "main" ? print.print : print.secondary.calib.print;
+      await waitFor(
+        () =>
+          calibPanel(doc, slot)?.dataset.calibPrint === want &&
+          (!want || calibPanel(doc, slot).querySelector("[data-calib-card]")),
+        `calibration ${slot} in the fresh page`,
+      );
+      await sleep(1200);
+      return calibSignature(doc, slot);
+    } finally {
+      frame.remove();
+      localStorage.setItem(KEY, stored);
+    }
+  };
+  const visitCalibrations = async (label) => {
+    const name = (x) => `${label}: calibration: ${x}`;
+    let b = JSON.parse(localStorage.getItem(KEY)).build;
+    if (!b.weaponId || !b.loadout.secondary.weaponId) {
+      await setupWeapons(0);
+      await setUse(true);
+      b = JSON.parse(localStorage.getItem(KEY)).build;
+    }
+    // main weapon: the first general blueprint, then another sub-attribute and the lowest roll
+    await weaponTab(0);
+    const sel = await waitFor(
+      () =>
+        calibPanel(document, "main")?.querySelector(
+          "select[data-calib-select]",
+        ),
+      "calibration select of the main weapon",
+    );
+    const opts = [...sel.querySelectorAll("optgroup option")].map(
+      (o) => o.value,
+    );
+    check(
+      name("the main weapon has blueprints of its type"),
+      opts.length > 0,
+      opts.length,
+    );
+    await setSelect(sel, opts[0]);
+    const s1 = calibState("main");
+    const card = calibPanel(document, "main").querySelector(
+      "[data-calib-card]",
+    );
+    const attack = calibPanel(document, "main").querySelector(
+      "input[data-calib-attack]",
+    );
+    check(
+      name("blueprint chosen: stored, card, Attack roll at its maximum"),
+      s1.print === opts[0] &&
+        !!card &&
+        !!attack &&
+        attack.value === attack.max &&
+        s1.attack === null,
+      `${JSON.stringify(s1)} roll ${attack?.value}/${attack?.max}`,
+    );
+    const t1 = await calibTruth(0, "main");
+    check(
+      name("main: matches a fresh page"),
+      !diff(calibSignature(document, "main"), t1),
+      diff(calibSignature(document, "main"), t1),
+    );
+    const subSel = calibPanel(document, "main").querySelector(
+      "select[data-calib-sub]",
+    );
+    const subs = [...subSel.options].map((o) => o.value);
+    await setSelect(subSel, subs[subs.length - 1]);
+    await setRange(
+      calibPanel(document, "main").querySelector("input[data-calib-attack]"),
+      calibPanel(document, "main").querySelector("input[data-calib-attack]")
+        .min,
+    );
+    const s2 = calibState("main");
+    check(
+      name("sub-attribute and roll are stored"),
+      s2.sub === subs[subs.length - 1] &&
+        Math.abs(
+          s2.attack -
+            Number(
+              calibPanel(document, "main").querySelector(
+                "input[data-calib-attack]",
+              ).min,
+            ),
+        ) < 1e-9,
+      JSON.stringify(s2),
+    );
+    const t2 = await calibTruth(0, "main");
+    check(
+      name("main changed: matches a fresh page"),
+      !diff(calibSignature(document, "main"), t2),
+      diff(calibSignature(document, "main"), t2),
+    );
+    // secondary weapon: the last blueprint of its list
+    await weaponTab(1);
+    const sel2 = await waitFor(
+      () =>
+        calibPanel(document, "secondary")?.querySelector(
+          "select[data-calib-select]",
+        ),
+      "calibration select of the secondary weapon",
+    );
+    const opts2 = [...sel2.querySelectorAll("optgroup option")].map(
+      (o) => o.value,
+    );
+    await setSelect(sel2, opts2[opts2.length - 1]);
+    const t3 = await calibTruth(1, "secondary");
+    check(
+      name("secondary: stored, matches a fresh page"),
+      calibState("secondary").print === opts2[opts2.length - 1] &&
+        !diff(calibSignature(document, "secondary"), t3),
+      diff(calibSignature(document, "secondary"), t3),
+    );
+    // switch back and forth: each tab shows its own calibration
+    const bad = [];
+    for (const [tab, slot, t] of [
+      [0, "main", t2],
+      [1, "secondary", t3],
+      [0, "main", t2],
+      [1, "secondary", t3],
+    ]) {
+      await weaponTab(tab);
+      await sleep(500);
+      const d = diff(calibSignature(document, slot), t);
+      if (d) bad.push(`${slot}: ${d}`);
+    }
+    check(
+      name("4 tab switches match a fresh page"),
+      !bad.length,
+      bad.slice(0, 2).join(" | "),
+    );
+    // the comparison shows the calibration of build B (the build itself as B)
+    // the inventory keeps the calibration of the main weapon
+    await weaponTab(0);
+    const inv = () =>
+      JSON.parse(localStorage.getItem("oh-inventory-v1") ?? "[]");
+    const before = inv().length;
+    const invBtn = section(document, WEAPONS).querySelector(
+      "[q\\:slot=actions] button, header button",
+    );
+    const addBtn = [
+      ...section(document, WEAPONS).querySelectorAll("header button"),
+    ].find((x) =>
+      /inventory/i.test(x.getAttribute("aria-label") || x.title || ""),
+    );
+    (addBtn || invBtn)?.click();
+    await sleep(800);
+    const added = inv().find(
+      (x) =>
+        x.kind === "weapon" &&
+        x.weaponId === JSON.parse(localStorage.getItem(KEY)).build.weaponId &&
+        x.calib,
+    );
+    check(
+      name("the inventory keeps the weapon with its calibration"),
+      inv().length >= before &&
+        !!added &&
+        added.calib.print === calibState("main").print,
+      JSON.stringify(added ?? inv().slice(-1)),
+    );
+    // remove
+    calibPanel(document, "main").querySelector("[data-calib-remove]").click();
+    await sleep(500);
+    check(
+      name("remove: none stored, no card"),
+      calibState("main").print === "" &&
+        !calibPanel(document, "main").querySelector("[data-calib-card]"),
+      JSON.stringify(calibState("main")),
+    );
+  };
+
+  // ---- food and drinks (section "Food and drinks")
+  const FOOD = "Food and drinks";
+  const foodSec = (doc) => section(doc, FOOD);
+  const foodState = () =>
+    JSON.parse(localStorage.getItem(KEY) ?? "{}").build?.food ?? {
+      on: true,
+      chef: false,
+      items: [],
+    };
+  const foodSignature = (doc) => {
+    const list = foodSec(doc)?.querySelectorAll(
+      "[data-food-card], [data-food-empty], [data-food-total]",
+    );
+    if (!list) return null;
+    const box = document.createElement("div");
+    for (const n of list) box.appendChild(n.cloneNode(true));
+    for (const n of box.querySelectorAll("[title]"))
+      if (/simulation/i.test(n.getAttribute("title") || "")) n.remove();
+    for (const n of box.querySelectorAll("q\\:template")) n.remove();
+    document.body.appendChild(box);
+    try {
+      return signatureOf(box);
+    } finally {
+      box.remove();
+    }
+  };
+  const foodTruth = async () => {
+    const stored = localStorage.getItem(KEY);
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+    document.body.appendChild(frame);
+    try {
+      await new Promise((r) => {
+        frame.onload = r;
+        frame.src = location.href;
+      });
+      const doc = frame.contentDocument;
+      const want = JSON.parse(stored).build.food.items.length;
+      await waitFor(
+        () =>
+          foodSec(doc)?.querySelector("[data-food-list] [data-food-item]") &&
+          foodSec(doc).querySelectorAll("[data-food-card]").length ===
+            Math.min(want, 4),
+        "food in the fresh page",
+      );
+      await sleep(1200);
+      return foodSignature(doc);
+    } finally {
+      frame.remove();
+      localStorage.setItem(KEY, stored);
+    }
+  };
+  const eat = async (id) => {
+    const btn = await waitFor(
+      () => foodSec(document).querySelector(`[data-food-item="${id}"]`),
+      `food item ${id}`,
+    );
+    btn.click();
+    await sleep(600);
+  };
+  const visitFood = async (label) => {
+    const name = (x) => `${label}: food: ${x}`;
+    await waitFor(
+      () =>
+        foodSec(document)?.querySelector("[data-food-list] [data-food-item]"),
+      "the food list",
+    );
+    for (const id of [...foodState().items]) {
+      const b = foodSec(document).querySelector(`[data-food-item="${id}"]`);
+      if (b) b.click();
+      await sleep(300);
+    }
+    // search and filter
+    const search = foodSec(document).querySelector("input[data-food-search]");
+    search.value = "crumbly";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(400);
+    const found = [
+      ...foodSec(document).querySelectorAll("[data-food-item]"),
+    ].map((x) => x.dataset.foodItem);
+    check(
+      name("search 'crumbly' finds Crumbly Bread"),
+      found.includes("30110345"),
+      found.join(","),
+    );
+    search.value = "";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    foodSec(document).querySelector('[data-food-filter="drink"]').click();
+    await sleep(400);
+    const kinds = new Set(
+      [...foodSec(document).querySelectorAll("[data-food-item]")].map(
+        (x) => x.dataset.foodItemKind,
+      ),
+    );
+    check(
+      name("filter 'drinks' shows only drinks"),
+      kinds.size === 1 && kinds.has("drink"),
+      [...kinds].join(","),
+    );
+    foodSec(document).querySelector('[data-food-filter="all"]').click();
+    await sleep(400);
+    // Crumbly Bread and a Whimsical Drink
+    await eat("30110345");
+    await eat("30110401");
+    check(
+      name("bread and drink: stored, two cards"),
+      foodState().items.join(",") === "30110345,30110401" &&
+        foodSec(document).querySelectorAll("[data-food-card]").length === 2,
+      foodState().items.join(","),
+    );
+    const t1 = await foodTruth();
+    check(
+      name("two items match a fresh page"),
+      !diff(foodSignature(document), t1),
+      diff(foodSignature(document), t1),
+    );
+    // a second food replaces the bread
+    await eat("30110303");
+    check(
+      name("a second food replaces the first (one food slot)"),
+      foodState().items.join(",") === "30110401,30110303" &&
+        !!foodSec(document).querySelector('[data-food-message="replaced"]'),
+      foodState().items.join(","),
+    );
+    const t2 = await foodTruth();
+    check(
+      name("replaced: matches a fresh page"),
+      !diff(foodSignature(document), t2),
+      diff(foodSignature(document), t2),
+    );
+    // the Chef class: two food slots
+    foodSec(document).querySelector("input[data-food-chef]").click();
+    await sleep(400);
+    await eat("30110345");
+    check(
+      name("Chef: two foods and a drink"),
+      foodState().chef === true &&
+        foodSec(document).querySelectorAll(
+          '[data-food-card][data-food-kind="food"]',
+        ).length === 2,
+      foodState().items.join(","),
+    );
+    const t3 = await foodTruth();
+    check(
+      name("Chef: matches a fresh page"),
+      !diff(foodSignature(document), t3),
+      diff(foodSignature(document), t3),
+    );
+    // the switch "Use food"
+    foodSec(document).querySelector("input[data-food-switch]").click();
+    await sleep(500);
+    check(
+      name("off: stored, the note"),
+      foodState().on === false &&
+        !!foodSec(document).querySelector("[data-food-off]"),
+      String(foodState().on),
+    );
+    foodSec(document).querySelector("input[data-food-switch]").click();
+    await sleep(500);
+    check(
+      name("on again"),
+      foodState().on === true &&
+        !foodSec(document).querySelector("[data-food-off]"),
+      String(foodState().on),
+    );
+  };
+
   try {
     if (step === "deviation" || step === "all")
       await visitDeviation("deviation");
@@ -1283,6 +1671,9 @@ async function slotPanelsCheck(step = "all") {
       await checkSegmented("weapons replaced");
     }
     // the buttons only (about 20 s): with the weapons of the last "weapons" step
+    // calibrations (with the main and the secondary weapon) and the food
+    if (step === "all" || step === "calib") await visitCalibrations("calib");
+    if (step === "all" || step === "food") await visitFood("food");
     if (step === "segmented") await checkSegmented("segmented");
     if (step === "armor-segmented") await checkArmorSegmented("segmented");
   } catch (e) {
