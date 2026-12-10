@@ -114,6 +114,7 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
   const kw = res?.r.keyword ?? null;
   const okw = o?.r.keyword ?? null;
   const p = v?.params ?? null;
+  const formulaVersion = res?.r.formula.version ?? 0;
   const hasKwDps = !!kw && kw.burstDps > 0;
   const kwShare =
     res && kw && res.r.totalBurstDps > 0
@@ -578,17 +579,46 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                 <summary class={summaryClass}>
                   <LuChevronRight class="size-3.5 transition-transform group-open:rotate-90" />
                   {t("calc.modelHeading@@How it is calculated")}
+                  <span class="text-muted-foreground/80 font-normal">
+                    ·{" "}
+                    {res.r.formula.source === "game"
+                      ? t("calc.formulaGame@@game formula v{{version}}", {
+                          version: formulaVersion,
+                        })
+                      : t(
+                          "calc.formulaBuiltin@@built-in formula v{{version}}",
+                          {
+                            version: formulaVersion,
+                          },
+                        )}
+                  </span>
                 </summary>
                 <div class="text-muted-foreground flex flex-col gap-2 pb-1 text-xs text-pretty">
                   <p>
+                    {res.r.formula.source === "game"
+                      ? t(
+                          "calc.formulaGameHint@@The damage formula comes from the game data (formula_data/damage_formula, version {{version}}): the calculator evaluates the game's formula graph.",
+                          { version: formulaVersion },
+                        )
+                      : t(
+                          "calc.formulaBuiltinHint@@The game data has no usable damage formula (extracted with an older app version?): the calculator uses its built-in copy of the game formula (version {{version}}). Read the game files again to use the formula of your game version.",
+                          { version: formulaVersion },
+                        )}
+                  </p>
+                  <p>
                     {t(
-                      "calc.model@@Model: Damage × (1 + Attack %) × (1 + Weapon DMG) × (1 + DMG vs enemy type) × (1 + Crit DMG + Weakspot DMG + Vulnerability). Crit and weakspot are additive. The model is based on community tests, not on the game code. Mods, armor and the weapon trait's keyword are included; the DPS values include the keyword damage.",
+                      "calc.model@@Hit = attack value × (1 + Weapon DMG or Status DMG) × (1 + keyword DMG) × (1 + Elemental DMG) × (1 + Crit DMG + Weakspot DMG) × (1 + DMG vs enemy type) × falloff × (1 + Vulnerability). Crit and weakspot are additive; Vulnerability is a factor of its own. Bullets: Damage × (1 + Attack %), with Weapon DMG. Mods, armor, hides, the cradle and the weapon trait's keyword are included; the DPS values include the keyword damage.",
+                    )}
+                  </p>
+                  <p>
+                    {t(
+                      "calc.target@@Target: a training dummy (no damage reduction, no resistances, body part ×1). DMG vs enemy type counts for the enemy class with the highest bonus.",
                     )}
                   </p>
                   {p && (
                     <p>
                       {t(
-                        "calc.kw.model@@Keyword values come from the game data (keyword buffs, character attributes, weapon trait). Formulas: status DMG = Psi Intensity × base × (1 + Status DMG) × (1 + Elemental DMG) × (1 + keyword DMG); Shrapnel and Bounce = Attack × base × (1 + Weapon DMG) × (1 + keyword DMG) with crit and weakspot. Stacks and uptime are averages. Not verified in the game.",
+                        "calc.kw.model@@Keyword values come from the game data (keyword buffs, character attributes, weapon trait). Status damage (Burn, Power Surge, Frost Vortex, Unstable Bomber): attack value = Psi Intensity × base, with Status DMG and Elemental DMG, no weakspot, crit only if the keyword can crit. Shrapnel and Bounce: attack value = Attack × base, with Weapon DMG, crit and weakspot. Stacks and uptime are averages. Not verified in the game.",
                       )}
                     </p>
                   )}

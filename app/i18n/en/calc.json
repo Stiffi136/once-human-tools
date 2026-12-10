@@ -114,6 +114,10 @@
     "filterRarity": "Rarity",
     "filterType": "Type",
     "fireRate": "Fire rate",
+    "formulaBuiltin": "built-in formula v{{version}}",
+    "formulaBuiltinHint": "The game data has no usable damage formula (extracted with an older app version?): the calculator uses its built-in copy of the game formula (version {{version}}). Read the game files again to use the formula of your game version.",
+    "formulaGame": "game formula v{{version}}",
+    "formulaGameHint": "The damage formula comes from the game data (formula_data/damage_formula, version {{version}}): the calculator evaluates the game's formula graph.",
     "group": {
       "target": "Target",
       "weapon": "Weapon damage"
@@ -169,7 +173,7 @@
       "inputs": "Keyword and status damage",
       "keywordDmg": "Keyword DMG",
       "keywordDmgOf": "{{name}} DMG",
-      "model": "Keyword values come from the game data (keyword buffs, character attributes, weapon trait). Formulas: status DMG = Psi Intensity × base × (1 + Status DMG) × (1 + Elemental DMG) × (1 + keyword DMG); Shrapnel and Bounce = Attack × base × (1 + Weapon DMG) × (1 + keyword DMG) with crit and weakspot. Stacks and uptime are averages. Not verified in the game.",
+      "model": "Keyword values come from the game data (keyword buffs, character attributes, weapon trait). Status damage (Burn, Power Surge, Frost Vortex, Unstable Bomber): attack value = Psi Intensity × base, with Status DMG and Elemental DMG, no weakspot, crit only if the keyword can crit. Shrapnel and Bounce: attack value = Attack × base, with Weapon DMG, crit and weakspot. Stacks and uptime are averages. Not verified in the game.",
       "needPsi": "Status DMG needs Psi Intensity: choose armor parts with Psi Intensity or enter it under Bonuses.",
       "noKeyword": "This trait has no keyword the calculator knows; its effects are not included.",
       "perProc": "DMG per trigger",
@@ -278,7 +282,7 @@
       "total": "All mods:",
       "totalNone": "no bonuses yet"
     },
-    "model": "Model: Damage × (1 + Attack %) × (1 + Weapon DMG) × (1 + DMG vs enemy type) × (1 + Crit DMG + Weakspot DMG + Vulnerability). Crit and weakspot are additive. The model is based on community tests, not on the game code. Mods, armor and the weapon trait's keyword are included; the DPS values include the keyword damage.",
+    "model": "Hit = attack value × (1 + Weapon DMG or Status DMG) × (1 + keyword DMG) × (1 + Elemental DMG) × (1 + Crit DMG + Weakspot DMG) × (1 + DMG vs enemy type) × falloff × (1 + Vulnerability). Crit and weakspot are additive; Vulnerability is a factor of its own. Bullets: Damage × (1 + Attack %), with Weapon DMG. Mods, armor, hides, the cradle and the weapon trait's keyword are included; the DPS values include the keyword damage.",
     "modelHeading": "How it is calculated",
     "noData": "Read it once from your game folder. After that the calculator works in this browser, also without the folder.",
     "noDataNote": "It takes a few seconds. Nothing is uploaded: the data stays in your browser.",
@@ -363,6 +367,7 @@
     "sustainedDps": "Sustained DPS",
     "sustainedHint": "Damage per second over full cycles of magazine and reload. Weapon and keyword together.",
     "sustainedShort": "Sustained",
+    "target": "Target: a training dummy (no damage reduction, no resistances, body part ×1). DMG vs enemy type counts for the enemy class with the highest bonus.",
     "tier": "Tier",
     "toData": "Read game data",
     "vulnerability": "Vulnerability",

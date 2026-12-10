@@ -114,6 +114,10 @@
     "filterRarity": "Seltenheit",
     "filterType": "Typ",
     "fireRate": "Feuerrate",
+    "formulaBuiltin": "eingebaute Formel v{{version}}",
+    "formulaBuiltinHint": "Die Spieldaten enthalten keine verwendbare Schadensformel (mit einer älteren App-Version eingelesen?): Der Rechner nutzt seine eingebaute Kopie der Spielformel (Version {{version}}). Lies die Spieldateien erneut ein, um die Formel deiner Spielversion zu nutzen.",
+    "formulaGame": "Spielformel v{{version}}",
+    "formulaGameHint": "Die Schadensformel stammt aus den Spieldaten (formula_data/damage_formula, Version {{version}}): Der Rechner wertet den Formelgraphen des Spiels aus.",
     "group": {
       "target": "Ziel",
       "weapon": "Waffenschaden"
@@ -169,7 +173,7 @@
       "inputs": "Stichwort- und Status-SDN",
       "keywordDmg": "Stichwort-SDN",
       "keywordDmgOf": "{{name}}-SDN",
-      "model": "Die Stichwortwerte stammen aus den Spieldaten (Stichwort-Buffs, Charakterattribute, Waffeneigenschaft). Formeln: Status-SDN = Psi-Intensität × Basis × (1 + Status-SDN) × (1 + Elementar-SDN) × (1 + Stichwort-SDN); Splitter und Abprallen = Angriff × Basis × (1 + Waffen-SDN) × (1 + Stichwort-SDN) mit Krit. und Schwachstelle. Stapel und Aktivzeit sind Durchschnitte. Nicht im Spiel geprüft.",
+      "model": "Die Stichwortwerte stammen aus den Spieldaten (Stichwort-Buffs, Charakterattribute, Waffeneigenschaft). Statusschaden (Verbrennung, Stromstoß, Frostvortex, Instabiler Bomber): Angriffswert = Psi-Intensität × Basis, mit Status-SDN und Elementar-SDN, ohne Schwachstelle, Krit. nur, wenn das Stichwort kritisch treffen kann. Splitter und Abprallen: Angriffswert = Angriff × Basis, mit Waffen-SDN, Krit. und Schwachstelle. Stapel und Aktivzeit sind Durchschnitte. Nicht im Spiel geprüft.",
       "needPsi": "Status-SDN braucht Psi-Intensität: wähle Rüstungsteile mit Psi-Intensität oder trage sie unter Boni ein.",
       "noKeyword": "Diese Eigenschaft hat kein Stichwort, das der Rechner kennt; ihre Effekte sind nicht enthalten.",
       "perProc": "SDN pro Auslösung",
@@ -278,7 +282,7 @@
       "total": "Alle Mods:",
       "totalNone": "noch keine Boni"
     },
-    "model": "Modell: Schaden × (1 + Angriff %) × (1 + Waffen-SDN) × (1 + SDN gegen Gegnertyp) × (1 + Krit. SDN + Schwachstellen-SDN + Verwundbarkeit). Krit. und Schwachstelle addieren sich. Das Modell beruht auf Tests der Community, nicht auf dem Spielcode. Mods, Rüstung und das Stichwort der Waffeneigenschaft sind enthalten; die DPS-Werte enthalten den Stichwort-Schaden.",
+    "model": "Treffer = Angriffswert × (1 + Waffen-SDN oder Status-SDN) × (1 + Stichwort-SDN) × (1 + Elementar-SDN) × (1 + Krit. SDN + Schwachstellen-SDN) × (1 + SDN gegen Gegnertyp) × Schadensabfall × (1 + Verwundbarkeit). Krit. und Schwachstelle addieren sich; Verwundbarkeit ist ein eigener Faktor. Kugeln: Schaden × (1 + Angriff %), mit Waffen-SDN. Mods, Rüstung, Felle, die Wiege und das Stichwort der Waffeneigenschaft sind enthalten; die DPS-Werte enthalten den Stichwort-Schaden.",
     "modelHeading": "So wird gerechnet",
     "noData": "Lies sie einmal aus deinem Spielordner ein. Danach funktioniert der Rechner in diesem Browser, auch ohne den Ordner.",
     "noDataNote": "Das dauert ein paar Sekunden. Nichts wird hochgeladen: Die Daten bleiben in deinem Browser.",
@@ -363,6 +367,7 @@
     "sustainedDps": "Dauer-DPS",
     "sustainedHint": "Schaden pro Sekunde über ganze Zyklen aus Magazin und Nachladen. Waffe und Stichwort zusammen.",
     "sustainedShort": "Dauer",
+    "target": "Ziel: eine Trainingspuppe (keine Schadensreduktion, keine Resistenzen, Körperteil ×1). SDN gegen Gegnertyp zählt für die Gegnerklasse mit dem höchsten Bonus.",
     "tier": "Stufe",
     "toData": "Spieldaten einlesen",
     "vulnerability": "Verwundbarkeit",
