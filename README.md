@@ -195,10 +195,13 @@ components (found in the same file or in the imported file; an unknown import co
 if a value changes while the child stays, so it does not accept a `key` that is only next to
 the prop; copy the value, or write the exception with the reason.
 
-**Check:** `app/tests/browser/slot-panels-check.js` fills the slots of the mod, armor and cradle
+**Check:** `app/tests/browser/slot-panels-check.js` fills the slots of the mod and armor
 panels with different items, switches back and forth and compares every panel with a fresh page
-that has only this slot filled; then it chooses the main, secondary and melee weapon (and the
-secondary's mod) and compares the weapon tabs with fresh pages. It also clicks the tier and star
+that has only this slot filled. In the cradle it clicks overrides on and off and compares the
+card of every equipped override with a fresh page; it also checks the list (stages and rows of
+the game, "E" marks, counter, tooltip, limit of 8, another scenario list), the switch "Use
+cradle" and "Unequip all" (step "cradle" runs this alone). Then it chooses the main, secondary
+and melee weapon (and the secondary's mod) and compares the weapon tabs with fresh pages. It also clicks the tier and star
 buttons of the weapon tabs and the armor slots and checks that exactly one button of a group is
 marked and that it is the stored value (steps "segmented" and "armor-segmented" run this alone). Start it like this (own port, never 5174):
 

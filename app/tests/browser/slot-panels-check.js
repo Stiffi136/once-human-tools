@@ -1,9 +1,15 @@
 /*
- * Browser check of the slot panels (Mods, Armor, Cradle) and of the weapon tabs (main, secondary
- * and melee weapon with the secondary weapon's mod): after a switch of the slot tab, or of the
- * item in a slot, every part of the panel must show the values of that slot: effect texts, the
- * "Calculated / Text only" marks, hide text, icons (aria-label), tier and star buttons, the shiny
- * switch, effect switches, stacks and uptime.
+ * Browser check of the slot panels (Mods, Armor), of the cradle and of the weapon tabs (main,
+ * secondary and melee weapon with the secondary weapon's mod): after a switch of the slot tab, or
+ * of the item in a slot, every part of the panel must show the values of that slot: effect texts,
+ * the "Calculated / Text only" marks, hide text, icons (aria-label), tier and star buttons, the
+ * shiny switch, effect switches, stacks and uptime.
+ *
+ * The cradle has no slot tabs: it lists the overrides of a scenario in the stages of the game and
+ * shows a card for every equipped override. The check clicks overrides on and off and compares
+ * every card with a fresh page that has only this override; it also checks the list (stages,
+ * "E" marks, counter, tooltip, limit of 8, other scenario list), the switch "Use cradle" and
+ * "Unequip all".
  *
  * Why: Qwik passes a store value or a computed object member (`part.tier`, `s.shiny`, `e.rich`) as
  * a prop of a child component$ as an immutable prop. The child keeps the value it got first, while
@@ -23,7 +29,8 @@
  *   3. Run this body in the page; the last line calls it and returns [{ name, ok, detail }].
  *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented"), in
  *      this order. "weapons" chooses the main, secondary and melee weapon (and the secondary's
- *      mod) and visits the weapon tabs.
+ *      mod) and visits the weapon tabs. "cradle" runs the cradle part alone (about 45 s; it
+ *      starts with an empty cradle).
  *
  * Use a test origin (own port): the check overwrites the current build.
  */
@@ -48,7 +55,6 @@ async function slotPanelsCheck(step = "all") {
   const PANELS = [
     { title: "Mods", choose: /^(Choose mod|Change)$/ },
     { title: "Armor", choose: /^(Choose part|Change)$/ },
-    { title: "Cradle", choose: /^(Choose override|Change)$/ },
   ];
   const section = (doc, title) =>
     [...doc.querySelectorAll("section")].find(
@@ -65,8 +71,8 @@ async function slotPanelsCheck(step = "all") {
     );
 
   /** What the panel of the active slot shows: texts, controls, icon labels. */
-  const signature = (doc, title) => {
-    const b = box(doc, title);
+  const signature = (doc, title) => signatureOf(box(doc, title));
+  const signatureOf = (b) => {
     if (!b) return null;
     return {
       text: norm(b.innerText),
@@ -483,14 +489,12 @@ async function slotPanelsCheck(step = "all") {
         }
       }
     }
-    // cradle: three overrides
-    for (let i = 0; i < 3; i++) await choose(PANELS[2], i, 1 + 9 * i);
+    await setupCradle();
   };
 
   const filled = (build) => ({
     Mods: build.mods.map((x) => !!x.code),
     Armor: build.armor.slots.map((x) => !!x.id),
-    Cradle: build.cradle.slots.map((x) => !!x),
   });
   /** The stored build with only slot i filled in every panel. */
   const onlySlot = (stored, i) => {
@@ -502,9 +506,6 @@ async function slotPanelsCheck(step = "all") {
         x.hide = null;
       }
     });
-    s.build.cradle.slots = s.build.cradle.slots.map((x, j) =>
-      j === i ? x : null,
-    );
     return s;
   };
 
@@ -585,15 +586,382 @@ async function slotPanelsCheck(step = "all") {
     }
   };
 
+  // ---- cradle (section "Cradle"): the list of a scenario and the cards of the equipped overrides
+  const CRADLE = "Cradle";
+  const cradle = (doc) => section(doc, CRADLE);
+  /** The buttons of the list, stage by stage (without the group "not in this list"). */
+  const cradleStages = (doc) =>
+    [...cradle(doc).querySelectorAll("[data-cradle-stage]")]
+      .filter((g) => g.dataset.cradleStage !== "extra")
+      .map((g) => [...g.querySelectorAll("[data-cradle-override]")]);
+  const cradleButton = (doc, id) =>
+    cradle(doc).querySelector(`[data-cradle-override="${id}"]`);
+  const cradleCards = (doc) => [
+    ...cradle(doc).querySelectorAll("[data-cradle-card]"),
+  ];
+  const cradleState = () => JSON.parse(localStorage.getItem(KEY)).build.cradle;
+  const cradleIds = () => cradleState().slots.filter(Boolean);
+  const clickOverride = async (id) => {
+    const b = cradleButton(document, id);
+    if (!b) throw new Error(`no override ${id} in the list`);
+    b.click();
+    await sleep(450);
+  };
+  /** Equips the overrides at these places of the list (counted over all stages). */
+  const equipAt = async (places) => {
+    const all = cradleStages(document).flat();
+    if (all.length < 20) throw new Error(`only ${all.length} overrides listed`);
+    for (const n of places) {
+      const b = all[n % all.length];
+      if (b.getAttribute("aria-pressed") !== "true")
+        await clickOverride(b.dataset.cradleOverride);
+    }
+  };
+  /** Three overrides from different stages. */
+  const setupCradle = async () => {
+    await waitFor(
+      () => cradle(document)?.querySelector("[data-cradle-override]"),
+      "the cradle list",
+    );
+    await equipAt([1, 9, 17]);
+  };
+
+  /** Expected cards from fresh pages: each has only one override, so its card cannot be stale. */
+  const cradleTruth = async (stored) => {
+    const out = {};
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+    document.body.appendChild(frame);
+    try {
+      for (const id of stored.build.cradle.slots.filter(Boolean)) {
+        const s = JSON.parse(JSON.stringify(stored));
+        s.build.cradle.slots = s.build.cradle.slots.map((x) =>
+          x === id ? x : null,
+        );
+        s.build.cradle.on = true;
+        localStorage.setItem(KEY, JSON.stringify(s));
+        await new Promise((r) => {
+          frame.onload = r;
+          frame.src = location.href;
+        });
+        const doc = frame.contentDocument;
+        await waitFor(
+          () =>
+            cradle(doc)?.querySelector(`[data-cradle-card="${id}"]`) &&
+            cradleCards(doc).length === 1,
+          `cradle card ${id} in the fresh page`,
+        );
+        await sleep(400);
+        out[id] = signatureOf(cradleCards(doc)[0]);
+      }
+    } finally {
+      frame.remove();
+      localStorage.setItem(KEY, JSON.stringify(stored));
+    }
+    return out;
+  };
+  /** Compares the cards on screen with the fresh pages; "" if all match. */
+  const cardsDiff = (expected, ids) => {
+    const cards = cradleCards(document);
+    const bad = [];
+    const shown = cards.map((c) => c.dataset.cradleCard);
+    if (JSON.stringify(shown) !== JSON.stringify(ids))
+      bad.push(`cards [${shown}], equipped [${ids}]`);
+    for (const c of cards) {
+      const d = diff(signatureOf(c), expected[c.dataset.cradleCard]);
+      if (d) bad.push(`card ${c.dataset.cradleCard}: ${d}`);
+    }
+    return bad.slice(0, 3).join(" | ");
+  };
+  /** The marks of the list: pressed buttons, "E" badges and the counter. */
+  const marksDiff = (ids) => {
+    const sec = cradle(document);
+    const pressed = [...sec.querySelectorAll("[data-cradle-override]")]
+      .filter((b) => b.getAttribute("aria-pressed") === "true")
+      .map((b) => b.dataset.cradleOverride);
+    const badges = [...sec.querySelectorAll("[data-cradle-mark=equipped]")].map(
+      (m) => m.closest("[data-cradle-override]")?.dataset.cradleOverride,
+    );
+    const count = sec.querySelector("[data-cradle-count]")?.dataset.cradleCount;
+    const want = [...ids].sort().join();
+    const bad = [];
+    if ([...pressed].sort().join() !== want) bad.push(`pressed [${pressed}]`);
+    if ([...badges].sort().join() !== want) bad.push(`"E" on [${badges}]`);
+    if (count !== `${ids.length}/8`) bad.push(`counter ${count}`);
+    return bad.length ? `${bad.join("; ")}; equipped [${ids}]` : "";
+  };
+
+  /** The list, the cards, the tooltip, the limit, the switch and "Unequip all". */
+  const visitCradle = async (label) => {
+    const name = (s) => `${label}: ${CRADLE}: ${s}`;
+    const sec = cradle(document);
+    const stored = JSON.parse(localStorage.getItem(KEY));
+    const ids = stored.build.cradle.slots.filter(Boolean);
+    check(name("at least 3 overrides equipped"), ids.length >= 3, ids);
+
+    // the list as in the game: stages from top to bottom with their headings, rows of overrides
+    const stages = cradleStages(document);
+    const headings = [...sec.querySelectorAll("[data-cradle-stage] > p")].map(
+      (p) => norm(p.textContent),
+    );
+    check(
+      name("the list has the stages of the game with their headings"),
+      stages.length === 5 &&
+        stages.every((s) => s.length === 5) &&
+        headings.length === 4 &&
+        headings.every((h) =>
+          /^Unlock when your character reaches Lv\. \d+/.test(h),
+        ),
+      `${stages.map((s) => s.length)} overrides; headings: ${headings.join(" / ")}`,
+    );
+    // rows: the buttons of a stage are side by side, the stages below each other
+    const tops = stages.map((s) =>
+      s.map((b) => Math.round(b.getBoundingClientRect().top)),
+    );
+    const lefts =
+      stages[0]?.map((b) => Math.round(b.getBoundingClientRect().left)) ?? [];
+    check(
+      name("every stage is one row of 5, left to right"),
+      tops.every((r) => new Set(r).size === 1) &&
+        tops.every((r, i) => i === 0 || r[0] > tops[i - 1][0]) &&
+        lefts.every((x, i) => i === 0 || x > lefts[i - 1]),
+      JSON.stringify({ tops: tops.map((r) => r[0]), lefts }),
+    );
+    check(
+      name("marks of the equipped overrides"),
+      !marksDiff(ids),
+      marksDiff(ids),
+    );
+
+    // the cards against fresh pages
+    const expected = await cradleTruth(stored);
+    const texts = new Set(ids.map((id) => expected[id]?.text).filter(Boolean));
+    check(
+      name("the cards show different texts"),
+      texts.size === ids.length,
+      `${texts.size} of ${ids.length}`,
+    );
+    check(
+      name(`${ids.length} cards match a fresh page`),
+      !cardsDiff(expected, ids),
+      cardsDiff(expected, ids),
+    );
+
+    // tooltip: name and text of the override under the mouse, and what a click does
+    const tipBad = [];
+    for (const id of [ids[0], stages[4][4].dataset.cradleOverride]) {
+      const b = cradleButton(document, id);
+      b.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      const tip = document.getElementById(b.getAttribute("aria-describedby"));
+      const panel = tip?.querySelector("[popover]") ?? tip;
+      try {
+        await waitFor(
+          () => [...document.querySelectorAll(":popover-open")].length > 0,
+          "tooltip",
+          3000,
+        );
+      } catch {
+        tipBad.push(`${id}: no tooltip opens`);
+      }
+      const open = document.querySelector(":popover-open");
+      const text = norm(open?.innerText ?? "");
+      const action = ids.includes(id) ? "Click: unequip" : "Click: equip";
+      if (
+        !text.startsWith(b.getAttribute("aria-label")) ||
+        !text.endsWith(action) ||
+        text.length < 60
+      )
+        tipBad.push(
+          `${id} (${b.getAttribute("aria-label")}): "${text.slice(0, 80)} … ${text.slice(-20)}"`,
+        );
+      void panel;
+      b.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+      await sleep(250);
+    }
+    check(
+      name("the tooltip shows name, text and the action"),
+      !tipBad.length,
+      tipBad.join(" | "),
+    );
+
+    // a click takes an override off, a second click equips it again (first free slot: the same)
+    const bad = [];
+    for (const id of [ids[1], ids[0], ids[ids.length - 1]]) {
+      await clickOverride(id);
+      const rest = ids.filter((x) => x !== id);
+      if (cradleIds().includes(id))
+        bad.push(`${id} still stored after the click`);
+      const m1 = marksDiff(rest) || cardsDiff(expected, cradleIds());
+      if (m1) bad.push(`${id} off: ${m1}`);
+      await clickOverride(id);
+      if (
+        JSON.stringify(cradleState().slots) !==
+        JSON.stringify(stored.build.cradle.slots)
+      )
+        bad.push(
+          `${id} on again: slots ${JSON.stringify(cradleState().slots)}`,
+        );
+      const m2 = marksDiff(ids) || cardsDiff(expected, ids);
+      if (m2) bad.push(`${id} on again: ${m2}`);
+    }
+    check(
+      name("off and on again: marks and cards follow"),
+      !bad.length,
+      bad.slice(0, 3).join(" | "),
+    );
+
+    // the limit: 8 overrides, a ninth click changes nothing and says why
+    const all = stages.flat().map((b) => b.dataset.cradleOverride);
+    const more = all.filter((id) => !ids.includes(id));
+    for (const id of more.slice(0, 8 - ids.length)) await clickOverride(id);
+    const eight = cradleIds();
+    await clickOverride(more[8 - ids.length]);
+    check(
+      name("no more than 8 overrides"),
+      eight.length === 8 &&
+        JSON.stringify(cradleIds()) === JSON.stringify(eight) &&
+        !!sec.querySelector("[data-cradle-full]") &&
+        !marksDiff(eight),
+      `${cradleIds().length} equipped, note: ${!!sec.querySelector("[data-cradle-full]")}; ${marksDiff(eight)}`,
+    );
+    for (const id of more.slice(0, 8 - ids.length)) await clickOverride(id);
+    check(
+      name("back to the first overrides: marks and cards"),
+      !marksDiff(ids) &&
+        !cardsDiff(expected, ids) &&
+        !sec.querySelector("[data-cradle-full]"),
+      marksDiff(ids) ||
+        cardsDiff(expected, ids) ||
+        (sec.querySelector("[data-cradle-full]")
+          ? "the note of the limit stays"
+          : ""),
+    );
+
+    // another scenario list: other overrides; the equipped ones that it lacks stay visible
+    const select = sec.querySelector("select[data-cradle-lists]");
+    const options = [...select.options].map((o) => o.value);
+    const first = select.value;
+    const other = options.find((v) => v !== first);
+    select.value = options[options.length - 2] ?? other;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(600);
+    const listed = cradleStages(document)
+      .flat()
+      .map((b) => b.dataset.cradleOverride);
+    const extra = [
+      ...sec.querySelectorAll(
+        "[data-cradle-stage=extra] [data-cradle-override]",
+      ),
+    ].map((b) => b.dataset.cradleOverride);
+    const missing = ids.filter((id) => !listed.includes(id));
+    check(
+      name(
+        "another scenario list shows its overrides and keeps the equipped ones",
+      ),
+      options.length >= 2 &&
+        listed.join() !== all.join() &&
+        missing.length > 0 &&
+        [...extra].sort().join() === [...missing].sort().join() &&
+        !marksDiff(ids) &&
+        !cardsDiff(expected, ids),
+      `${options.length} lists; not in the list [${missing}], shown as extra [${extra}]; ${marksDiff(ids)} ${cardsDiff(expected, ids)}`,
+    );
+    select.value = first;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(600);
+    check(
+      name("back to the first list"),
+      cradleStages(document)
+        .flat()
+        .map((b) => b.dataset.cradleOverride)
+        .join() === all.join() && !marksDiff(ids),
+      marksDiff(ids),
+    );
+
+    // the switch "Use cradle": off keeps the overrides (dimmed, with a note), on again counts them
+    const sw = sec.querySelector("input[data-cradle-switch]");
+    sw.click();
+    await sleep(500);
+    const offState = cradleState();
+    check(
+      name("cradle off: stored, the overrides stay and are dimmed"),
+      offState.on === false &&
+        JSON.stringify(offState.slots) ===
+          JSON.stringify(stored.build.cradle.slots) &&
+        !!sec.querySelector("[data-cradle-off]") &&
+        /(^| )opacity-50( |$)/.test(
+          sec.querySelector("[data-cradle-list]").parentElement.parentElement
+            .className,
+        ) &&
+        !marksDiff(ids) &&
+        !cardsDiff(expected, ids),
+      `on: ${offState.on}; note: ${!!sec.querySelector("[data-cradle-off]")}; ${marksDiff(ids)} ${cardsDiff(expected, ids)}`,
+    );
+    sec.querySelector("input[data-cradle-switch]").click();
+    await sleep(500);
+    check(
+      name("cradle on again"),
+      cradleState().on === true &&
+        !sec.querySelector("[data-cradle-off]") &&
+        !cardsDiff(expected, ids),
+      `on: ${cradleState().on}; ${cardsDiff(expected, ids)}`,
+    );
+
+    // "Unequip all" asks first; after it the same overrides are equipped again by clicks
+    const ask = window.confirm;
+    try {
+      window.confirm = () => false;
+      sec.querySelector("[data-cradle-clear]").click();
+      await sleep(400);
+      const kept = cradleIds().length === ids.length;
+      window.confirm = () => true;
+      sec.querySelector("[data-cradle-clear]").click();
+      await sleep(500);
+      check(
+        name("unequip all: asks, then empties the cradle"),
+        kept &&
+          cradleIds().length === 0 &&
+          cradleCards(document).length === 0 &&
+          !marksDiff([]),
+        `kept after "no": ${kept}; then ${cradleIds().length} equipped, ${cradleCards(document).length} cards; ${marksDiff([])}`,
+      );
+    } finally {
+      window.confirm = ask;
+    }
+    for (const id of ids) await clickOverride(id);
+    check(
+      name("equipped again: marks and cards"),
+      !marksDiff(ids) && !cardsDiff(expected, ids),
+      marksDiff(ids) || cardsDiff(expected, ids),
+    );
+  };
+  /** Other overrides in the places of the first and the second one. */
+  const replaceCradle = async () => {
+    const ids = cradleIds();
+    await clickOverride(ids[1]);
+    await clickOverride(ids[0]);
+    await equipAt([22, 13]);
+  };
+
   try {
+    if (step === "cradle") {
+      await setupCradle();
+      await visitCradle("cradle");
+      await replaceCradle();
+      await visitCradle("cradle replaced");
+    }
     if (step === "all" || step === "setup") await setup();
     if (step === "all" || step === "switch") await visit("switch");
+    if (step === "all" || step === "switch") await visitCradle("switch");
     if (step === "all" || step === "switch") await checkArmorSegmented("armor");
     if (step === "all" || step === "replace") {
       // another item in the slot that is shown: same tab, new content
       for (const p of PANELS)
         for (const i of [1, 0, 2]) await choose(p, i, 40 + 7 * i);
       await visit("replace");
+      await replaceCradle();
+      await visitCradle("replace");
     }
     // the weapon tabs last: the slot panels are checked without a weapon (with a weapon, the
     // simulated activity of an effect depends on the other slots, which their fresh pages leave out)
