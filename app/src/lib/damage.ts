@@ -93,6 +93,8 @@ export interface DeviationHitInput {
   element: number;
   /** Seconds between two hits. */
   interval: number;
+  /** Share of the hits on a weakspot (default 0: the deviation's own hits). */
+  weakspot?: number;
 }
 
 /** Damage of the deviation's hit. */
@@ -375,7 +377,7 @@ function deviationHit(
     target: dot || remote ? base.target : { ...base.target, attackTypeResist: 0 },
   };
   const hit = hitOutcomes(formula, spec);
-  const average = averageOf(hit, 0);
+  const average = averageOf(hit, d.weakspot ?? 0);
   return { hit, average, dps: d.interval > 0 ? average / d.interval : 0, attack };
 }
 

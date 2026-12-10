@@ -52,7 +52,7 @@ describe("thresholds (injected loaders, no game data)", () => {
     }),
     cradle: async () => ({ overrides: [1] }),
     deviations: async () => ({
-      list: [{ skill: [1], attacks: [] }],
+      list: [{ skill: [1], attacks: [], skills: [{ hits: 1, effects: [] }] }],
       traits: [1],
     }),
     keywords: async () => ({ list: [1], glossary: new Map([[1, 1]]) }),

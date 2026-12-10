@@ -17,7 +17,7 @@
  * "warnings" are single tables, modules or icons that are missing. Runs in the extraction worker
  * and in Node (tests); needs no DOM.
  */
-import { decode, type Value } from "./bindict";
+import { decode, isCompactKey, type Value } from "./bindict";
 import { BuffEvaluator } from "./buff-effects";
 import { loadArmor } from "./armor";
 import { loadCradle } from "./cradle";
@@ -115,7 +115,7 @@ export interface Loaders {
     getTable: GetTable,
     ev: BuffEvaluator,
     treeKeys: string[],
-  ): Promise<{ list: { skill: unknown[]; attacks: unknown[] }[]; traits: unknown[] }>;
+  ): Promise<{ list: { skill: unknown[]; attacks: unknown[]; skills: { hits: unknown; effects: unknown[][] }[] }[]; traits: unknown[] }>;
   keywords(getTable: GetTable): Promise<{ list: unknown[]; glossary: Map<unknown, unknown> }>;
 }
 
@@ -150,7 +150,7 @@ export async function validateExtract(input: ValidateInput): Promise<ValidationR
   for (const [key, blob] of blobs) {
     if (!isBindict(key)) continue;
     try {
-      decode(blob);
+      decode(blob, { compact: isCompactKey(key) });
       decoded++;
     } catch (e) {
       if (KNOWN_UNDECODABLE.includes(key) && !CORE_TABLES.includes(key)) counts.knownUndecodable = (counts.knownUndecodable ?? 0) + 1;
@@ -229,7 +229,7 @@ export async function validateExtract(input: ValidateInput): Promise<ValidationR
         const blob = blobs.get(key);
         if (!blob) throw new Error(`table ${key} is not in the new data`);
         if (key.startsWith(MODULE_PREFIX)) return readModule(blob, opcodes.names) as Value;
-        return decode(blob);
+        return decode(blob, { compact: isCompactKey(key) });
       })();
       cache.set(key, t);
     }
@@ -311,6 +311,14 @@ export async function validateExtract(input: ValidateInput): Promise<ValidationR
         code: "deviation-trees",
         target: "deviations",
         message: `the behaviour trees of the deviations were not found (${treeKeys.length} trees)`,
+      });
+    const actives = deviations.list.flatMap((d) => d.skills);
+    counts.deviationSkills = actives.length;
+    if (deviations.list.length && !actives.some((x) => x.hits || x.effects.some((e) => e.length)))
+      warnings.push({
+        code: "deviation-skills",
+        target: "deviations",
+        message: `the battle skills and ultimates have no hits or buffs (${actives.length} skills): behaviour files or their logic trees missing`,
       });
   }
   const keywords = await run("keywords", "warning", () => loaders.keywords(getTable));

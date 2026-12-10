@@ -335,6 +335,18 @@ export class BuffEvaluator {
   }
 
   /**
+   * Effects of a buff of a combat deviation at a Skill Rating (deviation_degree 1–5): the rating is
+   * the level of `NodeGetDeviationDegree` / `NodeGetDeviationAttr` (type 1) and the value of
+   * "deviation_degree" in `NodeCustomCalculate` formulas; the PvE rate of the new combat system
+   * (`NodeGetCombat20FloatData`) and the season coefficient count 1 (assumption).
+   */
+  evaluateDeviation(buffId: number, level: number, degree: number): Promise<BuffEffect> {
+    return this.cached(`${buffId}/${level}#d${degree}`, () =>
+      this.collect(buffId, level, [], "self", 0, new Set(), null, "self", degree),
+    );
+  }
+
+  /**
    * Effects that a buff (a weapon mod core effect) has through another buff's tree (the
    * keyword buff): many weapon mod effects are branches of the keyword trees behind a check
    * "buff X exists" (e.g. Shoot Out: Fast Gunner casts 580901100 when 580901000 exists).
@@ -418,6 +430,8 @@ export class BuffEvaluator {
     link: Link | null,
     /** Who cast this buff (NodeGetCasterID); the holder unless known (linked keyword trees). */
     caster: "self" | "enemy" = target,
+    /** Skill Rating of a deviation buff (see evaluateDeviation), null: not a deviation buff. */
+    degree: number | null = null,
   ): Promise<{ effects: AttrEffect[]; unresolved: boolean }> {
     const effects: AttrEffect[] = [];
     let unresolved = false;
@@ -473,6 +487,34 @@ export class BuffEvaluator {
           return pin("value");
         case "NodeGetBuffStack":
           return { fixed: 0, perStack: 1 };
+        case "NodeGetDeviationDegree":
+          return degree === null ? undefined : { fixed: degree, perStack: 0 };
+        case "NodeGetDeviationAttr":
+          // attr_type 1 = deviation_degree; 8 = max Deviant Power (100 by default)
+          if (degree === null) return undefined;
+          return num(p.attr_type) === 1 ? { fixed: degree, perStack: 0 } : num(p.attr_type) === 8 ? { fixed: 100, perStack: 0 } : undefined;
+        case "NodeGetCombat20FloatData":
+        case "NodeGetSeasonCoefficient":
+          return degree === null ? undefined : { fixed: 1, perStack: 0 };
+        case "NodeBBLoadFloatData": {
+          if (degree === null) return undefined;
+          const key = String(p.bb_key ?? "");
+          if (key === "deviation_degree") return { fixed: degree, perStack: 0 };
+          if (key === "pve_rate" || key === "factor") return { fixed: 1, perStack: 0 };
+          return undefined;
+        }
+        case "NodeCustomCalculate": {
+          // a formula of named float parameters ("(deviation_degree+deviation_degree_corr)/10*hurt_deepen_rate")
+          if (degree === null) return undefined;
+          const vars: Record<string, number> = {};
+          for (const k of Object.keys((p.float_param_dict ?? {}) as Obj)) {
+            const v = pin(`arg_${k}`);
+            if (!v || v.perStack) return undefined;
+            vars[k] = v.fixed;
+          }
+          const x = evalFormula(String(p.formula ?? ""), vars);
+          return Number.isFinite(x) ? { fixed: x, perStack: 0 } : undefined;
+        }
         case "NodeGetTargetBBFloatData": {
           const v = bb.get(String(id));
           return v === undefined || Number.isNaN(v) ? undefined : { fixed: v, perStack: 0 };
@@ -608,13 +650,16 @@ export class BuffEvaluator {
       if (gated) {
         switch (type) {
           case "NodeChangeAttr": {
-            const stacked = !!n.in_data_pin?.extra_level;
+            const lvl = n.in_data_pin?.extra_level;
+            // the Skill Rating of a deviation buff as the level: a fixed value
+            const rated = degree !== null && Array.isArray(lvl) && lvl.length ? expr(num(lvl[0])) : undefined;
+            const stacked = !!lvl && !rated;
             for (const c of (p.change_attr as Obj[] | undefined) ?? []) {
               push(
                 String(c.attribute),
-                num(c.value),
-                num(c.extra_value),
-                num(p.max_level),
+                rated ? num(c.value) + num(c.extra_value) * (rated.fixed + rated.perStack) : num(c.value),
+                rated ? 0 : num(c.extra_value),
+                rated ? 0 : num(p.max_level),
                 here,
                 stacked,
                 num(c.value_type) === 2,
@@ -688,10 +733,10 @@ export class BuffEvaluator {
         if (gated || sameFamily) {
           const subLink = gated ? (link ? { gate: 0, bb: link.bb } : null) : link;
           casts.push(
-            this.collect(sub, lv, here, t, depth + 1, seen, subLink, subCaster).then(async (r) => {
+            this.collect(sub, lv, here, t, depth + 1, seen, subLink, subCaster, degree).then(async (r) => {
               // a mapped level without data: fall back to the given level
               if (!r.effects.length && r.unresolved && lv !== given) {
-                r = await this.collect(sub, given, here, t, depth + 1, seen, subLink, subCaster);
+                r = await this.collect(sub, given, here, t, depth + 1, seen, subLink, subCaster, degree);
               }
               effects.push(
                 ...r.effects.map((e) =>
@@ -729,6 +774,40 @@ export class BuffEvaluator {
     await Promise.all(casts);
     return { effects, unresolved };
   }
+}
+
+/**
+ * The value of a NodeCustomCalculate formula: numbers, the named parameters, + − * / and brackets;
+ * anything else gives NaN.
+ */
+export function evalFormula(formula: string, vars: Record<string, number>): number {
+  const tokens = formula.replace(/\s+/g, "").match(/\d+(?:\.\d+)?|[A-Za-z_]\w*|[-+*/()]|./g) ?? [];
+  let i = 0;
+  const peek = () => tokens[i];
+  const factor = (): number => {
+    const t = tokens[i++];
+    if (t === undefined) return NaN;
+    if (t === "(") {
+      const v = expr();
+      return tokens[i++] === ")" ? v : NaN;
+    }
+    if (t === "-") return -factor();
+    if (/^[A-Za-z_]/.test(t)) return t in vars ? vars[t] : NaN;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : NaN;
+  };
+  const term = (): number => {
+    let v = factor();
+    while (peek() === "*" || peek() === "/") v = tokens[i++] === "*" ? v * factor() : v / factor();
+    return v;
+  };
+  const expr = (): number => {
+    let v = term();
+    while (peek() === "+" || peek() === "-") v = tokens[i++] === "+" ? v + term() : v - term();
+    return v;
+  };
+  const v = expr();
+  return i === tokens.length ? v : NaN;
 }
 
 /** Gate of a linked evaluation: the mod buff and the source of blackboard values. */

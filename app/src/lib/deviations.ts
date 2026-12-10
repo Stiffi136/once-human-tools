@@ -39,8 +39,10 @@ import {
   dedupeAlternatives,
   defaultSetting,
   effectValue,
+  evalFormula,
 } from "./buff-effects";
-import { bucketOf, type BucketValue } from "./mods";
+import { bucketOf, type BucketValue, type ModelBucket } from "./mods";
+import type { SimSkill, SkillTiming } from "./simulation";
 import type { ResistElement, TargetSpec } from "./target";
 import type { GameText, GetTable } from "./weapons";
 
@@ -141,6 +143,43 @@ export interface DeviationSkillEffect {
   buffId: number;
 }
 
+/**
+ * A skill that the player casts with the deviation (character_active_skill_data, behaviour file
+ * game_common/data/behavior/player/<behavior>.pyc, its logic trees). See docs/research.md,
+ * "Combat deviations", "Battle skill and ultimate".
+ */
+export interface DeviationActive {
+  kind: "battle" | "ultimate";
+  behavior: string;
+  name: GameText;
+  text: GameText;
+  /** Formulas of the text ({0}, {1} …), may use deviation_degree. */
+  values: string[];
+  /** Name of the kind in the game's key settings (pc_input_map_config: "Deviation Battle Skill"). */
+  label: GameText;
+  /** Default key of the game ("E", "X"), "" if unknown; the player can change it. */
+  defaultKey: string;
+  /** Cooldown in s at Activity Rating 5 (base_info.cd; 0 for Deviant Power skills). */
+  cd: number;
+  /** Uses before the cooldown (base_info.max_reuse_times when can_reuse, else 1). */
+  charges: number;
+  /** The skill needs Deviant Power (skill_cd_type 3): it is ready when the Deviant Power is full and uses it all. */
+  energy: boolean;
+  /** Length of the animation (s) and the time from the start in which the player cannot shoot. */
+  length: number;
+  busy: number;
+  /** Hits on one target: count and attack value per point of Psi Intensity by rating (index rating − 1). */
+  hits: { count: number; perPsi: number[]; attackType: number; element: number; assumed: string[] } | null;
+  /** Share of the magazine that the cast adds (NodeAddAmmunition, 1 = a full magazine). */
+  refill: number;
+  /** Effects of the buffs on the player (and their debuffs on the hit target) by rating (index rating − 1). */
+  effects: AttrEffect[][];
+  /** Seconds of the skill's buff on the player (0: none). */
+  duration: number;
+  /** The game data has parts that the calculator cannot read (other node types, summons, areas). */
+  partial: boolean;
+}
+
 /** A hit of the deviation's own attack. */
 export interface DeviationAttack {
   tree: string;
@@ -165,10 +204,10 @@ export interface CombatDeviation {
   normal: { name: GameText; text: GameText; values: string[] };
   control: { name: GameText; text: GameText };
   /**
-   * The player's skills of the deviation (character_active_skill_data, since the combat update of
-   * December 2025): battle skill and ultimate, with the formulas of their texts. Text only.
+   * The player's skills with the deviation (since the combat update of December 2025): battle skill
+   * and ultimate, with their texts, cooldowns, hits and buffs (see DeviationActive).
    */
-  skills: { kind: "battle" | "ultimate"; name: GameText; text: GameText; values: string[] }[];
+  skills: DeviationActive[];
   skill: DeviationSkillEffect[];
   /** The text has rated values (a formula with deviation_degree) that no effect of the trees explains. */
   textOnly: boolean;
@@ -177,6 +216,8 @@ export interface CombatDeviation {
   inherit: { level: number; factor: number }[];
   /** Other combat configs with the same name (variants in other scenarios). */
   variants: string[];
+  /** Deviant Power per second (deviation_base_data.containment_recover_base; its use in a fight: assumption). */
+  powerRegen: number;
 }
 
 export interface DeviationTrait {
@@ -504,6 +545,191 @@ export function skillEffects(found: FoundEffect[], values: string[]): { skill: D
   return { skill, textOnly: rated.length > covered };
 }
 
+/** The default key of an input row ("VK_E" -> "E"). */
+const keyName = (vk: string) => vk.replace(/^VK_/, "").replace(/^NUM(\d)$/, "$1");
+
+/**
+ * Value of a data pin for a hit of a player skill, per point of Psi Intensity: `skill_power` of the
+ * player counts 1, the season coefficient and the PvE rate 1 (assumptions), deviation_degree the rating.
+ * `psi` tells whether the value grows with Psi Intensity.
+ */
+function skillValue(nodes: Nodes, n: Node | undefined, rating: number, psi: { used: boolean }, guard = 0): number {
+  if (!n || guard > 14) return NaN;
+  const p = paramsOf(n);
+  const pin = (name: string): number => {
+    const src = pinSource(nodes, n, name);
+    if (src) return skillValue(nodes, src, rating, psi, guard + 1);
+    const arg = n.in_data_args?.[name];
+    return typeof arg === "number" ? arg : NaN;
+  };
+  switch (typeOf(n)) {
+    case "NodeConstFloat":
+    case "NodeConstInt":
+      return num(p.value);
+    case "NodeIntToFloat":
+      return pin("data");
+    case "NodeCast":
+      return pin("value");
+    case "NodeGetSnapshotProperty":
+    case "NodeGetTargetFloatAttr":
+    case "NodeGetFloatAttr":
+      if (p.attr_name !== "skill_power") return NaN;
+      psi.used = true;
+      return 1;
+    case "NodeGetDeviationAttr":
+      return num(p.attr_type) === 1 ? rating : NaN;
+    case "NodeGetDeviationDegree":
+      return rating;
+    case "NodeGetSeasonCoefficient":
+    case "NodeGetCombat20FloatData":
+      return 1;
+    case "NodeBBLoadFloatData": {
+      const key = str(p.bb_key);
+      return key === "deviation_degree" ? rating : key === "factor" || key === "pve_rate" ? 1 : NaN;
+    }
+    case "NodeBBFloatCalculation": {
+      const a = pin("data1");
+      const b = pin("data2");
+      switch (num(p.operation)) {
+        case 0:
+          return a + b;
+        case 1:
+          return a * b;
+        case 2:
+          return a - b;
+        case 3:
+          return a / b;
+        default:
+          return NaN;
+      }
+    }
+    case "NodeCustomCalculate": {
+      const vars: Record<string, number> = {};
+      for (const k of Object.keys(obj(p.float_param_dict))) vars[k] = pin(`arg_${k}`);
+      return evalFormula(str(p.formula), vars);
+    }
+    default:
+      return NaN;
+  }
+}
+
+/** The battle skill and the ultimate of a deviation. */
+async function activeSkills(
+  getTable: GetTable,
+  ev: BuffEvaluator,
+  id: string,
+  skillRow: Row | undefined,
+  active: Table,
+  inputs: { battle: Row | null; ultimate: Row | null },
+): Promise<DeviationActive[]> {
+  const out: DeviationActive[] = [];
+  for (const [kind, field] of [
+    ["battle", "a_skill_behavior_name"],
+    ["ultimate", "b_skill_behavior_name"],
+  ] as const) {
+    const behavior = str(skillRow?.[field]);
+    if (!behavior) continue;
+    const rows = Object.values(active).filter((r) => str(r?.behavior_name) === behavior);
+    const row = rows.find((r) => num(r?.combat_skill_id) === Number(id)) ?? rows[0];
+    if (!row) continue;
+    const input = inputs[kind];
+    const b = obj((await getTable(`behavior/player/${behavior}`).catch(() => null)) as Value);
+    const info = obj(b.base_info);
+    const timeline = obj(Object.values(obj(b.timeline_list))[0]);
+    const length = num(timeline.length);
+    // the hands are hidden or shooting is disabled from the start until the last "visible" / "enable"
+    let busy = 0;
+    let blocked = false;
+    const marks = Object.values(obj(b.effect_list))
+      .map((e) => obj(e))
+      .sort((x, y) => num(x.time_rate) - num(y.time_rate));
+    for (const e of marks) {
+      const prm = obj(e.params);
+      if (e.type === "EffectShootDisable" || e.type === "EffectHandHoldVisible") {
+        const off = e.type === "EffectShootDisable" ? prm.disable === true : prm.visible === false;
+        if (off) blocked = true;
+        else if (blocked) busy = Math.max(busy, num(e.time_rate) * length);
+      }
+    }
+    if (blocked && !busy) busy = length;
+    const cdType = num(row.skill_cd_type);
+    const skill: DeviationActive = {
+      kind,
+      behavior,
+      name: row.skill_name ?? "",
+      text: row.skill_desc ?? "",
+      values: Array.isArray(row.skill_value_desc) ? (row.skill_value_desc as Value[]).map(str) : [],
+      label: input?.attr_detail ?? "",
+      defaultKey: input ? keyName(str(input.normal_key)) : "",
+      cd: num(info.cd),
+      charges: info.can_reuse === true ? Math.max(1, num(info.max_reuse_times, 1)) : 1,
+      energy: cdType === 3,
+      length,
+      busy,
+      hits: null,
+      refill: 0,
+      effects: DEVIATION_RATINGS.map(() => []),
+      duration: 0,
+      partial: false,
+    };
+    // the logic trees of the skill: hits on a target, buffs on the player
+    const trees = Array.isArray(b.logic_tree_data) ? (b.logic_tree_data as Value[]).map(str) : [];
+    const buffs = new Set<number>();
+    for (const name of trees) {
+      const nodes = nodesOf((await getTable(`tree/${name}`).catch(() => null)) as Value);
+      let attacks = 0;
+      let first: Node | null = null;
+      for (const nid in nodes) {
+        const n = nodes[nid];
+        const t = typeOf(n);
+        if (t === "NodeAttack" || t === "NodeDurativeAttack") {
+          attacks++;
+          first ??= n;
+        } else if (t === "NodeCastBuffToTarget") {
+          const target = castTarget(nodes, n);
+          if (target === "self" || target === "deviation") buffs.add(num(paramsOf(n).buff_id));
+          else skill.partial = true;
+        } else if (t === "NodeAddAmmunition") {
+          skill.refill = Math.max(skill.refill, num(paramsOf(n).value_type) === 2 ? num(paramsOf(n).value) / 100 : 0);
+        } else if (/Summon|Trap|Missile|Field|Box/.test(t)) skill.partial ||= !/Missile/.test(t);
+      }
+      if (first) {
+        const src = pinSource(nodes, first, "attack_value");
+        const psi = { used: false };
+        const perPsi = DEVIATION_RATINGS.map((r) => skillValue(nodes, src, r, psi));
+        if (psi.used && perPsi.every((x) => Number.isFinite(x) && x > 0))
+          skill.hits = {
+            count: attacks,
+            perPsi,
+            attackType: num(paramsOf(first).formula_attack_type),
+            element: num(paramsOf(first).element_type),
+            assumed: ["factor"],
+          };
+        else skill.partial = true;
+      }
+    }
+    // buffs on the player: "owner" of the summon in a player tree is the holder, the player
+    for (const buffId of buffs) {
+      if (!buffId) continue;
+      const [infoB, tree] = await Promise.all([ev.infoOf(buffId, 1), ev.treeOf(buffId, 1)]);
+      const life = num(obj(obj(infoB).buff_params).life_time, -1);
+      if (life > 0) skill.duration = Math.max(skill.duration, life);
+      for (const nid in tree?.nodes ?? {}) {
+        const n = (tree!.nodes as unknown as Nodes)[nid];
+        if (typeOf(n) === "NodeAddAmmunition" && num(paramsOf(n).value_type) === 2)
+          skill.refill = Math.max(skill.refill, num(paramsOf(n).value) / 100);
+      }
+      for (const [i, r] of DEVIATION_RATINGS.entries()) {
+        const e = await ev.evaluateDeviation(buffId, 1, r);
+        if (e.unresolved) skill.partial = true;
+        skill.effects[i].push(...e.effects);
+      }
+    }
+    out.push(skill);
+  }
+  return out;
+}
+
 /** The attack factor (× Psi Intensity) per level of a combat unit (combat_inherit_property_data). */
 function inheritOf(table: Table, unitNo: string): { level: number; factor: number }[] {
   if (unitNo.length < 9) return [];
@@ -527,7 +753,7 @@ export async function loadDeviations(
   ev: BuffEvaluator,
   treeKeys: string[] = [],
 ): Promise<DeviationData> {
-  const [configs, bases, skills, qualities, types, inherit, npcs, charProps, active] = (await Promise.all(
+  const [configs, bases, skills, qualities, types, inherit, npcs, charProps, active, inputMap] = (await Promise.all(
     [
       "data/deviation_combat_config_data",
       "data/deviation_base_data",
@@ -538,8 +764,12 @@ export async function loadDeviations(
       "data/unit_data/base_npc_data",
       "data/char_property_data",
       "data/character_active_skill_data",
+      "client/pc_input_map_config",
     ].map((n) => getTable(n).catch(() => ({}))),
   )) as Table[];
+  // the rows of the key settings for the deviation's battle skill and ultimate (异常物战技, 异常物绝招)
+  const inputRow = (raw: string) => Object.values(inputMap).find((r) => rawText(r?.attr_detail) === raw) ?? null;
+  const inputs = { battle: inputRow("异常物战技"), ultimate: inputRow("异常物绝招") };
 
   // one deviation per name: the lowest config id of the 990… range first (991…, 999… are copies for
   // other scenarios), the others are variants
@@ -598,24 +828,7 @@ export async function loadDeviations(
     }
     const { skill, textOnly } = skillEffects(found, values);
     // battle skill (a_skill) and ultimate (b_skill) of the player with this deviation
-    const playerSkills: CombatDeviation["skills"] = [];
-    for (const [kind, field] of [
-      ["battle", "a_skill_behavior_name"],
-      ["ultimate", "b_skill_behavior_name"],
-    ] as const) {
-      const behavior = str(skills[id]?.[field]);
-      if (!behavior) continue;
-      const row = Object.values(active).find(
-        (r) => str(r?.behavior_name) === behavior && num(r?.combat_skill_id) === Number(id),
-      ) ?? Object.values(active).find((r) => str(r?.behavior_name) === behavior);
-      if (!row) continue;
-      playerSkills.push({
-        kind,
-        name: row.skill_name ?? "",
-        text: row.skill_desc ?? "",
-        values: Array.isArray(row.skill_value_desc) ? (row.skill_value_desc as Value[]).map(str) : [],
-      });
-    }
+    const playerSkills = await activeSkills(getTable, ev, id, skills[id], active, inputs);
     const unitNo = str(obj(npcs[str(b.unit_id)]).combat_unit_no);
     const inh = inheritOf(inherit, unitNo);
     for (const x of inh) levels.add(x.level);
@@ -637,6 +850,7 @@ export async function loadDeviations(
       attacks,
       inherit: inh,
       variants: group.slice(1),
+      powerRegen: num(b.containment_recover_base),
     });
   }
   list.sort((a, b) => Number(a.id) - Number(b.id));
@@ -811,6 +1025,14 @@ export interface DeviationChoice {
   /** Seconds between own hits, as typed ("" = default). */
   interval: string;
   effects: Record<string, EffectSetting>;
+  /** Activity Rating 1–5 (balance_degree): the cooldowns of the skills. Missing: 5. */
+  activity?: number;
+  /** Use of the battle skill and the ultimate (missing: not used). */
+  skills?: Partial<Record<DeviationActive["kind"], { use: boolean; timing: SkillTiming | "auto" }>>;
+  /** Deviant Power per second, as typed ("" = the deviation's value). */
+  power?: string;
+  /** The fight starts with full Deviant Power (missing: yes). */
+  powerFull?: boolean;
 }
 
 export interface DeviationBonuses {
@@ -823,6 +1045,8 @@ export interface DeviationBonuses {
   own: DeviationOwnDamage | null;
   /** Traits that count (known, allowed for the deviation, one per group, at most MAX_TRAITS). */
   traits: string[];
+  /** The skills that the player casts in the simulation (switched on and known). */
+  skills: SimSkill[];
 }
 
 /** The attack factor of a level: the row of the highest level up to it (the lowest row below all). */
@@ -848,7 +1072,7 @@ export function validTraits(data: DeviationData, id: string | null, list: string
 /** Bonuses of a chosen deviation. Settings by effect key (missing = on, always). */
 export function deviationBonuses(data: DeviationData, c: DeviationChoice): DeviationBonuses {
   const d = c.id ? (data.byId.get(c.id) ?? null) : null;
-  const empty: DeviationBonuses = { deviation: d, effects: [], bonuses: [], target: {}, own: null, traits: [] };
+  const empty: DeviationBonuses = { deviation: d, effects: [], bonuses: [], target: {}, own: null, traits: [], skills: [] };
   if (!d) return empty;
   const rating = Math.min(MAX_RATING, Math.max(1, Math.round(c.rating) || MAX_RATING));
   const effects: DeviationEffectInstance[] = [];
@@ -889,5 +1113,92 @@ export function deviationBonuses(data: DeviationData, c: DeviationChoice): Devia
           tree: attack.tree,
         }
       : null;
-  return { deviation: d, effects, bonuses, target, own, traits };
+  return { deviation: d, effects, bonuses, target, own, traits, skills: simSkillsOf(d, c, rating) };
+}
+
+/** Activity Rating of the game (balance_degree 1–5) and the cooldown factor of the scripts. */
+export const DEVIATION_ACTIVITY = [1, 2, 3, 4, 5];
+/**
+ * Cooldown factor of an Activity Rating: `_calc_cd_time_factor` = balance_degree / 10 + 0.5
+ * (dcs_extend/common/deviation_utility, DeviationCalculator); the cooldown of a skill is
+ * cd / factor (CompBehavior.get_cd). Activity 5: × 1, activity 1: × 1.67. Skills that need Deviant
+ * Power have no cooldown (the factor does not apply to them, CompSkillMgr._merged_extra_cd).
+ */
+export const cooldownFactor = (activity: number): number =>
+  Math.min(5, Math.max(1, Math.round(activity) || 5)) / 10 + 0.5;
+
+/** Seconds of the first hit of a skill after the cast and between its hits (assumptions: missiles in flight). */
+export const SKILL_HIT_DELAY = 0.5;
+export const SKILL_HIT_SPACING = 0.1;
+
+/** A skill as the simulation runs it: cooldown with the Activity Rating, hits, buff window at the rating. */
+export function simSkillOf(
+  a: DeviationActive,
+  rating: number,
+  activity: number,
+  timing: SkillTiming | "auto",
+  power: { perSecond: number; full: boolean },
+): SimSkill {
+  const effects = a.effects[Math.min(5, Math.max(1, rating)) - 1] ?? [];
+  const buckets: Partial<Record<ModelBucket, number>> = {};
+  const target: TargetDelta = {};
+  let weakspot = 0;
+  let duration = a.duration;
+  let targetDuration = 0;
+  for (const e of effects) {
+    const v = effectValue(e, defaultSetting(e));
+    if (e.attr === "non_weak_convert_to_weak_rate") {
+      // percent units: 100 = every hit on a weakspot
+      weakspot = Math.max(weakspot, Math.min(1, Math.max(0, e.value / 100)));
+      duration = Math.max(duration, e.duration);
+      continue;
+    }
+    if (e.target === "enemy") {
+      const k = targetKeyOf(e.attr);
+      if (k) {
+        target[k] = (target[k] ?? 0) + v;
+        targetDuration = Math.max(targetDuration, e.duration);
+      } else if (e.bucket === "vulnerability") buckets.vulnerability = (buckets.vulnerability ?? 0) + v;
+      continue;
+    }
+    if (e.bucket === "other") continue;
+    buckets[e.bucket] = (buckets[e.bucket] ?? 0) + v;
+    duration = Math.max(duration, e.duration);
+  }
+  const hasWindow = weakspot > 0 || Object.keys(buckets).length > 0 || Object.keys(target).length > 0;
+  return {
+    kind: a.kind,
+    cd: a.energy ? 0 : a.cd / cooldownFactor(activity),
+    charges: a.charges,
+    energy: a.energy ? { max: 100, start: power.full ? 100 : 0, perSecond: power.perSecond } : null,
+    busy: a.busy,
+    hits: a.hits
+      ? {
+          count: a.hits.count,
+          attackPerPsi: a.hits.perPsi[Math.min(5, Math.max(1, rating)) - 1],
+          attackType: a.hits.attackType,
+          element: a.hits.element,
+          delay: SKILL_HIT_DELAY,
+          spacing: SKILL_HIT_SPACING,
+        }
+      : null,
+    refill: a.refill,
+    window: hasWindow
+      ? { duration, buckets, target, targetDuration, weakspot }
+      : null,
+    timing,
+  };
+}
+
+/** The skills of a chosen deviation that the player uses. */
+export function simSkillsOf(d: CombatDeviation, c: DeviationChoice, rating: number): SimSkill[] {
+  const typed = Number.parseFloat((c.power ?? "").replace(",", "."));
+  const perSecond = Number.isFinite(typed) && typed >= 0 ? typed : d.powerRegen;
+  const out: SimSkill[] = [];
+  for (const a of d.skills) {
+    const set = c.skills?.[a.kind];
+    if (!set?.use) continue;
+    out.push(simSkillOf(a, rating, c.activity ?? 5, set.timing, { perSecond, full: c.powerFull !== false }));
+  }
+  return out;
 }
