@@ -1195,26 +1195,57 @@ export function cleanPlan(p: Partial<SwapPlan>): SwapPlan {
 const planKey = (p: SwapPlan) => JSON.stringify(p);
 
 /**
+ * Progress of a simulation: plans of the search ("plans") or runs ("runs"); `total` of the plans
+ * is an estimate (the search ends when nothing improves) that grows if the search goes on.
+ */
+export interface SimProgress {
+  phase: "plans" | "runs";
+  done: number;
+  total: number;
+}
+
+/** The steps of a simulation: it yields its progress after each plan and each run. */
+export type SimSteps<T> = Generator<SimProgress, T, void>;
+
+/** Run the steps of a simulation to the end at once. */
+export function runSteps<T>(steps: SimSteps<T>): T {
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/**
  * Search the plan with the most damage (expected values, one run each): a few starting plans,
  * then one setting after the other (coordinate search) until nothing improves. A plan must beat
  * the best one so far by more than 0.01 % (ties keep the simpler, earlier plan).
  */
-export function searchPlans(
+export function searchPlans(input: SimInput, s: SimSettings): { plan: SwapPlan; total: number; tried: number } {
+  return runSteps(searchPlanSteps(input, s));
+}
+
+/** searchPlans step by step: yields after each new plan (see SimSteps). */
+export function* searchPlanSteps(
   input: SimInput,
   s: SimSettings,
-): { plan: SwapPlan; total: number; tried: number } {
+): SimSteps<{ plan: SwapPlan; total: number; tried: number }> {
   const lo = input.loadout!;
   const exp: SimSettings = { ...s, mode: "expected", runs: 1 };
   const memo = new Map<string, number>();
-  const score = (p: SwapPlan): number => {
+  let estimate = 0;
+  function* score(p: SwapPlan): SimSteps<number> {
     const k = planKey(p);
     let v = memo.get(k);
     if (v === undefined) {
       v = memo.size < PLAN_SEARCH_LIMIT ? runOnce(input, exp, exp.seed, p).total : -Infinity;
       memo.set(k, v);
+      if (v > -Infinity) {
+        const done = [...memo.values()].filter((x) => x > -Infinity).length;
+        yield { phase: "plans", done, total: Math.max(done, estimate) };
+      }
     }
     return v;
-  };
+  }
   const secKw = lo.secondary?.base.keyword?.params;
   const secStatus = !!secKw && !!STATUS_OF_KEYWORD[secKw.id];
   const dims: { key: keyof SwapPlan; values: (number | boolean | null)[] }[] = [];
@@ -1235,11 +1266,14 @@ export function searchPlans(
     seeds.push({ ...MAIN_ONLY, meleeHeavies: 1 });
     if (lo.secondary && secStatus) seeds.push({ ...mark, meleeHeavies: 1 });
   }
+  // the starting plans and one pass over each setting (a value per setting is the plan of
+  // the pass before): a rough upper end for the progress
+  estimate = Math.min(PLAN_SEARCH_LIMIT, seeds.length + dims.reduce((a, d) => a + d.values.length - 1, 0));
   let best = seeds[0];
-  let bestV = score(best);
+  let bestV = yield* score(best);
   const better = (v: number) => v > bestV + Math.abs(bestV) * 1e-4;
   for (const p of seeds.slice(1)) {
-    const v = score(p);
+    const v = yield* score(p);
     if (better(v)) {
       best = p;
       bestV = v;
@@ -1250,7 +1284,7 @@ export function searchPlans(
     for (const d of dims) {
       for (const x of d.values) {
         const p = { ...best, [d.key]: x } as SwapPlan;
-        const v = score(p);
+        const v = yield* score(p);
         if (better(v)) {
           best = p;
           bestV = v;
@@ -1263,15 +1297,32 @@ export function searchPlans(
   return { plan: best, total: bestV, tried: [...memo.values()].filter((v) => v > -Infinity).length };
 }
 
-/** Runs of a plan (one run in the expected mode, `runs` runs in the random mode). */
-const runsOf = (inp: SimInput, s: SimSettings, plan: SwapPlan | null): RunOut[] => {
+/** Runs of a plan (one run in the expected mode, `runs` runs in the random mode); yields after each run. */
+function* runsOf(
+  inp: SimInput,
+  s: SimSettings,
+  plan: SwapPlan | null,
+  progress: { done: number; total: number },
+): SimSteps<RunOut[]> {
   const outs: RunOut[] = [];
-  for (let i = 0; i < s.runs; i++) outs.push(runOnce(inp, s, s.seed + i * 7919, plan));
+  for (let i = 0; i < s.runs; i++) {
+    outs.push(runOnce(inp, s, s.seed + i * 7919, plan));
+    progress.done++;
+    yield { phase: "runs", done: progress.done, total: progress.total };
+  }
   return outs;
-};
+}
 
 /** Run the simulation (one run in the expected mode, `runs` runs in the random mode). */
 export function simulate(input: SimInput, settings: SimSettings): SimResult {
+  return runSteps(simulateSteps(input, settings));
+}
+
+/**
+ * The simulation step by step: it yields its progress after each plan of the search and each run,
+ * so a caller (the calculation worker) can pause, report the progress or stop (see SimSteps).
+ */
+export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps<SimResult> {
   const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
   const s: SimSettings = {
     ...settings,
@@ -1298,17 +1349,18 @@ export function simulate(input: SimInput, settings: SimSettings): SimResult {
   };
   let plan: SwapPlan | null = null;
   let planResult: SimPlanResult | null = null;
+  const runProgress = { done: 0, total: s.runs * (inp.loadout ? 2 : 1) };
   if (inp.loadout) {
     const ts = typeof performance !== "undefined" ? performance.now() : Date.now();
     const l = inp.loadout;
     let tried = 0;
     if (l.plan.mode === "auto") {
-      const r = searchPlans(inp, s);
+      const r = yield* searchPlanSteps(inp, s);
       plan = r.plan;
       tried = r.tried;
     } else plan = cleanPlan(l.plan.plan);
     const te = typeof performance !== "undefined" ? performance.now() : Date.now();
-    const base = runsOf(inp, s, MAIN_ONLY);
+    const base = yield* runsOf(inp, s, MAIN_ONLY, runProgress);
     planResult = {
       mode: l.plan.mode,
       plan,
@@ -1317,7 +1369,7 @@ export function simulate(input: SimInput, settings: SimSettings): SimResult {
       searchMs: l.plan.mode === "auto" ? te - ts : 0,
     };
   }
-  const outs = runsOf(inp, s, plan);
+  const outs = yield* runsOf(inp, s, plan, runProgress);
   const n = outs.length;
   const bins = outs[0].timeline.length;
   const mean = (f: (o: RunOut) => number) => outs.reduce((a, o) => a + f(o), 0) / n;

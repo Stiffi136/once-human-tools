@@ -29,6 +29,7 @@ import { keywordBonusesOf } from "../../lib/keywords";
 import {
   cleanPlan,
   DEFAULT_SIM_SETTINGS,
+  simulate,
   MELEE_HEAVY_INTERVAL,
   type ArmKey,
   type SimArm,
@@ -42,7 +43,6 @@ import {
   type SimWatch,
 } from "../../lib/simulation";
 import type { GetTable, MeleeWeapon, Weapon } from "../../lib/weapons";
-import { runSimulation } from "../../lib/run-sim";
 import { PSI_INTENSITY } from "../../lib/armor";
 import { computeArmor, type ArmorResult, type ArmorView } from "./armor-view";
 import {
@@ -774,11 +774,19 @@ export interface SimView extends SimResult {
 /** A build of the comparison with its simulation (null: not simulated). */
 export type BuildEvalSim = BuildEval & { sim: SimView | null };
 
-/** Run a plan: in a web worker for many random runs (browser), else at once. */
+/**
+ * Runs the simulation of a plan. The calculation worker passes its own `run`, which pauses
+ * between plans and runs (progress, stop); the default runs it at once.
+ */
+export type SimRunner = (input: SimInput, s: SimSettings) => Promise<SimResult>;
+
+const runAtOnce: SimRunner = (input, s) => Promise.resolve(simulate(input, s));
+
+/** Run a plan (see SimRunner). */
 export async function runPlan(
   plan: SimPlan,
   settings: SimSettings,
-  run: (input: SimInput, s: SimSettings) => Promise<SimResult> = runSimulation,
+  run: SimRunner = runAtOnce,
 ): Promise<SimView> {
   const r = await run(plan.input, settings);
   const effectInfo: Record<string, EffectInfo> = {};
@@ -1083,15 +1091,17 @@ export async function simulateView(
   armor: { view: ArmorView; result: ArmorResult } | null,
   cradle: { view: CradleView; result: CradleResult } | null = null,
   lc: LoadoutContext | null = null,
+  run: SimRunner = runAtOnce,
 ): Promise<SimView> {
   const plan = await loadoutPlan(c, w, b, tv, views, armor, cradle, lc);
-  return runPlan(plan, simSettingsOf(b));
+  return runPlan(plan, simSettingsOf(b), run);
 }
 
 /** The simulation of a stored build (null without a weapon or without keyword data). */
 export async function simOfBuild(
   g: GameContext,
   b: BuildData,
+  run: SimRunner = runAtOnce,
 ): Promise<SimView | null> {
   const w = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
   if (!w || !g.keywords) return null;
@@ -1128,5 +1138,6 @@ export async function simOfBuild(
     armor,
     cradle,
     lc,
+    run,
   );
 }
