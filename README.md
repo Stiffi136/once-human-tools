@@ -42,11 +42,11 @@ Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 `/de/...`. The app is made for desktop screens (1024 px and wider): the game runs on a
 desktop PC.
 
-The calculator page goes from left to right: weapon, mods, armor and manual bonuses in the
-left column, the result in the right column (always in view). A build can be saved under a
+The calculator page goes from left to right: weapon, mods, armor (with the hide of each
+part), cradle overrides and manual bonuses in the left column, the result in the right column (always in view). A build can be saved under a
 name, and two builds can be compared (the result shows the difference to build B). The
 result shows the averages or a combat simulation: a fight shot by shot (default 60 s) that
-runs the logic trees of the weapon trait, the mods and the armor (stacks, durations, last
+runs the logic trees of the weapon trait, the mods, the armor and the cradle (stacks, durations, last
 bullet, reloads, counters), with DPS over time and the damage by source (see
 [research notes](docs/research.md#simulation)). The inventory holds the player's own
 weapons, mods and armor parts: when a slot is filled, the picker shows them first. Builds and
@@ -69,7 +69,9 @@ The data code in `app/src/lib/` has no framework dependency:
 | `mods.ts` | mods: slots, levels, sub-attributes, core effects, shiny effects |
 | `buff-effects.ts` | mod effects evaluated from the buff logic trees |
 | `keywords.ts` | weapon trait keywords (Shrapnel, Burn, ...): base values, triggers |
-| `armor.ts` | armor parts, sets and their effects; Psi Intensity of the parts |
+| `armor.ts` | armor parts, sets and their effects; Psi Intensity and HP of the parts |
+| `hides.ts` | hides in armor parts: effect per slot, HP / Psi Intensity bonus by quality (assumed) |
+| `cradle.ts` | cradle overrides (8 slots): texts, effects, weapon-type checks |
 | `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
 | `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
 | `builds.ts` | builds, saved builds and inventory: data, `localStorage` (with migration), export / import |

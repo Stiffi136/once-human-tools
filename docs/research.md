@@ -219,7 +219,7 @@ Crescent, Mirror, Rhythm, Aero.
 - Not in the model: final-DMG effects, DMG against targets with a status
   (`debuff_type_dam_add_rate_*`), effects on allies (Fortress Warfare area buffs).
 - The calculator has one slot per equipment piece (weapon + 6 armor). A second weapon
-  mod slot and the deviation/cradle bonuses are not covered.
+  mod slot and the deviation bonuses are not covered (the cradle is: see "Cradle").
 
 ## Armor
 
@@ -324,6 +324,120 @@ DPS rises from 0 to 793 (burst).
   the six slots only by name.
 - The legendary parts have only one fixed effect (stars do not change it); `star_buff_id`
   of `passive_skill_data` is 0 for all parts.
+
+## Hides
+
+Code: `app/src/lib/hides.ts` (data), `app/src/lib/armor.ts` (`armorBonuses`, `partStatsWithHide`),
+`armor-view.ts` / `armor-panel.tsx` (the hide row of a part and its picker). A hide (fur,
+skin, also a few fabrics and items) is the material the player puts into an armor part when
+crafting it. The part gets one effect; the effect depends on the slot.
+
+### Table chain
+
+| Value | Source |
+|---|---|
+| choice group of a recipe | `forge_data[recipe].cost_item_list`: a number 8000–8999 is a choice group ("identity"), not an item; the crafted item is `item_no` |
+| slot of a group | the crafted items of the group: `equip_data[item_no].equip_type` (only normal blueprints, `blueprint_template_no` 10). Groups 80XY: X = 1 helmet, 2 top, 3 bottoms, 4 shoes, 5 gloves, 6 mask; Y = tier (0–5). Every normal armor part uses the 80X group; the 81XY groups (no effects) belong to the template 30 variants |
+| hides of a group | `forge_choice_material_data` rows with this `identity`: `item_id`, `item_num` (pieces), `effect_type_list` (4016 = buff, 4002 = durability), `effect_params_list` ([[buff id]]), `effect_desc` (title), `describe` (text with the real numbers), `text_label` ("DMG ↑") |
+| name, quality, kind | `item_data[item_id]`: `name`, `quality` (1–4), `sub_type` (31 hide/fur, 36 fabric, 42 item), `icon` |
+| effect | the buff with `BuffEvaluator` (as mods and armor); random trees (`NodeBuffRandomSelectTask`, `NodeBuffRandomTask`) count with the share of each branch (expected value) |
+
+The effect of a hide does not depend on the tier (checked: the same buff in all tier groups
+for the 325 hide/slot pairs of 8010–8066). Only the mask group has damage effects ("DMG ↑"); helmet: damage
+reduction, top and bottoms: temperature, shoes: movement, gloves: yield.
+
+Result (svn 2464723): 71 materials with an effect, 51 of them hides and furs (`sub_type` 31;
+quality 1: 8, 2: 5, 3: 11, 4: 27); 366 hide/slot effects, 41 evaluated into the damage model
+(mask 40 of 60, top 1), the rest text only (damage reduction, resistances, movement, yield).
+Checked against the English texts (`tests/hides.test.ts`): Mountain Cowhide (mask: Weapon DMG
++8 % at Stamina ≥ 120; helmet: Crit DMG Reduction +10 %, text only), Golden Wool (Weapon and
+Status DMG +12 % "in total, changing every second": 7 branches, 6 % + 6 % on average), Polar
+Fox Skin (Crit Rate +5 % out of combat).
+
+### HP and Psi Intensity of the part
+
+The item texts say that a hide raises the HP and the Psi Intensity of the crafted part by its
+quality ("Basic … fundamental boost", "Lore-quality … Epic-level HP"). **The numbers are not
+in the client data.** Searched: `forge_choice_material_data` (no stat fields), `forge_data`
+(`attrs` empty for armor), `equip_data` / `equip_origin_data` (one item and one stat row per
+blueprint and tier, no quality variants), `equip_blueprint_attr_data` (stars), `affix_rand_*`
+and `gun_blueprint_terms_pool` (the percent affixes A0201 "Gear HP Bonus" and D4102 "Current
+Gear Psi Intensity Bonus" exist, but only in random pools and blueprint terms), `armor_star_param`,
+`equip_global_params_data`, and the strings of `ForgeDataHelper`, `EquipHelper`, `ItemHelper`.
+The bonus is probably computed on the server.
+
+The calculator uses the values that players report (meta-builds.net codex: "Basic +15 %, Epic
++30 %, Legendary +40 %, Legendary confirmed"); quality 2 is not reported and set to +20 %:
+
+```
+part HP  = HP(tier, star)  × (1 + b)      part Psi = Psi(tier, star) × (1 + b)
+b = HIDE_QUALITY_BONUS[hide quality] = {1: 0.15, 2: 0.20, 3: 0.30, 4: 0.40}, only hides and furs (sub_type 31)
+```
+
+The Psi Intensity goes into the sum of the parts (the base of status damage) like the Psi
+Intensity of the parts; the HP is shown at the part and in the sum (for HP conditions later).
+The panel marks the values as an assumption.
+
+### Assumptions and open points
+
+- The HP / Psi Intensity bonus (above): assumed numbers, quality 2 guessed, not verified in game.
+  Fabrics (Velvet, Starfall Down) and items (Blanket, Machine Core …) get no bonus.
+- A hide belongs to the part: the build keeps it per armor slot (`hide`), the inventory per armor
+  item. A hide without an effect for the slot does not count.
+- Same as for armor: all effects on by default (also "in the Dream Zone" and "HP below 30 %"
+  doublings: switch them off for other situations).
+- Icons: the hide icons are in `all_icon_res/item_icon_new/` (56), `item_icon_rubbish_new/` (5),
+  `item_icon_sea/` (1), `item_icon/` (1) and `armor_icon/male/` (1), checked with
+  `oh-npk-indexes.tar.gz`; real images were not tested. An icon cache from before has no hide
+  icons until the game data is read again.
+
+## Cradle
+
+Code: `app/src/lib/cradle.ts` (data, `cradleBonuses`), `components/calculator/cradle-view.ts`
+(view, result), `cradle-panel.tsx` (section 3b), state `build.cradle` in `lib/builds.ts`.
+The cradle has 8 override slots (1 at the start, 7 unlocked by bosses or levels); each
+override is a buff.
+
+### Table chain
+
+| Value | Source |
+|---|---|
+| offered overrides | `cradle_override_config_new_data[cfg]`: `season_no` (scenario), `override_unlock_lst` (5 unlock stages with override numbers), `init_unlock_slot_num` 1 + 7 `slot_unlock_conditions` = 8 slots. Key `extra_info` maps scenarios to configs |
+| override | `cradle_override_entry_data[no]`: `name`, `buff_id`, `style_no`, `key_word_no`, `icon_path` (+ `_sel`, `_dis`, `equip_`) |
+| text | `desc` with `desc_replace` (older entries: the real numbers), else `buff_level_data[(buff, 1)]`: `buff_desc` + `desc_value` |
+| style | `client/cradle_override_style_data[style_no]`: `override_type` (ordinary, season, core), `label` ("Season Tags", "Rosetta Faction") |
+| effect | the buff with `BuffEvaluator`, level 1 |
+
+The older tables `cradle_attr_data`, `cradle_skill_*`, `cradle_train_*`, `cradle_prototype_data`
+belong to the former cradle (skills, training) and are not read.
+
+`hold_item_check` (the held weapon) becomes the condition `weaponType` with the weapon type
+(`hold_sub_type` = `weapon_prototype_data.weapon_type`: 1 pistol, 2 shotgun, 3 SMG, 4 rifle,
+5 sniper, 6 LMG, 7 crossbow, 8 heavy; `hold_type` 2 = melee). Effects for another weapon type
+than the build's weapon count 0 (`weaponTypeOk`); several weapon checks of one checker are
+alternatives (Light Weapon Mastery: pistol or LMG).
+
+Result (svn 2464723): 87 of 170 entries are offered by a config (78 different buffs); 41 (47 %)
+are evaluated into the damage model, 8 of them for certain weapon types; 46 are text only
+(healing, shields, DMG reduction, movement, Deviant Power, effects on enemies). Checked
+(`tests/cradle.test.ts`): Steady Hand (5014: Weapon DMG +10 %, Weakspot DMG +25 % with a buff),
+Status Enhancement (5018: Status DMG +15 % for 3 s), Light Weapon Mastery (5008: +15 % for
+pistols and LMGs), Ammo Cascade (3008, text from `desc_replace`).
+
+In the calculator the cradle bonuses go with the mod bonuses into `computeBuild` (one
+`sumBuckets` call); the simulation runs an override's tree like an armor buff when it is fully
+supported (`hold_item_check` is not: weapon-type overrides stay averages). The same override or
+buff in two slots counts once.
+
+### Assumptions and open points
+
+- All 87 overrides are offered; the picker does not filter by scenario (`season_no` has no name
+  in the client tables that was found).
+- Default: on with all stacks and 100 % uptime, as mods and armor.
+- `gun_type_dam_add_rate_*` (Rifle Amplify, Precise Shot) has no row in `char_property_data`:
+  text only.
+- Icons: `all_icon_res/cradle_override/80/` has all 170 `icon_path` icons (128/ only some
+  selected/equipped variants); real images were not tested.
 
 ## Keywords and status damage
 
@@ -606,8 +720,8 @@ than 50 ms (about 5 ms in Node).
 
 ## Next steps
 
-1. Connect the armor panel (Psi Intensity, set bonuses) to the calculator.
-2. Calibrations, deviations from the game data instead of manual bonuses.
+1. Calibrations, deviations from the game data instead of manual bonuses.
+2. The HP / Psi Intensity bonus of hides: find the numbers (server side?) or check in game.
 3. Simulation: own damage nodes of the traits (`NodeAttack`), traps (Fortress Warfare),
    kills and target switches as options.
 4. Look for the damage formula parameters (`formula_*`, `specific_formula*`).
