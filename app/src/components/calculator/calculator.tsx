@@ -58,6 +58,7 @@ import {
   type WeaponItem,
 } from "../../lib/builds";
 import {
+  cacheKeys,
   gameText,
   localize,
   tableByKey,
@@ -77,6 +78,7 @@ import {
 } from "../../lib/weapons";
 import { loadArmor } from "../../lib/armor";
 import { loadCradle } from "../../lib/cradle";
+import { BEHAVIOR_PREFIX, loadDeviations } from "../../lib/deviations";
 import { gameLang, routePath } from "../../speak-config";
 import { DataNotice, type DataNoticeInfo } from "../common/data-notice";
 import { EmptyState } from "../common/empty-state";
@@ -101,6 +103,13 @@ import {
   type CradleContext,
   type CradleResult,
 } from "./cradle-view";
+import { DeviationPanel } from "./deviation-panel";
+import {
+  deviationContext,
+  emptyDeviationResult,
+  type DeviationContext,
+  type DeviationResult,
+} from "./deviation-view";
 import {
   computeBuild,
   traitViewOf,
@@ -292,6 +301,9 @@ export const Calculator = component$(() => {
   const cradleCtx = useSignal<NoSerialize<CradleContext>>();
   const cradleStatus = useSignal<"loading" | "ready" | "error">("loading");
   const cradleResult = useSignal<CradleResult>(emptyCradleResult());
+  const deviationCtx = useSignal<NoSerialize<DeviationContext>>();
+  const deviationStatus = useSignal<"loading" | "ready" | "error">("loading");
+  const deviationResult = useSignal<DeviationResult>(emptyDeviationResult());
   const kwCtx = useSignal<NoSerialize<KeywordContext>>();
   const traitView = useSignal<TraitView | null>(null);
   const secTraitView = useSignal<TraitView | null>(null);
@@ -457,6 +469,23 @@ export const Calculator = component$(() => {
           void markUnreadable("cradle");
         }
       })();
+      void (async () => {
+        try {
+          const [data, keywords] = await Promise.all([
+            cacheKeys(BEHAVIOR_PREFIX).then((keys) =>
+              loadDeviations(getTable, ev, keys),
+            ),
+            keywordsLoaded,
+          ]);
+          deviationCtx.value = noSerialize(
+            deviationContext(data, tr, keywords),
+          );
+          deviationStatus.value = "ready";
+        } catch {
+          deviationStatus.value = "error";
+          void markUnreadable("deviations");
+        }
+      })();
     } catch (e) {
       error.value = String((e as Error).message);
       state.value = "error";
@@ -537,8 +566,11 @@ export const Calculator = component$(() => {
       [
         ...slotBonuses(modViews.value, build.mods),
         ...cradleResult.value.bonuses,
+        ...deviationResult.value.bonuses,
       ],
       armorResult.value,
+      undefined,
+      deviationResult.value,
     );
   });
 
@@ -1110,6 +1142,20 @@ export const Calculator = component$(() => {
           icons: [mod.icon],
           slot: mod.slot,
         };
+    } else if (x.kind === "deviation") {
+      const d = deviationCtx.value?.byId.get(x.deviationId);
+      const traitNames = x.traits
+        .map((id) => deviationCtx.value?.traitById.get(id)?.name)
+        .filter(Boolean)
+        .join(", ");
+      if (d)
+        inventoryViews[x.id] = {
+          name: d.name,
+          sub: traitNames,
+          quality: 0,
+          icons: d.icons,
+          slot: "weapon",
+        };
     } else {
       const part = armorItems?.get(x.partId);
       const hide = x.hide ? hideNames.get(x.hide) : undefined;
@@ -1443,6 +1489,17 @@ export const Calculator = component$(() => {
             build={build}
             weaponType={w?.weaponType ?? 0}
             result={cradleResult}
+            sim={simView}
+            labels={bucketLabels(bucketLabel)}
+          />
+
+          <DeviationPanel
+            ctx={deviationCtx}
+            status={deviationStatus}
+            build={build}
+            inventory={inventory}
+            result={deviationResult}
+            psi={res?.psi ?? 0}
             sim={simView}
             labels={bucketLabels(bucketLabel)}
           />

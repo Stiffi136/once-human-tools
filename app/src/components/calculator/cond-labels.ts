@@ -136,6 +136,12 @@ export function conditionLabeler(): ConditionLabel {
         return t("armor.cond.survival@@survival value");
       case "summer_checker":
         return t("armor.cond.deviation@@Deviation summoned");
+      case "deviationHit":
+        return t("armor.cond.deviationHit@@after a hit of the deviation");
+      case "game_circadian_checker":
+        return t("armor.cond.dayNight@@day or night");
+      case "player_deviation_attr_value_checker":
+        return t("armor.cond.deviantPower@@Deviant Power");
       case "team_checker":
         return t("armor.cond.team@@team or solo");
       case "sprint_checker":

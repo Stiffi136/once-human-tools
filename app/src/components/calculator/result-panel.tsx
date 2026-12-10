@@ -135,6 +135,7 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
   const isBuff = p?.kind === "buff";
   const pellets = props.pellets;
   const kwName = v?.keywordName || t("calc.keyword@@Keyword");
+  const devInterval = n1(res?.input.deviation?.interval ?? 0);
   // what the special mechanics of the simulation add to the average model
   const mechanics =
     props.sim && res && res.r.totalSustainedDps > 0
@@ -251,7 +252,7 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                   {big(
                     t("calc.burstDps@@Burst DPS"),
                     t(
-                      "calc.burstHint@@Damage per second while firing, without reloads. Weapon and keyword together.",
+                      "calc.burstHint2@@Damage per second while firing, without reloads. Weapon, keyword and combat deviation together.",
                     ),
                     res.r.totalBurstDps,
                     o?.r.totalBurstDps,
@@ -260,7 +261,7 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                   {big(
                     t("calc.sustainedDps@@Sustained DPS"),
                     t(
-                      "calc.sustainedHint@@Damage per second over full cycles of magazine and reload. Weapon and keyword together.",
+                      "calc.sustainedHint2@@Damage per second over full cycles of magazine and reload. Weapon, keyword and combat deviation together.",
                     ),
                     res.r.totalSustainedDps,
                     o?.r.totalSustainedDps,
@@ -439,6 +440,32 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                       kw.buff.attackPct,
                       (x) => `+${p1(x)}`,
                     )}
+                </dl>
+              </div>
+            )}
+
+            {/* the combat deviation's own hits (formula, average model) */}
+            {res.r.deviation && (
+              <div data-result-deviation>
+                {heading(
+                  t("deviation.heading@@Combat deviation"),
+                  t("deviation.ownHits@@own hits"),
+                )}
+                <dl class="divide-border/60 flex flex-col divide-y">
+                  {row(
+                    t("deviation.hitAverage@@DMG per hit"),
+                    res.r.deviation.average,
+                    n0,
+                    o?.r.deviation?.average,
+                  )}
+                  {row(
+                    t("deviation.dps@@DPS (one hit every {{s}} s)", {
+                      s: devInterval,
+                    }),
+                    res.r.deviation.dps,
+                    n0,
+                    o?.r.deviation?.dps,
+                  )}
                 </dl>
               </div>
             )}

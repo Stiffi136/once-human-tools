@@ -1,6 +1,6 @@
 /**
  * The calculation of the calculator worker (calc.worker.ts): the game data of the calculator
- * (weapons, melee weapons, keywords with the formula, mods, armor, cradle, the logic trees),
+ * (weapons, melee weapons, keywords with the formula, mods, armor, cradle, combat deviations, the logic trees),
  * loaded once, and the jobs: the simulation of the build on screen (with the search for the best
  * plan of the switches) and builds of the comparison with their numbers and simulation.
  * No Qwik code and no worker code here, so the logic can be tested.
@@ -10,6 +10,7 @@ import { BuffEvaluator } from "../../lib/buff-effects";
 import type { BuildData } from "../../lib/builds";
 import type { JobControl } from "../../lib/calc-jobs";
 import { loadCradle } from "../../lib/cradle";
+import { loadDeviations } from "../../lib/deviations";
 import { gameText, type Translate } from "../../lib/data";
 import { loadKeywords } from "../../lib/keywords";
 import { loadMods } from "../../lib/mods";
@@ -22,6 +23,7 @@ import {
 import { armorContext } from "./armor-view";
 import { evaluateBuild, type GameContext } from "./build-calc";
 import { cradleContext } from "./cradle-view";
+import { deviationContext } from "./deviation-view";
 import { modContext } from "./mod-view";
 import {
   simOfBuild,
@@ -52,17 +54,22 @@ export type CalcChannel = (typeof CALC_CHANNELS)[number];
 export async function loadGameContext(
   getTable: GetTable,
   tr: Translate | null,
+  /** Cache keys of the deviations' behaviour trees (see deviations.ts). */
+  deviationTrees: () => Promise<string[]> = async () => [],
 ): Promise<GameContext> {
   const ev = new BuffEvaluator(getTable);
   const weapons = await loadWeapons(getTable);
   if (weapons.length === 0) throw new Error("the game data has no weapons");
   const optional = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
-  const [melee, keywords, mods, armor, cradle] = await Promise.all([
+  const [melee, keywords, mods, armor, cradle, deviations] = await Promise.all([
     optional(loadMeleeWeapons(getTable)),
     optional(loadKeywords(getTable)),
     optional(loadMods(getTable)),
     optional(loadArmor(getTable, ev)),
     optional(loadCradle(getTable, ev)),
+    optional(
+      deviationTrees().then((keys) => loadDeviations(getTable, ev, keys)),
+    ),
   ]);
   const name = (v: Parameters<typeof gameText>[0]) => gameText(v, tr);
   const traitNames = new Map<string, string>();
@@ -78,6 +85,7 @@ export async function loadGameContext(
     mods: mods ? modContext(mods, ev, tr, keywords) : null,
     armor: armor ? armorContext(armor, tr, keywords) : null,
     cradle: cradle ? cradleContext(cradle, tr, keywords) : null,
+    deviation: deviations ? deviationContext(deviations, tr, keywords) : null,
     melee: new Map((melee ?? []).map((m) => [m.id, m])),
     meleeNames: new Map((melee ?? []).map((m) => [m.id, name(m.name)])),
     getTable,

@@ -1,6 +1,6 @@
 /**
  * The numbers of a build: the weapon trait with its keyword, the bonuses of the mods, the
- * armor (with the hides), the cradle and the manual inputs, and the damage model. The calculator uses it for the build on
+ * armor (with the hides), the cradle, the combat deviation and the manual inputs, and the damage model. The calculator uses it for the build on
  * screen; the comparison uses it for saved builds.
  * No Qwik code here, so the logic can be tested.
  */
@@ -35,6 +35,7 @@ import {
   type ModelBucket,
 } from "../../lib/mods";
 import { TARGET_STATUSES, type TargetSpec } from "../../lib/target";
+import { targetWith } from "../../lib/deviations";
 import type { GetTable, MeleeWeapon, Weapon } from "../../lib/weapons";
 import {
   armorResult,
@@ -50,6 +51,13 @@ import {
   cradleView,
   type CradleContext,
 } from "./cradle-view";
+import {
+  computeDeviation,
+  deviationName,
+  deviationOn,
+  type DeviationContext,
+  type DeviationResult,
+} from "./deviation-view";
 import { slotBonuses, slotView, type ModContext } from "./mod-view";
 import { EMPTY_RICH, richLookup, richView, type RichView } from "./rich-view";
 
@@ -181,6 +189,8 @@ export interface EffectiveValues {
   finalDmg: number;
   /** DMG against the target's status, weighted with the share of time (weapon hit). */
   vsStatusDmg: number;
+  /** DPS of the combat deviation's own hits (average model; 0 without). */
+  deviationDps: number;
 }
 
 /** The numbers of a build (plain data, serializable). */
@@ -204,9 +214,10 @@ export interface BuildNumbers {
 
 /**
  * The damage of a weapon with the bonuses of the build. `bonusValues`: bucket values of the
- * mods (slotBonuses) and the cradle (CradleResult.bonuses); `armor`: result of the armor;
- * `tv`: trait of the weapon; `formula`: the damage formula of the game data (default: the
- * one that loadKeywords found; null: the built-in copy).
+ * mods (slotBonuses), the cradle (CradleResult.bonuses) and the deviation (DeviationResult.bonuses);
+ * `armor`: result of the armor; `tv`: trait of the weapon; `formula`: the damage formula of the
+ * game data (default: the one that loadKeywords found; null: the built-in copy); `deviation`: the
+ * deviation's changes of the target and its own hits (null: none).
  */
 export function computeBuild(
   w: Weapon,
@@ -215,6 +226,7 @@ export function computeBuild(
   bonusValues: BucketValue[],
   armor: ArmorResult,
   formula: FormulaGraph | null = activeFormula(),
+  deviation: Pick<DeviationResult, "target" | "own"> | null = null,
 ): BuildNumbers {
   const bonuses = b.bonuses;
   const tierRow =
@@ -226,7 +238,7 @@ export function computeBuild(
     : undefined;
   // mods, armor and the weapon's own trait: one sum (DMG vs enemy class and species: only
   // what fits the target)
-  const target = targetSpecOf(b.target);
+  const target = targetWith(targetSpecOf(b.target), deviation?.target);
   const m = sumBuckets(
     [...bonusValues, ...armor.bonuses, ...(tv?.bonuses ?? [])],
     target,
@@ -287,6 +299,14 @@ export function computeBuild(
       [...TARGET_STATUSES, "all" as const].map((x) => [x, m[`vs.${x}`]]),
     ),
     target,
+    deviation: deviation?.own
+      ? {
+          attackPerPsi: deviation.own.attackPerPsi,
+          attackType: deviation.own.attackType,
+          element: deviation.own.element,
+          interval: deviation.own.interval,
+        }
+      : null,
   } satisfies DamageInput;
   const r = computeDamage(input);
   const psi = psiFlat * (1 + m.psiPct);
@@ -319,6 +339,7 @@ export function computeBuild(
       keywordDmg,
       finalDmg: input.finalDmg,
       vsStatusDmg: r.statusBonus,
+      deviationDps: r.deviation?.dps ?? 0,
     },
     input,
     totals: m,
@@ -336,6 +357,8 @@ export interface GameContext {
   armor: ArmorContext | null;
   /** Cradle overrides (null: not loaded; older callers leave it out). */
   cradle?: CradleContext | null;
+  /** Combat deviations (null / missing: not loaded). */
+  deviation?: DeviationContext | null;
   /** Melee weapons by id (missing: a build's melee weapon is not used). */
   melee?: Map<string, MeleeWeapon>;
   /** Translated names of the melee weapons by id. */
@@ -361,6 +384,10 @@ export interface BuildEval {
   cradle: string[];
   /** The cradle of the build is switched off: its overrides do not count. */
   cradleOff?: boolean;
+  /** Name of the combat deviation ("" = none; also when it is off). */
+  deviation?: string;
+  /** The deviation of the build is switched off: it does not count. */
+  deviationOff?: boolean;
 }
 
 /** Everything of a stored build, from the game data. Null without a weapon (or an unknown one). */
@@ -383,13 +410,19 @@ export async function evaluateBuild(
     ? computeCradle(g.cradle, b.cradle, w.weaponType)
     : null;
   const cradleOff = !cradleOn(b.cradle);
+  const dev = g.deviation ? computeDeviation(g.deviation, b.deviation) : null;
   const numbers = computeBuild(
     w,
     b,
     tv,
-    [...slotBonuses(views, b.mods), ...(cradle?.result.bonuses ?? [])],
+    [
+      ...slotBonuses(views, b.mods),
+      ...(cradle?.result.bonuses ?? []),
+      ...(dev?.result.bonuses ?? []),
+    ],
     armor,
     g.keywords ? g.keywords.data.formula : activeFormula(),
+    dev?.result ?? null,
   );
   const armorNames: string[] = [];
   if (av) {
@@ -417,5 +450,7 @@ export async function evaluateBuild(
             : cradle!.view,
         ),
     cradleOff,
+    deviation: g.deviation ? deviationName(g.deviation, b.deviation) : "",
+    deviationOff: !!b.deviation?.id && !deviationOn(b.deviation),
   };
 }

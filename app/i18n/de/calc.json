@@ -63,7 +63,7 @@
       "unsaved": "Nicht gespeichert"
     },
     "burstDps": "Burst-DPS",
-    "burstHint": "Schaden pro Sekunde beim Feuern, ohne Nachladen. Waffe und Stichwort zusammen.",
+    "burstHint2": "Schaden pro Sekunde beim Feuern, ohne Nachladen. Waffe, Stichwort und Kampfmutation zusammen.",
     "changeWeapon": "Waffe wechseln",
     "close": "Schließen",
     "cmp": {
@@ -74,6 +74,7 @@
       "chooseB": "Wähle Build B oder übernimm eine Kopie des angezeigten Builds als B.",
       "current": "Angezeigter Build",
       "details": "Vergleichstabelle",
+      "deviationDps": "DPS der Kampfmutation",
       "diff": "A − B",
       "hint": "Die Differenz ist A − B: Grün heißt, A ist höher; Rot heißt, A ist niedriger. Tipp: Übernimm den angezeigten Build als B, ändere eine Sache und sieh, was sie bewirkt.",
       "intro": "Vergleichen: diesen Build als B anheften, dann eine Sache ändern.",
@@ -166,8 +167,9 @@
       "allThere": "Alle Items dieses Builds sind im Inventar.",
       "armor": "Rüstungsteile",
       "delete": "Aus dem Inventar entfernen",
+      "deviations": "Kampfmutationen",
       "has": "In deinem Inventar (mit diesem Ausbauzustand)",
-      "hint": "Deine eigenen Waffen (Schusswaffen und Nahkampf), Mods und Rüstungsteile mit ihrem Ausbaustand. Wenn du einen Platz füllst, stehen die Gegenstände für diesen Platz oben.",
+      "hint2": "Deine eigenen Waffen (Schusswaffen und Nahkampf), Mods, Rüstungsteile und Kampfmutationen mit ihrem Ausbaustand. Wenn du einen Platz füllst, stehen die Gegenstände für diesen Platz oben.",
       "melee": "Nahkampfwaffen",
       "missing": "Items dieses Builds, die nicht im Inventar sind: {{n}}",
       "mods": "Mods",
@@ -369,6 +371,8 @@
       "bentAxis": "Die Achse ist über {{kneeText}} nicht linear: Die Höhe zeigt dort nur die Reihenfolge der Balken. Die Werte der höchsten Balken stehen daran.",
       "chart": "DPS über die Zeit",
       "counts": "{{shots}} Schüsse, {{procs}} Stichwort-Auslösungen, {{extra}} Zusatztreffer, {{reloads}}-mal nachgeladen in {{secs}} s.",
+      "deviation": "Kampfmutation",
+      "deviationHits": "Kampfmutation: {{devHits}} eigene Treffer (einer alle paar Sekunden: eine Annahme, siehe Abschnitt Kampfmutation).",
       "dot": "Schaden über Zeit",
       "dps": "Simulierte DPS",
       "dpsHint": "Schaden des ganzen Kampfes geteilt durch seine Dauer: Magazine, Nachladen und alle Effekte der Logikbäume über die Zeit.",
@@ -443,7 +447,7 @@
       "runs": "Simuliere … Lauf {{done}}/{{total}}"
     },
     "sustainedDps": "Dauer-DPS",
-    "sustainedHint": "Schaden pro Sekunde über ganze Zyklen aus Magazin und Nachladen. Waffe und Stichwort zusammen.",
+    "sustainedHint2": "Schaden pro Sekunde über ganze Zyklen aus Magazin und Nachladen. Waffe, Stichwort und Kampfmutation zusammen.",
     "swap": {
       "auto": "Automatisch (beste)",
       "autoHint": "Die Simulation probiert eine kleine Menge von Plänen (Schüsse der Zweitwaffe zu Beginn, erneut bevor der Status endet, schwere Angriffe vor dem Kampf, die Zweitwaffe statt Nachladen) mit Erwartungswerten und nimmt den mit dem meisten Schaden.",

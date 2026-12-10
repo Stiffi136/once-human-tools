@@ -47,7 +47,13 @@ export interface SimResultProps {
   keywordName: string;
 }
 
-const SOURCES: (keyof SourceSplit)[] = ["weapon", "keyword", "dot", "extra"];
+const SOURCES: (keyof SourceSplit)[] = [
+  "weapon",
+  "keyword",
+  "dot",
+  "extra",
+  "deviation",
+];
 
 /** Colours of the sources (bar, legend). */
 const COLOUR: Record<keyof SourceSplit, string> = {
@@ -55,6 +61,7 @@ const COLOUR: Record<keyof SourceSplit, string> = {
   keyword: "fill-sky-400 bg-sky-400",
   dot: "fill-rose-400 bg-rose-400",
   extra: "fill-violet-400 bg-violet-400",
+  deviation: "fill-teal-400 bg-teal-400",
 };
 
 /** localStorage key of the chart scale (a setting of the page, not of the build). */
@@ -103,7 +110,9 @@ export const SimResult = component$<SimResultProps>((props) => {
         ? props.keywordName || t("calc.keyword@@Keyword")
         : k === "dot"
           ? t("calc.sim.dot@@Damage over time")
-          : t("calc.sim.extra@@Extra triggers");
+          : k === "deviation"
+            ? t("calc.sim.deviation@@Combat deviation")
+            : t("calc.sim.extra@@Extra triggers");
 
   const statusLabel = (x: SimStatus) =>
     x === "simulated"
@@ -177,7 +186,7 @@ export const SimResult = component$<SimResultProps>((props) => {
   const W = 320;
   const H = 120;
   const line = sim ? sim.timeline : [];
-  const totals = line.map((b) => SOURCES.reduce((a, k) => a + b[k], 0));
+  const totals = line.map((b) => SOURCES.reduce((a, k) => a + (b[k] ?? 0), 0));
   // the scale goes to the real peak (equal heights are equal values); the other scale bends
   // everything above the knee with a logarithm and writes the value on the highest bars
   const mean = Math.max(props.averageDps, sim?.dps ?? 0);
@@ -197,6 +206,7 @@ export const SimResult = component$<SimResultProps>((props) => {
     : [];
   const pct = (x: number) => `${(x * 100).toFixed(2)}%`;
   const chartSources = SOURCES.filter((k) => (sim?.split[k] ?? 0) > 0);
+  const devHits = sim ? n1(sim.deviationHits ?? 0) : "";
   // hits of a trigger
   const hits = sim?.procHits ?? null;
   const capText =
@@ -722,6 +732,17 @@ export const SimResult = component$<SimResultProps>((props) => {
                 reloads: reloads,
                 secs: secs,
               },
+            )}
+          </p>
+        )}
+        {sim && (sim.deviationHits ?? 0) > 0 && (
+          <p
+            class="text-muted-foreground text-[11px] tabular-nums"
+            data-sim-deviation-hits
+          >
+            {t(
+              "calc.sim.deviationHits@@Combat deviation: {{devHits}} own hits (one every few seconds: an assumption, see the deviation section).",
+              { devHits: devHits },
             )}
           </p>
         )}

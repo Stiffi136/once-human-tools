@@ -34,7 +34,7 @@ export interface InventoryDialogProps {
   onAddCurrent$: QRL<() => void>;
 }
 
-const KINDS = ["weapon", "melee", "mod", "armor"] as const;
+const KINDS = ["weapon", "melee", "mod", "armor", "deviation"] as const;
 
 /** The player's own items: list by kind, note per item, delete; add the current equipment. */
 export const InventoryDialog = component$<InventoryDialogProps>(
@@ -45,6 +45,7 @@ export const InventoryDialog = component$<InventoryDialogProps>(
       melee: t("calc.inv.melee@@Melee weapons"),
       mod: t("calc.inv.mods@@Mods"),
       armor: t("calc.inv.armor@@Armor parts"),
+      deviation: t("calc.inv.deviations@@Combat deviations"),
     };
     const slotLabel: Record<ModSlot, string> = {
       weapon: t("calc.mod.slot.weapon@@Weapon"),
@@ -58,6 +59,10 @@ export const InventoryDialog = component$<InventoryDialogProps>(
     const unknown = t("calc.inv.unknown@@Not in the game data");
 
     const tag = (x: InventoryItem) => {
+      if (x.kind === "deviation") {
+        const n = x.rating;
+        return t("deviation.ratingTag@@Rating {{n}}", { n: n });
+      }
       const level = x.kind === "mod" ? x.level : 0;
       return x.kind === "mod"
         ? t("calc.mod.levelTag@@Lv {{n}}", { n: level }) + (x.shiny ? " ✦" : "")
@@ -69,7 +74,7 @@ export const InventoryDialog = component$<InventoryDialogProps>(
         show={show}
         title={t("calc.inv.title@@Inventory")}
         description={t(
-          "calc.inv.hint@@Your own weapons (guns and melee), mods and armor parts with their upgrade state. When you fill a slot, the items for this slot come first.",
+          "calc.inv.hint2@@Your own weapons (guns and melee), mods, armor parts and combat deviations with their upgrade state. When you fill a slot, the items for this slot come first.",
         )}
         closeLabel={t("calc.close@@Close")}
       >
@@ -118,6 +123,8 @@ export const InventoryDialog = component$<InventoryDialogProps>(
                             class={cn(
                               "size-8",
                               kind === "armor" && "bg-muted/60 rounded-sm",
+                              kind === "deviation" &&
+                                "bg-muted/60 overflow-hidden rounded-full",
                             )}
                             tint={
                               kind === "mod"
@@ -143,7 +150,9 @@ export const InventoryDialog = component$<InventoryDialogProps>(
                           <span class="text-muted-foreground truncate text-xs">
                             {v &&
                               [
-                                kind === "weapon" || kind === "melee"
+                                kind === "weapon" ||
+                                kind === "melee" ||
+                                kind === "deviation"
                                   ? ""
                                   : slotLabel[v.slot],
                                 v.sub,

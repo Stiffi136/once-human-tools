@@ -63,7 +63,7 @@
       "unsaved": "Not saved"
     },
     "burstDps": "Burst DPS",
-    "burstHint": "Damage per second while firing, without reloads. Weapon and keyword together.",
+    "burstHint2": "Damage per second while firing, without reloads. Weapon, keyword and combat deviation together.",
     "changeWeapon": "Change weapon",
     "close": "Close",
     "cmp": {
@@ -74,6 +74,7 @@
       "chooseB": "Choose build B, or keep a copy of the build on screen as B.",
       "current": "Build on screen",
       "details": "Comparison table",
+      "deviationDps": "Combat deviation DPS",
       "diff": "A − B",
       "hint": "The difference is A − B: green means that A is higher, red that A is lower. Tip: keep the build on screen as B, change one thing, and see what it does.",
       "intro": "Compare: pin this build as B, then change one thing.",
@@ -166,8 +167,9 @@
       "allThere": "All items of this build are in the inventory.",
       "armor": "Armor parts",
       "delete": "Remove from inventory",
+      "deviations": "Combat deviations",
       "has": "In your inventory (with this upgrade state)",
-      "hint": "Your own weapons, mods and armor parts with their upgrade state. When you fill a slot, the items for this slot come first.",
+      "hint2": "Your own weapons (guns and melee), mods, armor parts and combat deviations with their upgrade state. When you fill a slot, the items for this slot come first.",
       "melee": "Melee weapons",
       "missing": "Items of this build that are not in the inventory: {{n}}",
       "mods": "Mods",
@@ -369,6 +371,8 @@
       "bentAxis": "The axis is not linear above {{kneeText}}: heights there only show the order of the bars. The values of the highest bars are written on them.",
       "chart": "DPS over time",
       "counts": "{{shots}} shots, {{procs}} keyword triggers, {{extra}} extra hits, {{reloads}} reloads in {{secs}} s.",
+      "deviation": "Combat deviation",
+      "deviationHits": "Combat deviation: {{devHits}} own hits (one every few seconds: an assumption, see the deviation section).",
       "dot": "Damage over time",
       "dps": "Simulated DPS",
       "dpsHint": "Damage of the whole fight divided by its duration: magazines, reloads and all effects of the logic trees over time.",
@@ -443,7 +447,7 @@
       "runs": "Simulating … run {{done}}/{{total}}"
     },
     "sustainedDps": "Sustained DPS",
-    "sustainedHint": "Damage per second over full cycles of magazine and reload. Weapon and keyword together.",
+    "sustainedHint2": "Damage per second over full cycles of magazine and reload. Weapon, keyword and combat deviation together.",
     "swap": {
       "auto": "Automatic (best)",
       "autoHint": "The simulation tries a small set of plans (shots of the secondary weapon at the start, again before the status ends, heavy attacks before the fight, the secondary weapon instead of reloading) with expected values and takes the one with the most damage.",

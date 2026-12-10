@@ -1,6 +1,6 @@
 /**
  * The combat simulation of a build: which buffs run as logic trees (weapon trait, mod,
- * armor, hide and cradle effects), the damage model input without the effects that the trees run, and the
+ * armor, hide, cradle and deviation trait effects), the damage model input without the effects that the trees run, and the
  * list of the effects with their status (simulated, average, not modelled).
  * No Qwik code here, so the logic can be tested.
  */
@@ -52,6 +52,12 @@ import {
   type CradleView,
 } from "./cradle-view";
 import {
+  computeDeviation,
+  OWN_KEY,
+  type DeviationResult,
+  type DeviationView,
+} from "./deviation-view";
+import {
   computeBuild,
   traitViewOf,
   typedNumber,
@@ -72,7 +78,7 @@ import {
 export type SimStatus = "simulated" | "partial" | "average" | "missing";
 
 export interface SimEffect {
-  source: "trait" | "keyword" | "mod" | "armor" | "cradle";
+  source: "trait" | "keyword" | "mod" | "armor" | "cradle" | "deviation";
   name: string;
   /** Bound to the weapon (trait, weapon mod). */
   bound?: boolean;
@@ -132,18 +138,28 @@ export interface SimPlan {
   armNames: Partial<Record<ArmKey, string>>;
 }
 
+/** The combat deviation of a build for the simulation (view: its effects; result: target, own hits). */
+export type SimDeviation = {
+  view: DeviationView | null;
+  result: DeviationResult;
+} | null;
+
 /** Options of a simulation plan. */
 export interface SimPlanOptions {
   /** The fight has weapon switches (the trees' switch checkers are simulated). */
   switching?: boolean;
   /** Prefix of the mod effect keys (SECONDARY_MODS for the secondary weapon). */
   modPrefix?: string;
+  /** The combat deviation (missing: none). */
+  deviation?: SimDeviation;
 }
 
 export interface SimContext {
   keywords: KeywordContext;
   mods: ModContext | null;
   getTable?: GetTable;
+  /** Buff of a deviation trait (deviation_quality_data buff_id), 0 if unknown. */
+  deviationTraitBuff?: (id: string) => number;
 }
 
 type Rows = Record<string, Record<string, unknown>>;
@@ -429,6 +445,31 @@ export async function simPlan(
     }
   }
 
+  // traits of the combat deviation with a buff on the player (the skill's debuff runs in the
+  // deviation's own trees: the simulation counts it with the user's uptime)
+  const devView = opts.deviation?.view ?? null;
+  const devEntries: { source: string; root: SimRoot }[] = [];
+  if (devView) {
+    for (const tv of devView.traits) {
+      const buffId = c.deviationTraitBuff?.(tv.id) ?? 0;
+      if (
+        !buffId ||
+        !tv.effects.some(
+          (x) => x.inModel && !x.targetKey && conditional(x.effect),
+        )
+      )
+        continue;
+      const root = { buffId, level: 1 };
+      devEntries.push({ source: tv.source, root });
+      candidates.push({
+        root,
+        source: "deviation",
+        name: tv.name,
+        skip: () => tv.effects.every((x) => !x.setting.on),
+      });
+    }
+  }
+
   // buffs of active effects that cap an attribute (NodeLimitAttr), also the static ones
   const limitRoots = await limitRootsOf(getTable, c, b, views, armor, cradle);
   const allRoots = [...candidates.map((x) => x.root), ...limitRoots];
@@ -642,6 +683,42 @@ export async function simPlan(
         });
     }
   }
+  // the combat deviation: its traits (simulated when their buff runs) and the skill (an assumption
+  // with the user's uptime: the deviation's trees do not run); the target changes stay static
+  const devResult = opts.deviation?.result ?? null;
+  if (devView && devResult) {
+    if (devView.ownFull) modes[OWN_KEY] = "assumed";
+    for (const x of devView.effects) {
+      if (!x.inModel) continue;
+      modes[x.key] = conditional(x.effect) ? "assumed" : "static";
+    }
+    for (const tv of devView.traits) {
+      const root = devEntries.find((a) => a.source === tv.source)?.root ?? null;
+      for (const x of tv.effects) {
+        if (!x.inModel) continue;
+        if (x.targetKey) {
+          modes[x.key] = conditional(x.effect) ? "assumed" : "static";
+          continue;
+        }
+        if (!classify(x.key, x.effect, root, x.setting.on)) continue;
+        modValues.push({
+          bucket: x.effect.bucket,
+          attr: x.effect.attr,
+          value: x.value,
+        });
+      }
+    }
+    // skill bucket effects (vulnerability) and the own bonuses
+    for (const x of devView.effects)
+      if (x.inModel && !x.targetKey)
+        modValues.push({
+          bucket: x.effect.bucket,
+          attr: x.effect.attr,
+          value: x.value,
+        });
+    for (const v of devResult.bonuses)
+      if (v.attr === "custom") modValues.push(v);
+  }
   // a root that runs but whose effects are all assumptions (airborne, HP threshold): averages
   for (const [root, eff] of listed)
     if (!simulatedRoots.has(root)) eff.status = "average";
@@ -658,6 +735,7 @@ export async function simPlan(
       stats: {},
     },
     kwData.formula,
+    devResult,
   );
 
   // ---- keyword trigger
@@ -968,13 +1046,16 @@ export async function loadoutPlan(
   armor: { view: ArmorView; result: ArmorResult } | null,
   cradle: { view: CradleView; result: CradleResult } | null,
   lc: LoadoutContext | null | undefined,
+  deviation: SimDeviation = null,
 ): Promise<SimPlan> {
   const { secondary: sec, melee: mel } = loadoutWeapons(b, lc);
-  if (!sec && !mel) return simPlan(c, w, b, tv, views, armor, cradle);
+  if (!sec && !mel)
+    return simPlan(c, w, b, tv, views, armor, cradle, { deviation });
   const getTable = c.getTable ?? tableByKey;
   const names = lc?.names ?? new Map<string, string>();
   const main = await simPlan(c, w, b, tv, views, armor, cradle, {
     switching: true,
+    deviation,
   });
   let program = main.input.program;
   const effects = [...main.effects];
@@ -1012,6 +1093,7 @@ export async function loadoutPlan(
     const p2 = await simPlan(c, sec, b2, tv2, views2, armor, cr2, {
       switching: true,
       modPrefix: SECONDARY_MODS,
+      deviation,
     });
     program = mergePrograms(program, p2.input.program);
     secondary = {
@@ -1183,8 +1265,19 @@ export async function simulateView(
   cradle: { view: CradleView; result: CradleResult } | null = null,
   lc: LoadoutContext | null = null,
   run: SimRunner = runAtOnce,
+  deviation: SimDeviation = null,
 ): Promise<SimView> {
-  const plan = await loadoutPlan(c, w, b, tv, views, armor, cradle, lc);
+  const plan = await loadoutPlan(
+    c,
+    w,
+    b,
+    tv,
+    views,
+    armor,
+    cradle,
+    lc,
+    deviation,
+  );
   return runPlan(plan, simSettingsOf(b), run);
 }
 
@@ -1220,8 +1313,17 @@ export async function simOfBuild(
       : undefined,
     names: new Map([...g.weaponNames, ...(g.meleeNames ?? new Map())]),
   };
+  const devCtx = g.deviation;
+  const deviation = devCtx ? computeDeviation(devCtx, b.deviation) : null;
   return simulateView(
-    { keywords: g.keywords, mods: g.mods, getTable },
+    {
+      keywords: g.keywords,
+      mods: g.mods,
+      getTable,
+      deviationTraitBuff: devCtx
+        ? (id) => devCtx.data.traitById.get(id)?.buffId ?? 0
+        : undefined,
+    },
     w,
     b,
     tv,
@@ -1230,5 +1332,6 @@ export async function simOfBuild(
     cradle,
     lc,
     run,
+    deviation,
   );
 }

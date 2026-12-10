@@ -10,7 +10,13 @@ import {
   type FromWorker,
   type ToWorker,
 } from "../../lib/calc-jobs";
-import { resetDataCache, tableByKey, translator } from "../../lib/data";
+import {
+  cacheKeys,
+  resetDataCache,
+  tableByKey,
+  translator,
+} from "../../lib/data";
+import { BEHAVIOR_PREFIX } from "../../lib/deviations";
 import {
   CALC_CHANNELS,
   loadGameContext,
@@ -60,7 +66,9 @@ self.onmessage = (ev: MessageEvent<ToWorker<CalcPayload>>) => {
       cache.clear();
       game = translator(lang)
         .catch(() => null)
-        .then((tr) => loadGameContext(tableByKey, tr));
+        .then((tr) =>
+          loadGameContext(tableByKey, tr, () => cacheKeys(BEHAVIOR_PREFIX)),
+        );
       game.catch(() => {}); // the jobs report it
     }
   } else if (m.type === "job") scheduler.submit(m.channel, m.seq, m.payload);

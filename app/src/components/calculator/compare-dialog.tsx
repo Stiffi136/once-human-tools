@@ -38,8 +38,10 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
   const sa = props.a?.sim ?? null;
   const sb = props.b?.sim ?? null;
   /** DPS of a source in a simulation. */
-  const simDps = (x: typeof sa, k: "weapon" | "keyword" | "dot" | "extra") =>
-    x ? x.split[k] / x.settings.duration : undefined;
+  const simDps = (
+    x: typeof sa,
+    k: "weapon" | "keyword" | "dot" | "extra" | "deviation",
+  ) => (x ? (x.split[k] ?? 0) / x.settings.duration : undefined);
   /** DPS of a weapon of the loadout (one weapon: all of it is the main weapon). */
   const armDps = (x: typeof sa, k: "main" | "secondary") =>
     x
@@ -171,6 +173,25 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
             )}
             <span class={cn(e.cradleOff && "line-through opacity-60")}>
               {e.cradle?.length ? e.cradle.join(", ") : "–"}
+            </span>
+          </span>
+          <span class="text-muted-foreground text-pretty">
+            <span class="text-foreground">
+              {t("deviation.heading@@Combat deviation")}:
+            </span>{" "}
+            {e.deviationOff && (
+              <span
+                class="text-alert mr-1 font-medium"
+                data-deviation-off={letter}
+              >
+                {t("cradle.offShort@@off")}
+              </span>
+            )}
+            <span
+              class={cn(e.deviationOff && "line-through opacity-60")}
+              data-cmp-deviation={letter}
+            >
+              {e.deviation || "–"}
             </span>
           </span>
           <span class="text-muted-foreground text-pretty">
@@ -326,6 +347,11 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
                 simDps(sa, "extra"),
                 simDps(sb, "extra"),
               )}
+              {row(
+                t("calc.sim.deviation@@Combat deviation"),
+                simDps(sa, "deviation"),
+                simDps(sb, "deviation"),
+              )}
               {(sa?.plan || sb?.plan) &&
                 row(
                   t("calc.swap.main@@Main weapon"),
@@ -383,6 +409,11 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
                 t("calc.kw.sustainedDps@@Keyword DPS (sustained)"),
                 a ? (a.r.keyword?.sustainedDps ?? 0) : undefined,
                 b ? (b.r.keyword?.sustainedDps ?? 0) : undefined,
+              )}
+              {row(
+                t("calc.cmp.deviationDps@@Combat deviation DPS"),
+                a ? (a.r.deviation?.dps ?? 0) : undefined,
+                b ? (b.r.deviation?.dps ?? 0) : undefined,
               )}
               {row(
                 t(
