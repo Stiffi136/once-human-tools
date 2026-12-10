@@ -17,7 +17,7 @@ const Panel = component$<PropsOf<typeof HeadlessTooltip.Panel>>(({ ...props }) =
     <HeadlessTooltip.Panel
       {...props}
       class={cn(
-        'w-fit animate-in rounded-md border bg-background px-3 py-1.5 text-xs text-balance text-foreground shadow-sm fade-in-0 zoom-in-95',
+        'w-fit animate-in rounded-md border bg-background px-3 py-1.5 text-xs leading-relaxed font-normal tracking-normal text-balance text-foreground normal-case shadow-sm fade-in-0 zoom-in-95',
         'data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
         props.class,
       )}

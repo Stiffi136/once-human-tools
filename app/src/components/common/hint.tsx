@@ -16,7 +16,7 @@ export const Hint = component$<{ text: string; class?: string }>(
       >
         <LuInfo class="size-3.5" />
       </Tooltip.Trigger>
-      <Tooltip.Panel class="bg-popover text-popover-foreground max-w-80 border-zinc-700 px-3 py-2 text-left text-xs leading-relaxed font-normal text-pretty whitespace-normal shadow-lg">
+      <Tooltip.Panel class="bg-popover text-popover-foreground max-w-80 border-zinc-700 px-3 py-2 text-left text-xs leading-relaxed font-normal tracking-normal text-pretty whitespace-normal normal-case shadow-lg">
         {text}
       </Tooltip.Panel>
     </Tooltip.Root>
