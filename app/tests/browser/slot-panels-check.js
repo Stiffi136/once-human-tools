@@ -14,7 +14,9 @@
  * The combat deviation has one card: the check chooses a deviation with a trait, another one, and
  * the first one again, and compares the card with a fresh page each time; it clicks the Skill Rating
  * (one marked button, the stored value, the numbers of the text), sets the level, and checks the
- * switch "Use deviation", the result row of its own hits and "Remove deviation".
+ * switch "Use deviation", the result row of its own hits and "Remove deviation". The battle skill
+ * and the ultimate: their cards (game labels, default keys, numbers), the Activity Rating, the
+ * timing, the use switch and (with a weapon) the casts in the result.
  *
  * Why: Qwik passes a store value or a computed object member (`part.tier`, `s.shiny`, `e.rich`) as
  * a prop of a child component$ as an immutable prop. The child keeps the value it got first, while
@@ -962,6 +964,9 @@ async function slotPanelsCheck(step = "all") {
     const x = c.cloneNode(true);
     for (const n of x.querySelectorAll("[title]"))
       if (/simulation/i.test(n.getAttribute("title") || "")) n.remove();
+    // Qwik keeps slot content that is not projected in a hidden <q:template>: not shown (the
+    // innerText of a detached copy would count it)
+    for (const n of x.querySelectorAll("q\\:template")) n.remove();
     return signatureOf(x);
   };
   const pickDeviation = async (id) => {
@@ -1033,9 +1038,97 @@ async function slotPanelsCheck(step = "all") {
       localStorage.setItem(KEY, stored);
     }
   };
-  const ratingButtons = () => [
-    ...devSec(document).querySelectorAll("[role=radiogroup] [role=radio]"),
+  const ratingButtons = (label = "Skill Rating") => [
+    ...devSec(document).querySelectorAll(
+      `[role=radiogroup][aria-label="${label}"] [role=radio]`,
+    ),
   ];
+  const skillCard = (kind) =>
+    devCard(document)?.querySelector(`[data-deviation-skill="${kind}"]`);
+  // the battle skill and the ultimate: cards with the game's label, use switch, Activity Rating,
+  // timing; the casts in the result; each state matches a fresh page
+  const visitDeviationSkills = async (name, hasWeapon) => {
+    const battle = skillCard("battle");
+    const ult = skillCard("ultimate");
+    check(
+      name("skill cards: game labels, default keys, numbers, both used"),
+      !!battle &&
+        !!ult &&
+        /Deviation Battle Skill/i.test(battle.innerText) &&
+        /Default: E/.test(battle.innerText) &&
+        /Butterfly Swarm/.test(battle.innerText) &&
+        /cooldown 15 s/.test(battle.innerText) &&
+        /5 hits × 120 % Psi Intensity/.test(battle.innerText) &&
+        /Deviation Ultimate/i.test(ult.innerText) &&
+        /Default: X/.test(ult.innerText) &&
+        /every hit on a weakspot/.test(ult.innerText) &&
+        devState().skills.battle.use === true &&
+        devState().skills.ultimate.use === true,
+      `${battle?.innerText}\n---\n${ult?.innerText}`.slice(0, 600),
+    );
+    const casts = () => [...document.querySelectorAll("[data-sim-cast]")];
+    if (hasWeapon) {
+      await waitFor(
+        () => casts().length > 0,
+        "casts in the result",
+        15000,
+      ).catch(() => null);
+      check(
+        name("the result shows casts of both skills"),
+        casts().some((x) => x.dataset.simCast === "battle") &&
+          casts().some((x) => x.dataset.simCast === "ultimate"),
+        casts()
+          .map((x) => x.dataset.simCast)
+          .join(","),
+      );
+    }
+    // Activity Rating 1: cooldown 25 s
+    const a1 = ratingButtons("Activity Rating").find(
+      (x) => x.textContent.trim() === "1",
+    );
+    a1.click();
+    await sleep(600);
+    const markedA = ratingButtons("Activity Rating").filter(
+      (x) => x.getAttribute("aria-checked") === "true",
+    );
+    check(
+      name("Activity Rating 1: one marked button, stored, cooldown 25 s"),
+      markedA.length === 1 &&
+        markedA[0].textContent.trim() === "1" &&
+        devState().activity === 1 &&
+        /Activity Rating 25 s/.test(skillCard("battle").innerText),
+      `marked [${markedA.map((x) => x.textContent.trim())}], stored ${devState().activity}`,
+    );
+    // timing of the battle skill
+    const sel = skillCard("battle").querySelector(
+      "select[data-deviation-skill-timing]",
+    );
+    sel.value = "reload";
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(400);
+    check(
+      name("timing 'at a reload' is stored"),
+      devState().skills.battle.timing === "reload",
+      devState().skills.battle.timing,
+    );
+    // the ultimate off
+    skillCard("ultimate")
+      .querySelector("[data-deviation-skill-use] , input[type=checkbox]")
+      .click();
+    await sleep(800);
+    check(
+      name("ultimate off: stored, no ultimate cast"),
+      devState().skills.ultimate.use === false &&
+        !casts().some((x) => x.dataset.simCast === "ultimate"),
+      `use ${devState().skills.ultimate.use}; casts ${casts().map((x) => x.dataset.simCast)}`,
+    );
+    const t = await devTruth();
+    check(
+      name("skills changed: matches a fresh page"),
+      !diff(devSignature(document), t),
+      diff(devSignature(document), t),
+    );
+  };
   const visitDeviation = async (label) => {
     const name = (x) => `${label}: ${DEVIATION}: ${x}`;
     await waitFor(
@@ -1115,6 +1208,7 @@ async function slotPanelsCheck(step = "all") {
       !diff(devSignature(document), a2) && devState().traits.length === 0,
       diff(devSignature(document), a2) + ` traits ${devState().traits}`,
     );
+    await visitDeviationSkills(name, hasWeapon);
     // the switch: off keeps the deviation, the result has no row of its own hits
     const sw = devSec(document).querySelector("input[data-deviation-switch]");
     const row = () => document.querySelector("[data-result-deviation]");

@@ -333,6 +333,7 @@ describe("builds and the inventory with a deviation", () => {
       kind: "deviation",
       deviationId: "99000001",
       rating: 4,
+      activity: 5,
       traits: ["300010", "300011"],
     });
     const r = addInventoryItem([], items[0]);
