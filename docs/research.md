@@ -745,8 +745,9 @@ clear, not used).
 
 ## Cradle
 
-Code: `app/src/lib/cradle.ts` (data, `cradleBonuses`), `components/calculator/cradle-view.ts`
-(view, result), `cradle-panel.tsx` (section 3b), state `build.cradle` in `lib/builds.ts`.
+Code: `app/src/lib/cradle.ts` (data, lists, `cradleBonuses`),
+`components/calculator/cradle-view.ts` (view, lists, result), `cradle-panel.tsx` (section 3b),
+state `build.cradle` in `lib/builds.ts`.
 The cradle has 8 override slots (1 at the start, 7 unlocked by bosses or levels); each
 override is a buff.
 
@@ -754,7 +755,8 @@ override is a buff.
 
 | Value | Source |
 |---|---|
-| offered overrides | `cradle_override_config_new_data[cfg]`: `season_no` (scenario), `override_unlock_lst` (5 unlock stages with override numbers), `init_unlock_slot_num` 1 + 7 `slot_unlock_conditions` = 8 slots. Key `extra_info` maps scenarios to configs |
+| offered overrides | `cradle_override_config_new_data[cfg]`: `season_no` (the override key of the scenarios), `override_unlock_lst` (5 unlock stages, each with the override numbers in the order of the game), `override_unlock_text` (heading of each stage), `unlock_params` (character level of each stage: 0, 15, 25, 35, 35) and `season_unlock_params` (scenario phase: 101..104), `init_unlock_slot_num` 1 + 7 `slot_unlock_conditions` = 8 slots, `pre_unlock_text` (how the cradle is unlocked). Key `extra_info.group_dict` maps the override keys to configs |
+| scenario of a config | `client/season_template_data[template].override_key` = `season_no` of the config (0 = no cradle: Isles of Abyss); `season_script_data[template].script_name` = name of the scenario |
 | override | `cradle_override_entry_data[no]`: `name`, `buff_id`, `style_no`, `key_word_no`, `icon_path` (+ `_sel`, `_dis`, `equip_`) |
 | text | `desc` with `desc_replace` (older entries: the real numbers), else `buff_level_data[(buff, 1)]`: `buff_desc` + `desc_value` |
 | style | `client/cradle_override_style_data[style_no]`: `override_type` (ordinary, season, core), `label` ("Season Tags", "Rosetta Faction") |
@@ -769,7 +771,8 @@ belong to the former cradle (skills, training) and are not read.
 than the build's weapon count 0 (`weaponTypeOk`); several weapon checks of one checker are
 alternatives (Light Weapon Mastery: pistol or LMG).
 
-Result (svn 2464723): 87 of 170 entries are offered by a config (78 different buffs); 41 (47 %)
+Result (svn 2464723): 87 of 170 entries are offered by a config (78 different buffs; no buff
+twice in a list); 41 (47 %)
 are evaluated into the damage model, 8 of them for certain weapon types; 46 are text only
 (healing, shields, DMG reduction, movement, Deviant Power, effects on enemies). Checked
 (`tests/cradle.test.ts`): Steady Hand (5014: Weapon DMG +10 %, Weakspot DMG +25 % with a buff),
@@ -781,15 +784,68 @@ In the calculator the cradle bonuses go with the mod bonuses into `computeBuild`
 supported (`hold_item_check` is not: weapon-type overrides stay averages). The same override or
 buff in two slots counts once.
 
+### Lists of the scenarios
+
+The game's override page shows the overrides of the scenario: one row per unlock stage (the
+first without a heading, then "Unlock when your character reaches Lv. 15 or when it is scenario
+phase 2." and so on), the overrides of a stage from left to right. Order, rows and headings are
+the config: `override_unlock_lst[stage]` and `override_unlock_text[stage]`. Checked against a
+screenshot of the game (Manibus): 5 rows of 5, headings Lv. 15 / phase 2, Lv. 25 / phase 3 and
+twice phase 4, Bounty Hunter (5118) third in the last row, as config 14 says.
+
+The other cradle tables have no order or group of the overrides: `cradle_skill_config_data`
+(`sort_seq` of the 8 skills 10xx of the former cradle), `cradle_skill_point_data`,
+`cradle_train_skill_data` and `cradle_params_data` (ranks, levels, transmitter slots) do not name
+an override; the module `global_params_data` has no cradle value.
+
+Configs with the same stages are one list (`cradleLists`): 14 configs give 7 lists in
+svn 2464723. A scenario offers 25 overrides (the first lists: 20), not all 87.
+
+| List (configs) | Override keys | Scenarios (season templates) | Note |
+|---|---|---|---|
+| 13, 14 | 6001, 6002 | The Way of Winter, Manibus, Endless Dream, Evolution's Call, Prismverse's Clash (178) | default |
+| 8, 9, 10 | 4001–4003 | only 4003 is used: Deviation: Survive, Capture, Preserve; RaidZone; Casual … (78) | `pre_unlock_text`: "Cradle Override not available in this scenario." |
+| 1, 4 | 1001, 2001 | the novice scenarios, an early Prismverse's Clash (23) | 4 overrides per stage |
+| 5, 6, 7 | 3011–3013 | earlier templates of Manibus, The Way of Winter, Evolution's Call (18) | |
+| 3 | 1012 | earlier templates of Manibus, Evolution's Call (8) | season overrides 9xxx |
+| 2 | 1011 | earlier templates of Manibus, Evolution's Call (8) | season overrides 9xxx |
+| 11, 12 | 5001, 5002 | no season template | |
+
+The default is the list that the most season templates use; the other lists lack 2 to 24 of
+its 25 overrides. The panel shows the list that has the most of the build's overrides, or the one the
+user chooses (not stored in the build). Variants of a scenario ("Manibus (Gravity Abyss)")
+count for the scenario; a list whose scenarios are all in a list with more templates is marked
+"earlier version".
+
+### Panel
+
+Left: the list of the scenario as in the game (stages with headings on a line, rows of round
+icons). A click equips an override in the first free slot or takes it off; equipped ones have
+the mark "E" and a border in the accent color, overrides for another weapon type than the
+build's weapon are dimmed. The tooltip has the name, the text and the mark "Calculated / Text
+only". Right: a card per equipped override with the effect controls and the own bonuses.
+Without the icons from the resource archives, the round boxes show two letters of the name
+(`uniqueInitials`). The game's ring of the 8 slots is not shown: the order of the slots has no
+effect (`build.cradle.slots` keeps it).
+
+The switch "Use cradle" (`build.cradle.on`, missing in older builds = on) is for scenarios
+without the cradle: off keeps the overrides, but `computeCradle` and `cradleResult` give no
+bonus, so the result, the simulation and the comparison count none (the comparison marks the
+build "off").
+
 ### Assumptions and open points
 
-- All 87 overrides are offered; the picker does not filter by scenario (`season_no` has no name
-  in the client tables that was found).
+- Which scenario a build is for is not stored: the list is chosen in the panel.
+- The mapping of the 8 slots to the places of the game's ring is not in the tables that were
+  read (the panel has no ring).
+- Whether a season template is still in use (current or earlier version of a scenario) is not
+  read: the number of templates decides the default list.
 - Default: on with all stacks and 100 % uptime, as mods and armor.
 - `gun_type_dam_add_rate_*` (Rifle Amplify, Precise Shot) has no row in `char_property_data`:
   text only.
 - Icons: `all_icon_res/cradle_override/80/` has all 170 `icon_path` icons (128/ only some
-  selected/equipped variants); real images were not tested.
+  selected/equipped variants); real images were not tested (the panel was checked with the
+  letter placeholders).
 
 ## Keywords and status damage
 
