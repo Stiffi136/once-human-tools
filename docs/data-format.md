@@ -338,6 +338,96 @@ await tableByKey("module/formula_data/damage_formula"); // the same through the 
 the TypeScript reader with this JSON for all 8 modules (`tests/pymodule.test.ts`), and check
 the hide bonus: 0.16 / 0.25 / 0.33 / 0.40 for quality 1 to 4 (HP and Psi Intensity).
 
+## 8. Updates and fallback
+
+A game update must not break the app. The app keeps **two versions** of the data in the browser
+(IndexedDB `once-human-data`, version 3) and only uses a new one when it can work with it.
+
+### Versions and slots
+
+| Term | Meaning |
+|---|---|
+| active | the version that `data.ts` and all loaders read |
+| previous | the version before it (kept as fallback), or none |
+| failed update | a game update that was read but not taken over: only a record, no data |
+
+Each version lives in a **slot** with its blobs, its icons and its meta data. Slot `a` is the
+layout of database version 2 (stores `blobs`, `icons`, key `meta` in `kv`); slot `b` has the stores
+`blobs_b`, `icons_b` and the key `meta_b`. The key `slots` in `kv` holds the state
+`{active, previous, failed}`. The upgrade from version 2 only adds the stores and the state: the
+data that was there stays in slot `a` and becomes the active version, nothing is copied.
+
+`store.ts` reads only the active slot (`getBlob`, `getBlobs`, `getIcons`, `loadMeta`). The logic
+(which slot, what happens after an update, a switch or a delete) is in `versions.ts` as pure
+functions with tests; `store.ts` applies it.
+
+### Reading an update
+
+1. **Fingerprint** (size and date of the game files, see `extract.ts`): files that match the active
+   or the previous version are not read again; this keeps a switch to the older version in place.
+   Files of a failed update are not tried again with the same app build (`failed.appBuild`); a new
+   app build tries them again, because the fix may be in the app. "Try again" forces a new reading.
+2. **Extraction** in the worker as before: nothing is stored when it throws.
+3. **Validation** (`validate.ts`, in the worker, before anything is stored), see below.
+4. **Saving** (`saveExtract`):
+   - no critical problem: the slot that is not active is emptied (the old previous version is
+     deleted), the new version is written to it, and the state changes in the same transaction,
+     so the version becomes active completely or not at all. The version so far becomes the
+     previous one (not when it had critical problems itself);
+   - critical problems and an active version exists: nothing is written except the record of the
+     failed update (report, game version, fingerprint, app build). The active version stays;
+   - critical problems and no other version: the data is stored as the active version, with the
+     report, so that the table browser works and the page can explain the problem.
+
+Size: one version is about 150 MB of tables plus the icons (a few MB); two versions are about
+300 MB. The page shows the size of each version and `navigator.storage.estimate()`. The previous
+version can be deleted. The old previous version is deleted before the new one is written, so the browser never holds
+three versions. If writing fails (for example the storage is full), the active version stays, but
+the old previous version is gone.
+
+### Validation
+
+`validateExtract` does what the calculator does, once, on the new data in memory:
+
+1. decodes every bindict blob (about 14,000; a format change such as a new tag throws here);
+2. reads the Python modules (opcode mapping, `module/...`);
+3. runs `loadWeapons`, `loadMods`, `loadArmor` (with hides), `loadCradle`, `loadKeywords` with a
+   `getTable` that points to the new data;
+4. checks loose minimums (`LIMITS`): at least 80 weapons, 500 mods, 100 armor parts, 90 % of the
+   weapons complete (tiers, stars, fire rate, magazine), M82A1 with at least 3 tiers (the game
+   has 99, 871, 174 and 5), 1,000 English texts, not less than half of the tables of the active
+   version, not more than 5 % of the tables unreadable.
+
+It takes about 3 s on a desktop PC (decoding 2.6 s, loaders 0.6 s) and runs while the progress bar
+shows the step "Check". The report has **critical** problems (the calculator cannot work: a core
+table in `CORE_TABLES` is unreadable or missing, a loader fails or finds too little) and
+**warnings** (other tables, Python modules, the damage formula, icons). Eight tables that this
+reader cannot decode are known (`KNOWN_UNDECODABLE`) and give no warning.
+
+### What the user sees
+
+- Data page: the active and the previous version (game version, date, size), the buttons "Switch to
+  the previous / newer version" (with a question) and "Delete previous version". After a failed
+  update a calm notice: the app keeps using version X from date Y; details (critical problems,
+  warnings, unreadable files) can be opened and copied for a bug report; "Try again".
+- Calculator: a small notice when a fallback version is active (failed update, or the older
+  version was chosen). Tables that exist but cannot be decoded at run time are reported with a
+  link to the data page; the calculator keeps working with the rest.
+- Texts: asset `data` (page) and `datastatus` (calculator), in both languages.
+
+### Tests
+
+- `tests/versions.test.ts`: the version logic (pure functions).
+- `tests/validate.test.ts`: thresholds with injected loaders; with the game files, healthy data
+  and data damaged on purpose (cut-off table, missing table, unknown tag, too few weapons, a
+  format change in many tables).
+- `tests/browser/store-check.js`: the database layer (migration of a version 2 database,
+  versions, switch, rejected update, icons per version). Node has no IndexedDB and the project
+  does not use a fake, so it runs in the browser: open a build with `?devtest` (this exposes
+  `window.__ohStore`) and run the script in the page. `window.__ohRun(files, {corrupt, remove},
+  force)` reads game files given as `File` objects; `corrupt` and `remove` list table keys to
+  damage after the extraction, to try the failure path.
+
 ## Implementations
 
 - Python: `tools/` (reference, writes JSON; `pymarshal.py`, `pymodule.py`, `opcode_map.py` for the Python modules)

@@ -5,7 +5,9 @@ uses the real game data, and a browser for the game tables.
 
 The game data is not shipped with this project. The web app reads it from your own
 game installation, directly in your browser: nothing is uploaded. When the game gets
-an update, the app reads the new data, so the tool stays current without changes.
+an update, the app reads the new data, so the tool stays current without changes. A game update that the app
+cannot read completely does not break it: the app keeps the last working version and says so
+(see [Updates and fallback](docs/data-format.md#8-updates-and-fallback)).
 
 Fan project. Not affiliated with Starry Studio or NetEase.
 
@@ -59,7 +61,9 @@ The data code in `app/src/lib/` has no framework dependency:
 |---|---|
 | `npk.ts`, `zstd.ts`, `marshal.ts`, `bindict.ts` | file formats |
 | `extract.ts`, `extract.worker.ts`, `run-extract.ts` | extraction in a web worker |
-| `store.ts` | IndexedDB cache with a fingerprint of the game files |
+| `store.ts` | IndexedDB cache with a fingerprint of the game files; two versions (active and previous) in two slots |
+| `versions.ts` | which version becomes active after an update, switching, fallback notices (pure functions) |
+| `validate.ts` | checks freshly extracted data (decode all tables, run the loaders, minimum counts) before it is stored |
 | `folder.ts` | folder access (File System Access API or `webkitdirectory`) |
 | `data.ts` | `table(name)`, `translator(lang)`, `localize()`, `iconUrl(name)` for the UI |
 | `icons.ts` | weapon and mod icons from the resource archives (PVR/DXT5 to PNG) |
