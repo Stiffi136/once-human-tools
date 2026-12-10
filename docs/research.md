@@ -36,7 +36,7 @@ Example M82A1: tiers 152 / 234 / 374 / 584 / 888, 85 RPM, magazine 8, range 55 m
 | `char_property_data` | character attributes (848) with limits |
 | `mod_*`, `new_mod_*` | mods, mod levels, entries |
 | `gun_calibration_affix_option_data`, `gun_correct_common_terms_data` | calibrations |
-| `formula_*`, `specific_formula*` | formula parameters (not checked yet) |
+| `formula_*`, `specific_formula*` | formula parameters (PvP adjustment, global factors); the damage formula itself: see "Damage formula (game data)" |
 | `buff_*`, `deviation_*`, `cradle_*` | effects, deviations, cradle |
 
 ### Earlier work by others
@@ -82,7 +82,196 @@ mod level up to 17, shiny mods) and calibration blueprints. Older guides are out
   DoT stacks, 60 s simulation, A/B comparison. No game data; values are typed in.
 - Build planners with DPS: oncehumandb.com, wikily.gg, ohdex.gg, oncehumanwiki.com.
 
-## Damage formulas (community knowledge, not official)
+## Damage formula (game data)
+
+Source: `game_common/data/formula_data/damage_formula.pyc`, a plain Python module (no bindict,
+read by `pymodule.ts`, cache key `module/formula_data/damage_formula`). Code: `app/src/lib/formula.ts`
+(graph evaluation, built-in copy, mapping of a hit), `app/src/lib/damage.ts` (weapon and keyword
+hits), tests in `app/tests/formula.test.ts` and `formula-compare.test.ts`.
+
+### Structure
+
+The module only defines data (version 14):
+
+| Name | Content |
+|---|---|
+| `Leaves` (118) | `(name, expr id, dependent ids)`: the inputs. Names without a prefix are attacker values (`AttackerLeaves`, 78); `BB.<name>` are values that the game binds per target (`TargetLeaves`, 39). |
+| `Exprs` (318) | `(id, dependent ids, expression, initial value)`. Expressions: `("NumberExpr", n)`, `("NameExpr", name, source id)` (source −1 = leaf, else a named copy of another node), `("BinopListExpr", a, op, b, op, c …)` with `+ - * == != <`, `("FunctionExpr", fn, args …)` with `max`, `clamp`, `random`, `get_expect_rate`, `get_final_is_crit`. Operands and arguments are expr ids; ids only refer to lower ids (the list is in evaluation order). |
+| `Targets` (119) | `(name, expr id)`: the named results; the damage of a hit is `final_attack` (id 317). |
+| `SkillLeaves`, `BuffLeaves`, `ExtraLeaves` | empty. |
+
+The initial values are one evaluation of the graph with the leaf defaults: the test
+"initial values" evaluates the graph without leaves and gets all 318 stored values (except
+the random number); this checks the operator semantics (Python precedence) of `evaluate()`.
+
+The game fills the leaves in `dcs_extend/component_server/CompFormulaAdapter.pyc` (names and
+constants read, the bytecode not decompiled): the getters pick the attribute of the attack
+type, element, keyword, target class or body part of the hit, e.g.
+`get_bound_attack_type_dam_add_rate` = `attack_type_dam_add_rate_<melee|remote|bomb|dot|item|facility>`
+(+ `attack_type_position_dam_add_rate` × height difference), `get_bound_crit_dam_rate` =
+`crit_dam_rate` (+ `highland_` / `lowland_crit_dam_rate` × height),
+`get_bound_element_type_dam_add_rate` = `element_type_dam_add_rate_<element>`,
+`get_keyword_proc_*` = `keyword_proc_*_<keyword>`, `get_unit_prototype_dam_add_rate` =
+`unit_prototype_dam_add_rate_<prototype of the target>`, `get_species_dam_add_rate` =
+`species_dam_add_rate_<species of the target>`. Per hit (`CompBeHitCommon._calc_damage`):
+`unit_part_weak_dam_rate` = `dam_rate` of the hit body part, `dis_dam_rate` = falloff,
+`is_weak` from the body part type. Constants (`dcs_extend/const/formula_const.pyc`):
+`FormulaAttackType` 1 melee, 2 remote, 3 bomb, 4 dot, 5 skill, 6 item, 7 facility; element
+types (`element_type_data.suffix_element_name`): 0 physics, 1 fire, 2 ice, 3 lightning, 6 explode.
+
+The attack nodes of the keyword trees (`NodeAttack` / `NodeDurativeAttack` params) set the hit:
+
+| Keyword (status) | `formula_attack_type` | `element_type` | Note |
+|---|---|---|---|
+| Shrapnel 312 (110100000) | 2 remote | weapon element (pin) | `use_final_dam_add_rate`, `use_final_ignore_dam_rate` true |
+| Bounce 311 (110700000) | 2 remote | 0 | |
+| Burn 301 (110200000) | 4 dot | 1 fire | `is_buff_damage` |
+| Power Surge 302 (110300000) | 4 dot | 3 lightning | `NodeDurativeAttack` |
+| Frost Vortex 303 (110400000) | 4 dot | 2 ice | |
+| Unstable Bomber 306 (110800001) | 4 dot | 6 explode | |
+
+### The formula
+
+```
+final_attack = max(0, attack × A × I × BB.pvp_adjust_factor)
+
+A = use_final_dam_add_rate ? Π : 1
+Π = (1 + BB.bound_attack_type_dam_add_rate)         Weapon DMG (remote) / Status DMG (dot)
+  × (1 + [keyword] × BB.keyword_proc_dam_add_rate   keyword DMG
+       + [melee tag] × tag_melee_dam_add_rate)
+  × unit_part_weak_dam_rate                         body part
+  × (1 + [crit] × CD + [weak] × WD)                 crit and weakspot: one bucket
+  × max(0, 1 + BB.bound_element_type_dam_add_rate)  Elemental DMG
+  × (1 + other_dam_rate)                            DMG vs the target, one sum:
+        other_dam_rate = [target has the status] × (BB.debuff_type_dam_add_rate + debuff_type_dam_add_rate_all)
+                       + BB.species_dam_add_rate + part_dam_add_rate
+                       + [melee] × melee_type_dam_add_rate + BB.unit_prototype_dam_add_rate
+  × max(0, 1 + [target has a field] × (BB.species_field_dam_add_rate + BB.attack_type_field_dam_add_rate))
+  × dis_dam_rate                                    falloff
+  × (1 + final_dam_add_rate)                        final DMG (E98)
+  × (1 + gameplay_dam_add_rate)                     tower gameplay
+
+I = use_final_ignore_dam_rate ? Ψ : 1
+Ψ = (1 + BB.hurt_deepen_rate − max(0, BB.ignore_dam_rate − ignore_dam_penetration_rate))
+                                                    Vulnerability − damage reduction
+  × (1 − BB.element_type_ignore_dam_rate) × (1 − BB.element_type_ignore_dam)
+  × (1 − BB.attack_type_ignore_dam_rate) × (1 − BB.species_dam_ignore_rate) × (1 − BB.part_dam_ignore_rate)
+  × (1 − [crit] × BB.ignore_crit_dam_rate)
+  × (1 − [weak] × BB.ignore_weak_dam_rate − [not weak] × BB.non_weak_ignore_dam_rate)
+  × (1 − [has field] × (1 − (1 − BB.species_field_dam_ignore_rate)(1 − BB.attack_type_field_dam_ignore_rate)))
+
+CD = max(0, BB.bound_crit_dam_rate + [status] × debuff crit DMG + BB.species_type_crit_dam_add_rate
+            + attack_type_crit_enable × attack_type_crit_dam_add_rate
+            + [keyword] × BB.keyword_proc_crit_enable × BB.keyword_proc_crit_dam_add_rate + tag / melee terms)
+WD = max(0, weak_dam_rate + [status] × debuff weakspot DMG + [keyword] × BB.keyword_proc_weak_dam_add_rate)
+
+crit chance = max(0, crit_rate + [status] × debuff crit rate + attack_type_crit_enable × attack_type_crit_rate_add_rate
+                     + [keyword] × BB.keyword_proc_crit_enable × BB.keyword_proc_crit_rate_add_rate
+                     + BB.species_type_crit_rate_add_rate + tag / melee terms − BB.ignore_crit_rate)
+[crit] = clamp(use_crit × get_final_is_crit(BB.defined_fixed_crit, random < get_expect_rate(chance, …)), 0, 1)
+use_crit = (not an item) × (dot: only with a keyword) × attack_type_crit_enable
+         × ([keyword] ? BB.keyword_proc_crit_enable : 1) × melee / special bullet rules
+[weak] = use_weak × max(is_weak, random < get_expect_rate(non_weak_convert_to_weak_rate, …))
+use_weak = 1, for dot: BB.attack_buff_use_weak
+```
+
+Additive: crit and weakspot DMG (one bucket; inside each, all crit DMG sources add up); all
+"DMG vs the target" values (enemy class, species, status of the target, body part, melee type).
+Multiplicative: attack-type DMG, keyword DMG, Elemental DMG, the target bucket, falloff,
+final DMG, Vulnerability − damage reduction, every resistance.
+
+### Leaves, attributes, buckets
+
+| Leaf | `char_property_data` attribute (attr_id) | Bucket (`mods.ts` `bucketOf`) |
+|---|---|---|
+| `attack` | `attack` D01 (bullet damage × (1 + Attack %)); status: `skill_power` D41 × keyword base | damage, `attackPct`; `psiIntensity`, `psiPct`, `kw.<id>.base` |
+| `BB.bound_attack_type_dam_add_rate` | `attack_type_dam_add_rate_remote` E42 / `_dot` E43 / `_melee` E41 … | `weaponDmg` / `statusDmg` |
+| `BB.bound_element_type_dam_add_rate` | `element_type_dam_add_rate_physics` E31, `_fire` E32, `_ice` E33, `_lightning` E34, `_explode` E38 | — / `blazeDmg`, `frostDmg`, `shockDmg`, `blastDmg` |
+| `BB.keyword_proc_dam_add_rate`, `_crit_enable`, `_crit_rate_add_rate`, `_crit_dam_add_rate`, `_weak_dam_add_rate` | `keyword_proc_*_<shrap, proj, scorch, surge, vortex, blast …>` (e.g. J12, E111, J41, J51, J61, J81) | `kw.<id>.dmg`, `critEnable`, `critRate`, `critDmg`, `weakspotDmg` |
+| `crit_rate`, `attack_type_crit_rate_add_rate` | `crit_rate` E01, `attack_type_crit_rate_add_rate_remote` E146 … | `critRate` |
+| `BB.bound_crit_dam_rate`, `attack_type_crit_dam_add_rate` | `crit_dam_rate` E02, `attack_type_crit_dam_add_rate_remote` E151 … | `critDmg` |
+| `weak_dam_rate` | `weak_dam_rate` E03 | `weakspotDmg` |
+| `BB.unit_prototype_dam_add_rate`, `BB.species_dam_add_rate` | `unit_prototype_dam_add_rate_<elite E99, boss E100, creeps E101, leader E102>`, `species_dam_add_rate_<…>` E54–E61 | `enemyDmg` |
+| `BB.debuff_type_*`, `debuff_type_*_all` | `debuff_type_dam_add_rate_<status>` F71–F76, `_all` F11; crit rate F81–F86 / F15; crit DMG F91–F96 / F19; weakspot F101–F106 / F23 | DMG: `other` (not in the model); crit rate, crit DMG, weakspot DMG: `critRate`, `critDmg`, `weakspotDmg` |
+| `part_dam_add_rate` | `part_dam_add_rate_<head E71, body E72, limbs E73>` | `other` |
+| `final_dam_add_rate` | `final_dam_add_rate` E98 | `other` (no player source found; `DamageInput.finalDmg`) |
+| `BB.hurt_deepen_rate` | `hurt_deepen_rate` G13 (of the target, 0..1) | `vulnerability` |
+| `BB.ignore_dam_rate`, `ignore_dam_penetration_rate` | `ignore_dam_rate` G11 (target, −1..0.9), `ignore_dam_penetration_rate` G12 | target: training dummy 0 |
+| resistances | `element_type_ignore_dam_rate_*` G41–G45, `attack_type_ignore_dam_rate_*` G51–G55, `species_dam_ignore_rate_*` G61–G68, `part_dam_ignore_rate_*` G81–G83, `ignore_crit_rate` E04, `ignore_crit_dam_rate` E05, `ignore_weak_dam_rate` E06 | target: 0 |
+| `dis_dam_rate` | falloff (`gun_base_params_data`) | falloff |
+| `unit_part_weak_dam_rate` | `dam_rate` of the hit body part (model data, not in the tables) | target: 1 |
+
+The attributes have limits (`min_val`, `max_val`): e.g. `crit_rate` 0..1, `crit_dam_rate` and
+`weak_dam_rate` 0..5, DMG bonuses −0.9..10, `hurt_deepen_rate` 0..1. `hitLeaves` clamps the
+bucket sums to these limits.
+
+### In the calculator
+
+- `formula.ts` parses the module (`parseFormula`), evaluates the graph (`evaluate`) and knows
+  the leaves that the calculator sets (`FED_LEAVES`). A graph without one of them, or
+  without a module (older extraction), falls back to the built-in copy `builtinHit`
+  (version 14); a test checks both on random inputs. The result panel says which one is used.
+- `loadKeywords` loads the graph (`KeywordData.formula`) and makes it the active formula;
+  `computeBuild` puts it into `DamageInput.formula` (plain data, it goes to the simulation
+  worker too).
+- One hit = four evaluations (crit on / off via the node `is_crit`, weakspot via the leaf
+  `is_weak`). Average = the four outcomes weighted with the crit chance of the graph
+  (`final_crit_rate`, 0 if `use_crit` is 0) and the weakspot share. The simulation draws
+  crit and weakspot and takes the outcome.
+- Weapon bullet: attack type remote, element physics, no keyword. Shrapnel, Bounce: remote,
+  keyword status id, attack value = Attack × base. Status keywords: dot, their element,
+  attack value = Psi Intensity × base.
+- Functions: `random` = lo + (hi − lo) × `_RANDOM`; `get_expect_rate` = the rate itself (the
+  game's pseudo-random correction, see below); `get_final_is_crit` = a fixed crit wins.
+
+Target (training dummy): no damage reduction, no resistances, body part ×1, not in a field,
+no status (debuff bonuses that the build has count as before: crit rate, crit DMG and
+weakspot DMG against a target with a status are in the buckets). DMG vs enemy class: the
+class with the highest bonus (as before). Vulnerability: the user's value + The Bull's Eye.
+
+### Differences to the earlier model (community)
+
+Only one: Vulnerability was a part of the crit / weakspot bucket of weapon hits
+(`1 + CD·[crit] + WD·[weak] + V`); in the game it is its own factor `(1 + V − DR)`. Status
+damage had it as a factor already. Without Vulnerability the numbers are the same. Examples
+(`formula-compare.test.ts`, tier 5, 10 % Vulnerability, 30 % weakspot hits):
+
+| Build | Normal hit | Crit + weakspot | Average hit | Keyword |
+|---|---|---|---|---|
+| AKM | 200 → 200 | 355 → 370 | 233.5 → 236.8 (+1.4 %) | — |
+| SN700 - Finale (Shrapnel) | 1,170 → 1,170 | 1,968 → 2,048 | 1,346.0 → 1,363.5 (+1.3 %) | Shrapnel hit 807.6 → 818.1 (+1.3 %) |
+| ACS12 - Pyroclasm Starter, Bastille set (Burn) | 309 → 309 | 427 → 439 | 328.0 → 329.9 (+0.6 %) | Burn tick 97.7 → 97.7 (±0) |
+| ACS12, same build, no Vulnerability | 281 → 281 | 399 → 399 | 287.3 → 287.3 | 88.8 → 88.8 |
+
+Confirmed by the graph: crit and weakspot DMG add up in one bucket; Weapon DMG and Status DMG
+are the same attribute family (per attack type); Elemental DMG, keyword DMG and DMG vs enemy
+type are separate factors; status damage has no weakspot and crits only with the keyword's
+crit enable; Shrapnel and Bounce are remote damage (Weapon DMG). New and not in the
+buckets yet: final DMG (E98), DMG against a target with a status (`debuff_type_dam_add_rate_*`,
+in the same sum as DMG vs enemy class), part DMG; the attribute limits.
+
+### Assumptions and open points
+
+- `get_expect_rate` (game_common/utility) is a pseudo-random correction with
+  `crit_rate_dis_count` and `random_speed_factor_*`; its bytecode is not decoded. The
+  calculator assumes that its average is the nominal rate.
+- `get_final_is_crit`: assumed "fixed crit > 0: crit, < 0: no crit, else the roll".
+- `unit_part_weak_dam_rate`: the `dam_rate` of body parts is in the hit box data, not in
+  the tables; 1 assumed. The player table `combat_property_inner_player` has
+  `weak_dam_rate` 0.5 in some rows (players as targets?); not used.
+- Keyword hits: `keyword_type` = the keyword's status id (the game takes it from the buff
+  tag of the source buff); Shrapnel uses the weapon element (physics for all weapons in
+  the data) and the falloff of the weapon (as before; not checked).
+- The game binds the attribute of the attack type; the calculator's buckets merge some of
+  them (e.g. `attack_type_crit_rate_add_rate_remote` E146 is in `critRate` and so also
+  counts for status damage that can crit).
+- Not verified in the game.
+
+## Damage formulas (community knowledge, historical)
+
+> Historical: the model of the earlier app versions, from community tests. The calculator
+> now uses the formula of the game data (section above); the only difference that
+> changes numbers is the place of Vulnerability.
 
 ### Physical
 
@@ -484,11 +673,12 @@ Warfare, `draw` / `quick_draw` Fast Gunner, `all` every keyword. Stats: `keyword
 
 ```
 triggers/s = shots/s × min(1, chance × (1 + trigger chance bonus)) × trigger count
-Shrapnel, Bounce (weapon DMG, can crit, weakspot, falloff):
+every hit: the game's damage formula (see "Damage formula (game data)")
+Shrapnel, Bounce (attack type remote: Weapon DMG, can crit, weakspot, falloff):
   hit = Attack × (1 + Attack %) × falloff × base × (1 + Weapon DMG) × (1 + enemy DMG)
-        × (1 + keyword DMG) × (1 + crit rate·crit DMG + weakspot share·weakspot DMG + Vulnerability)
+        × (1 + keyword DMG) × (1 + crit rate·crit DMG + weakspot share·weakspot DMG) × (1 + Vulnerability)
   crit rate/DMG and weakspot DMG = weapon values + keyword bonuses
-status (Burn, Power Surge, Frost Vortex, Unstable Bomber):
+status (Burn, Power Surge, Frost Vortex, Unstable Bomber; attack type dot):
   tick = Psi Intensity × (1 + Psi %) × base × (1 + Status DMG) × (1 + Elemental DMG)
          × (1 + keyword DMG) × (1 + enemy DMG) × (1 + Vulnerability) [× crit if enabled]
 Burn DPS     = tick / interval × stacks,   stacks = min(max stacks, triggers/s × duration)
@@ -538,11 +728,11 @@ Structure in the raw text (parsed by `lib/rich-text.ts`, shown by `game-text.tsx
 
 ### Assumptions and open points
 
-- The formulas follow the internal descriptions and the community model; the damage code
-  itself is native (not in the scripts) and was not seen. Not verified in game.
+- The formulas follow the internal descriptions and the damage formula of the game data
+  (see "Damage formula (game data)"). Not verified in game.
 - "Coefficient bonus" of the descriptions = changes of the base attribute (absolute:
   0.12 + 0.03); "final DMG bonus" = `keyword_proc_dam_add_rate_*`. Status DMG, Elemental
-  DMG, enemy DMG and Vulnerability as separate factors on status damage: community model.
+  DMG, enemy DMG and Vulnerability are separate factors on status damage (game formula).
 - Weapon DMG applies to Shrapnel and Bounce ("weapon DMG" in the descriptions), not to
   status damage. Shrapnel hits another part: the user's weakspot share is used.
 - Stacks and uptime are averages (min(max, rate × duration), 1 − e^(−rate × duration)); the
@@ -735,4 +925,5 @@ than 50 ms (about 5 ms in Node).
 2. The HP / Psi Intensity bonus of hides: find the numbers (server side?) or check in game.
 3. Simulation: own damage nodes of the traits (`NodeAttack`), traps (Fortress Warfare),
    kills and target switches as options.
-4. Look for the damage formula parameters (`formula_*`, `specific_formula*`).
+4. Damage formula: the target as an option (enemy class, species, damage reduction,
+   resistances); buckets for final DMG and DMG against a target with a status.
