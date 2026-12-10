@@ -86,7 +86,8 @@ Needs Python 3.11 and `zstandard`:
 ```bash
 python3 -m venv .venv && .venv/bin/pip install zstandard
 .venv/bin/python tools/extract_scripts.py   # gamefiles/*.npk -> gamefiles/scripts_out
-.venv/bin/python tools/dump_json.py         # bindict tables -> gamefiles/json
+.venv/bin/python tools/dump_json.py         # bindict tables and Python data modules -> gamefiles/json
+.venv/bin/python tools/opcode_map.py --verify app/src/lib/opcode-map.json   # opcode table still current?
 ```
 
 Copy these files from the game folder (`steamapps/common/Once Human`) to `gamefiles/`:

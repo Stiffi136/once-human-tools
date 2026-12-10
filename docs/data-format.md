@@ -10,7 +10,7 @@ December 2026). Nothing needs decryption or decompilation.
 |---|---|---|
 | 1. Archive | `.npk` (NeoX engine, magic `NXPK`) | `script.npk` + patch overlays |
 | 2. Compression | zstd per file | some files need a dictionary from `ONCE_HUMAN.exe` |
-| 3. Module | `.pyc` (CPython 3.11 marshal) | the code is irrelevant; the data is a bytes constant |
+| 3. Module | `.pyc` (CPython 3.11 marshal) | the data is a bytes constant; a few modules are plain code, see "Python modules" |
 | 4. Data | `bindict` blob | NetEase binary dict format, decoded here |
 | 5. Text | `lan_translate("<Chinese text>")` | translated with `translate/translate_data_<lang>.pyc` |
 | 6. Icons | `.pvr` textures in the `res_*.npk` archives | PVR v3, DXT5; see "Icons" |
@@ -60,8 +60,9 @@ dictionaries, packed back to back, 0x40000 bytes each. The patch archives also c
 ## 3. Python modules
 
 A `.pyc` file is a 16-byte header (magic `a8 0d 0d 0a`) followed by normal
-CPython 3.11 `marshal` data. The opcodes are shuffled, but this does not matter:
-only the constants of the code object are needed.
+CPython 3.11 `marshal` data. The opcodes are shuffled, but this does not matter for the
+bindict tables: only the constants of the code object are needed. (Modules that are plain
+code are read by running their bytecode: see "Python modules".)
 
 A data module `game_common/data/<table>.pyc` is
 
@@ -204,7 +205,140 @@ chosen folder the old icons stay. The fingerprint of the input files contains th
 total size and newest modification time of the resource archives (not every archive one by
 one).
 
+## 7. Python modules
+
+A few data modules are not bindict tables but normal Python code that builds dicts and lists
+from constants. The important ones: `game_common/data/global_params_data.pyc` (1,218 global
+parameters, e.g. the hide bonus per quality) and `game_common/data/formula_data/{damage,cure,
+building_damage,vehicle_damage}_formula.pyc` (the formula graph: `Targets`, `Leaves`, `Exprs`,
+`AttackerLeaves` ...). Other modules directly in `game_common/data/` that are not bindict:
+`build_livestock_attrs_data`, `private_server_popup_setting_data`,
+`deviation_fusion_additive_priority_data` (8 modules in total with the 4 formula modules;
+the `__init__` files are empty and skipped). The many small modules in sub folders (weather chunks,
+`indicator/preset`, `col_data`, ...) are not data of this kind and are not read.
+
+```python
+# global_params_data (decompiled by hand)
+from translate.translate_utility import lan_translate
+from DataDictType import OUTER_DICT, INNER_DICT, SLIM_TUPLE, UNIQ_DICT, UNIQ_TUPLE, fix_gmt8
+data = {
+    "craft_make_basic_attribute_hp_bonus_1": INNER_DICT({"value": 0.16}),
+    "H5_start_time": INNER_DICT({"time": fix_gmt8(1712095200), "value": 1712095200.0}),
+    ...}   # built in chunks (BUILD_MAP, DICT_UPDATE)
+timezone_related = True; _reload_all = True
+```
+
+### Opcode mapping
+
+NetEase shuffled the opcode numbers of its CPython 3.11 build, so `marshal` data is normal but
+the bytecode of the module code cannot be read with the standard tools. The mapping "game
+opcode -> CPython 3.11 opcode" is rebuilt from the game itself: it ships about 450 modules of
+the Python standard library as `.pyc` (compiled like `python -OO`: no docstrings, no asserts).
+`tools/opcode_map.py` compiles the same sources with a real CPython 3.11
+(`/usr/lib/python3.11`, 3.11.2) and compares the bytecode instruction by instruction (without
+the inline cache entries). Every instruction is a vote; a game opcode is mapped if 99 % of its
+votes name one real opcode. Result (svn 2464723):
+
+| | |
+|---|---|
+| modules compared | 453 (26 skipped: the sources differ between the game and 3.11.2) |
+| code objects / instructions | 11,830 (172 differ) / 512,918 |
+| game opcodes seen | 96; 95 mapped, one to one, with at least 99.99 % of the votes |
+| operands | identical (only the opcode numbers are shuffled) |
+| CACHE | opcode 0 as in CPython 3.11 |
+
+The compiled bytecode of 3.11.2 and the game (3.11.6 according to the engine) is identical
+wherever the source is identical; the 26 skipped modules differ in the source (e.g. `argparse`,
+`typing`, `enum`: changes between the patch releases). Example: game `202` = `LOAD_CONST`,
+`90` = `STORE_NAME`, `196` = `LOAD_NAME`, `204` = `BUILD_MAP`, `155` = `MAP_ADD`, `214` =
+`RESUME`, `226` = `CALL`, `172` = `PRECALL`, `73` = `PUSH_NULL`, `13` = `RETURN_VALUE`.
+The table is `app/src/lib/opcode-map.json` (`names`).
+
+**Differences from CPython 3.11 (NeoX additions).** Only one: game opcode `222` is
+`LOAD_ATTR` and `LOAD_METHOD` in one opcode, as in CPython 3.12 (operand = name index << 1 |
+method flag, 9 cache entries instead of 4 and 10). It is not mapped. The jump operands differ
+too (they count the cache entries). Seven more game opcodes (46, 54, 63, 64, 88, 25, 26: 53
+instructions in 100,972 `.pyc` files, only in `specialist`, `LiveStockMaterialHelper` and the
+async test of `unittest`) are rare real opcodes that the compared modules do not use
+(`GET_LEN`, `MATCH_*`, `GET_AITER` ...); they are not needed and not mapped. The 21 opcodes of
+the data and formula modules (`RESUME`, `LOAD_CONST`, `BUILD_MAP`, `MAP_ADD`, `BUILD_CONST_KEY_MAP`,
+`BUILD_LIST`, `BUILD_TUPLE`, `BUILD_SET`, `LIST_EXTEND`, `SET_UPDATE`, `DICT_UPDATE`,
+`STORE_NAME`, `LOAD_NAME`, `PUSH_NULL`, `PRECALL`, `CALL`, `POP_TOP`, `EXTENDED_ARG`,
+`IMPORT_NAME`, `IMPORT_FROM`, `RETURN_VALUE`) are all mapped; `python tools/opcode_map.py`
+checks this and exits with 1 otherwise.
+
+### Decision: table in the repository, checked and re-derived at run time
+
+The app needs the mapping without the Python tools. Options were (a) a fixed table made by the
+script, or (b) deriving it in the browser from the game's standard library modules, which needs
+the real bytecode as reference. The app uses both:
+
+- `opcode-map.json` holds the table (`names`) **and** a small reference: for 17 standard library
+  modules (107 KB of `.pyc` in the game) the opcodes of the real 3.11 bytecode, without the
+  cache entries (`refs`, written by `tools/opcode_map.py` from the same compilation).
+- Extraction stores the game's copies of these modules under `pyref/<name>` (next to
+  `module/<name>`, see below).
+- `resolveOpcodes` (`pymodule.ts`) compares the game modules with the reference
+  instruction by instruction (code objects of equal length only), derives the mapping by the same
+  vote and compares it with the table. All game opcodes that are clear (at least 3 votes, 99 %)
+  are checked.
+- Table and game agree: nothing to report (`status.problem` empty). They differ (NetEase
+  renumbered the opcodes in an engine update): the **derived mapping is used**, and the
+  difference is reported clearly: on the console, in `ExtractMeta.failed` (key `opcode-map`) and
+  in `OpcodeStatus.changes`. The table in the repository should then be renewed with
+  `python tools/opcode_map.py --write`. No reference in the cache or none matches (the standard
+  library of the game changed): the table is used unchecked, with a note.
+
+So game updates do not need code changes as long as the engine does not change; an engine
+change that only renumbers the opcodes does not even need a new table. If the engine changes
+what the opcodes do (e.g. a 3.12 interpreter), the reader refuses unknown opcodes (see below);
+then `tools/opcode_map.py` shows what changed (`--verify app/src/lib/opcode-map.json` checks that
+the table is current; exit code 1 if not).
+
+### Reader
+
+`tools/pymodule.py` (Python) and `app/src/lib/pymodule.ts` (TypeScript) run the bytecode of
+the module on a small stack machine that supports exactly what is needed to build data:
+`LOAD_CONST`, `LOAD_NAME`, `STORE_NAME`, `BUILD_MAP`, `BUILD_CONST_KEY_MAP`, `MAP_ADD`,
+`BUILD_LIST/TUPLE/SET`, `LIST_APPEND`, `LIST_EXTEND`, `SET_UPDATE`, `DICT_UPDATE`,
+`DICT_MERGE`, `LIST_TO_TUPLE`, `STORE_SUBSCR`, `PUSH_NULL`, `PRECALL`, `CALL`, `KW_NAMES`,
+`IMPORT_NAME`, `IMPORT_FROM`, `POP_TOP`, `EXTENDED_ARG`, `RESUME`, `NOP`, `RETURN_VALUE`, and
+skips cache entries (opcode 0). Calls are limited: `OUTER_DICT`, `INNER_DICT`, `UNIQ_DICT`
+(copy of the dict), `SLIM_TUPLE`, `UNIQ_TUPLE` (the tuple), `dict`, `list`, `tuple`;
+`lan_translate(...)` and `fix_gmt8(...)` are recorded as `{"__call__": name, "args": [[arg, ...]]}`
+exactly like the calls in bindict tables, so `localize` and `gameText` work on them (the call
+is not made). Imports are only markers; imported names are not part of the result. Everything
+else (a function or class definition, attribute access, loops, an unknown opcode number, a call
+of any other name) raises `PyModuleError` with the opcode and its place. The module is never
+imported or run for real.
+
+The result is the global names of the module as plain values, like a decoded bindict table:
+dict -> object (keys as strings; a key that is not a string is written as Python's `repr`),
+tuple, list and set -> array, `None` -> `null`. Limits: a float with an integer value
+(`1.0`) is not distinguishable from an int in JS (the JSON of the Python reader has `1.0`);
+integers above 2^53 lose precision; `bytes` become `{"__bytes__": hex}`, complex numbers
+`{"__complex__": [re, im]}`; sets keep the order of the file.
+
+### Cache and API
+
+Extraction (`extract.ts`) stores the `.pyc` bytes: `module/<name>` for the modules in
+`game_common/data/*.pyc` that are not bindict, and for `game_common/data/formula_data/*.pyc`
+(`module/global_params_data`, `module/formula_data/damage_formula`, ...), `pyref/<name>` for the
+reference modules. It reads each module once while extracting; problems go to `meta.failed`.
+
+```ts
+const gp = await moduleByKey("global_params_data"); // data.ts: Record<string, unknown>
+gp.data["craft_make_basic_attribute_hp_bonus_4"].value; // 0.4
+await tableByKey("module/formula_data/damage_formula"); // the same through the table API
+```
+
+`tools/dump_json.py` writes the same values to `gamefiles/json/modules/<name>.json` (e.g.
+`modules/global_params_data.json`, `modules/formula_data/damage_formula.json`);
+`python tools/pymodule.py <file.pyc> [name ...]` prints one module as JSON. The tests compare
+the TypeScript reader with this JSON for all 8 modules (`tests/pymodule.test.ts`), and check
+the hide bonus: 0.16 / 0.25 / 0.33 / 0.40 for quality 1 to 4 (HP and Psi Intensity).
+
 ## Implementations
 
-- Python: `tools/` (reference, writes JSON)
+- Python: `tools/` (reference, writes JSON; `pymarshal.py`, `pymodule.py`, `opcode_map.py` for the Python modules)
 - TypeScript: `app/src/lib/` (runs in the browser)
