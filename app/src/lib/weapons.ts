@@ -60,6 +60,15 @@ export interface Weapon {
   falloff: Falloff | null;
   pellets: number;
   trait: WeaponTrait | null;
+  /**
+   * Seconds to draw (equip_gun_time) and to put away (unequip_gun_time) the weapon in a switch
+   * between weapons (hand_hold_utility: unequip of the old item, then equip of the new one; the
+   * independent_* times, 1.2 × longer, are for a draw from empty hands).
+   */
+  equipTime: number;
+  unequipTime: number;
+  /** Seconds after a shot before the next action (shoot_back_swing_time), e.g. a switch. */
+  recovery: number;
 }
 
 /** Weapon trait (passive_skill_data[fixed_skill_code]) and its keyword. */
@@ -93,22 +102,8 @@ function falloffOf(g: Row): Falloff | null {
   return { fullRange: a[0], minRange: b[0], minFactor: b[1] };
 }
 
-export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
-  const [blueprints, equip, origin, bpAttr, gunBase, items, prototypes, skills, patterns] = (await Promise.all(
-    [
-      "data/gun_blueprint_data",
-      "data/equip_data",
-      "data/equip_origin_data",
-      "data/gun_blueprint_attr_data",
-      "data/gun_base_params_data",
-      "data/item_data",
-      "data/weapon_prototype_data",
-      "data/passive_skill_data",
-      "client/bullet_pattern_data",
-    ].map((n) => getTable(n).catch(() => ({}))),
-  )) as Table[];
-
-  // stars per blueprint: keys like "(13531101, 3)"
+/** Stars and trait code per blueprint from gun_blueprint_attr_data (keys like "(13531101, 3)"). */
+function readStars(bpAttr: Table): { starsOf: Map<string, WeaponStar[]>; traitOf: Map<string, string> } {
   const starsOf = new Map<string, WeaponStar[]>();
   const traitOf = new Map<string, string>();
   for (const key in bpAttr) {
@@ -132,6 +127,58 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
     });
     if (r.fixed_skill_code) traitOf.set(m[1], str(r.fixed_skill_code));
   }
+  return { starsOf, traitOf };
+}
+
+function traitOfCode(code: string | undefined, skills: Table): WeaponTrait | null {
+  if (!code) return null;
+  const skill = skills[code];
+  return {
+    code,
+    name: (skill?.name ?? code) as GameText,
+    buffId: num(skill?.buff_id),
+    keywordStatus: num(skill?.keyword_status_id),
+    keywordBuffId: num(skill?.keyword_buff_id),
+  };
+}
+
+const ONE_STAR: WeaponStar = { star: 1, attackRatio: 1, critRate: 0, critDmg: 0, weakspotDmg: 0, calibrationSlots: 0 };
+
+/** Tiers of a blueprint: items gun_item_no + tier - 1 with their damage (gun_preset_attack). */
+function readTiers(bp: string, b: Row, equip: Table, origin: Table): WeaponTier[] {
+  const firstItem = str(b.gun_item_no);
+  const eq = equip[firstItem];
+  if (!eq) return [];
+  const firstTier = num(eq.art_lv, 1);
+  const forgeTiers = Array.isArray(b.corr_forge_lv) ? (b.corr_forge_lv as number[]) : [firstTier];
+  const tiers: WeaponTier[] = [];
+  for (const tier of forgeTiers) {
+    if (tier < 1 || tier > 5) continue;
+    const id = String(Number(firstItem) - firstTier + tier);
+    const e = equip[id];
+    if (!e || str(e.blueprint_no) !== bp || num(e.art_lv) !== tier) continue;
+    const attack = num(origin[str(e.equip_origin_id)]?.gun_preset_attack);
+    if (attack) tiers.push({ tier, itemId: id, attack });
+  }
+  return tiers.sort((a, c) => a.tier - c.tier);
+}
+
+export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
+  const [blueprints, equip, origin, bpAttr, gunBase, items, prototypes, skills, patterns] = (await Promise.all(
+    [
+      "data/gun_blueprint_data",
+      "data/equip_data",
+      "data/equip_origin_data",
+      "data/gun_blueprint_attr_data",
+      "data/gun_base_params_data",
+      "data/item_data",
+      "data/weapon_prototype_data",
+      "data/passive_skill_data",
+      "client/bullet_pattern_data",
+    ].map((n) => getTable(n).catch(() => ({}))),
+  )) as Table[];
+
+  const { starsOf, traitOf } = readStars(bpAttr);
 
   const weapons: Weapon[] = [];
   for (const bp in blueprints) {
@@ -147,33 +194,12 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
     if (!g) continue; // melee weapons and special items have no gun record
 
     // tier items have consecutive numbers: the blueprint's item is its first tier
-    const firstTier = num(eq.art_lv, 1);
-    const forgeTiers = Array.isArray(b.corr_forge_lv) ? (b.corr_forge_lv as number[]) : [firstTier];
-    const tiers: WeaponTier[] = [];
-    for (const tier of forgeTiers) {
-      if (tier < 1 || tier > 5) continue;
-      const id = String(Number(firstItem) - firstTier + tier);
-      const e = equip[id];
-      if (!e || str(e.blueprint_no) !== bp || num(e.art_lv) !== tier) continue;
-      const attack = num(origin[str(e.equip_origin_id)]?.gun_preset_attack);
-      if (attack) tiers.push({ tier, itemId: id, attack });
-    }
+    const tiers = readTiers(bp, b, equip, origin);
     if (!tiers.length) continue;
-    tiers.sort((a, c) => a.tier - c.tier);
 
     const stars = (starsOf.get(bp) ?? []).sort((a, c) => a.star - c.star);
     const pattern = patterns[str(g.bullet_pattern_no)];
-    const traitCode = traitOf.get(bp);
-    const skill = traitCode ? skills[traitCode] : undefined;
-    const trait: WeaponTrait | null = traitCode
-      ? {
-          code: traitCode,
-          name: (skill?.name ?? traitCode) as GameText,
-          buffId: num(skill?.buff_id),
-          keywordStatus: num(skill?.keyword_status_id),
-          keywordBuffId: num(skill?.keyword_buff_id),
-        }
-      : null;
+    const trait = traitOfCode(traitOf.get(bp), skills);
 
     weapons.push({
       id: bp,
@@ -183,9 +209,7 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
       quality: num(item.quality),
       gunNo,
       tiers,
-      stars: stars.length
-        ? stars
-        : [{ star: 1, attackRatio: 1, critRate: 0, critDmg: 0, weakspotDmg: 0, calibrationSlots: 0 }],
+      stars: stars.length ? stars : [ONE_STAR],
       rpm: num(g.weapon_rpm_affix_value) || Math.round(60 / num(g.auto_time_interval, 1)),
       magazine: num(g.weapon_magazine_size_affix_value),
       reloadSeconds: num(g.reload_loop_time),
@@ -194,6 +218,9 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
       falloff: falloffOf(g),
       pellets: Math.max(1, num(pattern?.bullet_num, 1)),
       trait,
+      equipTime: num(g.equip_gun_time, 0.5),
+      unequipTime: num(g.unequip_gun_time, 0.2),
+      recovery: num(g.shoot_back_swing_time),
     });
   }
   // a few weapons have two normal blueprints: keep the one with more tiers
@@ -204,6 +231,123 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
     if (!prev || w.tiers.length > prev.tiers.length || (w.tiers.length === prev.tiers.length && w.id < prev.id)) {
       byName.set(key, w);
     }
+  }
+  return [...byName.values()];
+}
+
+// ---------------------------------------------------------------- melee weapons
+
+/**
+ * A melee weapon (see docs/research.md, "Melee weapons"). Same blueprint tables as the guns
+ * (blueprint_template_no 10, weapon_type 9), but no gun_base_params_data record:
+ *   equip_origin_data[origin]          -> gun_preset_attack (damage of this tier),
+ *                                        melee_attack_speed / melee_attack_range (texts)
+ *   close_weapon_data[item]            -> close_weapon_type (index of the skill rates)
+ *   melee_skill_rate_index_data[(type, step)] -> skill_rate of the attacks: atk_01 … atk_05
+ *                                        (light combo), atk_h (heavy), atk_d (dash)
+ *   item_data[item].posture -> equip_posture_data: change_take_out_time / change_take_in_time
+ *                                        (draw / put away in a switch)
+ */
+export interface MeleeWeapon {
+  id: string;
+  name: GameText;
+  /** Prototype name, e.g. "Melee - Heavy Weapon". */
+  kind: GameText;
+  weaponType: number;
+  quality: number;
+  tiers: WeaponTier[];
+  stars: WeaponStar[];
+  trait: WeaponTrait | null;
+  /** close_weapon_type (1 … 6). */
+  closeType: number;
+  /** Damage factor of a heavy attack (atk_h). */
+  heavyRate: number;
+  /** Damage factors of the light combo (atk_01 …). */
+  comboRates: number[];
+  /** Attack speed and reach as game texts ("Slow", "Far"). */
+  speed: GameText;
+  reach: GameText;
+  /** Seconds to draw and to put away the weapon in a switch. */
+  equipTime: number;
+  unequipTime: number;
+}
+
+/** Melee weapons (blueprints without a gun record, weapon_type 9). Test items are left out. */
+export async function loadMeleeWeapons(getTable: GetTable): Promise<MeleeWeapon[]> {
+  const [blueprints, equip, origin, bpAttr, gunBase, items, prototypes, skills, close, rates, postures] =
+    (await Promise.all(
+      [
+        "data/gun_blueprint_data",
+        "data/equip_data",
+        "data/equip_origin_data",
+        "data/gun_blueprint_attr_data",
+        "data/gun_base_params_data",
+        "data/item_data",
+        "data/weapon_prototype_data",
+        "data/passive_skill_data",
+        "data/close_weapon_data",
+        "data/melee_skill_rate_index_data",
+        "data/equip_posture_data",
+      ].map((n) => getTable(n).catch(() => ({}))),
+    )) as Table[];
+  const { starsOf, traitOf } = readStars(bpAttr);
+  // skill rates by close_weapon_type: "(4, 'atk_h')"
+  const rateOf = new Map<number, Record<string, number>>();
+  for (const key in rates) {
+    const m = /^\((\d+), '([^']+)'\)$/.exec(key);
+    if (!m) continue;
+    const type = Number(m[1]);
+    let r = rateOf.get(type);
+    if (!r) rateOf.set(type, (r = {}));
+    r[m[2]] = num(rates[key].skill_rate, 1);
+  }
+  const out: MeleeWeapon[] = [];
+  for (const bp in blueprints) {
+    const b = blueprints[bp];
+    if (num(b.blueprint_template_no) !== 10) continue;
+    const proto = prototypes[str(b.prototype_no)];
+    if (num(proto?.weapon_type) !== 9) continue;
+    const firstItem = str(b.gun_item_no);
+    const eq = equip[firstItem];
+    const item = items[firstItem];
+    if (!eq || !item?.name || gunBase[str(eq.gun_no)]) continue;
+    // test items: no craftable tiers, or "测试" (test) in the name
+    if (!Array.isArray(b.corr_forge_lv) || rawText(item.name).includes("测试")) continue;
+    const tiers = readTiers(bp, b, equip, origin);
+    if (!tiers.length) continue;
+    const closeType = num(close[firstItem]?.close_weapon_type);
+    const r = rateOf.get(closeType) ?? {};
+    const combo = Object.keys(r)
+      .filter((k) => /^atk_0\d$/.test(k))
+      .sort()
+      .map((k) => r[k]);
+    const posture = postures[str(item.posture)];
+    const o = origin[str(eq.equip_origin_id)];
+    out.push({
+      id: bp,
+      name: item.name,
+      kind: proto?.prototype_name ?? "",
+      weaponType: 9,
+      quality: num(item.quality),
+      tiers,
+      stars: (starsOf.get(bp) ?? []).sort((a, c) => a.star - c.star),
+      trait: traitOfCode(traitOf.get(bp), skills),
+      closeType,
+      heavyRate: r.atk_h ?? 1,
+      comboRates: combo.length ? combo : [1],
+      speed: o?.melee_attack_speed ?? "",
+      reach: o?.melee_attack_range ?? "",
+      equipTime: num(posture?.change_take_out_time, 0.5),
+      unequipTime: num(posture?.change_take_in_time, 0.3),
+    });
+    if (!out[out.length - 1].stars.length) out[out.length - 1].stars = [ONE_STAR];
+  }
+  const byName = new Map<string, MeleeWeapon>();
+  for (const w of out) {
+    const key = rawText(w.name);
+    const prev = byName.get(key);
+    if (!prev || w.tiers.length > prev.tiers.length || (w.tiers.length === prev.tiers.length && w.id < prev.id))
+      byName.set(key, w);
   }
   return [...byName.values()];
 }

@@ -6,7 +6,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Value } from "../src/lib/bindict";
-import { loadWeapons, rawText, type Weapon } from "../src/lib/weapons";
+import {
+  loadMeleeWeapons,
+  loadWeapons,
+  rawText,
+  type Weapon,
+} from "../src/lib/weapons";
 
 const JSON_DIR = path.resolve(__dirname, "../../gamefiles/json");
 const have = fs.existsSync(
@@ -67,5 +72,45 @@ describe.skipIf(!have)("weapons", () => {
     expect(w.pellets).toBe(5);
     expect(w.tiers.map((t) => t.attack)).toEqual([36, 55, 88, 138, 210]);
     expect([w.rpm, w.magazine]).toEqual([180, 8]);
+  });
+  it("reads the switch times of a gun (SN700 - Finale)", () => {
+    const w = byId("13512301");
+    // gun_base_params_data: equip_gun_time, unequip_gun_time, shoot_back_swing_time
+    expect(w.equipTime).toBeCloseTo(0.55265, 5);
+    expect(w.unequipTime).toBeCloseTo(0.2271, 5);
+    expect(w.recovery).toBeCloseTo(0.3, 5);
+  });
+
+  it("loads the melee weapons (Long Axe: Fortress Warfare)", async () => {
+    const melee = await loadMeleeWeapons(getTable);
+    // 22 melee weapons without the test items
+    expect(melee.length).toBe(22);
+    expect(melee.some((m) => /测试/.test(rawText(m.name)))).toBe(false);
+    const axe = melee.find((m) => m.id === "13931301")!;
+    expect(axe.tiers.map((x) => x.attack)).toEqual([216, 332, 531, 830, 1262]);
+    expect(axe.stars.map((x) => x.attackRatio)).toEqual([
+      1, 1.05575, 1.1115, 1.16725, 1.223,
+    ]);
+    expect(axe.stars[0]).toMatchObject({
+      critRate: 0.05,
+      critDmg: 0.25,
+      weakspotDmg: 0.2,
+    });
+    // close_weapon_type 4: light combo 1.2 / 1.2 / 1.3 / 1.5, heavy 2.5
+    expect(axe.closeType).toBe(4);
+    expect(axe.comboRates).toEqual([1.2, 1.2, 1.3, 1.5]);
+    expect(axe.heavyRate).toBe(2.5);
+    expect(axe.trait).toMatchObject({
+      buffId: 590001900,
+      keywordStatus: 305,
+      keywordBuffId: 110600000,
+    });
+    // equip_posture_data "heavyaxe": change_take_out_time / change_take_in_time
+    expect([axe.equipTime, axe.unequipTime]).toEqual([0.5, 0.36]);
+    expect(axe.weaponType).toBe(9);
+    // Warning Sign: The Bull's Eye with the light combo
+    expect(melee.find((m) => m.id === "13930301")?.trait?.keywordStatus).toBe(
+      304,
+    );
   });
 });
