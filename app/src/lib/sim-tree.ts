@@ -70,6 +70,11 @@ export interface SimBuffDef {
   keyword: string | null;
   /** A sub-buff of a keyword (e.g. 110305000): keyword logic that the simulation does not run. */
   keywordSub?: boolean;
+  /**
+   * The buff ends on a weapon switch: destroy_condition_list has DestroyCondition.SWITCH_GUN (9)
+   * (dcs_extend/component/buff/buff_const; e.g. Reverb of Finale, Shield Breaker).
+   */
+  switchEnds?: boolean;
 }
 
 /** Everything the interpreter needs: plain JSON. */
@@ -226,6 +231,7 @@ const EVENT_CHECKERS = new Set([
   "keyword_event_checker",
   "custom_event_checker",
   "enter_state_checker",
+  "switch_gun_checker",
 ]);
 
 const SUPPORTED_CHECKERS = new Set([
@@ -247,31 +253,35 @@ const SUPPORTED_CHECKERS = new Set([
 const NEVER = new Set(["kill_checker", "enter_state_checker"]);
 
 /**
- * The weapon switch (StateAction.HOLD_CHANGE in dcs_extend/const/state_const): the simulation
- * enters this state once at the start of the fight (the player draws the weapon). Assumption.
+ * The weapon switch (StateAction.HOLD_CHANGE in dcs_extend/const/state_const). Without weapon
+ * switches in the plan the simulation enters this state once at the start of the fight (the
+ * player draws the weapon; assumption) and never leaves it. With switches (`switching`) the
+ * player enters it when a switch starts and leaves it when the next weapon is drawn: the state
+ * checkers, the "leave" checkers (`enter_state` false) and switch_gun_checker run too.
  */
 export const WEAPON_SWITCH_STATE = 45;
 
-/** An enter_state_checker that the simulation fires (the weapon switch at the start). */
-const simulatedState = (p: Obj): boolean => num(p.state) === WEAPON_SWITCH_STATE && p.enter_state !== false;
+/** An enter_state_checker that the simulation fires (the weapon switch). */
+const simulatedState = (p: Obj, switching: boolean): boolean =>
+  num(p.state) === WEAPON_SWITCH_STATE && (p.enter_state !== false || switching);
 
 /**
  * A checker whose outcome the simulation cannot know: it never fires (kill, states) or it is an
  * assumption about the character (HP, stamina). Effects behind it are assumptions of the user
  * (uptime in the calculator), not simulated.
  */
-function assumedChecker(c: Obj): boolean {
+function assumedChecker(c: Obj, switching: boolean): boolean {
   const t = String(c.type ?? "");
   const p = objOf(c.params);
   if (t === "kill_checker") return true;
-  if (t === "enter_state_checker") return !simulatedState(p);
-  if (t === "state_checker") return !!p.in_state;
+  if (t === "enter_state_checker") return !simulatedState(p, switching);
+  if (t === "state_checker") return !!p.in_state && !(switching && num(p.state) === WEAPON_SWITCH_STATE);
   return t === "attr_value_checker" || t === "attr_percent_comp_checker";
 }
 
 /** A list of checkers with its op (1 = all, else any) depends on an assumption. */
-function assumedList(cs: Value | undefined, op: number): boolean {
-  const l = list(cs).map((c) => assumedChecker(objOf(c)));
+function assumedList(cs: Value | undefined, op: number, switching: boolean): boolean {
+  const l = list(cs).map((c) => assumedChecker(objOf(c), switching));
   if (!l.length) return false;
   return op === 1 ? l.some(Boolean) : l.every(Boolean);
 }
@@ -316,6 +326,9 @@ function simNode(raw: Obj): SimNode {
   };
 }
 
+/** DestroyCondition.SWITCH_GUN of dcs_extend/component/buff/buff_const. */
+export const DESTROY_ON_SWITCH = 9;
+
 /** Attributes the nodes read, by node type. */
 const READS_ATTR = new Set(["NodeGetFloatAttr", "NodeGetIntAttr", "NodeGetTargetFloatAttr"]);
 
@@ -353,6 +366,9 @@ export async function loadSimProgram(
           const lv = n.params.mapping_buff ? level : num(n.params.buff_lv, 1) || 1;
           if (sub) queue.push([sub, lv]);
         }
+        // a trap with a keyword buff (Fortress Warfare area of the Long Axe)
+        if (n.type === "NodeBuffCreateTrap" && keywordBuffs.has(num(n.params.buff_id)))
+          queue.push([num(n.params.buff_id), 1]);
         if (READS_ATTR.has(n.type)) {
           const a = String(n.params.attr_name ?? "");
           if (a && !(a in attrs)) attrs[a] = attrInit(a);
@@ -364,6 +380,7 @@ export async function loadSimProgram(
       }
     }
     const life = num(bp.life_time, -1);
+    const switchEnds = list(bp.destroy_condition_list).some((x) => num(x) === DESTROY_ON_SWITCH);
     buffs[key] = {
       key,
       id,
@@ -378,6 +395,7 @@ export async function loadSimProgram(
       tree,
       keyword: kw,
       ...(sub ? { keywordSub: true } : {}),
+      ...(switchEnds ? { switchEnds: true } : {}),
     };
   }
   return { buffs, attrInit: attrs };
@@ -410,7 +428,8 @@ const CHANGE_NODES = new Set(["NodeChangeAttr", "NodeChangeAttrInputValue", "Nod
  * Walk the nodes a buff can reach (flow outputs and data pins), also in the buffs it casts,
  * and list what the interpreter cannot run.
  */
-export function analyzeBuff(program: SimProgram, rootKey: string): TreeSupport {
+export function analyzeBuff(program: SimProgram, rootKey: string, opts: { switching?: boolean } = {}): TreeSupport {
+  const switching = !!opts.switching;
   const unsupported = new Set<string>();
   const never = new Set<string>();
   const seenBuffs = new Set<string>();
@@ -433,7 +452,8 @@ export function analyzeBuff(program: SimProgram, rootKey: string): TreeSupport {
         const t = String(o.type ?? "");
         const p = objOf(o.params);
         if (!SUPPORTED_CHECKERS.has(t)) unsupported.add("checker:" + t);
-        else if (t === "enter_state_checker" && simulatedState(p)) continue;
+        else if (t === "enter_state_checker" && simulatedState(p, switching)) continue;
+        else if (t === "state_checker" && switching && num(p.state) === WEAPON_SWITCH_STATE) continue;
         else if (NEVER.has(t)) never.add(t === "kill_checker" ? "kill" : "state");
         else if (t === "define_property_value_checker" && !PROPERTIES.has(String(p.check_property)))
           unsupported.add("property:" + String(p.check_property));
@@ -467,8 +487,8 @@ export function analyzeBuff(program: SimProgram, rootKey: string): TreeSupport {
       const simOut =
         simPath &&
         n.type !== "NodeKillEvent" &&
-        !assumedList(n.params.trigger_checker, num(n.params.trigger_op, 1)) &&
-        !assumedList(n.params.condition, num(n.params.condition_op, 1));
+        !assumedList(n.params.trigger_checker, num(n.params.trigger_op, 1), switching) &&
+        !assumedList(n.params.condition, num(n.params.condition_op, 1), switching);
       if (!FLOW.has(n.type) && !TASK.has(n.type) && !EFFECT.has(n.type)) {
         unsupported.add(n.type);
         ok = false;
@@ -522,17 +542,21 @@ export type SimEvent =
       crit: boolean;
       /** keyword_status_id of a keyword hit (312 Shrapnel, ...), 0 for a weapon hit. */
       keyword: number;
-      /** formula_attack_type: 2 weapon, 4 status. */
+      /** formula_attack_type: 1 melee, 2 weapon, 4 status. */
       formula: number;
       damage: number;
       falloff: number;
+      /** Melee hits: sub_melee_attack_type (melee_type_data: 1 combo, 2 heavy, 3 dash). */
+      melee?: number;
     }
   | { kind: "miss" }
   | { kind: "shoot" }
   | { kind: "reload" }
   | { kind: "kill" }
-  /** The unit enters a state (StateAction id; only the weapon switch at the start). */
-  | { kind: "state"; state: number; unit: Unit }
+  /** The unit enters (or with `enter` false leaves) a state (StateAction id; only the weapon switch). */
+  | { kind: "state"; state: number; unit: Unit; enter?: boolean }
+  /** The player switches the weapon (on_switch_gun: switch_gun_checker, DestroyCondition.SWITCH_GUN). */
+  | { kind: "switch" }
   | { kind: "property"; name: string }
   | { kind: "custom"; name: string; unit: Unit; data: Value }
   | { kind: "keyword"; id: number; unit: Unit }
@@ -555,8 +579,18 @@ export interface RuntimeHost {
   /** A keyword buff was cast: one proc of the keyword. */
   keywordProc(keyword: string, target: Unit, source: string): void;
   schedule(at: number, fn: () => void): void;
-  /** weapon_type of the weapon (2 shotgun, 5 sniper rifle, ... for NodeWeaponEffect). */
-  weaponType: number;
+  /** weapon_type of the weapon in hand (2 shotgun, 5 sniper rifle, ... for NodeWeaponEffect). */
+  readonly weaponType: number;
+  /**
+   * The fight has weapon switches: the runtime follows the weapon switch state (enter and
+   * leave), state_checker of that state and switch_gun_checker (see WEAPON_SWITCH_STATE).
+   */
+  switching?: boolean;
+  /**
+   * NodeBuffCreateTrap with a keyword buff (Fortress Warfare of the Long Axe): the host decides
+   * whether it is a proc (melee weapons) or not (guns: as before, the chance of the average model).
+   */
+  trapKeyword?(keyword: string, source: string): void;
 }
 
 /** One attribute change: flat value and percent of the base (value_type 2, 1.0 = 1 %). */
@@ -680,6 +714,9 @@ export function matchAttack(args: Obj, ev: Extract<SimEvent, { kind: "attack" }>
   if (elements.length && inList("element_type", 0) === !!args.element_negate) return false;
   if (list(args.hit_part).length) return false;
   if (list(args.unit_species).length && !args.unit_species_negate) return false;
+  // melee attack types (combo, heavy, dash): only melee hits of these types
+  const melee = list(args.sub_melee_attack_type);
+  if (melee.length && !melee.some((x) => num(x) === ev.melee)) return false;
   return true;
 }
 
@@ -704,6 +741,8 @@ export class TreeRuntime {
   readonly missing = new Set<string>();
   /** Casts per buff id (for the statistics). */
   readonly casts = new Map<number, number>();
+  /** States the player is in (only with host.switching: the weapon switch). */
+  private states = new Set<number>();
 
   /**
    * `muted`: attribute changes ("buff:node|attribute") that do not count: effects the user switched off,
@@ -797,6 +836,26 @@ export class TreeRuntime {
       return;
     }
     this.removeBuff(inst);
+  }
+
+  /**
+   * A weapon switch: the buffs with DestroyCondition.SWITCH_GUN end. Returns their ids (for
+   * the result: what the switch reset).
+   */
+  endOnSwitch(): number[] {
+    const ended: number[] = [];
+    for (const unit of ["self", "enemy"] as const)
+      for (const b of [...this.units[unit]])
+        if (b.alive && b.def.switchEnds) {
+          ended.push(b.def.id);
+          this.removeBuff(b);
+        }
+    return ended;
+  }
+
+  /** Buffs on a unit (ids and stacks), for the result of a switch. */
+  buffsOn(unit: Unit): { id: number; stacks: number }[] {
+    return this.units[unit].map((b) => ({ id: b.def.id, stacks: b.stacks }));
   }
 
   removeBuff(inst: BuffInst): void {
@@ -1064,8 +1123,13 @@ export class TreeRuntime {
         return false;
       case "enter_state_checker":
         return (
-          ev?.kind === "state" && ev.unit === unit && ev.state === num(p.state) && p.enter_state !== false
+          ev?.kind === "state" &&
+          ev.unit === unit &&
+          ev.state === num(p.state) &&
+          (p.enter_state !== false) === (ev.enter !== false)
         );
+      case "switch_gun_checker":
+        return ev?.kind === "switch" && unit === "self";
       case "shoot_once_checker":
         return ev?.kind === "shoot" && unit === "self" && p.is_fire !== false;
       case "reload_once_suc_checker":
@@ -1101,9 +1165,12 @@ export class TreeRuntime {
         const n = this.tagStacks(who, num(p.check_buff_tag));
         return p.check_exist === false ? n === 0 : n > 0 && compare(num(p.op), n, num(p.check_num));
       }
-      case "state_checker":
-        // no character states in the simulation (aiming, sprinting, weapon switch, ...)
-        return !p.in_state;
+      case "state_checker": {
+        // no character states in the simulation (aiming, sprinting, ...) except the weapon
+        // switch in a fight with switches
+        const inState = unit === "self" && this.states.has(num(p.state));
+        return p.in_state ? inState : !inState;
+      }
       case "attr_value_checker": {
         const x = CHARACTER_VALUE[String(p.attribute)];
         if (x === undefined) break;
@@ -1135,6 +1202,10 @@ export class TreeRuntime {
         return ev.kind === "reload";
       case "enter_state_checker":
         return ev.kind === "state";
+      case "state_checker":
+        return ev.kind === "state" && !!this.host.switching;
+      case "switch_gun_checker":
+        return ev.kind === "switch";
       case "attack_empty_checker":
         return ev.kind === "miss";
       case "define_property_value_checker":
@@ -1172,6 +1243,10 @@ export class TreeRuntime {
   /** Send an event to the tasks that listen to it. */
   emit(ev: SimEvent): void {
     if (this.emitDepth > EMIT_LIMIT) return; // a loop of events: stop
+    if (ev.kind === "state" && ev.unit === "self" && this.host.switching) {
+      if (ev.enter === false) this.states.delete(ev.state);
+      else this.states.add(ev.state);
+    }
     this.emitDepth++;
     try {
       for (const t of [...this.tasks]) {
@@ -1500,6 +1575,15 @@ export class TreeRuntime {
             return;
           }
           this.host.addAmmo(v, !!p.ignore_magazine_limit);
+          return;
+        }
+        case "NodeBuffCreateTrap": {
+          // a trap with a keyword buff (Fortress Warfare area): a proc if the host takes it
+          const def = this.def(num(p.buff_id));
+          if (def?.keyword && this.host.trapKeyword) {
+            this.casts.set(def.id, (this.casts.get(def.id) ?? 0) + 1);
+            this.host.trapKeyword(def.keyword, inst.def.key);
+          } else this.missing.add(n.type);
           return;
         }
         default:
