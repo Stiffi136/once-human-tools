@@ -24,11 +24,13 @@ import {
   useFormatNumber,
   useSpeakLocale,
 } from "qwik-speak";
+import { APP_BUILD } from "../../lib/app-build";
 import {
   fingerprint,
   resArchives,
   type Progress as ExtractProgress,
 } from "../../lib/extract";
+import type { TestOptions } from "../../lib/extract.worker";
 import {
   filesFromHandle,
   filesFromInput,
@@ -38,12 +40,21 @@ import {
   savedHandle,
   type GameFiles,
 } from "../../lib/folder";
-import { runExtraction, RunError } from "../../lib/run-extract";
+import {
+  deletePreviousVersion,
+  runExtraction,
+  RunError,
+  switchDataVersion,
+} from "../../lib/run-extract";
+import { updateAction } from "../../lib/versions";
 import { routePath } from "../../speak-config";
 import { EmptyState } from "../common/empty-state";
 import { Section } from "../common/section";
 import { Alert, Button, Progress, Skeleton, buttonVariants } from "../ui";
-import { clearAll, loadMeta, type StoredMeta } from "../../lib/store";
+import * as store from "../../lib/store";
+import { clearAll, loadVersions, type StoredMeta } from "../../lib/store";
+import { VersionsPanel, type StorageUse } from "./versions-panel";
+import { versionsView, type VersionsView } from "./versions-view";
 
 const WINDOWS_PATH = String.raw`C:\Program Files (x86)\Steam\steamapps\common\Once Human`;
 const LINUX_PATH = "~/.local/share/Steam/steamapps/common/Once Human";
@@ -53,6 +64,9 @@ type Status =
   | { kind: "empty" }
   | { kind: "current" }
   | { kind: "done"; tables: number }
+  | { kind: "rejected" }
+  | { kind: "failed-known" }
+  | { kind: "switched" }
   | { kind: "cleared" }
   | { kind: "ask-rescan" }
   | { kind: "missing-files" }
@@ -72,49 +86,85 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
     const picker = useSignal<boolean | null>(null); // directory picker available (Chrome/Edge)
     const handle = useSignal<NoSerialize<FileSystemDirectoryHandle>>();
     const inputRef = useSignal<HTMLInputElement>();
+    const versions = useSignal<VersionsView | null>(null);
+    const storage = useSignal<StorageUse | null>(null);
+    const forceNext = useSignal(false); // the next reading ignores the fingerprints (Try again)
 
-    const run = $(async (files: GameFiles, force = false) => {
-      if (!files["script.npk"] || !files["ONCE_HUMAN.exe"]) {
-        status.value = { kind: "missing-files" };
-        return;
-      }
-      if (
-        !force &&
-        meta.value &&
-        meta.value.fingerprint ===
-          fingerprint((p) => files[p] ?? null, resArchives(files))
-      ) {
-        status.value = { kind: "current" };
-        return;
-      }
-      progress.value = { step: "exe", done: 0 };
+    /** Read the stored versions again (after reading, switching, deleting). */
+    const refresh = $(async () => {
+      const v = await loadVersions();
+      meta.value = v.active ?? null;
+      versions.value = versionsView(v);
       try {
-        const result = await runExtraction(
-          files,
-          (p) => (progress.value = { step: p.step, done: p.done }),
-        );
-        meta.value = (await loadMeta()) ?? null;
-        status.value = { kind: "done", tables: result.tables };
-      } catch (e) {
-        const code = e instanceof RunError ? e.code : undefined;
-        status.value = code?.startsWith("missing")
-          ? { kind: "missing-files" }
-          : { kind: "error", message: String((e as Error).message) };
-      } finally {
-        progress.value = null;
+        const e = await navigator.storage?.estimate?.();
+        storage.value =
+          e?.usage !== undefined && e.quota !== undefined
+            ? { used: e.usage, quota: e.quota }
+            : null;
+      } catch {
+        storage.value = null;
       }
     });
+
+    const run = $(
+      async (files: GameFiles, force = false, test?: TestOptions) => {
+        if (!files["script.npk"] || !files["ONCE_HUMAN.exe"]) {
+          status.value = { kind: "missing-files" };
+          return;
+        }
+        force = force || forceNext.value;
+        forceNext.value = false;
+        // known game files (active or previous version), or an update that failed already
+        const stored = await loadVersions();
+        const action = updateAction(
+          stored.state,
+          { active: stored.active, previous: stored.previous },
+          fingerprint((p) => files[p] ?? null, resArchives(files)),
+          APP_BUILD,
+          force,
+        );
+        if (action !== "read") {
+          status.value = {
+            kind: action === "current" ? "current" : "failed-known",
+          };
+          return;
+        }
+        progress.value = { step: "exe", done: 0 };
+        try {
+          const result = await runExtraction(
+            files,
+            (p) => (progress.value = { step: p.step, done: p.done }),
+            test,
+          );
+          await refresh();
+          status.value =
+            result.outcome === "rejected"
+              ? { kind: "rejected" }
+              : { kind: "done", tables: result.meta.tables };
+        } catch (e) {
+          const code = e instanceof RunError ? e.code : undefined;
+          status.value = code?.startsWith("missing")
+            ? { kind: "missing-files" }
+            : { kind: "error", message: String((e as Error).message) };
+        } finally {
+          progress.value = null;
+        }
+      },
+    );
 
     // eslint-disable-next-line qwik/no-use-visible-task -- browser-only APIs (IndexedDB, File System Access)
     useVisibleTask$(async () => {
       picker.value = hasDirectoryPicker();
       // test hook for automated browser tests: ?devtest exposes run() for File objects
+      // (test is for broken data: { corrupt: [table keys], remove: [table keys] }; the store
+      // functions are for the checks of the database layer)
       if (new URLSearchParams(location.search).has("devtest")) {
-        (window as unknown as { __ohRun: unknown }).__ohRun = (
-          files: GameFiles,
-        ) => run(files);
+        const w = window as unknown as Record<string, unknown>;
+        w.__ohRun = (files: GameFiles, test?: TestOptions, force = false) =>
+          run(files, force, test);
+        w.__ohStore = store;
       }
-      meta.value = (await loadMeta()) ?? null;
+      await refresh();
       status.value = meta.value ? { kind: "current" } : { kind: "empty" };
       const saved = await savedHandle().catch(() => null);
       if (!saved) return;
@@ -168,8 +218,55 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
         return;
       await clearAll();
       meta.value = null;
+      versions.value = null;
       handle.value = undefined;
       status.value = { kind: "cleared" };
+    });
+
+    const switchVersion = $(async () => {
+      const t = inlineTranslate();
+      const v = versions.value;
+      if (progress.value || !v?.previous) return;
+      const newer = v.previousIsNewer;
+      const svn = v.previous.svn ?? "?";
+      const text = newer
+        ? t(
+            "data.confirmSwitchNewer@@Switch to the newer data version {{svn}}? The app then uses it, and you can switch back.",
+            { svn: svn },
+          )
+        : t(
+            "data.confirmSwitchPrevious@@Switch to the previous data version {{svn}}? The app then uses it, and you can switch back.",
+            { svn: svn },
+          );
+      if (!confirm(text)) return;
+      await switchDataVersion();
+      await refresh();
+      status.value = { kind: "switched" };
+    });
+
+    const dropPrevious = $(async () => {
+      const t = inlineTranslate();
+      const v = versions.value;
+      if (progress.value || !v?.previous) return;
+      const svn = v.previous.svn ?? "?";
+      const mb = String(Math.round(v.previous.bytes / 1e6));
+      if (
+        !confirm(
+          t(
+            "data.confirmDrop@@Delete the previous data version {{svn}}? This frees about {{mb}} MB and cannot be undone.",
+            { svn: svn, mb: mb },
+          ),
+        )
+      )
+        return;
+      await deletePreviousVersion();
+      await refresh();
+    });
+
+    const retry = $(async () => {
+      forceNext.value = true;
+      if (handle.value) await rescan();
+      else await pick();
     });
 
     const s = status.value;
@@ -193,11 +290,11 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
       : "";
     const seconds = m ? fn(m.seconds, { maximumFractionDigits: 1 }) : "";
 
-    const STEPS = ["exe", "tables", "icons", "save"] as const;
+    const STEPS = ["exe", "tables", "icons", "check", "save"] as const;
     const stepIndex = step ? STEPS.indexOf(step) : -1;
     const stepNumber = stepIndex + 1;
     const stepCount = STEPS.length;
-    // one bar for the whole run: each step is a quarter
+    // one bar for the whole run: each step is an equal part
     const overall = p
       ? Math.round(((stepIndex + Math.min(1, p.done)) / stepCount) * 100)
       : 0;
@@ -205,12 +302,14 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
       exe: t("data.stepExe@@Looking for the dictionary in ONCE_HUMAN.exe"),
       tables: t("data.stepTables@@Unpacking tables"),
       icons: t("data.stepIcons@@Reading weapon and mod icons"),
+      check: t("data.stepCheck@@Checking that the calculator can use the data"),
       save: t("data.stepSave@@Saving in the browser"),
     };
     const stepShort: Record<(typeof STEPS)[number], string> = {
       exe: t("data.shortExe@@Dictionary"),
       tables: t("data.shortTables@@Tables"),
       icons: t("data.shortIcons@@Icons"),
+      check: t("data.shortCheck@@Check"),
       save: t("data.shortSave@@Save"),
     };
 
@@ -224,9 +323,19 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
           ? { tone: "error", text: t("data.pillError@@Not read") }
           : s.kind === "ask-rescan"
             ? { tone: "busy", text: t("data.pillCheck@@Update check needed") }
-            : m
-              ? { tone: "ok", text: t("data.pillOk@@Data ready") }
-              : { tone: "idle", text: t("data.pillNone@@No data") };
+            : m && versions.value?.notice
+              ? {
+                  tone: "warn",
+                  text:
+                    versions.value.notice === "failed-update"
+                      ? t("data.pillFallback@@Fallback version")
+                      : versions.value.notice === "older-selected"
+                        ? t("data.pillOlder@@Older version")
+                        : t("data.pillBroken@@Incomplete data"),
+                }
+              : m
+                ? { tone: "ok", text: t("data.pillOk@@Data ready") }
+                : { tone: "idle", text: t("data.pillNone@@No data") };
 
     const folderHelp = (
       <div class="text-muted-foreground flex flex-col gap-2 text-sm">
@@ -285,6 +394,7 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
             pill.tone === "ok" && "bg-emerald-500/10 text-emerald-300",
             pill.tone === "busy" && "bg-primary/10 text-primary",
             pill.tone === "error" && "bg-red-500/10 text-red-300",
+            pill.tone === "warn" && "bg-amber-500/10 text-amber-300",
             pill.tone === "idle" && "bg-muted text-muted-foreground",
           )}
         >
@@ -469,6 +579,16 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
                 )}
               </div>
             </dl>
+            {versions.value && (
+              <VersionsPanel
+                view={versions.value}
+                storage={storage.value}
+                busy={busy}
+                onSwitch$={switchVersion}
+                onDrop$={dropPrevious}
+                onRetry$={retry}
+              />
+            )}
             {m.failed.length > 0 && (
               <p class="text-alert text-xs">
                 {t("data.failed@@Errors")}:{" "}
@@ -481,6 +601,18 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
                   t("data.done@@Done: {{n}} tables read.", { n: doneTables })}
                 {s.kind === "current" &&
                   t("data.current@@The data is up to date.")}
+                {s.kind === "rejected" &&
+                  t(
+                    "data.rejected@@The game update was not taken over: the app keeps the version above.",
+                  )}
+                {s.kind === "failed-known" &&
+                  t(
+                    "data.failedKnown@@This game update was read before and could not be read completely. It is tried again when the app is updated, or with “Try again”.",
+                  )}
+                {s.kind === "switched" &&
+                  t(
+                    "data.switched@@Switched. The calculator now uses this version.",
+                  )}
                 {s.kind === "ask-rescan" &&
                   t(
                     "data.askRescan@@Click “Read again” to check for a game update.",

@@ -1,24 +1,45 @@
 /// <reference lib="webworker" />
 /**
- * Extraction worker: gets the needed File objects, extracts, saves to IndexedDB.
+ * Extraction worker: gets the needed File objects, extracts, validates the result and saves it
+ * to IndexedDB (a new version next to the active one, see store.ts).
  */
+import { APP_BUILD } from "./app-build";
 import { extract, ExtractError, resArchives, type Progress } from "./extract";
-import { saveExtract } from "./store";
+import { loadMeta, saveExtract } from "./store";
+import { validateExtract } from "./validate";
+import type { ValidationReport } from "./versions";
+
+/** Test hooks of the browser tests (the page only sends them with ?devtest). */
+export interface TestOptions {
+  /** Cache keys of tables to damage (cut off) after the extraction. */
+  corrupt?: string[];
+  /** Cache keys of tables to remove after the extraction. */
+  remove?: string[];
+}
 
 export interface WorkerRequest {
   files: Record<string, File>;
   wasmUrl: string;
+  test?: TestOptions;
 }
+
+export type SaveResult = "activated" | "rejected";
 
 export type WorkerMessage =
   | ({ type: "progress" } & Progress)
-  | { type: "done"; meta: import("./extract").ExtractMeta }
+  | {
+      type: "done";
+      meta: import("./extract").ExtractMeta;
+      /** "rejected": critical problems, the active version stays. */
+      outcome: SaveResult;
+      report: ValidationReport;
+    }
   | { type: "error"; code?: string; message: string };
 
 const post = (m: WorkerMessage) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
 
 self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
-  const { files, wasmUrl } = ev.data;
+  const { files, wasmUrl, test } = ev.data;
   try {
     const wasm = await (await fetch(wasmUrl)).arrayBuffer();
     const { meta, items, icons } = await extract({
@@ -27,9 +48,39 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       wasm,
       onProgress: (p) => post({ type: "progress", ...p }),
     });
+    for (const key of test?.corrupt ?? []) {
+      const i = items.findIndex(([k]) => k === key);
+      if (i >= 0) items[i] = [key, items[i][1].slice(0, 100)];
+    }
+    for (const key of test?.remove ?? []) {
+      const i = items.findIndex(([k]) => k === key);
+      if (i >= 0) items.splice(i, 1);
+    }
+
+    post({ type: "progress", step: "check", done: 0 });
+    let report: ValidationReport;
+    try {
+      report = await validateExtract({
+        items,
+        failed: meta.failed,
+        iconsWanted: meta.iconsWanted,
+        icons: meta.icons,
+        resArchives: meta.resArchives,
+        baselineTables: (await loadMeta())?.tables,
+      });
+    } catch (e) {
+      // a validation that crashes means the data is not what the app expects
+      report = {
+        critical: [{ code: "validation-crashed", message: String((e as Error)?.message || e) }],
+        warnings: [],
+        counts: {},
+        seconds: 0,
+        phases: {},
+      };
+    }
     post({ type: "progress", step: "save", done: 0 });
-    await saveExtract(meta, items, icons);
-    post({ type: "done", meta });
+    const saved = await saveExtract(meta, items, icons, { report, appBuild: APP_BUILD });
+    post({ type: "done", meta, outcome: saved.outcome === "rejected" ? "rejected" : "activated", report });
   } catch (e) {
     post({ type: "error", code: e instanceof ExtractError ? e.code : undefined, message: String((e as Error)?.message || e) });
   }

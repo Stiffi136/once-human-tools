@@ -68,7 +68,7 @@ export interface ExtractMeta {
 }
 
 export interface Progress {
-  step: "exe" | "tables" | "icons" | "save";
+  step: "exe" | "tables" | "icons" | "check" | "save";
   done: number; // 0..1
 }
 
