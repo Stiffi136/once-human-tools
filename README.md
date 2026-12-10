@@ -148,6 +148,53 @@ secondary and melee weapon did not follow a click (`value={tierRow.tier}`: a mem
 the clicked button only got the hover color, the old one stayed marked. The callers of `Segmented`
 now pass plain copies and a `key`.
 
+**When the optimizer freezes a prop** (checked with `transformModules` of `@builder.io/qwik/optimizer`,
+Qwik 1.20; the tests compare the lint rule with this output). A prop of a child `component$`
+whose value is a bare member access `a.b` is emitted as `_wrapProp(a, "b")`. If `a` is a plain
+object, the result is the `_IMMUTABLE` marker, and on a re-render Qwik skips the prop
+(`setComponentProps`: `!immutableMeta[prop]`). Frozen (the lint rule reports these):
+
+| Prop value | Optimizer output | Result |
+| --- | --- | --- |
+| `part.tier`, `local.o.z`, `x["tier"]`, `list.length` (root: a `const` that is no store, signal or prop) | `_wrapProp(part, "tier")` | frozen |
+| `tierRow!.tier`, `(x as T).a` | the same (`!` and `as` are removed first) | frozen |
+| `it.tier` (loop variable of `.map`), `helper(s).id` (member of a call), `row.a` in a helper function | `_wrapProp` | frozen |
+| `const p = v.parts[i]; p.tier` (alias of two member levels), `store.items[i].v` (plain index `i`) | `_wrapProp` | frozen |
+
+Not frozen (the rule is silent):
+
+| Prop value | Optimizer output | Why it is safe |
+| --- | --- | --- |
+| `props.a.b`, `store.a.b`, `sig.value.a`, `computed.value.a.b`, `useXyz().a` | `_fnSignal` | follows its source |
+| `const v = view.value; v.tier` (alias of one member of a reactive source; also `const { o } = store`) | `_fnSignal` (the optimizer inlines the alias) | follows its source |
+| imports, module constants, globals (`CONFIG.a.b`, `Math.PI`) | constant | never changes |
+| `a?.b`, `a.b?.c`, `a[0]`, `a[i]`, `a.b()`, `fmt(a.b)`, `a.b + 1`, `!!a.b`, `` `${a.b}` ``, `a.b ?? 0`, `[...a.b]`, `Number(a.b)` | normal (mutable) prop | not a bare member: Qwik copies it on each render |
+| `class={x.cls}`, `style={...}` | like any prop | `class` is frozen too: no exception for it |
+| `key`, `ref`, `children`, `onClick$`, `bind:value` | not data props | |
+| a prop of a native element (`<div title={x.a}>`) or of an inline component (a plain function such as `SlotGlyph`, `UpgradeTag`) | | the parent renders them with the current values |
+
+The `components/ui` components get no exception: the `Switch` (`checked={s.shiny}`) is one of
+the historical bugs. A `key` does not make a member safe either: after a click the child stays
+(same `key`) and the value changes (the tier buttons had a `key` per weapon). A `key` that
+contains the same member does (`key={s.id}` with `data-id={s.id}`): the value is part of the key.
+
+**Lint rule `local/no-member-prop-to-component`** (`app/eslint-rules/`, enabled for `src/**/*.tsx`
+in `app/eslint.config.js`, tests in `app/tests/lint-rule.test.ts`, run by `npm run lint`). It
+reports the "frozen" shapes above on JSX attributes of capitalised components, except inline
+components (found in the same file or in the imported file; an unknown import counts as a
+`component$`). The fix is the rule of this section: a plain copy in a local `const`
+(`const tierShown = part.tier`), or an inline copy (`name={[...x.icons]}`, `Number(x.tier)`,
+`String(x.icon)`), and a `key` per slot or item. For a deliberate exception write the reason:
+
+```tsx
+// eslint-disable-next-line local/no-member-prop-to-component -- the row is keyed by the item id
+<GameIcon name={x.icons} />
+```
+
+(inside JSX children use `{/* eslint-disable-next-line ... -- reason */}`). The rule cannot know
+if a value changes while the child stays, so it does not accept a `key` that is only next to
+the prop; copy the value, or write the exception with the reason.
+
 **Check:** `app/tests/browser/slot-panels-check.js` fills the slots of the mod, armor and cradle
 panels with different items, switches back and forth and compares every panel with a fresh page
 that has only this slot filled; then it chooses the main, secondary and melee weapon (and the
