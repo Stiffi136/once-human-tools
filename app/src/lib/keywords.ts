@@ -18,6 +18,7 @@
 import type { Value } from "./bindict";
 import type { BuffEvaluator } from "./buff-effects";
 import type { KeywordBonuses } from "./damage";
+import { DAMAGE_FORMULA_MODULE, parseFormula, setActiveFormula, type FormulaGraph } from "./formula";
 import { KEYWORD_STATS, keywordBucket, type BucketTotals, type KeywordId } from "./mods";
 import type { GameText, GetTable } from "./weapons";
 
@@ -235,11 +236,30 @@ export interface KeywordData {
   byStatus: Map<number, Keyword>;
   /** Display name of a character attribute (char_property_data attr_chs_name). */
   attrName(attr: string): GameText;
+  /** The damage formula of the game data (null: not extracted or not usable). */
+  formula: FormulaGraph | null;
+}
+
+/**
+ * The damage formula graph of the game data (key "module/formula_data/damage_formula"), or
+ * null (an extraction without Python modules, or a module the reader cannot run).
+ */
+export async function loadFormula(getTable: GetTable): Promise<FormulaGraph | null> {
+  try {
+    return parseFormula((await getTable(DAMAGE_FORMULA_MODULE)) as Record<string, unknown>);
+  } catch {
+    return null;
+  }
 }
 
 const num = (v: Value | undefined, d = 0): number => (typeof v === "number" ? v : Number(v ?? d) || d);
 
+/**
+ * Keyword data of the game, with the damage formula of the game data; that formula becomes
+ * the active one (formula.ts activeFormula).
+ */
 export async function loadKeywords(getTable: GetTable): Promise<KeywordData> {
+  const formulaLoaded = loadFormula(getTable);
   const [charProps, skills, buffLevels, tags] = (await Promise.all(
     ["data/char_property_data", "data/passive_skill_data", "data/buff_level_data", "data/buff_tag_data"].map((n) =>
       getTable(n).catch(() => ({})),
@@ -302,6 +322,10 @@ export async function loadKeywords(getTable: GetTable): Promise<KeywordData> {
     byId: new Map(list.map((k) => [k.spec.id, k])),
     byStatus: new Map(list.map((k) => [k.spec.status, k])),
     attrName: (attr: string) => charProps[attr]?.attr_chs_name ?? attr,
+    formula: await formulaLoaded.then((f) => {
+      setActiveFormula(f);
+      return f;
+    }),
   };
 }
 

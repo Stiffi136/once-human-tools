@@ -1,26 +1,41 @@
 /**
  * Damage model: direct weapon hits and the keyword of the weapon trait.
  *
- * Community model (see docs/research.md), not verified against the game code:
+ * Every hit goes through the damage formula of the game (formula.ts: the graph of
+ * game_common/data/formula_data/damage_formula, or its built-in copy without the game
+ * data). In the buckets of the calculator (docs/research.md, "Damage formula (game data)"):
  *
- *   hit = attack × (1 + Attack %) × falloff × (1 + Weapon DMG) × (1 + enemy-type DMG)
- *         × (1 + Crit DMG·[crit] + Weakspot DMG·[weakspot] + Vulnerability)
+ *   hit = attack value × (1 + attack-type DMG) × (1 + keyword DMG) × (1 + Elemental DMG)
+ *         × (1 + Crit DMG·[crit] + Weakspot DMG·[weakspot]) × (1 + enemy DMG) × falloff
+ *         × (1 + final DMG) × (1 + Vulnerability − damage reduction)
  *
- * Crit DMG and Weakspot DMG are additive in one bucket. All rates are fractions
- * (0.25 = 25 %).
+ *   weapon bullet:       attack value = Attack × (1 + Attack %), attack type "remote"
+ *                        (Weapon DMG), element physics, no keyword
+ *   Shrapnel, Bounce:    Attack × base, "remote" (Weapon DMG), keyword DMG, crit (if the
+ *                        keyword can crit), weakspot
+ *   status (Burn, Power Surge, Frost Vortex, Unstable Bomber): Psi Intensity × base [× stacks],
+ *                        "dot" (Status DMG), Elemental DMG, keyword DMG, no weakspot, crit
+ *                        only with the keyword's crit enable
  *
- * Keywords (formulas from the keyword buff descriptions in buff_level_data, see keywords.ts):
- *
- *   Shrapnel, Bounce (weapon DMG):  attack × base × (1 + Weapon DMG) × (1 + enemy DMG)
- *       × (1 + keyword DMG) × (1 + crit·Crit DMG + weakspot·Weakspot DMG + Vulnerability)
- *   status (Burn tick, Power Surge, Frost Vortex tick, Unstable Bomber):
- *       Psi Intensity × base [× stacks] × (1 + Status DMG) × (1 + Elemental DMG)
- *       × (1 + keyword DMG) × (1 + enemy DMG) × (1 + Vulnerability)
+ * Crit DMG and Weakspot DMG are additive in one bucket; Vulnerability is its own factor.
+ * All rates are fractions (0.25 = 25 %). The target is a training dummy (formula.ts).
  *
  * Triggers per second = shots per second × chance × (1 + trigger chance bonus). DoT stacks
  * and buff uptime are averages over time (see keywordResult).
  */
-import type { Element, KeywordParams } from "./keywords";
+import {
+  averageOf,
+  damageFormula,
+  ELEMENT_TYPE,
+  hitOutcomes,
+  ATTACK_TYPE,
+  TRAINING_DUMMY,
+  type FormulaGraph,
+  type HitOutcomes,
+  type HitSpec,
+  type TargetValues,
+} from "./formula";
+import type { Element, KeywordId, KeywordParams } from "./keywords";
 import { FAST_GUNNER_ATTACK_PER_STACK } from "./keywords";
 import type { Falloff } from "./weapons";
 
@@ -100,6 +115,12 @@ export interface DamageInput {
    * (the simulation); without it the averages over time are used.
    */
   keywordBuff?: KeywordBuffValues | null;
+  /** Final DMG bonus (final_dam_add_rate, E98): a factor of its own. */
+  finalDmg?: number;
+  /** The damage formula of the game data (null / missing: the built-in copy). */
+  formula?: FormulaGraph | null;
+  /** The target without the vulnerability (default: a training dummy). */
+  target?: Omit<TargetValues, "vulnerability">;
 }
 
 /** What a buff keyword adds to the weapon damage. */
@@ -110,19 +131,8 @@ export interface KeywordBuffValues {
   attackPct: number;
 }
 
-/** Parts of one keyword hit, to compute a hit with or without crit and weakspot. */
-export interface KeywordHitParts {
-  /** Damage without the crit / weakspot bucket. */
-  base: number;
-  /** Crit rate of the keyword (0 if it cannot crit). */
-  critRate: number;
-  critDmg: number;
-  /** Weakspot DMG (0 for status damage: no weakspot). */
-  weakspotDmg: number;
-  vulnerability: number;
-  /** Vulnerability is a separate factor (status damage) instead of a part of the bucket. */
-  separateVulnerability: boolean;
-}
+/** One keyword hit or tick in its outcomes (crit / weakspot), see keywordHit. */
+export type KeywordHitParts = HitOutcomes;
 
 export interface KeywordResult {
   params: KeywordParams;
@@ -181,6 +191,8 @@ export interface DamageResult {
   /** Weapon + keyword. */
   totalBurstDps: number;
   totalSustainedDps: number;
+  /** The formula used: the graph of the game data or the built-in copy, and its version. */
+  formula: { source: "game" | "builtin"; version: number };
 }
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
@@ -209,13 +221,20 @@ export function computeDamage(i: DamageInput): DamageResult {
   const attack = i.attack * (1 + (i.attackPct ?? 0) + buff.attackPct);
   const weaponDmg = i.weaponDmg + buff.weaponDmg;
   const vulnerability = i.vulnerability + buff.vulnerability;
-  const base = attack * f * (1 + weaponDmg) * (1 + i.enemyDmg);
-  const hit = (crit: boolean, weak: boolean) =>
-    base * (1 + (crit ? i.critDmg : 0) + (weak ? i.weakspotDmg : 0) + vulnerability);
+  const formula = damageFormula(i.formula);
+  const target: TargetValues = { ...TRAINING_DUMMY, ...i.target, vulnerability };
+  // a bullet: attack type "remote" (Weapon DMG), physical, no keyword
+  const o = hitOutcomes(formula, {
+    ...hitBase(i, target),
+    attack,
+    attackType: ATTACK_TYPE.remote,
+    element: ELEMENT_TYPE.physics,
+    falloff: f,
+    typeDmg: weaponDmg,
+  });
 
-  const cr = clamp01(i.critRate);
   const ws = clamp01(i.weakspotHitRate);
-  const averageHit = base * (1 + cr * i.critDmg + ws * i.weakspotDmg + vulnerability);
+  const averageHit = averageOf(o, ws);
   const averageShot = averageHit * Math.max(1, i.pellets);
 
   const interval = rpm > 0 ? 60 / rpm : 0;
@@ -234,17 +253,18 @@ export function computeDamage(i: DamageInput): DamageResult {
         attack,
         falloff: f,
         weaponDmg,
-        vulnerability,
+        target,
         buff,
+        formula,
       })
     : null;
 
   return {
     falloffFactor: f,
-    normal: hit(false, false),
-    crit: hit(true, false),
-    weakspot: hit(false, true),
-    critWeakspot: hit(true, true),
+    normal: o.normal,
+    crit: o.crit,
+    weakspot: o.weakspot,
+    critWeakspot: o.critWeakspot,
     averageHit,
     averageShot,
     magazineDamage,
@@ -257,8 +277,43 @@ export function computeDamage(i: DamageInput): DamageResult {
     keyword,
     totalBurstDps: burstDps + (keyword?.burstDps ?? 0),
     totalSustainedDps: sustainedDps + (keyword?.sustainedDps ?? 0),
+    formula: { source: formula.source, version: formula.version },
   };
 }
+
+/** The values of a hit that do not depend on the kind of hit. */
+function hitBase(i: DamageInput, target: TargetValues): HitSpec {
+  return {
+    attack: 0,
+    attackType: ATTACK_TYPE.remote,
+    element: ELEMENT_TYPE.physics,
+    keyword: 0,
+    falloff: 1,
+    typeDmg: 0,
+    elementDmg: 0,
+    critRate: i.critRate,
+    critDmg: i.critDmg,
+    weakspotDmg: i.weakspotDmg,
+    enemyDmg: i.enemyDmg,
+    finalDmg: i.finalDmg ?? 0,
+    keywordDmg: 0,
+    keywordCritEnable: false,
+    keywordCritRate: 0,
+    keywordCritDmg: 0,
+    keywordWeakspotDmg: 0,
+    target,
+  };
+}
+
+/** keyword_status_id of the damage keywords (keyword_type of the formula). */
+const KEYWORD_STATUS: Partial<Record<KeywordId, number>> = {
+  shrapnel: 312,
+  bounce: 311,
+  burn: 301,
+  surge: 302,
+  vortex: 303,
+  bomber: 306,
+};
 
 /** Keyword values with bonuses and the trigger rate at a fire rate. */
 function keywordRates(kw: KeywordInput, rpm: number) {
@@ -317,8 +372,9 @@ interface WeaponState {
   attack: number;
   falloff: number;
   weaponDmg: number;
-  vulnerability: number;
+  target: TargetValues;
   buff: KeywordResult["buff"];
+  formula: ReturnType<typeof damageFormula>;
 }
 
 function keywordResult(i: DamageInput, kw: KeywordInput, w: WeaponState): KeywordResult {
@@ -327,36 +383,40 @@ function keywordResult(i: DamageInput, kw: KeywordInput, w: WeaponState): Keywor
   const rate = k.p.kind === "buff" ? preRate : keywordRates(kw, w.rpm).rate;
   const sustainedRate = rate * w.firingShare;
   const b = k.b;
-  const cr = k.crit ? clamp01(i.critRate + b.critRate) : 0;
-  const critFactor = (weak: number) => 1 + cr * (i.critDmg + b.critDmg) + weak;
-
-  let perTick = 0;
-  const hit: KeywordHitParts = {
-    base: 0,
-    critRate: cr,
-    critDmg: i.critDmg + b.critDmg,
-    weakspotDmg: 0,
-    vulnerability: w.vulnerability,
-    separateVulnerability: false,
+  const kwHit: HitSpec = {
+    ...hitBase(i, w.target),
+    keyword: KEYWORD_STATUS[k.p.id] ?? 0,
+    keywordDmg: b.dmg,
+    keywordCritEnable: k.crit,
+    keywordCritRate: b.critRate,
+    keywordCritDmg: b.critDmg,
+    keywordWeakspotDmg: b.weakspotDmg,
   };
+  let perTick = 0;
+  let hit: KeywordHitParts = { normal: 0, crit: 0, weakspot: 0, critWeakspot: 0, critRate: 0 };
   if (k.p.kind === "hit") {
-    const ws = clamp01(i.weakspotHitRate) * (i.weakspotDmg + b.weakspotDmg);
-    hit.base = w.attack * k.base * w.falloff * (1 + w.weaponDmg) * (1 + i.enemyDmg) * (1 + b.dmg);
-    hit.weakspotDmg = i.weakspotDmg + b.weakspotDmg;
-    perTick = hit.base * (critFactor(ws) + w.vulnerability);
+    // Shrapnel, Bounce: weapon damage (attack type "remote") with the keyword's bonuses
+    hit = hitOutcomes(w.formula, {
+      ...kwHit,
+      attack: w.attack * k.base,
+      attackType: ATTACK_TYPE.remote,
+      falloff: w.falloff,
+      typeDmg: w.weaponDmg,
+    });
+    perTick = averageOf(hit, i.weakspotHitRate);
   } else if (k.p.kind === "dot" || k.p.kind === "burst") {
+    // status damage (attack type "dot"): Psi Intensity × base, its element, no weakspot
     const psi = Math.max(0, (i.psiIntensity ?? 0) * (1 + (i.psiPct ?? 0)));
     const elem = k.p.element ? (i.elementalDmg?.[k.p.element] ?? 0) : 0;
-    hit.base =
-      psi *
-      k.base *
-      (1 + (i.statusDmg ?? 0)) *
-      (1 + elem) *
-      (1 + b.dmg) *
-      (1 + i.enemyDmg) *
-      (1 + w.vulnerability);
-    hit.separateVulnerability = true;
-    perTick = hit.base * critFactor(0);
+    hit = hitOutcomes(w.formula, {
+      ...kwHit,
+      attack: psi * k.base,
+      attackType: ATTACK_TYPE.dot,
+      element: k.p.element ? ELEMENT_TYPE[k.p.element] : ELEMENT_TYPE.physics,
+      typeDmg: i.statusDmg ?? 0,
+      elementDmg: elem,
+    });
+    perTick = averageOf(hit, 0);
   }
 
   let perProc = perTick;
@@ -400,6 +460,6 @@ function keywordResult(i: DamageInput, kw: KeywordInput, w: WeaponState): Keywor
 
 /** Damage of one keyword hit or tick with or without crit and weakspot (see KeywordHitParts). */
 export function keywordHit(h: KeywordHitParts, crit: boolean, weak: boolean): number {
-  const bucket = 1 + (crit && h.critRate > 0 ? h.critDmg : 0) + (weak ? h.weakspotDmg : 0);
-  return h.base * (h.separateVulnerability ? bucket : bucket + h.vulnerability);
+  const c = crit && h.critRate > 0;
+  return c ? (weak ? h.critWeakspot : h.crit) : weak ? h.weakspot : h.normal;
 }

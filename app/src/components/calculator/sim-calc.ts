@@ -514,6 +514,7 @@ export async function simPlan(
       psiIntensity: 0,
       stats: {},
     },
+    kwData.formula,
   );
 
   // ---- keyword trigger

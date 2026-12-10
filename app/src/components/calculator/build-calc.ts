@@ -12,6 +12,7 @@ import {
   type DamageResult,
 } from "../../lib/damage";
 import { gameText, tableByKey, type Translate } from "../../lib/data";
+import { activeFormula, type FormulaGraph } from "../../lib/formula";
 import {
   keywordBonusesOf,
   keywordOfStatus,
@@ -166,7 +167,8 @@ export interface BuildNumbers {
 /**
  * The damage of a weapon with the bonuses of the build. `bonusValues`: bucket values of the
  * mods (slotBonuses) and the cradle (CradleResult.bonuses); `armor`: result of the armor;
- * `tv`: trait of the weapon.
+ * `tv`: trait of the weapon; `formula`: the damage formula of the game data (default: the
+ * one that loadKeywords found; null: the built-in copy).
  */
 export function computeBuild(
   w: Weapon,
@@ -174,6 +176,7 @@ export function computeBuild(
   tv: TraitView | null,
   bonusValues: BucketValue[],
   armor: ArmorResult,
+  formula: FormulaGraph | null = activeFormula(),
 ): BuildNumbers {
   const bonuses = b.bonuses;
   const tierRow =
@@ -239,6 +242,7 @@ export function computeBuild(
     statusDmg: pct(bonuses.statusDmg) + m.statusDmg,
     elementalDmg,
     keyword,
+    formula,
   } satisfies DamageInput;
   const r = computeDamage(input);
   const psi = psiFlat * (1 + m.psiPct);
@@ -332,6 +336,7 @@ export async function evaluateBuild(
     tv,
     [...slotBonuses(views, b.mods), ...(cradle?.result.bonuses ?? [])],
     armor,
+    g.keywords ? g.keywords.data.formula : activeFormula(),
   );
   const armorNames: string[] = [];
   if (av) {

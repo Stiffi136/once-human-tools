@@ -31,6 +31,16 @@ describe("computeDamage", () => {
     expect(r.critWeakspot).toBeCloseTo(210); // not 100 × 1.5 × 1.6 = 240
   });
 
+  it("applies Vulnerability as a factor of its own (game formula), not in the crit bucket", () => {
+    const r = computeDamage({ ...base, vulnerability: 0.2 });
+    expect(r.normal).toBeCloseTo(120);
+    expect(r.critWeakspot).toBeCloseTo(100 * 2.1 * 1.2); // the old model: 100 × (1 + 0.5 + 0.6 + 0.2)
+    expect(computeDamage({ ...base, vulnerability: 3 }).normal).toBeCloseTo(
+      200,
+    ); // at most 100 %
+    expect(r.formula).toEqual({ source: "builtin", version: 14 });
+  });
+
   it("applies Weapon DMG and enemy DMG as separate multipliers", () => {
     const r = computeDamage({ ...base, weaponDmg: 0.5, enemyDmg: 0.2 });
     expect(r.normal).toBeCloseTo(180);
