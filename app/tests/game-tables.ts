@@ -21,7 +21,7 @@ export const haveGameData =
 
 const cache = new Map<string, Promise<Value>>();
 
-/** Same keys as the browser cache: "data/x", "client/x", "buff/x", "tree/x", "translate/x". */
+/** Same keys as the browser cache: "data/x", "client/x", "buff/x", "tree/x", "translate/x", "module/x". */
 export function getTable(key: string): Promise<Value> {
   let t = cache.get(key);
   if (!t) {
@@ -41,6 +41,7 @@ export function getTable(key: string): Promise<Value> {
         buff: "game_common/data/buff",
         client: "client_data",
         translate: "translate",
+        module: "modules", // Python data modules (tools/dump_json.py)
       }[kind];
       if (!dir) throw new Error(`unknown key ${key}`);
       const file = path.join(JSON_DIR, dir, name + ".json");

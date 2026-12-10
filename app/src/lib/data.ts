@@ -26,8 +26,12 @@ export function resetDataCache(): void {
   iconUrls.clear(); // the object URLs stay valid for images that are already shown
 }
 
-/** Decoded table by cache key, e.g. "data/gun_base_params_data" or "client/bullet_pattern_data". */
+/**
+ * Decoded table by cache key, e.g. "data/gun_base_params_data" or "client/bullet_pattern_data".
+ * Keys "module/<name>" give the global names of a Python data module (see moduleByKey).
+ */
 export function tableByKey(key: string): Promise<Value> {
+  if (key.startsWith("module/")) return moduleByKey(key) as Promise<Value>;
   let t = tables.get(key);
   if (!t) {
     t = getBlob(key).then((blob) => {
