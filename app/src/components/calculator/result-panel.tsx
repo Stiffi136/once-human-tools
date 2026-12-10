@@ -1,10 +1,16 @@
-import { component$, Slot } from "@builder.io/qwik";
+import { component$, Slot, type Signal } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
-import { LuChevronRight, LuCrosshair } from "@qwikest/icons/lucide";
+import {
+  LuAlertTriangle,
+  LuChevronRight,
+  LuCrosshair,
+} from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import { Hint } from "../common/hint";
 import { ITEM_QUALITY, qualityOf } from "../common/quality";
 import type { SimSettingsState } from "../../lib/builds";
+import type { JobProgress } from "../../lib/calc-jobs";
+import { CalcStatus } from "./calc-status";
 import type { BuildEval, BuildNumbers, TraitView } from "./build-calc";
 import type { SimView } from "./sim-calc";
 import { SimResult } from "./sim-result";
@@ -31,6 +37,12 @@ export interface ResultPanelProps {
   otherSim: SimView | null;
   /** The build's weakspot hit rate in % (default of the simulation). */
   weakspotDefault: string;
+  /** The calculation worker is busy with the build on screen or build B. */
+  busy: Signal<boolean>;
+  /** Progress of the job of the build on screen. */
+  progress: Signal<JobProgress | null>;
+  /** Message of the last failed calculation ("" = none). */
+  error: Signal<string>;
 }
 
 const summaryClass =
@@ -54,6 +66,7 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
 
   const res = props.numbers;
   const v = props.view;
+  const failed = props.error.value;
   const o = props.other?.numbers ?? null;
   const titleB = t("calc.cmp.valueB@@Build B:");
 
@@ -170,8 +183,11 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
   );
 
   return (
-    <aside class="bg-card sticky top-4 flex max-h-[calc(100vh-2rem)] flex-col rounded-lg border">
-      <header class="flex min-h-11 items-center gap-2.5 border-b px-4 py-1.5">
+    <aside
+      class="bg-card sticky top-4 flex max-h-[calc(100vh-2rem)] flex-col rounded-lg border"
+      aria-busy={props.busy.value}
+    >
+      <header class="relative flex min-h-11 items-center gap-2.5 border-b px-4 py-1.5">
         <h2 class="text-sm font-semibold tracking-tight">
           {t("calc.results@@Results")}
         </h2>
@@ -190,10 +206,26 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
             </span>
           </span>
         )}
+        <CalcStatus busy={props.busy} progress={props.progress} />
       </header>
 
       <div class="scroll-thin flex min-h-0 flex-col gap-4 overflow-y-auto p-4">
         <Slot name="compare" />
+
+        {failed && (
+          <div
+            role="alert"
+            class="flex gap-2 rounded-md border border-red-400/40 bg-red-400/5 px-2.5 py-2 text-xs text-pretty text-red-300"
+          >
+            <LuAlertTriangle class="mt-0.5 size-3.5 shrink-0" />
+            <span>
+              {t(
+                "calc.status.failed@@The calculation failed: {{message}}. The numbers below are from the last calculation; change an input to try again.",
+                { message: failed },
+              )}
+            </span>
+          </div>
+        )}
 
         {!res && (
           <div class="flex flex-col items-center gap-2 px-4 py-8 text-center">

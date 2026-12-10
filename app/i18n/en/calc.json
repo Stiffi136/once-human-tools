@@ -426,6 +426,13 @@
       "throw": "after a throw",
       "weaponSwitch": "after a weapon switch"
     },
+    "status": {
+      "calc": "Calculating …",
+      "failed": "The calculation failed: {{message}}. The numbers below are from the last calculation; change an input to try again.",
+      "load": "Loading the game data …",
+      "plans": "Searching the best switch plan … {{done}}/{{total}}",
+      "runs": "Simulating … run {{done}}/{{total}}"
+    },
     "sustainedDps": "Sustained DPS",
     "sustainedHint": "Damage per second over full cycles of magazine and reload. Weapon and keyword together.",
     "swap": {

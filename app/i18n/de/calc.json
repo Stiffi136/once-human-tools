@@ -426,6 +426,13 @@
       "throw": "nach einem Wurf",
       "weaponSwitch": "nach einem Waffenwechsel"
     },
+    "status": {
+      "calc": "Berechne …",
+      "failed": "Die Berechnung ist fehlgeschlagen: {{message}}. Die Zahlen unten stammen aus der letzten Berechnung; ändere eine Eingabe, um es erneut zu versuchen.",
+      "load": "Lade die Spieldaten …",
+      "plans": "Suche den besten Plan der Wechsel … {{done}}/{{total}}",
+      "runs": "Simuliere … Lauf {{done}}/{{total}}"
+    },
     "sustainedDps": "Dauer-DPS",
     "sustainedHint": "Schaden pro Sekunde über ganze Zyklen aus Magazin und Nachladen. Waffe und Stichwort zusammen.",
     "swap": {

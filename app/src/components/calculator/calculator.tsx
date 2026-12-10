@@ -9,6 +9,7 @@ import {
   useVisibleTask$,
   type NoSerialize,
 } from "@builder.io/qwik";
+import { isServer } from "@builder.io/qwik/build";
 import { Link } from "@builder.io/qwik-city";
 import { cn } from "@qwik-ui/utils";
 import {
@@ -88,7 +89,6 @@ import { GameIcon } from "../game-icon/game-icon";
 import { ArmorPanel } from "./armor-panel";
 import {
   armorContext,
-  computeArmor,
   emptyArmorResult,
   type ArmorContext,
   type ArmorResult,
@@ -96,7 +96,6 @@ import {
 import { bucketLabeler, bucketLabels } from "./bucket-labels";
 import { CradlePanel } from "./cradle-panel";
 import {
-  computeCradle,
   cradleContext,
   emptyCradleResult,
   type CradleContext,
@@ -104,12 +103,14 @@ import {
 } from "./cradle-view";
 import {
   computeBuild,
-  evaluateBuild,
   traitViewOf,
-  type GameContext,
   type KeywordContext,
   type TraitView,
 } from "./build-calc";
+import { calcFailNext, calcRequest, initCalc } from "./calc-client";
+import type { CalcChannel } from "./calc-engine";
+import type { JobProgress } from "../../lib/calc-jobs";
+import { remember, saveLater } from "../../lib/idle-save";
 import { BuildBar, BuildsDialog, type BuildRow } from "./builds-ui";
 import { COMPARE_CURRENT, CompareDialog } from "./compare-dialog";
 import { fieldClass } from "./effect-controls";
@@ -126,13 +127,7 @@ import {
 import { ResultPanel } from "./result-panel";
 import { TargetPanel } from "./target-panel";
 import { STATUS_OF_KEYWORD } from "../../lib/target";
-import {
-  simOfBuild,
-  simulateView,
-  type BuildEvalSim,
-  type LoadoutContext,
-  type SimView,
-} from "./sim-calc";
+import type { BuildEvalSim, SimView } from "./sim-calc";
 import { MeleePanel, SecondaryPanel, SwapPlanPanel } from "./loadout-panel";
 import { TraitInfo } from "./trait-info";
 import { WEAPON_FRAME, WeaponPicker, type WeaponOption } from "./weapon-picker";
@@ -202,6 +197,20 @@ const StatRow = component$<{ label: string; value: string }>(
   ),
 );
 
+/** The calculator state as stored (the text the save task compares). */
+const currentText = (
+  build: BuildData,
+  name: string,
+  link: Pick<CurrentState, "activeId" | "compare" | "snapshot">,
+): string =>
+  JSON.stringify({
+    build,
+    name,
+    activeId: link.activeId,
+    compare: link.compare,
+    snapshot: link.snapshot,
+  } satisfies CurrentState);
+
 interface WeaponData {
   list: Weapon[];
   byId: Map<string, Weapon>;
@@ -262,6 +271,17 @@ export const Calculator = component$(() => {
   const evalA = useSignal<BuildEvalSim | null>(null);
   const evalB = useSignal<BuildEvalSim | null>(null);
   const simView = useSignal<SimView | null>(null);
+  // the calculation worker (see calc-client.ts): ready after the game data was found; busy while
+  // the build on screen or build B is calculated; the progress and the last error
+  const calcReady = useSignal(false);
+  const mainBusy = useSignal(false);
+  const bBusy = useSignal(false);
+  const calcProgress = useSignal<JobProgress | null>(null);
+  const calcError = useSignal("");
+  const calcBusy = useComputed$(() => mainBusy.value || bBusy.value);
+  /** The builds (JSON) of the last requests of the comparison. */
+  const sentA = useSignal("");
+  const sentB = useSignal("");
 
   const modCtx = useSignal<NoSerialize<ModContext>>();
   const modStatus = useSignal<"loading" | "ready" | "error">("loading");
@@ -298,6 +318,10 @@ export const Calculator = component$(() => {
     } catch {
       /* ignore broken settings */
     }
+    // what was read is not written back
+    remember("current", currentText(build, buildName.value, link));
+    remember("builds", JSON.stringify(saved.list));
+    remember("inventory", JSON.stringify(inventory.list));
     restored.value = true;
     const versions = await loadVersions();
     const meta = versions.active;
@@ -305,6 +329,13 @@ export const Calculator = component$(() => {
       state.value = "no-data";
       return;
     }
+    // the calculation worker reads the game data itself (once per version and language)
+    initCalc(`${meta.fingerprint}|${meta.extractedAt}`, gameLang(locale.lang));
+    if (new URLSearchParams(location.search).has("devtest"))
+      (
+        window as unknown as { __ohCalcFail?: (m: string) => void }
+      ).__ohCalcFail = calcFailNext;
+    calcReady.value = true;
     const notice = noticeOf(versions.state, meta, versions.previous);
     if (notice)
       dataNotice.value = {
@@ -434,28 +465,27 @@ export const Calculator = component$(() => {
 
   // keep the build, the saved builds and the inventory for the next visit
   useTask$(({ track }) => {
-    const json = track(() =>
-      JSON.stringify({
-        build,
-        name: buildName.value,
-        activeId: link.activeId,
-        compare: link.compare,
-        snapshot: link.snapshot,
-      } satisfies CurrentState),
-    );
+    const json = track(() => currentText(build, buildName.value, link));
     track(() => restored.value);
     if (!restored.value || typeof localStorage === "undefined") return;
-    saveCurrent(localStorage, JSON.parse(json) as CurrentState);
+    // written after a short pause, in an idle moment (a slider writes once)
+    saveLater("current", json, (x) =>
+      saveCurrent(localStorage, JSON.parse(x) as CurrentState),
+    );
   });
   useTask$(({ track }) => {
     const json = track(() => JSON.stringify(saved.list));
     if (!restored.value || typeof localStorage === "undefined") return;
-    saveBuilds(localStorage, JSON.parse(json) as SavedBuild[]);
+    saveLater("builds", json, (x) =>
+      saveBuilds(localStorage, JSON.parse(x) as SavedBuild[]),
+    );
   });
   useTask$(({ track }) => {
     const json = track(() => JSON.stringify(inventory.list));
     if (!restored.value || typeof localStorage === "undefined") return;
-    saveInventory(localStorage, JSON.parse(json) as InventoryItem[]);
+    saveLater("inventory", json, (x) =>
+      saveInventory(localStorage, JSON.parse(x) as InventoryItem[]),
+    );
   });
 
   const selected = useComputed$(
@@ -512,50 +542,38 @@ export const Calculator = component$(() => {
     );
   });
 
-  // combat simulation of the build on screen: the result shows it. It waits a moment after
-  // an input, so fast typing runs it once (a run of 60 s takes a few ms; many random runs
-  // go to a web worker, see lib/run-sim.ts)
-  useTask$(async ({ track, cleanup }) => {
-    const w = track(() => selected.value);
-    const tv = track(() => traitView.value);
-    const views = track(() => modViews.value);
-    const kw = track(() => kwCtx.value);
-    const mods = track(() => modCtx.value);
-    const armor = track(() => armorCtx.value);
-    const cradle = track(() => cradleCtx.value);
-    const md = track(() => melees.value);
+  // combat simulation of the build on screen, in the calculation worker (calc-client.ts): the
+  // inputs and their direct values follow at once; the result panel says "Calculating …" and
+  // dims the last result until the answer comes. A short pause after an input lets a slider or
+  // fast typing send one job; a newer job replaces an older one (also one that runs).
+  useTask$(({ track, cleanup }) => {
+    const ready = track(() => calcReady.value);
+    const hasWeapon = track(() => !!build.weaponId);
     const json = track(() => JSON.stringify(build));
-    const b = JSON.parse(json) as BuildData;
-    if (!w || !kw) {
+    if (!ready || isServer) return;
+    if (!hasWeapon) {
       simView.value = null;
+      mainBusy.value = false;
+      calcError.value = "";
       return;
     }
-    const wd = weapons.value;
-    let stale = false;
-    cleanup(() => (stale = true));
-    await new Promise((r) => setTimeout(r, 120));
-    if (stale) return;
-    const lc: LoadoutContext | null = wd
-      ? {
-          weapons: wd.byId,
-          melee: md?.byId ?? new Map(),
-          cradleFor: cradle
-            ? (wt: number) => computeCradle(cradle, b.cradle, wt)
-            : undefined,
-          names: new Map([...wd.names, ...(md?.names ?? new Map())]),
-        }
-      : null;
-    const r = await simulateView(
-      { keywords: kw, mods: mods ?? null },
-      w,
-      b,
-      tv,
-      views,
-      armor ? computeArmor(armor, b.armor) : null,
-      cradle ? computeCradle(cradle, b.cradle, w.weaponType) : null,
-      lc,
-    );
-    if (!stale) simView.value = r;
+    mainBusy.value = true;
+    const timer = setTimeout(() => {
+      void calcRequest(
+        "main",
+        { kind: "sim", build: JSON.parse(json) as BuildData },
+        (p) => (calcProgress.value = p),
+      ).then((o) => {
+        if (o.status === "stale") return;
+        if (o.status === "ok") {
+          simView.value = o.result.sim;
+          calcError.value = "";
+        } else calcError.value = o.message;
+        mainBusy.value = false;
+        calcProgress.value = null;
+      });
+    }, 60);
+    cleanup(() => clearTimeout(timer));
   });
 
   /** The saved build on screen, and whether the build differs from it. */
@@ -569,14 +587,10 @@ export const Calculator = component$(() => {
       : !isEmptyBuild(build);
   });
 
-  // comparison: build B for the result panel; build A too while the dialog is open
-  useTask$(async ({ track }) => {
-    const w = track(() => weapons.value);
-    const kw = track(() => kwCtx.value);
-    const mods = track(() => modCtx.value);
-    const armor = track(() => armorCtx.value);
-    const cradle = track(() => cradleCtx.value);
-    const md = track(() => melees.value);
+  // comparison: build B for the result panel; build A too while the dialog is open. Both are
+  // calculated in the worker (numbers and simulation), after the build on screen.
+  useTask$(({ track, cleanup }) => {
+    const ready = track(() => calcReady.value);
     const selB = track(() => link.compare);
     const selA = track(() => (showCompare.value ? compareA.value : ""));
     // the builds as text: the task runs again when one of them changes
@@ -590,27 +604,45 @@ export const Calculator = component$(() => {
     };
     const jsonA = track(() => pick(selA));
     const jsonB = track(() => pick(selB));
-    if (!w) return;
-    const g: GameContext = {
-      weapons: w.byId,
-      weaponNames: w.names,
-      traitNames: w.traits,
-      keywords: kw ?? null,
-      mods: mods ?? null,
-      armor: armor ?? null,
-      cradle: cradle ?? null,
-      melee: md?.byId,
-      meleeNames: md?.names,
+    if (!ready || isServer) return;
+    // jobs whose short pause has not ended yet (they are sent again if the task runs again)
+    const waiting = new Map<CalcChannel, ReturnType<typeof setTimeout>>();
+    const send = (
+      channel: CalcChannel,
+      json: string,
+      sent: typeof sentA,
+      target: typeof evalA,
+    ) => {
+      if (json === sent.value) return;
+      sent.value = json;
+      if (!json) {
+        target.value = null;
+        if (channel === "b") bBusy.value = false;
+        return;
+      }
+      if (channel === "b") bBusy.value = true;
+      const timer = setTimeout(() => {
+        waiting.delete(channel);
+        void calcRequest(channel, {
+          kind: "eval",
+          build: JSON.parse(json) as BuildData,
+        }).then((o) => {
+          if (o.status === "stale") return;
+          if (o.status === "ok") target.value = o.result.eval;
+          else calcError.value = o.message;
+          if (channel === "b") bBusy.value = false;
+        });
+      }, 60);
+      waiting.set(channel, timer);
     };
-    const evaluate = async (json: string): Promise<BuildEvalSim | null> => {
-      if (!json) return null;
-      const b = JSON.parse(json) as BuildData;
-      const e = await evaluateBuild(g, b);
-      return e ? { ...e, sim: await simOfBuild(g, b) } : null;
-    };
-    const [a, b] = await Promise.all([evaluate(jsonA), evaluate(jsonB)]);
-    evalA.value = a;
-    evalB.value = b;
+    send("b", jsonB, sentB, evalB);
+    send("a", jsonA, sentA, evalA);
+    cleanup(() => {
+      for (const [channel, timer] of waiting) {
+        clearTimeout(timer);
+        (channel === "b" ? sentB : sentA).value = "";
+      }
+    });
   });
 
   const chooseSecondary = $((id: string, tier?: number, star?: number) => {
@@ -1093,7 +1125,11 @@ export const Calculator = component$(() => {
   ).length;
 
   return (
-    <div class="flex flex-col gap-4">
+    // data-stale: the result is being calculated (or failed): its parts dim (`group-data-stale/calc:`)
+    <div
+      class="group/calc flex flex-col gap-4"
+      data-stale={calcBusy.value || calcError.value ? "" : undefined}
+    >
       <h1 class="sr-only">{t("calc.heading@@Damage calculator")}</h1>
       {(dataNotice.value || unreadable.value.length > 0) && (
         <DataNotice
@@ -1596,6 +1632,9 @@ export const Calculator = component$(() => {
           simUnavailable={unreadable.value.includes("keywords")}
           otherSim={link.compare ? (evalB.value?.sim ?? null) : null}
           weakspotDefault={build.bonuses.weakspotHitRate}
+          busy={calcBusy}
+          progress={calcProgress}
+          error={calcError}
         >
           <div
             q:slot="compare"
@@ -1663,7 +1702,7 @@ export const Calculator = component$(() => {
             </div>
             <p class="text-muted-foreground text-[11px] leading-snug text-pretty">
               {link.compare
-                ? evalB.value
+                ? evalB.value || bBusy.value
                   ? t(
                       "calc.cmp.legend@@Differences: this build compared with B ({{name}}). Green is better.",
                       { name: compareName },

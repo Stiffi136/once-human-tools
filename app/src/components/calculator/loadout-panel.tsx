@@ -30,6 +30,7 @@ import { ITEM_QUALITY, qualityOf } from "../common/quality";
 import { Segmented } from "../common/segmented";
 import { GameIcon } from "../game-icon/game-icon";
 import { Badge, Button, Switch } from "../ui";
+import { STALE_DIM } from "./calc-status";
 import type { TraitView } from "./build-calc";
 import { fieldClass } from "./effect-controls";
 import { SectionHeading } from "./game-text";
@@ -635,7 +636,12 @@ export const SwapPlanPanel = component$<SwapPlanPanelProps>((props) => {
         </div>
       )}
       {r && (
-        <div class="bg-background/60 flex flex-col gap-1 rounded-md border px-3 py-2 text-xs">
+        <div
+          class={cn(
+            "bg-background/60 flex flex-col gap-1 rounded-md border px-3 py-2 text-xs",
+            STALE_DIM,
+          )}
+        >
           <span class="font-medium">
             {auto
               ? t("calc.swap.chosen@@Best plan of the simulation")

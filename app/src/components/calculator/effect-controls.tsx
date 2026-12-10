@@ -17,6 +17,7 @@ import { inlineTranslate } from "qwik-speak";
 import type { EffectSetting } from "../../lib/buff-effects";
 import { isAbsoluteBucket, type ModelBucket } from "../../lib/mods";
 import { Switch } from "../ui";
+import { STALE_DIM } from "./calc-status";
 import { CUSTOM_BUCKETS } from "./bucket-labels";
 import type { CustomBonus } from "./mod-view";
 import type { EffectMode } from "./sim-calc";
@@ -150,7 +151,9 @@ export const EffectRow = component$<EffectRowProps>(
               <LuActivity class="size-3" />
               {t("calc.effect.simulated@@Simulated")}
             </span>
-            <span class="text-foreground tabular-nums">{simText}</span>
+            <span class={cn("text-foreground tabular-nums", STALE_DIM)}>
+              {simText}
+            </span>
           </span>
         )}
         {setting.on && (showStacks || showUptime) && (
