@@ -1,27 +1,36 @@
 {
   "cradle": {
-    "change": "Change",
-    "choose": "Choose override",
-    "close": "Close",
+    "clear": "Unequip all",
+    "clickEquip": "Click: equip",
+    "clickFull": "All slots are in use",
+    "clickUnequip": "Click: unequip",
+    "confirmClear": "Take off all overrides? Their settings and own bonuses are removed.",
     "customHint": "For effects the calculator cannot read you can add the bonus yourself.",
-    "duplicate": "This override (or its effect) is already in another slot: it counts once.",
-    "effect": "Effect",
-    "empty": "Empty",
-    "emptyNamed": "No override in slot {{n}}.",
-    "filterAll": "All",
+    "duplicate": "This override (or its effect) is equipped twice: it counts once.",
+    "equipped": "Equipped overrides",
+    "equippedMark": "Equipped",
+    "full": "All {{m}} slots are in use: take one off first.",
     "heading": "Cradle",
-    "hint": "Choose the cradle overrides (up to 8). Effects that the calculator can read from the game data are added to the bonuses; effects for another weapon type than the chosen weapon count 0. Conditional effects are on by default with all stacks: set them to your situation.",
+    "hint": "The overrides of a scenario, in the rows and the order of the game. Click an override to equip it or to take it off (up to 8). Effects that the calculator can read from the game data are added to the bonuses; effects for another weapon type than the chosen weapon count 0. Conditional effects are on by default with all stacks: set them to your situation. Switch the cradle off for a scenario without it: the overrides stay chosen, but do not count.",
+    "legend": {
+      "calculated": "calculated",
+      "equipped": "equipped",
+      "otherWeapon": "other weapon type"
+    },
+    "list": {
+      "earlier": "{{names}}: earlier version ({{keys}})",
+      "extra": "Equipped, but not in this list (another scenario):",
+      "label": "Overrides of the scenario",
+      "unlock": "In the game:",
+      "unused": "Not used by a scenario ({{keys}})"
+    },
     "loadError": "The cradle could not be read.",
     "loading": "Loading the cradle …",
-    "matches": "Matches: {{n}}",
-    "none": "No override found.",
+    "none": "No override equipped. Click an override in the list.",
+    "off": "The cradle is off: the overrides do not count. Switch it on to use them again.",
+    "offShort": "off",
     "otherWeapon": "For another weapon type (not counted):",
-    "own": "Own bonuses",
-    "pickAll": "All overrides",
-    "pickTitle": "Choose override: slot {{n}}",
-    "remove": "Remove",
-    "search": "Search override or effect",
-    "slot": "Slot {{n}}",
+    "otherWeaponTip": "For another weapon type: it counts 0 with the chosen weapon.",
     "style": {
       "core": "Keyword core",
       "ordinary": "General",
@@ -29,6 +38,10 @@
     },
     "total": "All overrides:",
     "totalNone": "no bonuses yet",
-    "used": "{{n}} of {{m}} slots"
+    "totalOff": "none (the cradle is off)",
+    "unequip": "Unequip",
+    "use": "Use cradle",
+    "useHint": "Off: the equipped overrides stay chosen, but they do not count in the result, the simulation and the comparison.",
+    "used": "{{n}}/{{m}} equipped"
   }
 }

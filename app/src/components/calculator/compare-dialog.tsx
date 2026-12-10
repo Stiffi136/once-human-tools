@@ -161,7 +161,17 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
           </span>
           <span class="text-muted-foreground text-pretty">
             <span class="text-foreground">{t("cradle.heading@@Cradle")}:</span>{" "}
-            {e.cradle?.length ? e.cradle.join(", ") : "–"}
+            {e.cradleOff && (
+              <span
+                class="text-alert mr-1 font-medium"
+                data-cradle-off={letter}
+              >
+                {t("cradle.offShort@@off")}
+              </span>
+            )}
+            <span class={cn(e.cradleOff && "line-through opacity-60")}>
+              {e.cradle?.length ? e.cradle.join(", ") : "–"}
+            </span>
           </span>
           <span class="text-muted-foreground text-pretty">
             <span class="text-foreground">

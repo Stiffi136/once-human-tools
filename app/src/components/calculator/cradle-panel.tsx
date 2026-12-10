@@ -8,7 +8,7 @@ import {
   type Signal,
 } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
-import { LuPlus, LuReplace, LuTrash2 } from "@qwikest/icons/lucide";
+import { LuBan, LuX } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import {
   defaultSetting,
@@ -16,56 +16,67 @@ import {
   type EffectSetting,
 } from "../../lib/buff-effects";
 import { isAbsoluteBucket, type Bucket } from "../../lib/mods";
-import {
-  PickerDialog,
-  PickerGroup,
-  chipClass,
-  pickRowClass,
-} from "../common/picker-dialog";
 import { Section } from "../common/section";
 import { GameIcon } from "../game-icon/game-icon";
-import { Button, Skeleton } from "../ui";
+import { Button, Skeleton, Switch, Tooltip } from "../ui";
 import { MAIN_ATTR } from "./bucket-labels";
 import { conditionLabeler, conditionLabels } from "./cond-labels";
 import {
+  clearCradle,
+  cradleLimit,
+  cradleListOf,
+  cradleOn,
   cradleResult,
   cradleView,
   emptyCradleResult,
+  overrideFits,
+  toggleOverride,
+  unequipOverride,
   type CradleContext,
   type CradleEffectView,
+  type CradleItem,
+  type CradleListView,
   type CradleResult,
+  type CradleSlotView,
   type CradleState,
 } from "./cradle-view";
-import { CustomBonuses, EffectRow, KindBadge } from "./effect-controls";
+import {
+  CustomBonuses,
+  EffectRow,
+  KindBadge,
+  fieldClass,
+} from "./effect-controls";
 import { effectRows, type EffectRowModel } from "./effect-rows";
 import { effectTexts } from "./effect-texts";
 import { GameText } from "./game-text";
 import type { SimView } from "./sim-calc";
 import type { RichView } from "./rich-view";
 
-/** Box of an override icon. */
-const ICON_BOX = "bg-muted/60 rounded-sm";
-
 /** Flat values (Psi Intensity, stacks) are shown as numbers, the rest as percent. */
 const isAbsolute = (bucket: string) => isAbsoluteBucket(bucket as Bucket);
 
-/** Filter group of the picker: the style of the game (ordinary, season, faction, core). */
-const styleOf = (x: { styleType: string; styleLabel: string }) =>
-  x.styleLabel || x.styleType;
+/** Scenario names shown in the option of a list (the rest as "+2"). */
+const LIST_NAMES = 2;
 
-/** A small cradle glyph for empty slots and missing icons. */
-const CradleGlyph = ({ class: cls }: { class?: string }) => (
-  <svg
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.4"
-    class={cls}
-    aria-hidden="true"
+/**
+ * The icon of an override in a round box. Without the icon (the game's resource archives were
+ * not read) the box shows two letters of the name.
+ */
+const overrideIcon = (
+  id: string,
+  icons: string[],
+  letters: string,
+  size: string,
+) => (
+  <GameIcon
+    key={id}
+    name={icons}
+    class={cn(size, "overflow-hidden rounded-full")}
   >
-    <circle cx="8" cy="8" r="5.5" />
-    <circle cx="8" cy="8" r="2" />
-  </svg>
+    <span class="text-foreground/80 text-[0.6875rem] leading-none font-semibold tracking-wide">
+      {letters}
+    </span>
+  </GameIcon>
 );
 
 export interface CradlePanelProps {
@@ -84,17 +95,21 @@ export interface CradlePanelProps {
   sim?: Signal<SimView | null>;
 }
 
+/**
+ * The cradle as the game shows it: the overrides of a scenario in rows of unlock stages (order
+ * and headings from the game data), the equipped ones marked with "E". A click equips an
+ * override or takes it off. Next to the list: the equipped overrides with their effect controls.
+ */
 export const CradlePanel = component$<CradlePanelProps>(
   ({ ctx, status, build, weaponType, result, labels, sim }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
     const texts = effectTexts(fn);
-    const slotText = (n: number) => t("cradle.slot@@Slot {{n}}", { n: n });
-    const active = useSignal(0);
-    const search = useSignal("");
-    const style = useSignal("");
-    const picking = useSignal(false);
+    /** The list chosen by hand ("" = the list that fits the build's overrides). */
+    const chosenList = useSignal("");
+    /** A click found no free slot. */
+    const noSlot = useSignal(false);
 
     const view = useComputed$(() => {
       const c = ctx.value;
@@ -109,45 +124,30 @@ export const CradlePanel = component$<CradlePanelProps>(
       result.value = track(() => res.value);
     });
 
-    const styles = useComputed$(() => {
+    // another build (loaded or new): show the list that fits it
+    useTask$(({ track }) => {
+      track(() => build.cradle);
+      chosenList.value = "";
+      noSlot.value = false;
+    });
+
+    /** Click on an override: equip it in the first free slot, or take it off. */
+    const toggle = $((id: string) => {
       const c = ctx.value;
-      if (!c) return [] as string[];
-      return [...new Set(c.items.map(styleOf))].sort((a, b) =>
-        a.localeCompare(b),
+      if (!c) return;
+      const list = cradleListOf(c, build.cradle.slots, chosenList.value);
+      // keep the list that is shown: without this, the list that fits best could change
+      if (list && !chosenList.value) chosenList.value = list.id;
+      const done = toggleOverride(
+        build.cradle,
+        id,
+        cradleLimit(build.cradle, list?.slots),
       );
+      noSlot.value = done === "full";
     });
-
-    const list = useComputed$(() => {
-      const c = ctx.value;
-      if (!c) return [];
-      const q = search.value.trim().toLowerCase();
-      const st = style.value;
-      return c.items
-        .filter(
-          (x) => (!q || x.search.includes(q)) && (!st || styleOf(x) === st),
-        )
-        .map((x) => ({ ...x }));
-    });
-
-    const openPicker = $((i: number) => {
-      active.value = i;
-      search.value = "";
-      style.value = "";
-      picking.value = true;
-    });
-
-    /** Put an override into a slot (null = empty); its old settings are dropped. */
-    const setSlot = $((i: number, id: string | null) => {
-      const slots = build.cradle.slots;
-      const old = slots[i];
-      if (old === id) return;
-      slots[i] = id;
-      if (old && !slots.includes(old)) {
-        const prefix = `cradle:${old}`;
-        for (const k of Object.keys(build.cradle.effects))
-          if (k.startsWith(prefix + ":")) delete build.cradle.effects[k];
-        delete build.cradle.custom[prefix];
-      }
+    const unequip = $((id: string) => {
+      unequipOverride(build.cradle, id);
+      noSlot.value = false;
     });
 
     const p1 = (x: number, sign = true) =>
@@ -170,26 +170,49 @@ export const CradlePanel = component$<CradlePanelProps>(
           return x;
       }
     };
+    /** Name of a list in the select: its scenarios, the most used first. */
+    const listLabel = (l: CradleListView) => {
+      const keys = l.seasons.join(", ");
+      if (!l.scenarios.length)
+        return t("cradle.list.unused@@Not used by a scenario ({{keys}})", {
+          keys: keys,
+        });
+      const more = l.scenarios.length - LIST_NAMES;
+      const names =
+        l.scenarios.slice(0, LIST_NAMES).join(", ") +
+        (more > 0 ? ` +${more}` : "");
+      return l.earlier
+        ? t("cradle.list.earlier@@{{names}}: earlier version ({{keys}})", {
+            names: names,
+            keys: keys,
+          })
+        : names;
+    };
 
     const state = build.cradle;
     const v = view.value;
     const c = ctx.value;
-    const sv = v?.slots[active.value] ?? null;
-    // plain copies for the child components: `sv.rich` in JSX is a store prop that can keep the
-    // value of the slot tab that was shown before
-    const svKind = sv?.kind ?? "text";
-    const svRich = sv?.rich as RichView; // only used where sv exists
-    const svKey = `${active.value}:${sv?.id}`;
-    const count = list.value.length;
-    const used = new Set(state.slots.filter(Boolean));
+    const on = cradleOn(state);
+    const list = c ? cradleListOf(c, state.slots, chosenList.value) : null;
+    const listId = list?.id ?? "";
+    const equipped = (v?.slots ?? []).filter((s): s is CradleSlotView => !!s);
+    const used = new Set(state.slots.filter((x): x is string => !!x));
     const usedCount = used.size;
-    const slotCount = state.slots.length;
-    const activeNumber = active.value + 1;
+    const limit = cradleLimit(state, list?.slots);
+    const isFull = usedCount >= limit;
+    const showNoSlot = noSlot.value && isFull;
+    /** Equipped overrides that the shown list does not have (another scenario, an older build). */
+    const extra = list ? [...used].filter((id) => !list.ids.has(id)) : [];
+    const scenarioText = list?.scenarios.join(", ") ?? "";
+    const unlockText = list?.unlock.join(" · ") ?? "";
 
     /** Switch, stacks and uptime of one effect (same controls as in the mod panel). */
     const effectInfo = sim?.value?.effectInfo;
     /** One row: an effect, or the effects of one course (same controls as in the mod panel). */
-    const effectRow = (row: EffectRowModel<CradleEffectView>) => {
+    const effectRow = (
+      cardKey: string,
+      row: EffectRowModel<CradleEffectView>,
+    ) => {
       const e = row.items[0];
       const key = e.key;
       const keys = row.items.map((r) => r.key);
@@ -222,6 +245,8 @@ export const CradlePanel = component$<CradlePanelProps>(
       if (decay) conditions.push(decay);
       if (row.extra) conditions.push(texts.extra);
       const info = effectInfo?.[key];
+      const mode = info?.mode;
+      const maxStacks = x.maxStacks;
       const mean = x.course
         ? row.items
             .map((r) => pv(r.effect.bucket, effectInfo?.[r.key]?.value ?? 0))
@@ -229,7 +254,7 @@ export const CradlePanel = component$<CradlePanelProps>(
         : undefined;
       return (
         <EffectRow
-          key={`${svKey}:${key}`}
+          key={`${cardKey}:${key}`}
           parts={row.items.map((r) => ({
             label:
               bucketLabel(r.effect.bucket) +
@@ -238,14 +263,14 @@ export const CradlePanel = component$<CradlePanelProps>(
           }))}
           conditions={conditions}
           setting={{ on: set.on, stacks: set.stacks, uptime: set.uptime }}
-          maxStacks={x.maxStacks}
+          maxStacks={maxStacks}
           conditional={
             x.conditions.length > 0 ||
             x.duration > 0 ||
             x.perStack !== 0 ||
             !!x.course?.length
           }
-          mode={info?.mode}
+          mode={mode}
           simText={texts.simulated(info, x.maxStacks, mean)}
           onChange$={$((next: EffectSetting) => {
             // the members of a course row share the setting
@@ -255,15 +280,254 @@ export const CradlePanel = component$<CradlePanelProps>(
       );
     };
 
+    /** One override of the list: a round button with its tooltip. */
+    const overrideButton = (x: CradleItem) => {
+      const id = x.id;
+      const name = x.name;
+      const kind = x.kind;
+      const isOn = used.has(id);
+      const fits = !c || overrideFits(c, id, weaponType);
+      const blocked = !isOn && isFull;
+      // without the keyword explanations: a tooltip in a tooltip cannot be reached
+      const rich: RichView = { paragraphs: x.rich.paragraphs, tips: {} };
+      const styleText = styleName(x.styleLabel || x.styleType);
+      const action = isOn
+        ? t("cradle.clickUnequip@@Click: unequip")
+        : blocked
+          ? t("cradle.clickFull@@All slots are in use")
+          : t("cradle.clickEquip@@Click: equip");
+      return (
+        <Tooltip.Root
+          key={id}
+          gutter={8}
+          flip
+          shift
+          placement="bottom-start"
+          class="flex"
+        >
+          <Tooltip.Trigger
+            type="button"
+            aria-label={name}
+            aria-pressed={isOn}
+            data-cradle-override={id}
+            data-fits={fits ? "yes" : "no"}
+            class={cn(
+              "focus-visible:ring-ring relative flex size-12 items-center justify-center rounded-full border transition-colors focus-visible:ring-2 focus-visible:outline-hidden",
+              isOn
+                ? "border-primary bg-primary/10 shadow-[0_0_0_1px_var(--color-primary),0_0_12px_-2px_var(--color-primary)]"
+                : "bg-background border-zinc-700 hover:border-zinc-400",
+              blocked && "cursor-not-allowed",
+            )}
+            onClick$={() => toggle(id)}
+          >
+            <span
+              class={cn(
+                "flex transition-opacity",
+                (!fits || blocked) && "opacity-40",
+              )}
+            >
+              {overrideIcon(id, x.icons, x.initials, "size-9")}
+            </span>
+            {isOn && (
+              <span
+                data-cradle-mark="equipped"
+                class="bg-primary text-primary-foreground absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-[3px] text-[0.625rem] leading-none font-bold"
+              >
+                E
+              </span>
+            )}
+            {kind === "auto" && (
+              <span
+                data-cradle-mark="calculated"
+                class="ring-card absolute bottom-0.5 left-0.5 size-1.5 rounded-full bg-emerald-400 ring-2"
+              />
+            )}
+            {!fits && (
+              <span
+                data-cradle-mark="other-weapon"
+                class="bg-card text-muted-foreground absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full"
+              >
+                <LuBan class="size-3.5" />
+              </span>
+            )}
+          </Tooltip.Trigger>
+          <Tooltip.Panel class="bg-popover text-popover-foreground w-80 border-zinc-700 p-0 text-left text-xs leading-relaxed font-normal shadow-lg">
+            <span class="flex items-center gap-2 border-b border-zinc-700 px-3 py-2">
+              <span class="flex min-w-0 flex-col">
+                <span class="text-sm leading-tight font-semibold">{name}</span>
+                <span class="text-muted-foreground text-[0.6875rem]">
+                  {styleText}
+                </span>
+              </span>
+              <span class="ml-auto shrink-0">
+                <KindBadge key={id} kind={kind} />
+              </span>
+            </span>
+            <span class="flex flex-col gap-1.5 px-3 py-2">
+              <GameText
+                key={id}
+                view={rich}
+                class="text-muted-foreground text-xs"
+              />
+              {!fits && (
+                <span class="text-alert flex items-start gap-1.5">
+                  <LuBan class="mt-0.5 size-3 shrink-0" />
+                  {t(
+                    "cradle.otherWeaponTip@@For another weapon type: it counts 0 with the chosen weapon.",
+                  )}
+                </span>
+              )}
+            </span>
+            <span class="text-muted-foreground flex items-center justify-end gap-2 border-t border-zinc-700 px-3 py-1.5">
+              {isOn && (
+                <span class="text-primary mr-auto font-medium">
+                  {t("cradle.equippedMark@@Equipped")}
+                </span>
+              )}
+              {action}
+            </span>
+          </Tooltip.Panel>
+        </Tooltip.Root>
+      );
+    };
+
+    /** An equipped override: name, text, effect controls and own bonuses. */
+    const card = (sv: CradleSlotView) => {
+      const id = sv.id;
+      const name = sv.name;
+      const kind = sv.kind;
+      const source = sv.source;
+      const rich: RichView = {
+        paragraphs: sv.rich.paragraphs,
+        tips: sv.rich.tips,
+      };
+      const letters = c?.byId.get(id)?.initials ?? "";
+      const counted = sv.effects.filter((e) => e.inModel && !e.otherWeapon);
+      const other = sv.effects.filter((e) => e.inModel && e.otherWeapon);
+      const outside = sv.effects.filter((e) => !e.inModel);
+      const custom = state.custom[source] ?? [];
+      return (
+        <li
+          key={id}
+          data-cradle-card={id}
+          class="bg-background/60 flex flex-col rounded-md border"
+        >
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-2">
+            <span class="border-primary/60 flex size-9 shrink-0 items-center justify-center rounded-full border">
+              {overrideIcon(id, sv.icons, letters, "size-7")}
+            </span>
+            <div class="flex min-w-36 flex-1 flex-col">
+              <span
+                class={cn(
+                  "text-sm leading-tight font-semibold text-pretty break-words hyphens-auto",
+                  sv.duplicate && "line-through",
+                )}
+              >
+                {name}
+              </span>
+              <span class="text-muted-foreground text-xs">
+                {styleName(sv.styleLabel || sv.styleType)}
+              </span>
+            </div>
+            <div class="ml-auto flex shrink-0 items-center gap-1.5">
+              {!sv.duplicate && <KindBadge key={id} kind={kind} />}
+              <Button
+                size="sm"
+                look="ghost"
+                class="text-muted-foreground size-7 p-0"
+                aria-label={t("cradle.unequip@@Unequip")}
+                title={t("cradle.unequip@@Unequip")}
+                onClick$={() => unequip(id)}
+              >
+                <LuX class="size-3.5" />
+              </Button>
+            </div>
+          </div>
+          <div class="flex flex-col gap-1.5 px-3 py-2.5">
+            <GameText
+              key={id}
+              view={rich}
+              class="text-muted-foreground text-sm"
+            />
+            {sv.duplicate && (
+              <p class="text-alert text-xs">
+                {t(
+                  "cradle.duplicate@@This override (or its effect) is equipped twice: it counts once.",
+                )}
+              </p>
+            )}
+            {counted.length > 0 && (
+              <ul class="mt-0.5 flex flex-col">
+                {effectRows(counted, (e) => e.effect).map((row) =>
+                  effectRow(id, row),
+                )}
+              </ul>
+            )}
+            {other.length > 0 && (
+              <p class="text-muted-foreground/80 text-xs">
+                {t(
+                  "cradle.otherWeapon@@For another weapon type (not counted):",
+                )}{" "}
+                {Array.from(
+                  new Set(
+                    other.map(
+                      (e) =>
+                        `${bucketLabel(e.effect.bucket)} ${pv(e.effect.bucket, e.effect.value || e.effect.perStack)} (${conditionLabels(condLabel, e.effect.conditions).join(", ")})`,
+                    ),
+                  ),
+                ).join("; ")}
+              </p>
+            )}
+            {outside.length > 0 && (
+              <p class="text-muted-foreground/80 text-xs">
+                {t("armor.notInModel@@Not in the damage model:")}{" "}
+                {Array.from(
+                  new Set(
+                    outside.map(
+                      (e) =>
+                        `${e.attrName}${e.effect.target === "enemy" ? ` (${t("armor.onTarget@@on the target")})` : ""}`,
+                    ),
+                  ),
+                ).join(", ")}
+              </p>
+            )}
+            {!sv.duplicate && (
+              <div class="mt-0.5 flex flex-col gap-1.5">
+                <CustomBonuses
+                  key={id}
+                  list={custom}
+                  labels={labels ?? {}}
+                  onAdd$={$(() => {
+                    const all = build.cradle.custom;
+                    if (!all[source]) all[source] = [];
+                    all[source].push({ bucket: "weaponDmg", value: "0" });
+                  })}
+                />
+                {(kind === "text" || outside.length > 0) && !custom.length && (
+                  <p class="text-muted-foreground/80 text-xs">
+                    {t(
+                      "cradle.customHint@@For effects the calculator cannot read you can add the bonus yourself.",
+                    )}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </li>
+      );
+    };
+
     const totals = res.value.totals;
-    const rowClass = "grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3 py-2.5";
+    const confirmClear = t(
+      "cradle.confirmClear@@Take off all overrides? Their settings and own bonuses are removed.",
+    );
 
     return (
       <Section
         step="3b"
         title={t("cradle.heading@@Cradle")}
         hint={t(
-          "cradle.hint@@Choose the cradle overrides (up to 8). Effects that the calculator can read from the game data are added to the bonuses; effects for another weapon type than the chosen weapon count 0. Conditional effects are on by default with all stacks: set them to your situation.",
+          "cradle.hint@@The overrides of a scenario, in the rows and the order of the game. Click an override to equip it or to take it off (up to 8). Effects that the calculator can read from the game data are added to the bonuses; effects for another weapon type than the chosen weapon count 0. Conditional effects are on by default with all stacks: set them to your situation. Switch the cradle off for a scenario without it: the overrides stay chosen, but do not count.",
         )}
         contentClass="flex flex-col gap-3"
       >
@@ -275,71 +539,43 @@ export const CradlePanel = component$<CradlePanelProps>(
         {c && (
           <span
             q:slot="actions"
-            class="text-muted-foreground text-xs whitespace-nowrap tabular-nums"
+            data-cradle-count={`${usedCount}/${limit}`}
+            class={cn(
+              "text-xs whitespace-nowrap tabular-nums",
+              showNoSlot ? "text-alert" : "text-muted-foreground",
+            )}
           >
-            {t("cradle.used@@{{n}} of {{m}} slots", {
+            {t("cradle.used@@{{n}}/{{m}} equipped", {
               n: usedCount,
-              m: slotCount,
+              m: limit,
             })}
           </span>
         )}
+        <label
+          q:slot="actions"
+          class="flex cursor-pointer items-center gap-2 text-xs font-medium whitespace-nowrap"
+          title={t(
+            "cradle.useHint@@Off: the equipped overrides stay chosen, but they do not count in the result, the simulation and the comparison.",
+          )}
+        >
+          <Switch
+            checked={on}
+            data-cradle-switch
+            onInput$={(_, el) => (build.cradle.on = el.checked)}
+          />
+          {t("cradle.use@@Use cradle")}
+        </label>
 
-        {/* slots: one tile per slot, the active one shows its details below */}
-        <div class="grid grid-cols-8 gap-1.5">
-          {state.slots.map((id, i) => {
-            const x = v?.slots[i];
-            const isActive = i === active.value;
-            return (
-              <button
-                key={i}
-                type="button"
-                title={x ? x.name : undefined}
-                aria-pressed={isActive}
-                class={cn(
-                  "focus-visible:ring-ring flex min-w-0 flex-col items-center gap-1 rounded-md border px-1.5 pt-2 pb-1.5 text-center transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
-                  isActive
-                    ? "border-primary bg-primary/10"
-                    : "bg-background hover:border-zinc-600",
-                )}
-                onClick$={() => {
-                  if (!build.cradle.slots[i] && ctx.value) return openPicker(i);
-                  active.value = i;
-                }}
-              >
-                {x ? (
-                  <GameIcon
-                    key={`${i}:${id}`}
-                    name={x.icons}
-                    class={cn("size-8", ICON_BOX)}
-                  >
-                    <CradleGlyph class="size-4" />
-                  </GameIcon>
-                ) : (
-                  <span class="text-muted-foreground/60 flex size-8 items-center justify-center rounded-full border border-dashed border-zinc-600">
-                    {id && !c ? (
-                      <Skeleton class="size-4 rounded-full" />
-                    ) : (
-                      <CradleGlyph class="size-4" />
-                    )}
-                  </span>
-                )}
-                <span class="text-muted-foreground text-[10px] leading-none font-medium tracking-wide uppercase">
-                  {slotText(i + 1)}
-                </span>
-                <span
-                  class={cn(
-                    "w-full truncate text-xs leading-tight",
-                    x
-                      ? cn("font-medium", x.duplicate && "line-through")
-                      : "text-muted-foreground/70",
-                  )}
-                >
-                  {x ? x.name : t("cradle.empty@@Empty")}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        {!on && (
+          <p
+            data-cradle-off
+            class="border-alert/40 bg-alert/10 rounded-md border px-3 py-2 text-xs"
+          >
+            {t(
+              "cradle.off@@The cradle is off: the overrides do not count. Switch it on to use them again.",
+            )}
+          </p>
+        )}
 
         {status.value === "loading" && (
           <div class="flex flex-col gap-2" aria-busy="true">
@@ -350,267 +586,192 @@ export const CradlePanel = component$<CradlePanelProps>(
           </div>
         )}
 
-        {c && !sv && (
-          <div class="bg-background/60 flex items-center gap-3 rounded-md border border-dashed px-4 py-3">
-            <span class="text-muted-foreground text-sm">
-              {t("cradle.emptyNamed@@No override in slot {{n}}.", {
-                n: activeNumber,
-              })}
-            </span>
-            <Button
-              size="sm"
-              look="outline"
-              class="ml-auto h-7 gap-1.5 px-2.5 text-xs"
-              onClick$={() => openPicker(active.value)}
-            >
-              <LuPlus class="size-3.5" />
-              {t("cradle.choose@@Choose override")}
-            </Button>
-          </div>
-        )}
-
-        {c && sv && (
-          <div class="bg-background/60 flex flex-col rounded-md border">
-            <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-3 py-2.5">
-              <div class="flex min-w-0 items-center gap-3">
-                <GameIcon
-                  key={svKey}
-                  name={sv.icons}
-                  alt={sv.name}
-                  class={cn("size-9", ICON_BOX)}
-                >
-                  <CradleGlyph class="size-5" />
-                </GameIcon>
-                <div class="flex min-w-0 flex-col">
-                  <span class="truncate text-sm leading-tight font-semibold">
-                    {sv.name}
-                  </span>
-                  <span class="text-muted-foreground text-xs">
-                    {slotText(sv.index + 1)} ·{" "}
-                    {styleName(sv.styleLabel || sv.styleType)}
-                  </span>
-                </div>
-              </div>
-              <div class="ml-auto flex items-center gap-1">
-                <Button
-                  size="sm"
-                  look="outline"
-                  class="h-7 gap-1.5 px-2.5 text-xs"
-                  onClick$={() => openPicker(active.value)}
-                >
-                  <LuReplace class="size-3.5" />
-                  {t("cradle.change@@Change")}
-                </Button>
-                <Button
-                  size="sm"
-                  look="ghost"
-                  class="text-muted-foreground size-7 p-0"
-                  aria-label={t("cradle.remove@@Remove")}
-                  title={t("cradle.remove@@Remove")}
-                  onClick$={() => setSlot(active.value, null)}
-                >
-                  <LuTrash2 class="size-3.5" />
-                </Button>
-              </div>
-            </div>
-            <ul class="flex flex-col divide-y px-3">
-              <li class={rowClass}>
-                <div class="flex flex-col items-start gap-1.5">
+        {c && list && (
+          <div
+            class={cn(
+              "flex items-start gap-4 transition-opacity xl:gap-6",
+              !on && "opacity-50",
+            )}
+          >
+            {/* left: the overrides of the scenario, as the game lists them */}
+            <div class="sticky top-4 flex w-[19.5rem] shrink-0 flex-col gap-3">
+              <div class="flex flex-col gap-1">
+                <label class="flex flex-col gap-1">
                   <span class="text-muted-foreground text-xs font-medium">
-                    {t("cradle.effect@@Effect")}
+                    {t("cradle.list.label@@Overrides of the scenario")}
                   </span>
-                  {!sv.duplicate && <KindBadge key={svKey} kind={svKind} />}
-                </div>
-                <div class="flex min-w-0 flex-col gap-1">
-                  <GameText
-                    key={svKey}
-                    view={svRich}
-                    class="text-muted-foreground text-sm"
-                  />
-                  {sv.duplicate && (
-                    <p class="text-alert text-xs">
-                      {t(
-                        "cradle.duplicate@@This override (or its effect) is already in another slot: it counts once.",
-                      )}
-                    </p>
-                  )}
-                  {sv.effects.some((e) => e.inModel && !e.otherWeapon) && (
-                    <ul class="mt-0.5 flex flex-col">
-                      {effectRows(
-                        sv.effects.filter((e) => e.inModel && !e.otherWeapon),
-                        (e) => e.effect,
-                      ).map(effectRow)}
-                    </ul>
-                  )}
-                  {sv.effects.some((e) => e.inModel && e.otherWeapon) && (
-                    <p class="text-muted-foreground/80 text-xs">
-                      {t(
-                        "cradle.otherWeapon@@For another weapon type (not counted):",
-                      )}{" "}
-                      {Array.from(
-                        new Set(
-                          sv.effects
-                            .filter((e) => e.inModel && e.otherWeapon)
-                            .map(
-                              (e) =>
-                                `${bucketLabel(e.effect.bucket)} ${pv(e.effect.bucket, e.effect.value || e.effect.perStack)} (${conditionLabels(condLabel, e.effect.conditions).join(", ")})`,
-                            ),
-                        ),
-                      ).join("; ")}
-                    </p>
-                  )}
-                  {sv.effects.some((e) => !e.inModel) && (
-                    <p class="text-muted-foreground/80 text-xs">
-                      {t("armor.notInModel@@Not in the damage model:")}{" "}
-                      {Array.from(
-                        new Set(
-                          sv.effects
-                            .filter((e) => !e.inModel)
-                            .map(
-                              (e) =>
-                                `${e.attrName}${e.effect.target === "enemy" ? ` (${t("armor.onTarget@@on the target")})` : ""}`,
-                            ),
-                        ),
-                      ).join(", ")}
-                    </p>
-                  )}
-                </div>
-              </li>
-              {!sv.duplicate && (
-                <li class={rowClass}>
-                  <span class="text-muted-foreground text-xs font-medium">
-                    {t("cradle.own@@Own bonuses")}
-                  </span>
-                  <div class="flex flex-col gap-1.5">
-                    <CustomBonuses
-                      list={state.custom[sv.source] ?? []}
-                      labels={labels ?? {}}
-                      onAdd$={$(() => {
-                        const custom = build.cradle.custom;
-                        const key = sv.source;
-                        if (!custom[key]) custom[key] = [];
-                        custom[key].push({ bucket: "weaponDmg", value: "0" });
-                      })}
-                    />
-                    {(sv.kind === "text" ||
-                      sv.effects.some((e) => !e.inModel)) &&
-                      !(state.custom[sv.source] ?? []).length && (
-                        <p class="text-muted-foreground/80 text-xs">
-                          {t(
-                            "cradle.customHint@@For effects the calculator cannot read you can add the bonus yourself.",
-                          )}
-                        </p>
-                      )}
-                  </div>
-                </li>
-              )}
-            </ul>
-          </div>
-        )}
+                  <select
+                    class={cn(fieldClass, "w-full")}
+                    data-cradle-lists
+                    value={listId}
+                    onChange$={(_, el) => (chosenList.value = el.value)}
+                  >
+                    {c.lists.map((l) => (
+                      <option
+                        key={l.id}
+                        value={l.id}
+                        selected={l.id === listId}
+                      >
+                        {listLabel(l)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {scenarioText && (
+                  <p
+                    class="text-muted-foreground/80 line-clamp-2 text-xs text-pretty"
+                    title={scenarioText}
+                  >
+                    {scenarioText}
+                  </p>
+                )}
+                {unlockText && (
+                  <p class="text-muted-foreground/80 text-xs text-pretty">
+                    {t("cradle.list.unlock@@In the game:")} {unlockText}
+                  </p>
+                )}
+              </div>
 
-        {/* totals of all overrides */}
-        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
-          <span class="text-muted-foreground mr-1">
-            {t("cradle.total@@All overrides:")}
-          </span>
-          {Object.entries(totals)
-            .filter(([, x]) => x !== 0)
-            .map(([b, x]) => (
-              <span
-                key={b}
-                class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap"
-              >
-                {bucketLabel(b)}{" "}
-                <span class="text-emerald-300 tabular-nums">{pv(b, x)}</span>
-              </span>
-            ))}
-          {Object.values(totals).every((x) => x === 0) && (
-            <span class="text-muted-foreground">
-              {t("cradle.totalNone@@no bonuses yet")}
-            </span>
-          )}
-        </div>
-
-        <PickerDialog
-          show={picking}
-          title={t("cradle.pickTitle@@Choose override: slot {{n}}", {
-            n: activeNumber,
-          })}
-          search={search}
-          placeholder={t("cradle.search@@Search override or effect")}
-          count={t("cradle.matches@@Matches: {{n}}", { n: count })}
-          closeLabel={t("cradle.close@@Close")}
-        >
-          {picking.value && styles.value.length > 1 && (
-            <div q:slot="filters" class="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                class={chipClass(!style.value)}
-                onClick$={() => (style.value = "")}
-              >
-                {t("cradle.filterAll@@All")}
-              </button>
-              {styles.value.map((x) => (
-                <button
-                  key={x}
-                  type="button"
-                  class={chipClass(style.value === x)}
-                  onClick$={() => (style.value = style.value === x ? "" : x)}
-                >
-                  {styleName(x)}
-                </button>
-              ))}
-            </div>
-          )}
-          {picking.value && (
-            <PickerGroup
-              title={t("cradle.pickAll@@All overrides")}
-              empty={count ? "" : t("cradle.none@@No override found.")}
-            >
-              {list.value.map((x) => {
-                const taken =
-                  used.has(x.id) && state.slots[active.value] !== x.id;
-                return (
-                  <button
-                    key={x.id}
-                    type="button"
-                    disabled={taken}
-                    class={cn(
-                      pickRowClass,
-                      x.id === state.slots[active.value] &&
-                        "border-primary bg-primary/10",
-                      taken && "cursor-not-allowed opacity-45",
+              <div class="relative flex flex-col gap-3 pl-6" data-cradle-list>
+                <span
+                  class="bg-primary/35 absolute top-1 bottom-1 left-[5px] w-px"
+                  aria-hidden="true"
+                />
+                {list.stages.map((stage, i) => (
+                  <div
+                    key={`${listId}:${i}`}
+                    class="flex flex-col gap-2"
+                    data-cradle-stage={i}
+                  >
+                    {/* the game shows no heading for the overrides of the start */}
+                    {stage.level > 0 && stage.title ? (
+                      <p class="text-primary/90 relative text-xs leading-snug text-pretty">
+                        <span
+                          class="bg-primary ring-card absolute top-[0.3rem] -left-[1.3125rem] size-[7px] rounded-full ring-2"
+                          aria-hidden="true"
+                        />
+                        {stage.title}
+                      </p>
+                    ) : (
+                      <span class="sr-only">{stage.title}</span>
                     )}
-                    onClick$={async () => {
-                      await setSlot(active.value, x.id);
-                      picking.value = false;
+                    <div class="flex flex-wrap gap-3">
+                      {stage.ids.map((id) => {
+                        const x = c.byId.get(id);
+                        return x ? overrideButton(x) : null;
+                      })}
+                    </div>
+                  </div>
+                ))}
+                {extra.length > 0 && (
+                  <div class="flex flex-col gap-2" data-cradle-stage="extra">
+                    <p class="text-muted-foreground relative text-xs leading-snug text-pretty">
+                      <span
+                        class="ring-card absolute top-[0.3rem] -left-[1.3125rem] size-[7px] rounded-full bg-zinc-500 ring-2"
+                        aria-hidden="true"
+                      />
+                      {t(
+                        "cradle.list.extra@@Equipped, but not in this list (another scenario):",
+                      )}
+                    </p>
+                    <div class="flex flex-wrap gap-3">
+                      {extra.map((id) => {
+                        const x = c.byId.get(id);
+                        return x ? overrideButton(x) : null;
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <ul class="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.6875rem]">
+                <li class="flex items-center gap-1.5">
+                  <span class="bg-primary text-primary-foreground flex size-3.5 items-center justify-center rounded-[3px] text-[0.5625rem] leading-none font-bold">
+                    E
+                  </span>
+                  {t("cradle.legend.equipped@@equipped")}
+                </li>
+                <li class="flex items-center gap-1.5">
+                  <span class="size-1.5 rounded-full bg-emerald-400" />
+                  {t("cradle.legend.calculated@@calculated")}
+                </li>
+                <li class="flex items-center gap-1.5">
+                  <LuBan class="size-3" />
+                  {t("cradle.legend.otherWeapon@@other weapon type")}
+                </li>
+              </ul>
+            </div>
+
+            {/* right: the equipped overrides with their effect controls */}
+            <div class="flex min-w-0 flex-1 flex-col gap-2">
+              <div class="flex min-h-7 items-center gap-2">
+                <span class="text-sm font-medium">
+                  {t("cradle.equipped@@Equipped overrides")}
+                </span>
+                {showNoSlot && (
+                  <span class="text-alert text-xs" data-cradle-full>
+                    {t(
+                      "cradle.full@@All {{m}} slots are in use: take one off first.",
+                      { m: limit },
+                    )}
+                  </span>
+                )}
+                {usedCount > 0 && (
+                  <Button
+                    size="sm"
+                    look="ghost"
+                    class="text-muted-foreground ml-auto h-7 shrink-0 px-2 text-xs whitespace-nowrap"
+                    data-cradle-clear
+                    onClick$={() => {
+                      if (!confirm(confirmClear)) return;
+                      clearCradle(build.cradle);
+                      noSlot.value = false;
                     }}
                   >
-                    <GameIcon name={x.icons} class={cn("size-8", ICON_BOX)}>
-                      <CradleGlyph class="size-4" />
-                    </GameIcon>
-                    <span class="flex min-w-0 flex-1 flex-col">
-                      <span class="flex min-w-0 items-center gap-2">
-                        <span class="truncate text-sm font-medium">
-                          {x.name}
-                        </span>
-                        {x.kind === "auto" && (
-                          <span class="size-1.5 shrink-0 rounded-full bg-emerald-400" />
-                        )}
-                      </span>
-                      <span
-                        class="text-muted-foreground line-clamp-2 text-xs"
-                        title={x.text}
-                      >
-                        {x.text}
+                    {t("cradle.clear@@Unequip all")}
+                  </Button>
+                )}
+              </div>
+
+              {equipped.length === 0 ? (
+                <p class="bg-background/60 text-muted-foreground rounded-md border border-dashed px-4 py-6 text-center text-sm">
+                  {t(
+                    "cradle.none@@No override equipped. Click an override in the list.",
+                  )}
+                </p>
+              ) : (
+                <ul class="flex flex-col gap-2">{equipped.map(card)}</ul>
+              )}
+
+              {/* totals of all overrides */}
+              <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 pt-1 text-xs">
+                <span class="text-muted-foreground mr-1">
+                  {t("cradle.total@@All overrides:")}
+                </span>
+                {Object.entries(totals)
+                  .filter(([, x]) => x !== 0)
+                  .map(([b, x]) => (
+                    <span
+                      key={b}
+                      class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap"
+                    >
+                      {bucketLabel(b)}{" "}
+                      <span class="text-emerald-300 tabular-nums">
+                        {pv(b, x)}
                       </span>
                     </span>
-                  </button>
-                );
-              })}
-            </PickerGroup>
-          )}
-        </PickerDialog>
+                  ))}
+                {Object.values(totals).every((x) => x === 0) && (
+                  <span class="text-muted-foreground">
+                    {on
+                      ? t("cradle.totalNone@@no bonuses yet")
+                      : t("cradle.totalOff@@none (the cradle is off)")}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </Section>
     );
   },

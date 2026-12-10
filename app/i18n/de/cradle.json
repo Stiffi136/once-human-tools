@@ -1,27 +1,36 @@
 {
   "cradle": {
-    "change": "Ändern",
-    "choose": "Überbrückung wählen",
-    "close": "Schließen",
+    "clear": "Alle ablegen",
+    "clickEquip": "Klick: ausrüsten",
+    "clickFull": "Alle Plätze sind belegt",
+    "clickUnequip": "Klick: ablegen",
+    "confirmClear": "Alle Überbrückungen ablegen? Ihre Einstellungen und eigenen Boni werden entfernt.",
     "customHint": "Für Effekte, die der Rechner nicht lesen kann, kannst du den Bonus selbst eintragen.",
-    "duplicate": "Diese Überbrückung (oder ihr Effekt) ist schon in einem anderen Platz: Sie zählt einmal.",
-    "effect": "Effekt",
-    "empty": "Leer",
-    "emptyNamed": "Keine Überbrückung in Platz {{n}}.",
-    "filterAll": "Alle",
+    "duplicate": "Diese Überbrückung (oder ihr Effekt) ist doppelt ausgerüstet: Sie zählt einmal.",
+    "equipped": "Ausgerüstete Überbrückungen",
+    "equippedMark": "Ausgerüstet",
+    "full": "Alle {{m}} Plätze sind belegt: Lege zuerst eine ab.",
     "heading": "Wiege",
-    "hint": "Wähle die Überbrückungen der Wiege (bis zu 8). Effekte, die der Rechner aus den Spieldaten lesen kann, kommen zu den Boni dazu; Effekte für einen anderen Waffentyp als die gewählte Waffe zählen 0. Bedingte Effekte sind zu Beginn mit allen Stapeln aktiv: Stelle sie auf deine Situation ein.",
+    "hint": "Die Überbrückungen eines Szenarios, in den Reihen und der Reihenfolge des Spiels. Ein Klick auf eine Überbrückung rüstet sie aus oder legt sie ab (bis zu 8). Effekte, die der Rechner aus den Spieldaten lesen kann, kommen zu den Boni dazu; Effekte für einen anderen Waffentyp als die gewählte Waffe zählen 0. Bedingte Effekte sind zu Beginn mit allen Stapeln aktiv: Stelle sie auf deine Situation ein. Schalte die Wiege für ein Szenario ohne Wiege aus: Die Überbrückungen bleiben gewählt, zählen aber nicht.",
+    "legend": {
+      "calculated": "berechnet",
+      "equipped": "ausgerüstet",
+      "otherWeapon": "anderer Waffentyp"
+    },
+    "list": {
+      "earlier": "{{names}}: frühere Version ({{keys}})",
+      "extra": "Ausgerüstet, aber nicht in dieser Liste (anderes Szenario):",
+      "label": "Überbrückungen des Szenarios",
+      "unlock": "Im Spiel:",
+      "unused": "Von keinem Szenario genutzt ({{keys}})"
+    },
     "loadError": "Die Wiege konnte nicht gelesen werden.",
     "loading": "Lade die Wiege …",
-    "matches": "Treffer: {{n}}",
-    "none": "Keine Überbrückung gefunden.",
+    "none": "Keine Überbrückung ausgerüstet. Klicke auf eine Überbrückung in der Liste.",
+    "off": "Die Wiege ist aus: Die Überbrückungen zählen nicht. Schalte sie ein, um sie wieder zu nutzen.",
+    "offShort": "aus",
     "otherWeapon": "Für einen anderen Waffentyp (nicht gezählt):",
-    "own": "Eigene Boni",
-    "pickAll": "Alle Überbrückungen",
-    "pickTitle": "Überbrückung wählen: Platz {{n}}",
-    "remove": "Entfernen",
-    "search": "Überbrückung oder Effekt suchen",
-    "slot": "Platz {{n}}",
+    "otherWeaponTip": "Für einen anderen Waffentyp: Sie zählt mit der gewählten Waffe 0.",
     "style": {
       "core": "Schlüsselwort-Kern",
       "ordinary": "Allgemein",
@@ -29,6 +38,10 @@
     },
     "total": "Alle Überbrückungen:",
     "totalNone": "noch keine Boni",
-    "used": "{{n}} von {{m}} Plätzen"
+    "totalOff": "keine (die Wiege ist aus)",
+    "unequip": "Ablegen",
+    "use": "Wiege nutzen",
+    "useHint": "Aus: Die ausgerüsteten Überbrückungen bleiben gewählt, zählen aber nicht im Ergebnis, in der Simulation und im Vergleich.",
+    "used": "{{n}}/{{m}} ausgerüstet"
   }
 }
