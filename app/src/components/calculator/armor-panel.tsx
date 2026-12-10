@@ -48,6 +48,7 @@ import {
   type EffectView,
 } from "./armor-view";
 import { GameText } from "./game-text";
+import type { RichView } from "./rich-view";
 import { InventoryButton } from "./inventory-button";
 import { SlotGlyph } from "./slot-glyph";
 
@@ -231,6 +232,15 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const activeSlotName = s ? slotLabel[s.slot] : "";
     const count = list.value.length;
     const hideCount = hideList.value.length;
+    // Plain copies for props of child components: `part.hide.rich` in JSX is a store prop that
+    // keeps the value of the slot that was shown first when the slot tab changes (the text and the
+    // badge of another slot's hide appeared next to the effects of this one).
+    const skillKind = part?.skill?.kind ?? "text";
+    const skillRich = part?.skill?.rich as RichView; // only used where part.skill exists
+    const hideKind = part?.hide?.kind ?? "text";
+    const hideRich = part?.hide?.rich as RichView; // only used where part.hide exists
+    const hideIcons = part?.hide ? [...part.hide.icons] : [];
+    const rowKey = `${s?.slot}:${s?.id}`;
     const hideBonusText = part?.hide ? p1(part.hide.statBonus) : "";
     const hp = res.value.hp ?? 0;
     const hpHide = res.value.hideStats?.[HP_AFFIX] ?? 0;
@@ -569,14 +579,15 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                     <span class="text-muted-foreground text-xs font-medium">
                       {t("armor.skill@@Part effect")}
                     </span>
-                    <KindBadge kind={part.skill.kind} />
+                    <KindBadge key={`${rowKey}:skill`} kind={skillKind} />
                   </div>
                   <div class="flex min-w-0 flex-col gap-1">
                     {part.skill.name && (
                       <span class="text-sm font-medium">{part.skill.name}</span>
                     )}
                     <GameText
-                      view={part.skill.rich}
+                      key={`${rowKey}:skill`}
+                      view={skillRich}
                       class="text-muted-foreground text-sm"
                     />
                     {effectList(part.skill.effects)}
@@ -592,13 +603,18 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                   <span class="text-muted-foreground text-xs font-medium">
                     {t("armor.hide@@Hide")}
                   </span>
-                  {part.hide && <KindBadge kind={part.hide.kind} />}
+                  {part.hide && (
+                    <KindBadge
+                      key={`${rowKey}:${part.hide.id}`}
+                      kind={hideKind}
+                    />
+                  )}
                 </div>
                 {part.hide ? (
                   <div class="flex min-w-0 flex-col gap-1">
                     <div class="flex min-w-0 items-center gap-2">
                       <GameIcon
-                        name={part.hide.icons}
+                        name={hideIcons}
                         alt={part.hide.name}
                         class={cn("size-7 shrink-0", ICON_BOX)}
                       >
@@ -641,7 +657,8 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                       </div>
                     </div>
                     <GameText
-                      view={part.hide.rich}
+                      key={`${rowKey}:${part.hide.id}`}
+                      view={hideRich}
                       class="text-muted-foreground text-sm"
                     />
                     {part.hide.statBonus > 0 && (

@@ -34,6 +34,7 @@ import {
 } from "./cradle-view";
 import { CustomBonuses, EffectRow, KindBadge } from "./effect-controls";
 import { GameText } from "./game-text";
+import type { RichView } from "./rich-view";
 
 /** Box of an override icon. */
 const ICON_BOX = "bg-muted/60 rounded-sm";
@@ -164,6 +165,11 @@ export const CradlePanel = component$<CradlePanelProps>(
     const v = view.value;
     const c = ctx.value;
     const sv = v?.slots[active.value] ?? null;
+    // plain copies for the child components: `sv.rich` in JSX is a store prop that can keep the
+    // value of the slot tab that was shown before
+    const svKind = sv?.kind ?? "text";
+    const svRich = sv?.rich as RichView; // only used where sv exists
+    const svKey = `${active.value}:${sv?.id}`;
     const count = list.value.length;
     const used = new Set(state.slots.filter(Boolean));
     const usedCount = used.size;
@@ -369,11 +375,12 @@ export const CradlePanel = component$<CradlePanelProps>(
                   <span class="text-muted-foreground text-xs font-medium">
                     {t("cradle.effect@@Effect")}
                   </span>
-                  {!sv.duplicate && <KindBadge kind={sv.kind} />}
+                  {!sv.duplicate && <KindBadge key={svKey} kind={svKind} />}
                 </div>
                 <div class="flex min-w-0 flex-col gap-1">
                   <GameText
-                    view={sv.rich}
+                    key={svKey}
+                    view={svRich}
                     class="text-muted-foreground text-sm"
                   />
                   {sv.duplicate && (
