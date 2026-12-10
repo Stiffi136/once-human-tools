@@ -54,7 +54,8 @@ import {
   type SimProgram,
   type Unit,
 } from "./sim-tree";
-import { ANY_TARGET, countsAgainst, STATUS_OF_KEYWORD, TARGET_STATUSES, type TargetKind, type TargetStatus } from "./target";
+import { ANY_TARGET, countsAgainst, DUMMY_TARGET, STATUS_OF_KEYWORD, TARGET_STATUSES, type TargetKind, type TargetStatus } from "./target";
+import { targetWith, type TargetDelta } from "./deviations";
 
 export type SimMode = "expected" | "random";
 
@@ -135,6 +136,57 @@ export interface SimInput {
    * weapon the fight is the one of older versions (one weapon, one weapon switch at the start).
    */
   loadout?: SimLoadout;
+  /** The skills of the combat deviation that the player casts (missing: none). */
+  skills?: SimSkill[];
+}
+
+/**
+ * When the simulation casts a skill of the combat deviation: as soon as it is ready, before the last
+ * bullet of the magazine (it is fired with the skill's buffs; Finale: its last-bullet bonus), or at
+ * the start of a reload (the hands are busy anyway).
+ */
+export type SkillTiming = "ready" | "lastBullet" | "reload";
+export const SKILL_TIMINGS: SkillTiming[] = ["ready", "lastBullet", "reload"];
+
+/**
+ * A skill of the combat deviation that the player casts (battle skill, ultimate; see
+ * deviations.ts DeviationActive). Plain data.
+ */
+export interface SimSkill {
+  kind: "battle" | "ultimate";
+  /** Cooldown in s with the Activity Rating (0: none). */
+  cd: number;
+  /** Uses before the cooldown; a used one comes back after `cd` (one at a time). */
+  charges: number;
+  /** Deviant Power: ready when it is full; the cast uses it all; it refills by perSecond (from `start`). */
+  energy: { max: number; start: number; perSecond: number } | null;
+  /** Seconds after the cast in which the player cannot shoot. */
+  busy: number;
+  /** Hits on the target: count, attack value per point of Psi Intensity, attack type, element; first hit and spacing (s). */
+  hits: { count: number; attackPerPsi: number; attackType: number; element: number; delay: number; spacing: number } | null;
+  /** Share of the magazine that the cast adds (1 = full). */
+  refill: number;
+  /**
+   * The buff of the skill: seconds, bucket changes on the player, changes of the target's numbers
+   * (`targetDuration` s after the end of the buff), share of hits made weakspot hits.
+   */
+  window: {
+    duration: number;
+    buckets: Partial<Record<ModelBucket, number>>;
+    target: TargetDelta;
+    targetDuration: number;
+    weakspot: number;
+  } | null;
+  /** "auto": the simulation tries the timings and keeps the best. */
+  timing: SkillTiming | "auto";
+}
+
+/** A cast of a deviation skill in the fight. */
+export interface SimCast {
+  at: number;
+  kind: SimSkill["kind"];
+  /** End of its buff (= at without one). */
+  until: number;
 }
 
 /** A weapon of the loadout besides the main weapon (the main weapon is SimInput itself). */
@@ -234,7 +286,8 @@ export interface SimSegment {
 
 /** A status on the target or a buff keyword on the player, from `from` to `to` (s). */
 export interface SimWindow {
-  kind: TargetStatus | "fortress";
+  /** "deviation": the buff of a deviation skill on the player. */
+  kind: TargetStatus | "fortress" | "deviation";
   from: number;
   to: number;
 }
@@ -280,6 +333,8 @@ export interface SourceSplit {
   extra: number;
   /** Own hits of the combat deviation. */
   deviation: number;
+  /** Hits of the deviation skills that the player casts (battle skill, ultimate). */
+  skill: number;
 }
 
 /** Hits of one proc of a hit keyword: `hits` = `count` triggers × `parts` hit parts per trigger. */
@@ -327,6 +382,10 @@ export interface SimResult {
   extraHits: number;
   /** Own hits of the combat deviation in the fight. */
   deviationHits: number;
+  /** Casts of the deviation skills (first run). */
+  casts: SimCast[];
+  /** The timing of each skill of SimInput.skills that the fight used (the best one for "auto"), null without skills. */
+  skillPlan: { kinds: SimSkill["kind"][]; timings: SkillTiming[]; tried: number } | null;
   /**
    * The largest single proc of a "hit" keyword (Shrapnel, Bounce): hits = triggers × parts. null:
    * no such keyword. Mean: the hits of a proc without bonuses (the base count).
@@ -442,7 +501,7 @@ const KEYWORD_EVENT_BASE = 110000000;
 export const keywordEventId = (keywordBuffId: number): number =>
   1000000 + Math.round((keywordBuffId - KEYWORD_EVENT_BASE) / 100000) * 1000;
 
-const emptySplit = (): SourceSplit => ({ weapon: 0, keyword: 0, dot: 0, extra: 0, deviation: 0 });
+const emptySplit = (): SourceSplit => ({ weapon: 0, keyword: 0, dot: 0, extra: 0, deviation: 0, skill: 0 });
 
 interface RunOut {
   total: number;
@@ -455,6 +514,7 @@ interface RunOut {
   procs: number;
   extraHits: number;
   deviationHits: number;
+  casts: SimCast[];
   procHits: ProcHits | null;
   missing: Set<string>;
   /** Seconds with each status on the target. */
@@ -613,7 +673,14 @@ interface Arm extends SimArm {
   kwBuffUntil: number;
   kwTickNext: number;
   insts: BuffInst[];
-  cache: { key: string; weapon: DamageResult; other: DamageResult; critRate: number; count: number } | null;
+  cache: {
+    key: string;
+    weapon: DamageResult;
+    other: DamageResult;
+    critRate: number;
+    count: number;
+    skillHits: (DamageResult["deviation"] | null)[];
+  } | null;
 }
 
 /** A phase with the secondary weapon. */
@@ -648,6 +715,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     procs: 0,
     extraHits: 0,
     deviationHits: 0,
+    casts: [],
     procHits: null,
     missing: new Set(),
     statusTime: {},
@@ -794,26 +862,81 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     return v;
   };
 
-  // damage values: recomputed when the trees, the keywords or the statuses change something
+  // ---- deviation skills: the buffs that run now (bucket changes, target changes, weakspot share)
+  const skills = input.skills ?? [];
+  const skillUntil = skills.map(() => -Infinity);
+  const skillTargetUntil = skills.map(() => -Infinity);
+  let skillVersion = 0;
+  const skillState = () => {
+    const buckets: Partial<Record<ModelBucket, number>> = {};
+    const tgt: TargetDelta = {};
+    let weak = 0;
+    skills.forEach((sk, i) => {
+      const w = sk.window;
+      if (!w) return;
+      if (skillUntil[i] > now) {
+        for (const b in w.buckets) buckets[b as ModelBucket] = (buckets[b as ModelBucket] ?? 0) + (w.buckets[b as ModelBucket] ?? 0);
+        weak = Math.max(weak, w.weakspot);
+      }
+      if (skillTargetUntil[i] > now)
+        for (const k in w.target) tgt[k as keyof TargetDelta] = (tgt[k as keyof TargetDelta] ?? 0) + (w.target[k as keyof TargetDelta] ?? 0);
+    });
+    return { buckets, target: tgt, weak };
+  };
+  /** Weakspot share of the hits at this moment (a skill can make every hit a weakspot hit). */
+  let weakNow = s.weakspotRate;
+
+  // damage values: recomputed when the trees, the keywords, the statuses or the skill buffs change something
   const values = (arm: Arm) => {
     const flags = kwStatuses.map((st) => (statusOn(st) ? 1 : 0)).join("");
-    const key = `${rt.version}/${kwVersion}/${flags}`;
+    const key = `${rt.version}/${kwVersion}/${flags}/${skillVersion}`;
     if (arm.cache?.key === key) return arm.cache;
     const buff = buffValues(arm);
     const st = kwStatuses.length
       ? (Object.fromEntries(kwStatuses.map((x) => [x, statusOn(x) ? 1 : 0])) as Partial<Record<TargetStatus, number>>)
       : undefined;
-    const dw = bucketDeltas(rt, input.program.attrInit, true, target);
+    const sk = skillState();
+    weakNow = Math.max(s.weakspotRate, sk.weak);
+    const withSkills = (d: Partial<Record<ModelBucket, number>>) => {
+      if (!skills.length) return d;
+      const out = { ...d };
+      for (const b in sk.buckets) out[b as ModelBucket] = (out[b as ModelBucket] ?? 0) + (sk.buckets[b as ModelBucket] ?? 0);
+      return out;
+    };
+    const base: DamageInput = skills.length
+      ? {
+          ...arm.base,
+          weakspotHitRate: weakNow,
+          target: targetWith(arm.base.target ?? DUMMY_TARGET, sk.target),
+        }
+      : arm.base;
+    const dw = withSkills(bucketDeltas(rt, input.program.attrInit, true, target));
     const caps = [...(input.limits ?? []), ...rt.attrLimits("self")];
-    const wIn = inputWith(arm.base, dw, buff, st, caps);
+    const wIn = inputWith(base, dw, buff, st, caps);
     const weapon = computeDamage(wIn);
     const hasWeaponOnly = rt.attrChanges("self", true).length !== rt.attrChanges("self", false).length;
     const oIn = hasWeaponOnly
-      ? inputWith(arm.base, bucketDeltas(rt, input.program.attrInit, false, target), buff, st, caps)
+      ? inputWith(base, withSkills(bucketDeltas(rt, input.program.attrInit, false, target)), buff, st, caps)
       : wIn;
     const other = hasWeaponOnly ? computeDamage(oIn) : weapon;
     const count = oIn.keyword ? Math.max(1, Math.round(oIn.keyword.params.count + oIn.keyword.bonuses.count)) : 1;
-    arm.cache = { key, weapon, other, critRate: Math.min(1, Math.max(0, wIn.critRate)), count };
+    // hits of the deviation skills with the values of this moment (the player's bonuses)
+    const skillHits = skills.map((x) =>
+      x.hits
+        ? computeDamage({
+            ...oIn,
+            keyword: null,
+            deviation: {
+              attackPerPsi: x.hits.attackPerPsi,
+              attackType: x.hits.attackType,
+              element: x.hits.element,
+              interval: 1,
+              weakspot: weakNow,
+            },
+          }).deviation
+        : null,
+    );
+    arm.cache = { key, weapon, other, critRate: Math.min(1, Math.max(0, wIn.critRate)), count, skillHits };
     return arm.cache;
   };
 
@@ -856,7 +979,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       const baseHits = Math.min(hits, baseCount);
       for (let i = 0; i < hits; i++) {
         const crit = k.hit.critRate > 0 && streams.chance("kwcrit", k.hit.critRate);
-        const weak = kwp.kind === "hit" && streams.chance("kwweak", s.weakspotRate);
+        const weak = kwp.kind === "hit" && streams.chance("kwweak", weakNow);
         const dmg = s.mode === "random" ? keywordHit(k.hit, crit, weak) : k.perTick;
         deal(i < baseHits ? "keyword" : "extra", dmg, arm);
         rt.emit({
@@ -948,7 +1071,9 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       const on =
         kind === "fortress"
           ? arms.some((a) => a.kwp?.id === "fortress" && a.kwBuffUntil > now)
-          : statusOn(kind);
+          : kind === "deviation"
+            ? false
+            : statusOn(kind);
       const w = openWindow.get(kind);
       if (on && !w) {
         const nw = { kind, from: Math.max(0, now - sampleStep / 2), to: duration };
@@ -1001,10 +1126,118 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     timers.add(dev.interval / 2, devHit);
   }
 
+  // ---- deviation skills that the player casts: charges and cooldowns, Deviant Power, busy hands,
+  // hits (attack events of the player: the trees see them as hits), refill, buff windows
+  const timings: SkillTiming[] = skills.map((x) => (x.timing === "auto" ? "ready" : x.timing));
+  const charges = skills.map((x) => Math.max(1, x.charges));
+  const recharging = skills.map(() => false);
+  const power = skills.map((x) => (x.energy ? Math.min(x.energy.max, Math.max(0, x.energy.start)) : 0));
+  const powerAt = skills.map(() => 0);
+  let busyUntil = -Infinity;
+  const powerNow = (i: number) => {
+    const e = skills[i].energy!;
+    power[i] = Math.min(e.max, power[i] + Math.max(0, now - powerAt[i]) * Math.max(0, e.perSecond));
+    powerAt[i] = now;
+    return power[i];
+  };
+  const skillReady = (i: number) =>
+    now >= busyUntil && (skills[i].energy ? powerNow(i) >= skills[i].energy!.max - 1e-9 : charges[i] > 0);
+  const recharge = (i: number) => {
+    const sk = skills[i];
+    if (recharging[i] || charges[i] >= Math.max(1, sk.charges) || !(sk.cd > 0)) {
+      if (!(sk.cd > 0)) charges[i] = Math.max(1, sk.charges);
+      return;
+    }
+    recharging[i] = true;
+    timers.add(now + sk.cd, () => {
+      recharging[i] = false;
+      charges[i]++;
+      recharge(i);
+    });
+  };
+  const cast = (i: number) => {
+    const sk = skills[i];
+    if (sk.energy) {
+      powerNow(i);
+      power[i] = 0;
+    } else {
+      charges[i]--;
+      recharge(i);
+    }
+    const arm = handArm();
+    busyUntil = now + Math.max(0, sk.busy);
+    nextShot = Math.max(nextShot, busyUntil);
+    const w = sk.window;
+    out.casts.push({ at: now, kind: sk.kind, until: w ? now + w.duration : now });
+    if (w) {
+      skillUntil[i] = now + w.duration;
+      skillTargetUntil[i] = now + w.duration + w.targetDuration;
+      if (w.duration > 0) out.windows.push({ kind: "deviation", from: Math.max(0, now), to: Math.min(duration, now + w.duration) });
+      skillVersion++;
+      timers.add(skillUntil[i], () => skillVersion++);
+      if (skillTargetUntil[i] > skillUntil[i]) timers.add(skillTargetUntil[i], () => skillVersion++);
+    }
+    if (sk.refill > 0 && !arm.melee) {
+      const before = arm.clip;
+      arm.clip = Math.min(arm.magazine, arm.clip + Math.ceil(sk.refill * arm.magazine));
+      if (arm.clip > before) {
+        // a full magazine ends a reload in progress
+        if (arm.reload && arm.clip >= arm.magazine) arm.reload = 0;
+        rt.emit({ kind: "property", name: "cur_clip_left" });
+      }
+    }
+    const h = sk.hits;
+    if (h) {
+      for (let k = 0; k < h.count; k++) {
+        timers.add(now + h.delay + k * h.spacing, () => {
+          const v = values(handArm());
+          const r = v.skillHits[i];
+          if (!r) return;
+          const weak = streams.chance("skillweak", weakNow);
+          const crit = r.hit.critRate > 0 && streams.chance("skillcrit", r.hit.critRate);
+          const dmg = s.mode === "random" ? keywordHit(r.hit, crit, weak) : r.average;
+          deal("skill", dmg, null);
+          rt.emit({
+            kind: "attack",
+            attacker: "self",
+            victim: "enemy",
+            weak,
+            crit,
+            keyword: 0,
+            formula: h.attackType,
+            damage: dmg,
+            falloff: 1,
+          });
+        });
+      }
+    }
+  };
+  /** Cast the skills whose moment has come ("ready", "lastBullet", "reload"). */
+  const trySkills = (moment: "shot" | "reload", arm: Arm) => {
+    for (let i = 0; i < skills.length; i++) {
+      const tm = timings[i];
+      const fits =
+        tm === "ready" ||
+        (tm === "lastBullet" && moment === "shot" && arm.clip === 1) ||
+        (tm === "reload" && moment === "reload");
+      if (fits && skillReady(i)) cast(i);
+    }
+  };
+
   // ---- ammunition and reloads
   let nextShot = 0;
   let reloadSeq = 0;
   const startReload = (arm: Arm, delay: number) => {
+    if (skills.length && !arm.melee) {
+      now += delay; // the moment the reload begins
+      trySkills("reload", arm);
+      now -= delay;
+      // a skill refilled the magazine: no reload
+      if (arm.clip >= arm.magazine) {
+        nextShot = Math.max(now + delay, busyUntil);
+        return;
+      }
+    }
     const token = ++reloadSeq;
     arm.reload = token;
     const done = now + delay + Math.max(0, arm.base.reloadSeconds);
@@ -1092,7 +1325,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     if (hit) {
       out.hits++;
       const cur = values(arm).weapon; // the shot events may have changed values
-      const weak = streams.chance("weak", s.weakspotRate);
+      const weak = streams.chance("weak", weakNow);
       const critRate = values(arm).critRate;
       let crit = false;
       let dmg = 0;
@@ -1172,6 +1405,11 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
         switchTo(sec);
         return;
       }
+    }
+    if (skills.length && !arm.melee) {
+      trySkills("shot", arm);
+      // the cast keeps the hands busy: shoot afterwards
+      if (nextShot > now + 1e-9) return;
     }
     if (arm.clip > 0) shoot(arm);
     // empty magazine without a reload (ammunition taken by a tree, or back from a switch): reload now
@@ -1431,6 +1669,46 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
   };
   let plan: SwapPlan | null = null;
   let planResult: SimPlanResult | null = null;
+  // the deviation skills: try the timings of the "auto" ones (expected values, one run each) with the
+  // user's plan of the switches (or only the main weapon) and keep the best; then the plan search
+  let skillPlan: SimResult["skillPlan"] = null;
+  if (inp.skills?.length) {
+    const auto = inp.skills.map((x, i) => (x.timing === "auto" ? i : -1)).filter((i) => i >= 0);
+    const fixed = inp.skills.map((x) => (x.timing === "auto" ? "ready" : x.timing));
+    let best = fixed;
+    let tried = 0;
+    if (auto.length) {
+      const exp: SimSettings = { ...s, mode: "expected", runs: 1 };
+      const trialPlan = inp.loadout
+        ? inp.loadout.plan.mode === "manual"
+          ? cleanPlan(inp.loadout.plan.plan)
+          : MAIN_ONLY
+        : null;
+      let bestTotal = -Infinity;
+      const combos: SkillTiming[][] = [];
+      const walk = (k: number, cur: SkillTiming[]) => {
+        if (k === auto.length) return void combos.push([...cur]);
+        for (const tm of SKILL_TIMINGS) {
+          cur[auto[k]] = tm;
+          walk(k + 1, cur);
+        }
+      };
+      walk(0, [...fixed]);
+      for (const c of combos) {
+        const trial: SimInput = { ...inp, skills: inp.skills.map((x, i) => ({ ...x, timing: c[i] })) };
+        const total = runOnce(trial, exp, exp.seed, trialPlan).total;
+        tried++;
+        // a timing must be better by 0.01 % (ties keep the earlier, simpler one: "ready")
+        if (total > bestTotal * 1.0001 || bestTotal === -Infinity) {
+          bestTotal = total;
+          best = c;
+        }
+        yield { phase: "plans", done: tried, total: combos.length };
+      }
+    }
+    inp.skills = inp.skills.map((x, i) => ({ ...x, timing: best[i] }));
+    skillPlan = { kinds: inp.skills.map((x) => x.kind), timings: best, tried };
+  }
   const runProgress = { done: 0, total: s.runs * (inp.loadout ? 2 : 1) };
   if (inp.loadout) {
     const ts = typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -1513,6 +1791,8 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
     procs: mean((o) => o.procs),
     extraHits: mean((o) => o.extraHits),
     deviationHits: mean((o) => o.deviationHits),
+    casts: outs[0].casts,
+    skillPlan,
     procHits: mergeProcHits(outs.map((o) => o.procHits)),
     runs: n,
     dpsStd: Math.sqrt(variance),

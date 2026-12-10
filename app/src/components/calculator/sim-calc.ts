@@ -803,6 +803,7 @@ export async function simPlan(
     muted: [...muted],
     watch,
     ...(staticCaps.length ? { limits: staticCaps } : {}),
+    ...(devResult?.skills.length ? { skills: devResult.skills } : {}),
   };
   const boundRoots = candidates
     .filter((x) => x.bound && roots.includes(x.root))
