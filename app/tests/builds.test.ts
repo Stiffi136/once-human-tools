@@ -15,6 +15,7 @@ import {
   cloneBuild,
   defaultBuild,
   defaultCurrent,
+  defaultLoadout,
   duplicateBuild,
   exportJson,
   inInventory,
@@ -28,6 +29,8 @@ import {
   parseImport,
   removeBuild,
   removeInventoryItem,
+  restoreLoadout,
+  secondaryModSlot,
   renameBuild,
   restoreBuild,
   sameBuild,
@@ -208,6 +211,96 @@ describe("build data", () => {
     });
     expect(b.armor.slots).toHaveLength(6);
     expect(b.armor.custom).toEqual({});
+  });
+});
+
+describe("secondary and melee weapon (loadout)", () => {
+  it("gives older builds both weapons switched off and the automatic plan", () => {
+    const old = JSON.parse(JSON.stringify(sample())) as Record<string, unknown>;
+    delete old.loadout;
+    const b = restoreBuild(old);
+    expect(b.loadout).toEqual(defaultLoadout());
+    expect(b.loadout.secondary.use).toBe(false);
+    expect(b.loadout.melee.use).toBe(false);
+    expect(b.loadout.plan.mode).toBe("auto");
+    // everything else stays
+    expect({ ...b, loadout: undefined }).toEqual({
+      ...sample(),
+      loadout: undefined,
+    });
+  });
+
+  it("restores the weapons, the secondary's mod and the plan", () => {
+    const b = defaultBuild();
+    b.loadout.secondary = {
+      use: true,
+      weaponId: "13521401",
+      tier: 4,
+      star: 2,
+      mods: [
+        {
+          ...b.loadout.secondary.mods[0],
+          code: "2400059",
+          level: 10,
+          shiny: true,
+        },
+      ],
+    };
+    b.loadout.melee = { use: true, weaponId: "13931301", tier: 3, star: 5 };
+    b.loadout.plan = {
+      ...b.loadout.plan,
+      mode: "manual",
+      refreshBelow: "",
+      onEmpty: true,
+    };
+    expect(restoreBuild(JSON.parse(JSON.stringify(b)))).toEqual(b);
+    // broken parts get defaults; the secondary has one mod slot, the weapon slot
+    const r = restoreLoadout({
+      secondary: {
+        use: "yes",
+        weaponId: 5,
+        tier: 99,
+        mods: [{ slot: "helmet", code: "1" }],
+      },
+      melee: { use: true, weaponId: "x", star: -3 },
+      plan: { mode: "other", openShots: 2, untilStatus: "no" },
+    });
+    expect(r.secondary).toMatchObject({ use: false, weaponId: null, tier: 9 });
+    expect(r.secondary.mods).toEqual(secondaryModSlot());
+    expect(r.melee).toEqual({ use: true, weaponId: "x", tier: 5, star: 1 });
+    expect(r.plan).toMatchObject({
+      mode: "auto",
+      openShots: "2",
+      untilStatus: true,
+    });
+  });
+
+  it("adds the secondary weapon, its mod and the melee weapon to the inventory", () => {
+    const b = defaultBuild();
+    b.loadout.secondary.weaponId = "13521401";
+    b.loadout.secondary.mods[0].code = "2400059";
+    b.loadout.melee.weaponId = "13931301";
+    expect(buildItems(b)).toEqual([
+      { kind: "weapon", weaponId: "13521401", tier: 5, star: 1 },
+      { kind: "melee", weaponId: "13931301", tier: 5, star: 1 },
+      { kind: "mod", code: "2400059", level: 17, shiny: false },
+    ]);
+    expect(isEmptyBuild(b)).toBe(false);
+    const melee = {
+      kind: "melee" as const,
+      weaponId: "13931301",
+      tier: 5,
+      star: 1,
+    };
+    expect(inventoryKey(melee)).toBe("melee:13931301:5:1");
+    const r = addInventoryItem([], melee, counter());
+    const store = new Map<string, string>();
+    const kv = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    saveInventory(kv, r.list);
+    expect(loadInventory(kv)).toEqual(r.list);
   });
 });
 

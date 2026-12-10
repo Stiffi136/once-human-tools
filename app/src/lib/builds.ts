@@ -5,8 +5,9 @@
  * A build is everything the calculator needs: the weapon (tier, stars), the mods of the 7
  * slots, the 6 armor parts (with their hides), the cradle overrides, the effect settings,
  * the manual bonuses and the target. It is plain JSON. Fields added later (hides, cradle,
- * simulation, target) are optional in stored data: older builds get the defaults (the
- * default target is the training dummy of older versions, so their numbers stay the same).
+ * simulation, target, loadout) are optional in stored data: older builds get the defaults (the
+ * default target is the training dummy of older versions, and the secondary and melee weapon
+ * are off, so their numbers stay the same).
  * Removed fields are ignored (sim.view: the result always shows the simulation now).
  *
  * localStorage keys (the number is the format version of that key):
@@ -340,6 +341,100 @@ export function restoreTarget(raw: unknown): TargetState {
   return out;
 }
 
+/**
+ * The plan of the weapon switches (see lib/simulation.ts SwapPlan): "auto" lets the simulation
+ * search the best plan; "manual" uses the numbers below (strings as typed).
+ */
+export interface SwapPlanState {
+  mode: "auto" | "manual";
+  /** Heavy attacks of the melee weapon before the fight. */
+  meleeHeavies: string;
+  /** Shots of the secondary weapon at the start (0: start with the main weapon). */
+  openShots: string;
+  /** A phase with the secondary ends when its keyword's status is on the target. */
+  untilStatus: boolean;
+  /** Again with the secondary when the status ends in less than x s; empty = never. */
+  refreshBelow: string;
+  /** Shots per phase (with untilStatus: at most). */
+  refreshShots: string;
+  /** With an empty main magazine: the secondary's magazine first, then reload. */
+  onEmpty: boolean;
+}
+
+export const DEFAULT_SWAP_PLAN: SwapPlanState = {
+  mode: "auto",
+  meleeHeavies: "1",
+  openShots: "1",
+  untilStatus: true,
+  refreshBelow: "1",
+  refreshShots: "3",
+  onEmpty: false,
+};
+
+/** A second ranged weapon with its own weapon mod (one mod slot "weapon"). */
+export interface SecondaryState {
+  use: boolean;
+  weaponId: string | null;
+  tier: number;
+  star: number;
+  mods: ModSlotState[];
+}
+
+export interface MeleeState {
+  use: boolean;
+  /** MeleeWeapon.id (blueprint number), null = none. */
+  weaponId: string | null;
+  tier: number;
+  star: number;
+}
+
+/**
+ * Secondary and melee weapon of a build and the plan of the switches. Added later: older builds
+ * get both switched off (their numbers stay the same).
+ */
+export interface LoadoutState {
+  secondary: SecondaryState;
+  melee: MeleeState;
+  plan: SwapPlanState;
+}
+
+export const secondaryModSlot = (): ModSlotState[] => [
+  { slot: "weapon", code: null, level: MAX_MOD_LEVEL, shiny: false, effects: {}, custom: [] },
+];
+
+export const defaultLoadout = (): LoadoutState => ({
+  secondary: { use: false, weaponId: null, tier: 5, star: 1, mods: secondaryModSlot() },
+  melee: { use: false, weaponId: null, tier: 5, star: 1 },
+  plan: { ...DEFAULT_SWAP_PLAN },
+});
+
+/** Restore the loadout (missing in builds of older versions: no secondary, no melee). */
+export function restoreLoadout(raw: unknown): LoadoutState {
+  const out = defaultLoadout();
+  if (!isObject(raw)) return out;
+  const sec = isObject(raw.secondary) ? raw.secondary : {};
+  out.secondary.use = sec.use === true;
+  out.secondary.weaponId = typeof sec.weaponId === "string" && sec.weaponId ? sec.weaponId : null;
+  out.secondary.tier = clampInt(sec.tier, 1, 9, 5);
+  out.secondary.star = clampInt(sec.star, 1, 9, 1);
+  out.secondary.mods = restoreSlots(sec.mods).filter((x) => x.slot === "weapon");
+  const mel = isObject(raw.melee) ? raw.melee : {};
+  out.melee.use = mel.use === true;
+  out.melee.weaponId = typeof mel.weaponId === "string" && mel.weaponId ? mel.weaponId : null;
+  out.melee.tier = clampInt(mel.tier, 1, 9, 5);
+  out.melee.star = clampInt(mel.star, 1, 9, 1);
+  const p = isObject(raw.plan) ? raw.plan : {};
+  if (p.mode === "manual" || p.mode === "auto") out.plan.mode = p.mode;
+  for (const k of ["meleeHeavies", "openShots", "refreshBelow", "refreshShots"] as const) {
+    const v = p[k];
+    if (typeof v === "string") out.plan[k] = v;
+    else if (typeof v === "number" && Number.isFinite(v)) out.plan[k] = String(v);
+  }
+  if (typeof p.untilStatus === "boolean") out.plan.untilStatus = p.untilStatus;
+  if (typeof p.onEmpty === "boolean") out.plan.onEmpty = p.onEmpty;
+  return out;
+}
+
 /** Everything of one build. Plain JSON. */
 export interface BuildData {
   /** Weapon blueprint number, null = no weapon. */
@@ -356,6 +451,8 @@ export interface BuildData {
   sim: SimSettingsState;
   /** The target (added later: older builds get the training dummy). */
   target: TargetState;
+  /** Secondary and melee weapon, plan of the switches (added later: older builds get both off). */
+  loadout: LoadoutState;
 }
 
 export const defaultBuild = (): BuildData => ({
@@ -368,6 +465,7 @@ export const defaultBuild = (): BuildData => ({
   cradle: defaultCradleState(),
   sim: { ...DEFAULT_SIM },
   target: defaultTarget(),
+  loadout: defaultLoadout(),
 });
 
 /** A complete, independent build from stored or imported data (broken parts get defaults). */
@@ -383,6 +481,7 @@ export function restoreBuild(raw: unknown): BuildData {
   out.cradle = restoreCradleState(raw.cradle);
   out.sim = restoreSim(raw.sim);
   out.target = restoreTarget(raw.target);
+  out.loadout = restoreLoadout(raw.loadout);
   return out;
 }
 
@@ -396,6 +495,8 @@ export const sameBuild = (a: BuildData, b: BuildData): boolean =>
 /** Whether a build has no weapon, no mod, no armor part and no cradle override (bonuses do not count). */
 export const isEmptyBuild = (b: BuildData): boolean =>
   !b.weaponId &&
+  !b.loadout.secondary.weaponId &&
+  !b.loadout.melee.weaponId &&
   b.mods.every((m) => !m.code) &&
   b.armor.slots.every((s) => !s.id) &&
   b.cradle.slots.every((s) => !s);
@@ -540,6 +641,14 @@ export interface WeaponItem extends InventoryBase {
   star: number;
 }
 
+/** A melee weapon (MeleeWeapon.id). */
+export interface MeleeItem extends InventoryBase {
+  kind: "melee";
+  weaponId: string;
+  tier: number;
+  star: number;
+}
+
 export interface ModItem extends InventoryBase {
   kind: "mod";
   code: string;
@@ -557,11 +666,12 @@ export interface ArmorItem extends InventoryBase {
   hide?: string;
 }
 
-export type InventoryItem = WeaponItem | ModItem | ArmorItem;
+export type InventoryItem = WeaponItem | MeleeItem | ModItem | ArmorItem;
 
 /** An item without id and note: what is added to the inventory. */
 export type NewInventoryItem =
   | Omit<WeaponItem, "id" | "note">
+  | Omit<MeleeItem, "id" | "note">
   | Omit<ModItem, "id" | "note">
   | Omit<ArmorItem, "id" | "note">;
 
@@ -570,6 +680,8 @@ export function inventoryKey(i: NewInventoryItem): string {
   switch (i.kind) {
     case "weapon":
       return `weapon:${i.weaponId}:${i.tier}:${i.star}`;
+    case "melee":
+      return `melee:${i.weaponId}:${i.tier}:${i.star}`;
     case "mod":
       return `mod:${i.code}:${i.level}:${i.shiny ? 1 : 0}`;
     case "armor":
@@ -584,6 +696,14 @@ function restoreItem(r: unknown, id: IdSource): InventoryItem | null {
     return {
       ...base,
       kind: "weapon",
+      weaponId: r.weaponId,
+      tier: clampInt(r.tier, 1, 9, 5),
+      star: clampInt(r.star, 1, 9, 1),
+    };
+  if (r.kind === "melee" && typeof r.weaponId === "string")
+    return {
+      ...base,
+      kind: "melee",
       weaponId: r.weaponId,
       tier: clampInt(r.tier, 1, 9, 5),
       star: clampInt(r.star, 1, 9, 1),
@@ -638,11 +758,19 @@ export function addInventoryItem(
   return { list: [...list, { ...item, id: freshId(id, list), note: "" } as InventoryItem], added: true };
 }
 
-/** The weapon, the mods and the armor parts (with their hides) of a build as inventory items. */
+/**
+ * The weapons (main, secondary, melee), the mods and the armor parts (with their hides) of a build
+ * as inventory items.
+ */
 export function buildItems(b: BuildData): NewInventoryItem[] {
   const out: NewInventoryItem[] = [];
   if (b.weaponId) out.push({ kind: "weapon", weaponId: b.weaponId, tier: b.tier, star: b.star });
-  for (const m of b.mods) if (m.code) out.push({ kind: "mod", code: m.code, level: m.level, shiny: m.shiny });
+  const sec = b.loadout.secondary;
+  if (sec.weaponId) out.push({ kind: "weapon", weaponId: sec.weaponId, tier: sec.tier, star: sec.star });
+  const mel = b.loadout.melee;
+  if (mel.weaponId) out.push({ kind: "melee", weaponId: mel.weaponId, tier: mel.tier, star: mel.star });
+  for (const m of [...b.mods, ...sec.mods])
+    if (m.code) out.push({ kind: "mod", code: m.code, level: m.level, shiny: m.shiny });
   for (const s of b.armor.slots)
     if (s.id)
       out.push({ kind: "armor", partId: s.id, tier: s.tier, star: s.star, ...(s.hide ? { hide: s.hide } : {}) });
