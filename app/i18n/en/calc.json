@@ -368,6 +368,7 @@
     "sim": {
       "averageBecause": "Average values, because: {{list}}",
       "avgLine2": "without special mechanics",
+      "battleSkill": "Battle skill",
       "bentAxis": "The axis is not linear above {{kneeText}}: heights there only show the order of the bars. The values of the highest bars are written on them.",
       "chart": "DPS over time",
       "counts": "{{shots}} shots, {{procs}} keyword triggers, {{extra}} extra hits, {{reloads}} reloads in {{secs}} s.",
@@ -413,6 +414,11 @@
       "scaleLinear": "Linear",
       "scaleLinearHint": "The axis goes up to the highest bar. Equal heights are equal values.",
       "settings": "Simulation settings",
+      "skill": "Deviation skills",
+      "skillBuff": "Buff of a deviation skill",
+      "skillPlan": "Timing: {{skillPlanText}}",
+      "skillPlanAuto": "Best timing: {{skillPlanText}}",
+      "skillTimeline": "Deviation skills",
       "st": {
         "average": "Average",
         "missing": "Not modelled",
@@ -421,8 +427,14 @@
       },
       "stackHint": "mean / highest value per second",
       "stacks": "Stacks over time",
+      "timing": {
+        "lastBullet": "before the last bullet",
+        "ready": "as soon as ready",
+        "reload": "at a reload"
+      },
       "totalDamage": "Total damage",
       "totalHint": "Damage of the whole fight (all sources), in the duration of the simulation settings.",
+      "ultimate": "Ultimate",
       "unavailable": "The simulation needs the keyword data, which could not be read: these are the averages without special mechanics.",
       "weakspotRate": "Weakspot hits"
     },

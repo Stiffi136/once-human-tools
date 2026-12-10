@@ -31,6 +31,7 @@ const WINDOW_COLOUR: Record<SimWindow["kind"], string> = {
   vortex: "fill-cyan-300 bg-cyan-300",
   frozen: "fill-cyan-100 bg-cyan-100",
   tearer: "fill-red-800 bg-red-800",
+  deviation: "fill-pink-300 bg-pink-300",
 };
 
 export interface SimResultProps {
@@ -53,6 +54,7 @@ const SOURCES: (keyof SourceSplit)[] = [
   "dot",
   "extra",
   "deviation",
+  "skill",
 ];
 
 /** Colours of the sources (bar, legend). */
@@ -62,6 +64,7 @@ const COLOUR: Record<keyof SourceSplit, string> = {
   dot: "fill-rose-400 bg-rose-400",
   extra: "fill-violet-400 bg-violet-400",
   deviation: "fill-teal-400 bg-teal-400",
+  skill: "fill-pink-400 bg-pink-400",
 };
 
 /** localStorage key of the chart scale (a setting of the page, not of the build). */
@@ -100,7 +103,11 @@ export const SimResult = component$<SimResultProps>((props) => {
   const swap = swapTexts();
   const tl = targetLabeler();
   const windowName = (k: SimWindow["kind"]) =>
-    k === "fortress" ? t("calc.swap.fortress@@Fortress Warfare") : tl.status[k];
+    k === "fortress"
+      ? t("calc.swap.fortress@@Fortress Warfare")
+      : k === "deviation"
+        ? t("calc.sim.skillBuff@@Buff of a deviation skill")
+        : tl.status[k];
   const armName = (k: ArmKey) => sim?.armNames?.[k] || swap.arm(k);
 
   const sourceName = (k: keyof SourceSplit) =>
@@ -112,7 +119,9 @@ export const SimResult = component$<SimResultProps>((props) => {
           ? t("calc.sim.dot@@Damage over time")
           : k === "deviation"
             ? t("calc.sim.deviation@@Combat deviation")
-            : t("calc.sim.extra@@Extra triggers");
+            : k === "skill"
+              ? t("calc.sim.skill@@Deviation skills")
+              : t("calc.sim.extra@@Extra triggers");
 
   const statusLabel = (x: SimStatus) =>
     x === "simulated"
@@ -222,8 +231,31 @@ export const SimResult = component$<SimResultProps>((props) => {
         W
       : 0;
   const windowKinds = sim
-    ? [...new Set(sim.windows.map((x) => x.kind))]
+    ? [...new Set(sim.windows.map((x) => x.kind))].filter(
+        (k) => k !== "deviation",
+      )
     : ([] as SimWindow["kind"][]);
+  // casts of the deviation skills and the windows of their buffs
+  const casts = sim?.casts ?? [];
+  const skillWindows = sim
+    ? sim.windows.filter((w) => w.kind === "deviation")
+    : [];
+  const battleName = t("calc.sim.battleSkill@@Battle skill");
+  const ultimateName = t("calc.sim.ultimate@@Ultimate");
+  const timingName = (x: string) =>
+    x === "lastBullet"
+      ? t("calc.sim.timing.lastBullet@@before the last bullet")
+      : x === "reload"
+        ? t("calc.sim.timing.reload@@at a reload")
+        : t("calc.sim.timing.ready@@as soon as ready");
+  const skillPlanText = sim?.skillPlan
+    ? sim.skillPlan.timings
+        .map(
+          (tm, i) =>
+            `${sim.skillPlan?.kinds[i] === "ultimate" ? ultimateName : battleName}: ${timingName(tm)}`,
+        )
+        .join(" · ")
+    : "";
   const resetText = (r: { id: number; before: number; after: number }[]) =>
     r
       .map(
@@ -509,6 +541,83 @@ export const SimResult = component$<SimResultProps>((props) => {
                   "calc.sim.bentAxis@@The axis is not linear above {{kneeText}}: heights there only show the order of the bars. The values of the highest bars are written on them.",
                   { kneeText: kneeText },
                 )}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* deviation skills: casts and the windows of their buffs */}
+        {sim && casts.length > 0 && (
+          <div class="flex flex-col gap-1" data-sim-skills>
+            <div class="text-muted-foreground text-[11px]">
+              {t("calc.sim.skillTimeline@@Deviation skills")}
+            </div>
+            <svg
+              viewBox={`0 0 ${W} 14`}
+              preserveAspectRatio="none"
+              class="bg-background w-full rounded-md border"
+              style={{ height: "16px" }}
+              role="img"
+              aria-label={t("calc.sim.skillTimeline@@Deviation skills")}
+            >
+              {skillWindows.map((w, i) => (
+                <rect
+                  key={`sw${i}`}
+                  x={sx(w.from)}
+                  y={8}
+                  width={Math.max(0.3, sx(w.to) - sx(w.from))}
+                  height={5}
+                  class={WINDOW_COLOUR.deviation.split(" ")[0]}
+                >
+                  <title>{`${windowName("deviation")}: ${n1(w.from)}–${n1(w.to)} s`}</title>
+                </rect>
+              ))}
+              {casts
+                .filter((c) => c.at >= 0)
+                .map((c, i) => (
+                  <rect
+                    key={`cast${i}`}
+                    x={Math.max(0, sx(c.at) - 1.5)}
+                    y={1}
+                    width={3}
+                    height={6}
+                    data-sim-cast={c.kind}
+                    class={
+                      c.kind === "ultimate" ? "fill-pink-200" : "fill-pink-500"
+                    }
+                  >
+                    <title>{`${c.kind === "ultimate" ? ultimateName : battleName}: ${n1(c.at)} s`}</title>
+                  </rect>
+                ))}
+            </svg>
+            <div class="text-muted-foreground flex flex-wrap items-center gap-x-3 text-[11px]">
+              <span class="flex items-center gap-1">
+                <span class="inline-block h-2 w-1 rounded-xs bg-pink-500" />
+                {battleName}
+              </span>
+              <span class="flex items-center gap-1">
+                <span class="inline-block h-2 w-1 rounded-xs bg-pink-200" />
+                {ultimateName}
+              </span>
+              {skillWindows.length > 0 && (
+                <span class="flex items-center gap-1">
+                  <span class="inline-block h-1.5 w-3 rounded-xs bg-pink-300" />
+                  {windowName("deviation")}
+                </span>
+              )}
+            </div>
+            {skillPlanText && (
+              <p class="text-muted-foreground text-[11px]" data-sim-skill-plan>
+                {sim.skillPlan && sim.skillPlan.tried > 0
+                  ? t(
+                      "calc.sim.skillPlanAuto@@Best timing: {{skillPlanText}}",
+                      {
+                        skillPlanText: skillPlanText,
+                      },
+                    )
+                  : t("calc.sim.skillPlan@@Timing: {{skillPlanText}}", {
+                      skillPlanText: skillPlanText,
+                    })}
               </p>
             )}
           </div>

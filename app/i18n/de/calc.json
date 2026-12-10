@@ -368,6 +368,7 @@
     "sim": {
       "averageBecause": "Durchschnittswerte, weil: {{list}}",
       "avgLine2": "ohne Sondermechaniken",
+      "battleSkill": "Kampffähigkeit",
       "bentAxis": "Die Achse ist über {{kneeText}} nicht linear: Die Höhe zeigt dort nur die Reihenfolge der Balken. Die Werte der höchsten Balken stehen daran.",
       "chart": "DPS über die Zeit",
       "counts": "{{shots}} Schüsse, {{procs}} Stichwort-Auslösungen, {{extra}} Zusatztreffer, {{reloads}}-mal nachgeladen in {{secs}} s.",
@@ -413,6 +414,11 @@
       "scaleLinear": "Linear",
       "scaleLinearHint": "Die Achse reicht bis zum höchsten Balken. Gleiche Höhen sind gleiche Werte.",
       "settings": "Einstellungen der Simulation",
+      "skill": "Abweichungsfähigkeiten",
+      "skillBuff": "Buff einer Abweichungsfähigkeit",
+      "skillPlan": "Zeitpunkt: {{skillPlanText}}",
+      "skillPlanAuto": "Bester Zeitpunkt: {{skillPlanText}}",
+      "skillTimeline": "Abweichungsfähigkeiten",
       "st": {
         "average": "Durchschnitt",
         "missing": "Nicht abgebildet",
@@ -421,8 +427,14 @@
       },
       "stackHint": "Mittelwert / höchster Wert pro Sekunde",
       "stacks": "Stapel über die Zeit",
+      "timing": {
+        "lastBullet": "vor der letzten Kugel",
+        "ready": "sobald bereit",
+        "reload": "beim Nachladen"
+      },
       "totalDamage": "Gesamtschaden",
       "totalHint": "Schaden des ganzen Kampfes (alle Quellen) in der Dauer aus den Simulations-Einstellungen.",
+      "ultimate": "Signaturzug",
       "unavailable": "Die Simulation braucht die Stichwort-Daten, die nicht gelesen werden konnten: Das sind die Mittelwerte ohne Sondermechaniken.",
       "weakspotRate": "Schwachstellentreffer"
     },

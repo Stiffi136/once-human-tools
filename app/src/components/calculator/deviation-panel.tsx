@@ -17,13 +17,16 @@ import {
 } from "../../lib/buff-effects";
 import {
   addInventoryItem,
+  DEVIATION_SKILL_TIMINGS,
   deviationItem,
   inInventory,
+  type DeviationSkillTiming,
   type DeviationItem as OwnedDeviation,
   type InventoryItem,
 } from "../../lib/builds";
 import {
   DEFAULT_HIT_INTERVAL,
+  DEVIATION_ACTIVITY,
   DEVIATION_RATINGS,
   OWN_KEY,
   type TargetDeltaKey,
@@ -112,16 +115,19 @@ export const DeviationPanel = component$<DeviationPanelProps>(
       result.value = track(() => computed.value.result);
     });
 
-    const choose = $((id: string, rating?: number, traits?: string[]) => {
-      const c = ctx.value ?? null;
-      const d = build.deviation;
-      chooseDeviation(c, d, id);
-      if (rating !== undefined) d.rating = rating;
-      if (traits && c) {
-        d.traits = [];
-        for (const x of traits) toggleTrait(c, d, x);
-      }
-    });
+    const choose = $(
+      (id: string, rating?: number, traits?: string[], activity?: number) => {
+        const c = ctx.value ?? null;
+        const d = build.deviation;
+        chooseDeviation(c, d, id);
+        if (rating !== undefined) d.rating = rating;
+        if (activity !== undefined) d.activity = activity;
+        if (traits && c) {
+          d.traits = [];
+          for (const x of traits) toggleTrait(c, d, x);
+        }
+      },
+    );
     const toggle = $((id: string) => {
       const c = ctx.value;
       if (!c) return;
@@ -304,11 +310,16 @@ export const DeviationPanel = component$<DeviationPanelProps>(
       : null;
     const devKey = v ? `${v.id}:${ratingShown}` : "";
     const controlName = v?.controlName ?? "";
+    const activityShown = v ? Number(v.activity) : 5;
+    const hasEnergy = !!v?.playerSkills.some((x) => x.energy && x.use);
+    const powerRegenText = v
+      ? fn(v.powerRegen, { maximumFractionDigits: 2 })
+      : "";
+    const powerFull = state.powerFull !== false;
     // plain copies of the player's skills (keyed by deviation and rating)
     const playerSkills = v
       ? v.playerSkills.map((x) => ({
-          kind: x.kind,
-          name: x.name,
+          ...x,
           rich: { paragraphs: x.rich.paragraphs, tips: x.rich.tips },
         }))
       : [];
@@ -426,6 +437,15 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                   value={ratingShown}
                   onChange$={$((x: number) => {
                     build.deviation.rating = x;
+                  })}
+                />
+                <Segmented
+                  key={`deviation-activity-${v.id}`}
+                  label={t("deviation.activity@@Activity Rating")}
+                  values={DEVIATION_ACTIVITY}
+                  value={activityShown}
+                  onChange$={$((x: number) => {
+                    build.deviation.activity = x;
                   })}
                 />
                 <div class="flex items-center gap-1">
@@ -673,57 +693,303 @@ export const DeviationPanel = component$<DeviationPanelProps>(
               )}
             </div>
 
-            {/* the player's skills with the deviation and the command skill: text only */}
-            {controlRich && (
-              <details class="group" data-deviation-skills>
-                <summary class="text-muted-foreground hover:text-foreground cursor-pointer text-xs font-medium select-none">
-                  {t(
-                    "deviation.playerSkills@@Battle skill, ultimate and command skill (text only)",
-                  )}
-                </summary>
-                <div class="flex flex-col gap-2 pt-1.5">
-                  {playerSkills.map((x) => {
-                    const skillRich = {
-                      paragraphs: x.rich.paragraphs,
-                      tips: x.rich.tips,
-                    };
-                    return (
-                      <div
-                        key={`${devKey}:${x.kind}`}
-                        class="flex flex-col gap-0.5"
-                      >
-                        <span class="text-xs font-medium">
-                          {x.kind === "battle"
-                            ? t("deviation.battleSkill@@Battle skill")
-                            : t("deviation.ultimate@@Ultimate")}
-                          : {x.name}
-                        </span>
-                        <GameText
-                          key={`${devKey}:${x.kind}`}
-                          view={skillRich}
-                          class="text-muted-foreground text-xs"
-                        />
-                      </div>
+            {/* the player's battle skill and ultimate: in the simulation */}
+            {playerSkills.length > 0 && (
+              <div class="flex flex-col gap-2" data-deviation-skills>
+                <SectionHeading>
+                  {t("deviation.skills@@Battle skill and ultimate")}
+                </SectionHeading>
+                {playerSkills.map((x) => {
+                  const skillRich = {
+                    paragraphs: x.rich.paragraphs,
+                    tips: x.rich.tips,
+                  };
+                  const kind = x.kind;
+                  const useOn = !!x.use;
+                  const timingShown = String(x.timing);
+                  const cardKey = `${devKey}:${kind}`;
+                  const kindLabel =
+                    x.label ||
+                    (kind === "battle"
+                      ? t("deviation.battleSkill@@Battle skill")
+                      : t("deviation.ultimate@@Ultimate"));
+                  const keyText = x.defaultKey;
+                  const cdText = fn(x.cd, { maximumFractionDigits: 1 });
+                  const cdUsedText = fn(x.cdUsed, { maximumFractionDigits: 1 });
+                  const busyText = fn(x.busy, { maximumFractionDigits: 2 });
+                  const durText = fn(x.duration, { maximumFractionDigits: 1 });
+                  const perPsiText = fn(x.perPsi * 100, {
+                    maximumFractionDigits: 1,
+                  });
+                  const hitsCount = x.hits;
+                  const charges = x.charges;
+                  const refillText = fn(x.refill * 100, {
+                    maximumFractionDigits: 0,
+                  });
+                  const typeName =
+                    x.attackType === 4
+                      ? t("deviation.type.dot@@Status DMG")
+                      : x.attackType === 2
+                        ? t("deviation.type.remote@@Weapon DMG")
+                        : t("deviation.type.skill@@skill DMG");
+                  const facts: string[] = [];
+                  if (x.energy)
+                    facts.push(
+                      t(
+                        "deviation.skillEnergy@@needs a full Deviant Power bar and uses it all",
+                      ),
                     );
-                  })}
-                  <div class="flex flex-col gap-0.5">
-                    <span class="text-xs font-medium">
-                      {t("deviation.control@@Command skill: {{name}}", {
-                        name: controlName,
-                      })}
-                    </span>
-                    <GameText
-                      key={devKey}
-                      view={controlRich}
-                      class="text-muted-foreground text-xs"
-                    />
+                  else if (x.cd > 0)
+                    facts.push(
+                      charges > 1
+                        ? t(
+                            "deviation.skillCdCharges@@cooldown {{cdText}} s (with your Activity Rating {{cdUsedText}} s), {{charges}} uses",
+                            {
+                              cdText: cdText,
+                              cdUsedText: cdUsedText,
+                              charges: charges,
+                            },
+                          )
+                        : t(
+                            "deviation.skillCd@@cooldown {{cdText}} s (with your Activity Rating {{cdUsedText}} s)",
+                            { cdText: cdText, cdUsedText: cdUsedText },
+                          ),
+                    );
+                  if (x.busy > 0)
+                    facts.push(
+                      t("deviation.skillBusy@@no shooting for {{busyText}} s", {
+                        busyText: busyText,
+                      }),
+                    );
+                  if (hitsCount > 0)
+                    facts.push(
+                      t(
+                        "deviation.skillHits@@{{hitsCount}} hits × {{perPsiText}} % Psi Intensity as {{typeName}}",
+                        {
+                          hitsCount: hitsCount,
+                          perPsiText: perPsiText,
+                          typeName: typeName,
+                        },
+                      ),
+                    );
+                  if (x.duration > 0 && x.effects.some((e) => e.inModel))
+                    facts.push(
+                      t("deviation.skillBuff@@buff {{durText}} s", {
+                        durText: durText,
+                      }),
+                    );
+                  if (x.refill > 0)
+                    facts.push(
+                      t(
+                        "deviation.skillRefill@@loads {{refillText}} % of the magazine",
+                        {
+                          refillText: refillText,
+                        },
+                      ),
+                    );
+                  const effectTexts = x.effects
+                    .filter((e) => e.inModel)
+                    .map((e) =>
+                      e.effect.attr === "non_weak_convert_to_weak_rate"
+                        ? t("deviation.allWeakspot@@every hit on a weakspot")
+                        : e.targetKey
+                          ? `${targetLabel[e.targetKey]} ${p1(-e.value)}`
+                          : `${bucketLabel(e.effect.bucket)} ${pv(e.effect.bucket, e.value)}`,
+                    );
+                  const outside = [
+                    ...new Set(
+                      x.effects
+                        .filter((e) => !e.inModel)
+                        .map((e) => e.attrName),
+                    ),
+                  ];
+                  const counts = hitsCount > 0 || effectTexts.length > 0;
+                  return (
+                    <div
+                      key={cardKey}
+                      data-deviation-skill={kind}
+                      class={cn(
+                        "bg-background/60 flex flex-col gap-1.5 rounded-md border px-3 py-2",
+                        !useOn && "opacity-70",
+                      )}
+                    >
+                      <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span class="text-primary text-xs font-medium tracking-wide uppercase">
+                          {kindLabel}
+                        </span>
+                        <span class="text-sm font-semibold">{x.name}</span>
+                        {keyText && (
+                          <span
+                            class="text-muted-foreground/70 text-[11px]"
+                            title={t(
+                              "deviation.defaultKeyHint@@Default key of the game (you can change it in the game settings)",
+                            )}
+                          >
+                            {t("deviation.defaultKey@@Default: {{keyText}}", {
+                              keyText: keyText,
+                            })}
+                          </span>
+                        )}
+                        <span class="ml-auto flex items-center gap-2">
+                          <KindBadge
+                            key={cardKey}
+                            kind={counts ? "auto" : "text"}
+                          />
+                          <label class="flex cursor-pointer items-center gap-1.5 text-xs">
+                            <Switch
+                              key={cardKey}
+                              checked={useOn}
+                              data-deviation-skill-use={kind}
+                              onInput$={(_, el) =>
+                                (build.deviation.skills[kind].use = el.checked)
+                              }
+                            />
+                            {t("deviation.skillUse@@use")}
+                          </label>
+                        </span>
+                      </div>
+                      <GameText
+                        key={cardKey}
+                        view={skillRich}
+                        class="text-muted-foreground text-sm"
+                      />
+                      {facts.length > 0 && (
+                        <p
+                          class="text-muted-foreground text-xs"
+                          data-deviation-skill-facts
+                        >
+                          {facts.join(" · ")}
+                        </p>
+                      )}
+                      {effectTexts.length > 0 && (
+                        <div class="flex flex-wrap gap-1.5">
+                          {effectTexts.map((e) => (
+                            <span
+                              key={e}
+                              class="bg-muted rounded-sm px-1.5 py-0.5 text-xs whitespace-nowrap"
+                            >
+                              {e}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {outside.length > 0 && (
+                        <p class="text-muted-foreground/80 text-xs">
+                          {t("armor.notInModel@@Not in the damage model:")}{" "}
+                          {outside.join(", ")}
+                        </p>
+                      )}
+                      {x.partial && (
+                        <p class="text-muted-foreground/80 text-xs">
+                          {t(
+                            "deviation.skillPartial@@Parts of this skill (summons, areas, other effects) are not in the simulation: add them as an own bonus if they matter.",
+                          )}
+                        </p>
+                      )}
+                      {useOn && counts && (
+                        <label class="flex items-center gap-2 text-xs">
+                          <span class="text-muted-foreground">
+                            {t(
+                              "deviation.timingLabel@@When the simulation casts it",
+                            )}
+                          </span>
+                          <select
+                            class={cn(fieldClass, "w-56")}
+                            data-deviation-skill-timing={kind}
+                            value={timingShown}
+                            onChange$={(_, el) =>
+                              (build.deviation.skills[kind].timing =
+                                el.value as DeviationSkillTiming)
+                            }
+                          >
+                            {DEVIATION_SKILL_TIMINGS.map((tm) => (
+                              <option
+                                key={tm}
+                                value={tm}
+                                selected={tm === timingShown}
+                              >
+                                {tm === "auto"
+                                  ? t("deviation.timing.auto@@Automatic (best)")
+                                  : tm === "ready"
+                                    ? t(
+                                        "calc.sim.timing.ready@@as soon as ready",
+                                      )
+                                    : tm === "lastBullet"
+                                      ? t(
+                                          "calc.sim.timing.lastBullet@@before the last bullet",
+                                        )
+                                      : t(
+                                          "calc.sim.timing.reload@@at a reload",
+                                        )}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </div>
+                  );
+                })}
+                {hasEnergy && (
+                  <div class="flex flex-wrap items-end gap-x-4 gap-y-2">
+                    <label class="flex flex-col gap-1 text-xs">
+                      <span class="text-muted-foreground">
+                        {t(
+                          "deviation.power@@Deviant Power per second (assumption)",
+                        )}
+                      </span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        min="0"
+                        data-deviation-power
+                        class={cn(fieldClass, "w-24 text-right tabular-nums")}
+                        placeholder={powerRegenText}
+                        value={state.power}
+                        onInput$={(_, el) => (build.deviation.power = el.value)}
+                      />
+                    </label>
+                    <label class="flex cursor-pointer items-center gap-2 text-xs">
+                      <Switch
+                        key={`${devKey}:powerFull`}
+                        checked={powerFull}
+                        onInput$={(_, el) =>
+                          (build.deviation.powerFull = el.checked)
+                        }
+                      />
+                      {t(
+                        "deviation.powerFull@@Full Deviant Power at the start",
+                      )}
+                    </label>
+                    <p class="text-muted-foreground/80 min-w-48 flex-1 text-[11px] text-pretty">
+                      {t(
+                        "deviation.powerHint@@The ultimate needs a full bar (100) and uses it all. How fast it refills in a fight is not in the data the calculator reads: the default is the deviation's recovery value ({{powerRegenText}} per s). Traits that give Deviant Power are not counted.",
+                        { powerRegenText: powerRegenText },
+                      )}
+                    </p>
                   </div>
-                  <p class="text-muted-foreground/80 text-[11px] text-pretty">
-                    {t(
-                      "deviation.playerSkillsHint@@You use these skills yourself (cooldowns, Deviant Power): the calculator does not count them. Add their effect as an own bonus if you use them in the fight.",
-                    )}
-                  </p>
-                </div>
+                )}
+                <p class="text-muted-foreground/80 text-[11px] text-pretty">
+                  {t(
+                    "deviation.skillsHint@@The simulation casts the skills that are switched on: the hits count as your hits (your bonuses, and the trees of your weapon react to them), the buffs last their time. The cooldown depends on the Activity Rating (cooldown ÷ (0.5 + Activity / 10)). Automatic: the simulation tries the moments and keeps the best.",
+                  )}
+                </p>
+              </div>
+            )}
+
+            {/* the command skill: text only */}
+            {controlRich && (
+              <details class="group">
+                <summary class="text-muted-foreground hover:text-foreground cursor-pointer text-xs font-medium select-none">
+                  {t("deviation.control@@Command skill: {{name}}", {
+                    name: controlName,
+                  })}
+                </summary>
+                <GameText
+                  key={devKey}
+                  view={controlRich}
+                  class="text-muted-foreground pt-1 text-xs"
+                />
               </details>
             )}
           </div>

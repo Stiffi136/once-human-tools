@@ -1,9 +1,13 @@
 {
   "deviation": {
+    "activity": "Activity Rating",
     "all": "All combat deviations",
+    "allWeakspot": "every hit on a weakspot",
     "battleSkill": "Battle skill",
     "change": "Change deviation",
     "control": "Command skill: {{name}}",
+    "defaultKey": "Default: {{keyText}}",
+    "defaultKeyHint": "Default key of the game (you can change it in the game settings)",
     "dps": "DPS (one hit every {{s}} s)",
     "editTraits": "Choose traits",
     "empty": "No combat deviation chosen. Its debuffs, traits and own damage count only with one.",
@@ -32,8 +36,9 @@
     "pickOwnedEmpty": "No deviation in your inventory yet (or none matches). Choose one below and add it with the package button.",
     "pickShort": "Choose a deviation",
     "pickTraits": "Traits of the deviation",
-    "playerSkills": "Battle skill, ultimate and command skill (text only)",
-    "playerSkillsHint": "You use these skills yourself (cooldowns, Deviant Power): the calculator does not count them. Add their effect as an own bonus if you use them in the fight.",
+    "power": "Deviant Power per second (assumption)",
+    "powerFull": "Full Deviant Power at the start",
+    "powerHint": "The ultimate needs a full bar (100) and uses it all. How fast it refills in a fight is not in the data the calculator reads: the default is the deviation's recovery value ({{powerRegenText}} per s). Traits that give Deviant Power are not counted.",
     "rating": "Skill Rating",
     "ratingTag": "Rating {{n}}",
     "remove": "Remove deviation",
@@ -45,6 +50,17 @@
     },
     "search": "Search name or skill",
     "searchTraits": "Search trait or effect",
+    "skillBuff": "buff {{durText}} s",
+    "skillBusy": "no shooting for {{busyText}} s",
+    "skillCd": "cooldown {{cdText}} s (with your Activity Rating {{cdUsedText}} s)",
+    "skillCdCharges": "cooldown {{cdText}} s (with your Activity Rating {{cdUsedText}} s), {{charges}} uses",
+    "skillEnergy": "needs a full Deviant Power bar and uses it all",
+    "skillHits": "{{hitsCount}} hits × {{perPsiText}} % Psi Intensity as {{typeName}}",
+    "skillPartial": "Parts of this skill (summons, areas, other effects) are not in the simulation: add them as an own bonus if they matter.",
+    "skillRefill": "loads {{refillText}} % of the magazine",
+    "skillUse": "use",
+    "skills": "Battle skill and ultimate",
+    "skillsHint": "The simulation casts the skills that are switched on: the hits count as your hits (your bonuses, and the trees of your weapon react to them), the buffs last their time. The cooldown depends on the Activity Rating (cooldown ÷ (0.5 + Activity / 10)). Automatic: the simulation tries the moments and keeps the best.",
     "taken": {
       "all": "DMG taken",
       "blast": "Blast DMG taken",
@@ -58,6 +74,10 @@
       "weapon": "Weapon DMG taken"
     },
     "textOnly": "Some rated values of the text have no effect the calculator can read (for example heals or its own damage values): add a bonus yourself if it matters.",
+    "timing": {
+      "auto": "Automatic (best)"
+    },
+    "timingLabel": "When the simulation casts it",
     "traitRule": "Up to 3 traits, one of each group: a trait of the same group replaces the other.",
     "traits": "Traits",
     "type": {

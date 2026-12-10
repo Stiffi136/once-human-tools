@@ -1,9 +1,13 @@
 {
   "deviation": {
+    "activity": "Aktivität-Score",
     "all": "Alle Kampfmutationen",
+    "allWeakspot": "jeder Treffer auf eine Schwachstelle",
     "battleSkill": "Kampffertigkeit",
     "change": "Mutation wechseln",
     "control": "Befehlsfertigkeit: {{name}}",
+    "defaultKey": "Standard: {{keyText}}",
+    "defaultKeyHint": "Standardtaste des Spiels (in den Spieleinstellungen änderbar)",
     "dps": "DPS (ein Treffer alle {{s}} s)",
     "editTraits": "Eigenschaften wählen",
     "empty": "Keine Kampfmutation gewählt. Ihre Debuffs, Eigenschaften und ihr eigener Schaden zählen nur mit einer.",
@@ -32,8 +36,9 @@
     "pickOwnedEmpty": "Noch keine Mutation in deinem Inventar (oder keine passt). Wähle unten eine und füge sie mit dem Paket-Knopf hinzu.",
     "pickShort": "Mutation wählen",
     "pickTraits": "Eigenschaften der Mutation",
-    "playerSkills": "Kampffertigkeit, Ultimate und Befehlsfertigkeit (nur Text)",
-    "playerSkillsHint": "Diese Fertigkeiten setzt du selbst ein (Abklingzeiten, Mutationsenergie): Der Rechner zählt sie nicht. Trage ihre Wirkung als eigenen Bonus ein, wenn du sie im Kampf nutzt.",
+    "power": "Mutationskraft pro Sekunde (Annahme)",
+    "powerFull": "Volle Mutationskraft zu Beginn",
+    "powerHint": "Der Signaturzug braucht einen vollen Balken (100) und verbraucht ihn ganz. Wie schnell er sich im Kampf füllt, steht nicht in den Daten, die der Rechner liest: Standard ist der Erholungswert der Abweichung ({{powerRegenText}} pro s). Eigenschaften, die Mutationskraft geben, zählen nicht.",
     "rating": "Fertigkeitswertung",
     "ratingTag": "Wertung {{n}}",
     "remove": "Mutation entfernen",
@@ -45,6 +50,17 @@
     },
     "search": "Name oder Fertigkeit suchen",
     "searchTraits": "Eigenschaft oder Effekt suchen",
+    "skillBuff": "Buff {{durText}} s",
+    "skillBusy": "{{busyText}} s kein Schießen",
+    "skillCd": "Abklingzeit {{cdText}} s (mit deinem Aktivität-Score {{cdUsedText}} s)",
+    "skillCdCharges": "Abklingzeit {{cdText}} s (mit deinem Aktivität-Score {{cdUsedText}} s), {{charges}} Ladungen",
+    "skillEnergy": "braucht einen vollen Balken Mutationskraft und verbraucht ihn ganz",
+    "skillHits": "{{hitsCount}} Treffer × {{perPsiText}} % Psi-Intensität als {{typeName}}",
+    "skillPartial": "Teile dieser Fähigkeit (Beschwörungen, Flächen, andere Effekte) sind nicht in der Simulation: trage sie als eigenen Bonus ein, wenn sie wichtig sind.",
+    "skillRefill": "lädt {{refillText}} % des Magazins",
+    "skillUse": "nutzen",
+    "skills": "Kampffähigkeit und Signaturzug",
+    "skillsHint": "Die Simulation setzt die eingeschalteten Fähigkeiten ein: Ihre Treffer zählen als deine Treffer (deine Boni; die Bäume deiner Waffe reagieren darauf), die Buffs halten ihre Zeit. Die Abklingzeit hängt vom Aktivität-Score ab (Abklingzeit ÷ (0,5 + Aktivität / 10)). Automatisch: Die Simulation probiert die Zeitpunkte und nimmt den besten.",
     "taken": {
       "all": "Erlittener SDN",
       "blast": "Erlittener Explosions-SDN",
@@ -58,6 +74,10 @@
       "weapon": "Erlittener Waffen-SDN"
     },
     "textOnly": "Manche gewerteten Werte des Textes haben keinen Effekt, den der Rechner lesen kann (zum Beispiel Heilung oder eigene Schadenswerte): Trage bei Bedarf selbst einen Bonus ein.",
+    "timing": {
+      "auto": "Automatisch (bester)"
+    },
+    "timingLabel": "Wann die Simulation sie einsetzt",
     "traitRule": "Bis zu 3 Eigenschaften, eine je Gruppe: Eine Eigenschaft derselben Gruppe ersetzt die andere.",
     "traits": "Eigenschaften",
     "type": {

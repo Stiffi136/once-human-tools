@@ -4,7 +4,11 @@
  * the player, changes of the target's numbers, and the deviation's own hits. The deviation state
  * is in lib/builds.ts. No Qwik code here, so the logic can be tested.
  */
-import type { AttrEffect } from "../../lib/buff-effects";
+import {
+  defaultSetting,
+  effectValue,
+  type AttrEffect,
+} from "../../lib/buff-effects";
 import type { DeviationState } from "../../lib/builds";
 import { gameText, localize, type Translate } from "../../lib/data";
 import {
@@ -12,8 +16,10 @@ import {
   deviationBonuses,
   formulaValue,
   inheritFactor,
+  cooldownFactor,
   inModel,
   MAX_TRAITS,
+  targetKeyOf,
   OWN_KEY,
   OWN_ATTACK_TYPES,
   skillAttrEffect,
@@ -29,6 +35,7 @@ import {
 } from "../../lib/deviations";
 import type { KeywordData } from "../../lib/keywords";
 import { sumBuckets, type BucketValue } from "../../lib/mods";
+import type { SimSkill } from "../../lib/simulation";
 import { richPlain } from "../../lib/rich-text";
 import { customValue } from "./mod-view";
 import {
@@ -196,6 +203,11 @@ export function chooseDeviation(
     state.effects = {};
     state.custom = {};
     state.traits = [];
+    // a new deviation: its battle skill and ultimate are used (older builds keep them off)
+    state.skills = {
+      battle: { use: true, timing: state.skills?.battle.timing ?? "auto" },
+      ultimate: { use: true, timing: state.skills?.ultimate.timing ?? "auto" },
+    };
   }
   state.id = id;
   state.on = true;
@@ -244,6 +256,35 @@ export interface DeviationEffectView extends DeviationEffectInstance {
   attrName: string;
 }
 
+/** A battle skill or ultimate for display (plain data). */
+export interface DeviationSkillView {
+  kind: "battle" | "ultimate";
+  name: string;
+  /** Name of the kind in the game's key settings and its default key ("" if unknown). */
+  label: string;
+  defaultKey: string;
+  rich: RichView;
+  use: boolean;
+  timing: string;
+  /** Cooldown at Activity 5 and with the build's Activity Rating (0: none); uses before the cooldown. */
+  cd: number;
+  cdUsed: number;
+  charges: number;
+  /** Needs a full Deviant Power bar. */
+  energy: boolean;
+  /** Seconds without shooting, buff duration, hits and attack per point of Psi Intensity at the rating. */
+  busy: number;
+  duration: number;
+  hits: number;
+  perPsi: number;
+  attackType: number;
+  refill: number;
+  /** The simulation counts parts of it: a list of the effects on the player and the target. */
+  effects: DeviationEffectView[];
+  /** Parts the calculator cannot read (summons, areas, other nodes). */
+  partial: boolean;
+}
+
 /** A chosen trait for display. */
 export interface DeviationTraitView {
   id: string;
@@ -270,8 +311,13 @@ export interface DeviationView {
   /** The command skill (text only). */
   controlName: string;
   controlRich: RichView;
-  /** The player's battle skill and ultimate with this deviation (text only, numbers of the rating). */
-  playerSkills: { kind: "battle" | "ultimate"; name: string; rich: RichView }[];
+  /** Activity Rating (balance_degree 1–5): the cooldowns. */
+  activity: number;
+  /** The player's battle skill and ultimate with this deviation (numbers of the rating and activity). */
+  playerSkills: DeviationSkillView[];
+  /** Deviant Power per second (the deviation's value) and the value in use. */
+  powerRegen: number;
+  powerUsed: number;
   /** Effects of the automatic attack. */
   effects: DeviationEffectView[];
   /** The text has rated values that the calculator cannot assign to an attribute. */
@@ -290,6 +336,8 @@ export interface DeviationView {
 }
 
 export interface DeviationResult {
+  /** The skills that the player casts in the simulation (see lib/simulation.ts SimSkill). */
+  skills: SimSkill[];
   /** Bucket values on the player (effects and own bonuses): give them to sumBuckets. */
   bonuses: BucketValue[];
   totals: ReturnType<typeof sumBuckets>;
@@ -300,6 +348,7 @@ export interface DeviationResult {
 }
 
 export const emptyDeviationResult = (): DeviationResult => ({
+  skills: [],
   bonuses: [],
   totals: sumBuckets([]),
   target: {},
@@ -337,16 +386,59 @@ export function deviationView(
     skillRich: richView(ctx.rich, skillText(d, rating, ctx.tr), [], ctx.tr),
     controlName: gameText(d.control.name, ctx.tr),
     controlRich: richView(ctx.rich, d.control.text, [], ctx.tr),
-    playerSkills: d.skills.map((x) => ({
-      kind: x.kind,
-      name: gameText(x.name, ctx.tr),
-      rich: richView(
-        ctx.rich,
-        filledText(x.text, x.values, rating, ctx.tr),
-        [],
-        ctx.tr,
-      ),
-    })),
+    activity: Math.min(5, Math.max(1, Math.round(state.activity ?? 5) || 5)),
+    playerSkills: d.skills.map((x): DeviationSkillView => {
+      const set = state.skills?.[x.kind];
+      const effects = (x.effects[rating - 1] ?? []).map(
+        (effect, i): DeviationEffectView => {
+          const tk =
+            effect.target === "enemy" ? targetKeyOf(effect.attr) : null;
+          const model =
+            effect.attr === "non_weak_convert_to_weak_rate" || inModel(effect);
+          return {
+            key: `${DEVIATION_SOURCE}:${x.kind}:${i}`,
+            owner: x.kind,
+            effect,
+            setting: { on: true, stacks: effect.maxStacks, uptime: 1 },
+            inModel: model,
+            targetKey: tk,
+            value: effectValue(effect, defaultSetting(effect)),
+            attrName: gameText(ctx.data.attrName(effect.attr), ctx.tr),
+          };
+        },
+      );
+      return {
+        kind: x.kind,
+        name: gameText(x.name, ctx.tr),
+        label: gameText(x.label, ctx.tr),
+        defaultKey: x.defaultKey,
+        rich: richView(
+          ctx.rich,
+          filledText(x.text, x.values, rating, ctx.tr),
+          [],
+          ctx.tr,
+        ),
+        use: !!set?.use,
+        timing: set?.timing ?? "auto",
+        cd: x.energy ? 0 : x.cd,
+        cdUsed: x.energy ? 0 : x.cd / cooldownFactor(state.activity ?? 5),
+        charges: x.charges,
+        energy: x.energy,
+        busy: x.busy,
+        duration: x.duration,
+        hits: x.hits?.count ?? 0,
+        perPsi: x.hits?.perPsi[rating - 1] ?? 0,
+        attackType: x.hits?.attackType ?? 0,
+        refill: x.refill,
+        effects,
+        partial: x.partial,
+      };
+    }),
+    powerRegen: d.powerRegen,
+    powerUsed: (() => {
+      const typed = Number.parseFloat((state.power ?? "").replace(",", "."));
+      return Number.isFinite(typed) && typed >= 0 ? typed : d.powerRegen;
+    })(),
     effects: calc.effects.filter((e) => e.owner === "skill").map(withName),
     textOnly: d.textOnly,
     traits: calc.traits.map((id) => {
@@ -393,6 +485,7 @@ export function computeDeviation(
   return {
     view,
     result: {
+      skills: calc.skills,
       bonuses,
       totals: sumBuckets(bonuses),
       target: calc.target,

@@ -40,7 +40,7 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
   /** DPS of a source in a simulation. */
   const simDps = (
     x: typeof sa,
-    k: "weapon" | "keyword" | "dot" | "extra" | "deviation",
+    k: "weapon" | "keyword" | "dot" | "extra" | "deviation" | "skill",
   ) => (x ? (x.split[k] ?? 0) / x.settings.duration : undefined);
   /** DPS of a weapon of the loadout (one weapon: all of it is the main weapon). */
   const armDps = (x: typeof sa, k: "main" | "secondary") =>
@@ -351,6 +351,11 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
                 t("calc.sim.deviation@@Combat deviation"),
                 simDps(sa, "deviation"),
                 simDps(sb, "deviation"),
+              )}
+              {row(
+                t("calc.sim.skill@@Deviation skills"),
+                simDps(sa, "skill"),
+                simDps(sb, "skill"),
               )}
               {(sa?.plan || sb?.plan) &&
                 row(

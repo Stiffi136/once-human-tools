@@ -90,7 +90,9 @@ export interface DeviationPickerProps {
   owned: OwnedDeviation[];
   selected: string | null;
   /** A deviation was chosen; with rating and traits if it comes from the inventory. */
-  onPick$: QRL<(id: string, rating?: number, traits?: string[]) => void>;
+  onPick$: QRL<
+    (id: string, rating?: number, traits?: string[], activity?: number) => void
+  >;
 }
 
 /** Dialog to choose the combat deviation: inventory first, then all with search and role filter. */
@@ -189,7 +191,12 @@ export const DeviationPicker = component$<DeviationPickerProps>(
                     type="button"
                     class={pickRowClass}
                     onClick$={async () => {
-                      await onPick$(x.id, x.own.rating, x.own.traits);
+                      await onPick$(
+                        x.id,
+                        x.own.rating,
+                        x.own.traits,
+                        x.own.activity,
+                      );
                       show.value = false;
                     }}
                   >
