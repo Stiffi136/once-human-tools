@@ -35,7 +35,7 @@ import {
   type ModelBucket,
 } from "../../lib/mods";
 import { TARGET_STATUSES, type TargetSpec } from "../../lib/target";
-import type { GetTable, Weapon } from "../../lib/weapons";
+import type { GetTable, MeleeWeapon, Weapon } from "../../lib/weapons";
 import {
   armorResult,
   armorView,
@@ -73,7 +73,7 @@ export interface KeywordContext {
 
 /** Trait of a weapon: text, keyword values, trigger, own bonuses (null without a trait). */
 export async function traitViewOf(
-  w: Weapon,
+  w: Pick<Weapon, "trait">,
   c: KeywordContext,
   traitName: string,
   getTable: GetTable = tableByKey,
@@ -330,6 +330,10 @@ export interface GameContext {
   armor: ArmorContext | null;
   /** Cradle overrides (null: not loaded; older callers leave it out). */
   cradle?: CradleContext | null;
+  /** Melee weapons by id (missing: a build's melee weapon is not used). */
+  melee?: Map<string, MeleeWeapon>;
+  /** Translated names of the melee weapons by id. */
+  meleeNames?: Map<string, string>;
   /** Table access for the trait texts (default: the tables in the browser). */
   getTable?: GetTable;
 }

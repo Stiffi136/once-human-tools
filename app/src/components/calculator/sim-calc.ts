@@ -10,7 +10,11 @@ import {
   type AttrEffect,
   type BuffEvaluator,
 } from "../../lib/buff-effects";
-import type { BuildData, SimSettingsState } from "../../lib/builds";
+import {
+  secondaryModSlot,
+  type BuildData,
+  type SimSettingsState,
+} from "../../lib/builds";
 import { gameText, tableByKey } from "../../lib/data";
 import { modDetails, type BucketValue } from "../../lib/mods";
 import {
@@ -20,8 +24,16 @@ import {
   type SimProgram,
   type TreeSupport,
 } from "../../lib/sim-tree";
+import { computeDamage, type DamageInput } from "../../lib/damage";
+import { keywordBonusesOf } from "../../lib/keywords";
 import {
+  cleanPlan,
   DEFAULT_SIM_SETTINGS,
+  MELEE_HEAVY_INTERVAL,
+  type ArmKey,
+  type SimArm,
+  type SimLoadout,
+  type SimMeleeArm,
   type SimInput,
   type SimResult,
   type SimRoot,
@@ -29,7 +41,7 @@ import {
   type SimTrack,
   type SimWatch,
 } from "../../lib/simulation";
-import type { GetTable, Weapon } from "../../lib/weapons";
+import type { GetTable, MeleeWeapon, Weapon } from "../../lib/weapons";
 import { runSimulation } from "../../lib/run-sim";
 import { PSI_INTENSITY } from "../../lib/armor";
 import { computeArmor, type ArmorResult, type ArmorView } from "./armor-view";
@@ -61,6 +73,10 @@ export type SimStatus = "simulated" | "partial" | "average" | "missing";
 export interface SimEffect {
   source: "trait" | "keyword" | "mod" | "armor" | "cradle";
   name: string;
+  /** Bound to the weapon (trait, weapon mod). */
+  bound?: boolean;
+  /** Weapon of the loadout it belongs to (secondary, melee); missing: the main weapon or the armor. */
+  arm?: ArmKey;
   status: SimStatus;
   /** What is not simulated: node types, "kill", "state", "chance". */
   notes: string[];
@@ -85,9 +101,17 @@ export interface EffectInfo {
   value?: number;
 }
 
-/** Key of a mod effect in EffectInfo maps ("mod:helmet:core:0"). */
-export const modEffectKey = (slot: string, key: string): string =>
-  `mod:${slot}:${key}`;
+/**
+ * Key of a mod effect in EffectInfo maps ("mod:helmet:core:0"); the weapon mod of the secondary
+ * weapon has the prefix "mod2" ("mod2:weapon:core:0").
+ */
+export const modEffectKey = (
+  slot: string,
+  key: string,
+  prefix: string = MAIN_MODS,
+): string => `${prefix}:${slot}:${key}`;
+export const MAIN_MODS = "mod";
+export const SECONDARY_MODS = "mod2";
 /** Key of an armor effect ("armor:hide:mask:0"); cradle effects use their own key ("cradle:…"). */
 export const armorEffectKey = (key: string): string => `armor:${key}`;
 
@@ -99,6 +123,20 @@ export interface SimPlan {
   trackNames: Record<string, string>;
   /** Mode of every effect of the calculator by key (modEffectKey, armorEffectKey, cradle key). */
   modes: Record<string, EffectMode>;
+  /** Roots bound to the weapon (its trait and its weapon mod): they run while it is in hand. */
+  boundRoots: SimRoot[];
+  /** Names of the buffs of the program by id (for the switches of the result). */
+  buffNames: Record<string, string>;
+  /** Names of the weapons of the loadout (only with a secondary or melee weapon). */
+  armNames: Partial<Record<ArmKey, string>>;
+}
+
+/** Options of a simulation plan. */
+export interface SimPlanOptions {
+  /** The fight has weapon switches (the trees' switch checkers are simulated). */
+  switching?: boolean;
+  /** Prefix of the mod effect keys (SECONDARY_MODS for the secondary weapon). */
+  modPrefix?: string;
 }
 
 export interface SimContext {
@@ -209,8 +247,11 @@ export async function simPlan(
   views: (SlotView | null)[],
   armor: { view: ArmorView; result: ArmorResult } | null,
   cradle: { view: CradleView; result: CradleResult } | null = null,
+  opts: SimPlanOptions = {},
 ): Promise<SimPlan> {
   const getTable = c.getTable ?? tableByKey;
+  const switching = !!opts.switching;
+  const prefix = opts.modPrefix ?? MAIN_MODS;
   const kwData = c.keywords.data;
   const keywordBuffs = new Map<number, string>(
     kwData.list.map((k) => [k.buffId, k.spec.id]),
@@ -223,6 +264,8 @@ export async function simPlan(
     source: SimEffect["source"];
     name: string;
     skip: () => boolean;
+    /** Bound to the weapon (trait, weapon mod). */
+    bound?: boolean;
   };
   const candidates: Candidate[] = [];
   if (w.trait?.buffId) {
@@ -231,6 +274,7 @@ export async function simPlan(
       source: "trait",
       name: tv?.traitName ?? w.trait.code,
       skip: () => false,
+      bound: true,
     });
   }
   // mods: entries with a buff (core effects, a few sub-attributes, shiny effects)
@@ -266,6 +310,7 @@ export async function simPlan(
           source: "mod",
           name: ev.title || v.name,
           skip: () => !anyOn,
+          bound: v.slot === "weapon",
         });
       }
     }
@@ -400,6 +445,7 @@ export async function simPlan(
     const support = analyzeBuff(
       program,
       buffKey(cand.root.buffId, cand.root.level),
+      { switching },
     );
     const runs =
       cand.source === "trait"
@@ -413,6 +459,7 @@ export async function simPlan(
         name: cand.name,
         status: statusOf(support),
         notes: notesOf(support),
+        ...(cand.bound ? { bound: true } : {}),
       };
       effects.push(eff);
       if (cand.source !== "trait") listed.set(cand.root, eff);
@@ -422,6 +469,7 @@ export async function simPlan(
         name: cand.name,
         status: cand.skip() ? "missing" : "average",
         notes: cand.skip() ? ["off"] : notesOf(support),
+        ...(cand.bound ? { bound: true } : {}),
       });
     }
   }
@@ -434,7 +482,7 @@ export async function simPlan(
   const closureOf = new Map<SimRoot, Set<number>>();
   const assumed = new Set<string>();
   for (const r of roots) {
-    const sup = analyzeBuff(program, buffKey(r.buffId, r.level));
+    const sup = analyzeBuff(program, buffKey(r.buffId, r.level), { switching });
     closureOf.set(r, idsOf(sup));
     for (const a of sup.assumed) assumed.add(a);
   }
@@ -483,7 +531,8 @@ export async function simPlan(
       for (const x of e.effects) {
         if (!isModelEffect(x)) continue;
         const set = s?.effects[x.key] ?? defaultSetting(x);
-        if (!classify(modEffectKey(v.slot, x.key), x, root, set.on)) continue;
+        if (!classify(modEffectKey(v.slot, x.key, prefix), x, root, set.on))
+          continue;
         if (set.on)
           modValues.push({
             bucket: x.bucket,
@@ -633,7 +682,9 @@ export async function simPlan(
   const tr = c.keywords.tr;
   const seen = new Set<number>();
   for (const r of roots) {
-    for (const k of analyzeBuff(program, buffKey(r.buffId, r.level)).buffs) {
+    for (const k of analyzeBuff(program, buffKey(r.buffId, r.level), {
+      switching,
+    }).buffs) {
       const def = program.buffs[k];
       if (!def || def.keyword || def.maxStack <= 1 || seen.has(def.id))
         continue;
@@ -668,7 +719,25 @@ export async function simPlan(
     muted: [...muted],
     watch,
   };
-  return { input, effects, trackNames, modes };
+  const boundRoots = candidates
+    .filter((x) => x.bound && roots.includes(x.root))
+    .map((x) => x.root);
+  const buffNames: Record<string, string> = {};
+  for (const k in program.buffs) {
+    const def = program.buffs[k];
+    const row = names[`(${def.id}, 1)`];
+    if (row?.buff_name)
+      buffNames[def.id] = gameText(row.buff_name as never, tr);
+  }
+  return {
+    input,
+    effects,
+    trackNames,
+    modes,
+    boundRoots,
+    buffNames,
+    armNames: {},
+  };
 }
 
 /** passive_skill_data buff of a legendary armor part (by its item). */
@@ -694,6 +763,10 @@ async function partSkill(
 export interface SimView extends SimResult {
   effects: SimEffect[];
   trackNames: Record<string, string>;
+  /** Names of the buffs that a weapon switch ended (by id). */
+  buffNames: Record<string, string>;
+  /** Names of the weapons of the loadout. */
+  armNames: Partial<Record<ArmKey, string>>;
   /** Mode and activity of every effect of the calculator (keys: see SimPlan.modes). */
   effectInfo: Record<string, EffectInfo>;
 }
@@ -711,11 +784,292 @@ export async function runPlan(
   const effectInfo: Record<string, EffectInfo> = {};
   for (const key in plan.modes)
     effectInfo[key] = { mode: plan.modes[key], ...r.effectStats?.[key] };
+  // names only of the buffs that a switch ended (the view stays small)
+  const buffNames: Record<string, string> = {};
+  for (const sw of r.swaps)
+    for (const x of sw.reset)
+      if (plan.buffNames[x.id]) buffNames[x.id] = plan.buffNames[x.id];
   return {
     ...r,
     effects: plan.effects,
     trackNames: plan.trackNames,
     effectInfo,
+    buffNames,
+    armNames: plan.armNames,
+  };
+}
+
+/** What the loadout of a build needs besides the plan of the main weapon. */
+export interface LoadoutContext {
+  weapons: Map<string, Weapon>;
+  melee: Map<string, MeleeWeapon>;
+  /** The cradle of the build for a weapon type (its effects check the weapon type). */
+  cradleFor?: (
+    weaponType: number,
+  ) => { view: CradleView; result: CradleResult } | null;
+  /** Translated weapon names by id (guns and melee weapons). */
+  names?: Map<string, string>;
+}
+
+/** The secondary and the melee weapon that a build uses (null: switched off or unknown). */
+export function loadoutWeapons(
+  b: BuildData,
+  lc: LoadoutContext | null | undefined,
+): { secondary: Weapon | null; melee: MeleeWeapon | null } {
+  const l = b.loadout;
+  const sec =
+    lc && l?.secondary.use && l.secondary.weaponId
+      ? (lc.weapons.get(l.secondary.weaponId) ?? null)
+      : null;
+  const mel =
+    lc && l?.melee.use && l.melee.weaponId
+      ? (lc.melee.get(l.melee.weaponId) ?? null)
+      : null;
+  return { secondary: sec, melee: mel };
+}
+
+/** The plan of the build as the simulation takes it. */
+export function swapPlanOf(b: BuildData): SimLoadout["plan"] {
+  const p = b.loadout.plan;
+  if (p.mode === "auto") return { mode: "auto" };
+  const n = (x: string, d: number) => {
+    const v = typedNumber(x);
+    return x.trim() && Number.isFinite(v) ? v : d;
+  };
+  return {
+    mode: "manual",
+    plan: cleanPlan({
+      meleeHeavies: n(p.meleeHeavies, 1),
+      openShots: n(p.openShots, 0),
+      untilStatus: p.untilStatus,
+      refreshBelow: p.refreshBelow.trim() ? n(p.refreshBelow, 0) : null,
+      refreshShots: n(p.refreshShots, 1),
+      onEmpty: p.onEmpty,
+    }),
+  };
+}
+
+const mergePrograms = (a: SimProgram, b: SimProgram): SimProgram => ({
+  buffs: { ...a.buffs, ...b.buffs },
+  attrInit: { ...a.attrInit, ...b.attrInit },
+});
+
+/**
+ * The simulation plan of a build with its secondary and melee weapon (see docs/research.md,
+ * "Weapon swap"): the main weapon's plan, a plan of the same build with the secondary weapon
+ * and its weapon mod in the weapon slot (its static values, trait and mod roots), and the melee
+ * weapon's trait and keyword. Without them: simPlan (the fight of older versions).
+ */
+export async function loadoutPlan(
+  c: SimContext,
+  w: Weapon,
+  b: BuildData,
+  tv: TraitView | null,
+  views: (SlotView | null)[],
+  armor: { view: ArmorView; result: ArmorResult } | null,
+  cradle: { view: CradleView; result: CradleResult } | null,
+  lc: LoadoutContext | null | undefined,
+): Promise<SimPlan> {
+  const { secondary: sec, melee: mel } = loadoutWeapons(b, lc);
+  if (!sec && !mel) return simPlan(c, w, b, tv, views, armor, cradle);
+  const getTable = c.getTable ?? tableByKey;
+  const names = lc?.names ?? new Map<string, string>();
+  const main = await simPlan(c, w, b, tv, views, armor, cradle, {
+    switching: true,
+  });
+  let program = main.input.program;
+  const effects = [...main.effects];
+  const modes = { ...main.modes };
+  const watch = [...(main.input.watch ?? [])];
+  const muted = new Set(main.input.muted ?? []);
+  const buffNames = { ...main.buffNames };
+  const trackNames = { ...main.trackNames };
+  const track = [...main.input.track];
+  const armNames: Partial<Record<ArmKey, string>> = {
+    main: names.get(w.id) ?? w.id,
+  };
+  let secondary: SimArm | null = null;
+  if (sec) {
+    const sb = b.loadout.secondary;
+    const smod = sb.mods[0] ?? secondaryModSlot()[0];
+    const b2: BuildData = {
+      ...b,
+      weaponId: sec.id,
+      tier: sb.tier,
+      star: sb.star,
+      mods: b.mods.map((m) => (m.slot === "weapon" ? smod : m)),
+    };
+    const tv2 = await traitViewOf(
+      sec,
+      c.keywords,
+      names.get(sec.id) ?? "",
+      getTable,
+    );
+    const v2 = c.mods ? await slotView(c.mods, smod) : null;
+    const views2 = b.mods.map((m, i) =>
+      m.slot === "weapon" ? v2 : (views[i] ?? null),
+    );
+    const cr2 = lc?.cradleFor ? lc.cradleFor(sec.weaponType) : cradle;
+    const p2 = await simPlan(c, sec, b2, tv2, views2, armor, cr2, {
+      switching: true,
+      modPrefix: SECONDARY_MODS,
+    });
+    program = mergePrograms(program, p2.input.program);
+    secondary = {
+      base: p2.input.base,
+      totals: p2.input.totals,
+      keywordStatus: p2.input.keywordStatus,
+      keywordBuffId: p2.input.keywordBuffId,
+      trigger: p2.input.trigger,
+      roots: p2.boundRoots,
+      weaponType: sec.weaponType,
+      equipTime: sec.equipTime,
+      unequipTime: sec.unequipTime,
+      recovery: sec.recovery,
+    };
+    armNames.secondary = names.get(sec.id) ?? sec.id;
+    const own = (k: string) => k.startsWith(`${SECONDARY_MODS}:`);
+    for (const k in p2.modes) if (own(k)) modes[k] = p2.modes[k];
+    watch.push(...(p2.input.watch ?? []).filter((x) => own(x.id)));
+    for (const m of p2.input.muted ?? []) muted.add(m);
+    Object.assign(buffNames, p2.buffNames);
+    for (const e of p2.effects)
+      if (e.bound || e.source === "keyword")
+        effects.push({ ...e, arm: "secondary" });
+    for (const x of p2.input.track)
+      if (
+        x.key !== "kw" &&
+        track.length < 6 &&
+        !track.some((y) => y.key === x.key)
+      ) {
+        track.push(x);
+        trackNames[x.key] = p2.trackNames[x.key] ?? x.key;
+      }
+  }
+  let melee: SimMeleeArm | null = null;
+  if (mel) {
+    const mb = b.loadout.melee;
+    const tvM = await traitViewOf(
+      mel,
+      c.keywords,
+      names.get(mel.id) ?? "",
+      getTable,
+    );
+    const kwData = c.keywords.data;
+    const kw = tvM?.keyword ? (kwData.byId.get(tvM.keyword) ?? null) : null;
+    const tier =
+      mel.tiers.find((x) => x.tier === mb.tier) ??
+      mel.tiers[mel.tiers.length - 1];
+    const star = mel.stars.find((x) => x.star === mb.star) ?? mel.stars[0];
+    const mainStar = w.stars.find((x) => x.star === b.star) ?? w.stars[0];
+    const mi = main.input.base;
+    const base: DamageInput = {
+      ...mi,
+      attack: tier.attack * star.attackRatio * mel.heavyRate,
+      pellets: 1,
+      rpm: 60 / MELEE_HEAVY_INTERVAL,
+      magazine: 1,
+      reloadSeconds: 0,
+      // the build's crit bonuses on the melee weapon's own values; Weapon DMG is for guns
+      critRate: star.critRate + (mi.critRate - mainStar.critRate),
+      critDmg: star.critDmg + (mi.critDmg - mainStar.critDmg),
+      weakspotDmg: star.weakspotDmg,
+      weaponDmg: 0,
+      falloff: null,
+      distance: undefined,
+      fireRate: 0,
+      magazinePct: 0,
+      keyword: kw
+        ? {
+            params: { ...kw.params },
+            bonuses: keywordBonusesOf(main.input.totals, kw.spec.id),
+            chance: 0,
+            usesChanceBonus: false,
+          }
+        : null,
+    };
+    const heavyDamage = computeDamage({
+      ...base,
+      keyword: null,
+      weakspotHitRate: 0,
+    }).averageShot;
+    const roots: SimRoot[] = [];
+    if (mel.trait?.buffId) {
+      const keywordBuffs = new Map<number, string>(
+        kwData.list.map((k) => [k.buffId, k.spec.id]),
+      );
+      const root = { buffId: mel.trait.buffId, level: 1 };
+      const pm = await programOf(c.keywords.ev, [root], keywordBuffs, getTable);
+      program = mergePrograms(program, pm);
+      if (pm.buffs[buffKey(root.buffId, 1)]?.tree) {
+        roots.push(root);
+        const sup = analyzeBuff(pm, buffKey(root.buffId, 1), {
+          switching: true,
+        });
+        // the area of the melee keyword (Fortress Warfare) is a proc here (trapKeyword)
+        const unsupported = sup.unsupported.filter(
+          (x) => !(x === "NodeBuffCreateTrap" && kw?.params.kind === "buff"),
+        );
+        effects.push({
+          source: "trait",
+          name: tvM?.traitName || mel.trait.code,
+          status: unsupported.length ? "partial" : "simulated",
+          notes: [...unsupported, ...sup.never],
+          bound: true,
+          arm: "melee",
+        });
+      }
+      const nm = (await getTable("data/buff_level_data").catch(
+        () => ({}),
+      )) as Rows;
+      for (const k in pm.buffs) {
+        const row = nm[`(${pm.buffs[k].id}, 1)`];
+        if (row?.buff_name)
+          buffNames[pm.buffs[k].id] = gameText(
+            row.buff_name as never,
+            c.keywords.tr,
+          );
+      }
+    }
+    melee = {
+      base,
+      totals: main.input.totals,
+      keywordStatus: kw?.spec.status ?? 0,
+      keywordBuffId: kw?.buffId ?? 0,
+      trigger: "tree",
+      roots,
+      weaponType: mel.weaponType,
+      equipTime: mel.equipTime,
+      unequipTime: mel.unequipTime,
+      recovery: 0,
+      heavyDamage,
+    };
+    armNames.melee = names.get(mel.id) ?? mel.id;
+  }
+  const input: SimInput = {
+    ...main.input,
+    program,
+    track,
+    muted: [...muted],
+    watch,
+    loadout: {
+      mainRoots: main.boundRoots,
+      mainEquipTime: w.equipTime,
+      mainUnequipTime: w.unequipTime,
+      mainRecovery: w.recovery,
+      secondary,
+      melee,
+      plan: swapPlanOf(b),
+    },
+  };
+  return {
+    input,
+    effects,
+    trackNames,
+    modes,
+    boundRoots: main.boundRoots,
+    buffNames,
+    armNames,
   };
 }
 
@@ -728,8 +1082,9 @@ export async function simulateView(
   views: (SlotView | null)[],
   armor: { view: ArmorView; result: ArmorResult } | null,
   cradle: { view: CradleView; result: CradleResult } | null = null,
+  lc: LoadoutContext | null = null,
 ): Promise<SimView> {
-  const plan = await simPlan(c, w, b, tv, views, armor, cradle);
+  const plan = await loadoutPlan(c, w, b, tv, views, armor, cradle, lc);
   return runPlan(plan, simSettingsOf(b));
 }
 
@@ -752,9 +1107,18 @@ export async function simOfBuild(
     ? await Promise.all(b.mods.map((s) => slotView(mods, s)))
     : [];
   const armor = g.armor ? computeArmor(g.armor, b.armor) : null;
-  const cradle = g.cradle
-    ? computeCradle(g.cradle, b.cradle, w.weaponType)
+  const cradleCtx = g.cradle;
+  const cradle = cradleCtx
+    ? computeCradle(cradleCtx, b.cradle, w.weaponType)
     : null;
+  const lc: LoadoutContext = {
+    weapons: g.weapons,
+    melee: g.melee ?? new Map(),
+    cradleFor: cradleCtx
+      ? (wt) => computeCradle(cradleCtx, b.cradle, wt)
+      : undefined,
+    names: new Map([...g.weaponNames, ...(g.meleeNames ?? new Map())]),
+  };
   return simulateView(
     { keywords: g.keywords, mods: g.mods, getTable },
     w,
@@ -763,5 +1127,6 @@ export async function simOfBuild(
     views,
     armor,
     cradle,
+    lc,
   );
 }
