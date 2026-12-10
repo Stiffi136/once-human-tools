@@ -62,7 +62,16 @@ export class UnknownFormat extends Error {}
 export interface DecodeOptions {
   /** Keep float32 values exact (as Python does) instead of the shortest decimal. */
   exactFloat32?: boolean;
+  /**
+   * The layout of the behaviour files (game_common/data/behavior/…, `bindict_build_flag` 2): maps
+   * with the flag 0x40 have a hash table (not only the root), and the struct tags 0x86 / 0xc6 carry
+   * their mask inline / by reference.
+   */
+  compact?: boolean;
 }
+
+/** Cache keys of blobs in the compact layout (see DecodeOptions.compact). */
+export const isCompactKey = (key: string): boolean => key.startsWith("behavior/");
 
 export class Reader {
   readonly strings: string[];
@@ -73,9 +82,11 @@ export class Reader {
   private readonly f32: (x: number) => number;
   private pos = 0;
   private keyMode = false;
+  private readonly compact: boolean;
 
-  constructor(blob: Uint8Array, { exactFloat32 = false }: DecodeOptions = {}) {
+  constructor(blob: Uint8Array, { exactFloat32 = false, compact = false }: DecodeOptions = {}) {
     this.b = blob;
+    this.compact = compact;
     this.v = new DataView(blob.buffer, blob.byteOffset, blob.length);
     this.f32 = exactFloat32 ? (x) => x : prettyF32;
     const n = this.v.getUint32(0, true);
@@ -177,21 +188,24 @@ export class Reader {
       for (let i = 0; i < n; i++) items[i] = this.value(t) as Value;
       return items;
     }
-    if (tag === 0x86 || tag === 0x96 || tag === 0xd6) {
-      // struct instance. 0x96: mask inline, 0xd6: mask by reference, 0x86: mandatory slots only
+    if (tag === 0x86 || tag === 0x96 || tag === 0xd6 || (this.compact && tag === 0xc6)) {
+      // struct instance. 0x96: mask inline, 0xd6: mask by reference, 0x86: mandatory slots only;
+      // compact layout: 0x86 mask inline, 0xc6 mask by reference
       const { nopt, fields } = this.structDef(this.varint());
       const nb = (nopt + 7) >> 3;
+      const inline = tag === 0x96 || (this.compact && tag === 0x86);
+      const byRef = tag === 0xd6 || (this.compact && tag === 0xc6);
       let maskAt = -1; // absolute position of the mask bytes
-      if (nopt && tag === 0x96) {
+      if (nopt && inline) {
         maskAt = this.pos;
         this.pos += nb;
-      } else if (nopt && tag === 0xd6) {
+      } else if (nopt && byRef) {
         maskAt = this.base + this.varint();
       }
       const out: { [key: string]: Value } = {};
       for (let i = 0; i < fields.length; i++) {
         if (i < nopt) {
-          if (tag === 0x86) continue;
+          if (tag === 0x86 && !this.compact) continue;
           if (maskAt >= 0 && !((this.b[maskAt + (i >> 3)] >> (i & 7)) & 1)) continue;
         }
         out[fields[i][0]] = this.value(fields[i][1]) as Value;
@@ -208,7 +222,8 @@ export class Reader {
       const out: { [key: string]: Value } = {};
       const tablePos = this.pos;
       for (let i = 0; i < n; i++) {
-        if (root) this.pos = this.base + this.v.getUint32(tablePos + 8 * i + 4, true);
+        if (root || (this.compact && tag & 0x40))
+          this.pos = this.base + this.v.getUint32(tablePos + 8 * i + 4, true);
         // keys keep their float type (Python dict keys like 28.0 or (1.6, 10.0))
         const km = this.keyMode;
         this.keyMode = true;

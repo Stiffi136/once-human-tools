@@ -2,7 +2,7 @@
  * Read access to the cached game data (table browser, later the calculator).
  */
 import { getBlob, getBlobs, getIcons, loadMeta } from "./store";
-import { decode, isCall, type Value } from "./bindict";
+import { decode, isCall, isCompactKey, type Value } from "./bindict";
 import { cleanText } from "./text";
 import { iconKey, modIconNames, weaponIconNames, type WeaponIconNames } from "./icons";
 import { PyModuleError, REFERENCE_MODULES, readModule, resolveOpcodes, type OpcodeMap } from "./pymodule";
@@ -36,7 +36,7 @@ export function tableByKey(key: string): Promise<Value> {
   if (!t) {
     const p: Promise<Value> = getBlob(key).then((blob) => {
       if (!blob) throw new Error(`table ${key} is not in the cache`);
-      return decode(blob);
+      return decode(blob, { compact: isCompactKey(key) });
     });
     t = keepAnswers(tables, key, p);
   }

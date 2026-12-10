@@ -42,7 +42,10 @@ class Unknown(Exception):
 
 
 class Reader:
-    def __init__(self, blob):
+    def __init__(self, blob, compact=False):
+        # compact: the layout of the behaviour files (bindict_build_flag 2): maps with 0x40 have a
+        # hash table, the struct tags 0x86 / 0xc6 carry the mask inline / by reference
+        self.compact = compact
         self.b = blob
         n, zero = struct.unpack_from("<II", blob, 0)
         ends = struct.unpack_from(f"<{n}I", blob, 8)
@@ -111,7 +114,7 @@ class Reader:
                 v, pos = self.value(t, pos)
                 items.append(v)
             return tuple(items) if tag == 0x27 else items
-        if tag in (0x86, 0x96, 0xD6):
+        if tag in (0x86, 0x96, 0xD6) or (self.compact and tag == 0xC6):
             # struct instance. 0x96: mask inline, 0xd6: mask by reference,
             # 0x86: no mask (all slots present)
             d, pos = self.varint(pos)
@@ -119,9 +122,9 @@ class Reader:
             nb = (nopt + 7) // 8  # mask: ceil(nopt / 8) bytes, little endian
             if not nopt:
                 mask = -1
-            elif tag == 0x86:
+            elif tag == 0x86 and not self.compact:
                 mask = 0
-            elif tag == 0x96:
+            elif tag in (0x86, 0x96):
                 mask = int.from_bytes(self.b[pos:pos + nb], "little")
                 pos += nb
             else:
@@ -144,7 +147,7 @@ class Reader:
                 vt = self.b[pos]
                 pos += 1
             n, pos = self.varint(pos)
-            if root:
+            if root or (self.compact and tag & 0x40):
                 pairs = [self.base + struct.unpack_from("<I", self.b, pos + 8 * i + 4)[0]
                          for i in range(n)]
             else:
@@ -189,8 +192,11 @@ def blob_from_pyc(path):
     return max(blobs, key=len)
 
 
-def load(path):
-    return Reader(blob_from_pyc(path)).root()
+def load(path, compact=None):
+    """compact: None = the behaviour files (path contains /behavior/) use the compact layout."""
+    if compact is None:
+        compact = "/behavior/" in path.replace("\\", "/")
+    return Reader(blob_from_pyc(path), compact).root()
 
 
 def jsonable(v):

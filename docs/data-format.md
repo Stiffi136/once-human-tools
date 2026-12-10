@@ -129,6 +129,23 @@ offset (`0x96`) or as a varint offset from B to mask bytes stored earlier (`0xd6
 One field name can have several slots with different types (e.g. float32 and
 float64); exactly one of them is present. The mandatory slots follow in order.
 
+### Compact layout (behaviour files)
+
+The behaviour files of the player's skills (`game_common/data/behavior/player/*.pyc`, with
+`bindict_build_flag` 2) use a variant of the layout. The root tag does not tell them apart (the
+check flagged all tables), so the reader takes the layout from the path:
+`DecodeOptions.compact` (`app/src/lib/bindict.ts`, `isCompactKey`: cache keys `behavior/…`) and
+`load(path, compact=None)` in `tools/bindict.py` (on for paths with `/behavior/`).
+
+| Part | Normal layout | Compact layout |
+|---|---|---|
+| Map with bit `0x40` | hash table only in the root map | hash table in every map with the bit: count x (u32 hash, u32 pair offset from B) |
+| Struct `0x86` | mandatory slots only | mask inline (like `0x96`) |
+| Struct `0xc6` | not used | mask by reference (like `0xd6`) |
+
+All 148 `me*.pyc` files of the deviation skills decode. The extraction stores them under
+`behavior/player/<name>`.
+
 ### Status
 
 1,881 of 1,888 tables decode. The 7 failing tables are base building tables
