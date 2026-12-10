@@ -196,6 +196,37 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
           </span>
           <span class="text-muted-foreground text-pretty">
             <span class="text-foreground">
+              {t("calib.heading@@Calibration")}:
+            </span>{" "}
+            <span data-cmp-calib={letter}>
+              {[
+                e.calib || "–",
+                e.calib2
+                  ? `${t("calc.swap.secondary@@Secondary weapon")}: ${e.calib2}`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </span>
+          <span class="text-muted-foreground text-pretty">
+            <span class="text-foreground">
+              {t("food.heading@@Food and drinks")}:
+            </span>{" "}
+            {e.foodOff && (
+              <span class="text-alert mr-1 font-medium" data-food-off={letter}>
+                {t("cradle.offShort@@off")}
+              </span>
+            )}
+            <span
+              class={cn(e.foodOff && "line-through opacity-60")}
+              data-cmp-food={letter}
+            >
+              {e.food?.length ? e.food.join(", ") : "–"}
+            </span>
+          </span>
+          <span class="text-muted-foreground text-pretty">
+            <span class="text-foreground">
               {t("calc.target.heading@@Target")}:
             </span>{" "}
             {e.numbers.input.target

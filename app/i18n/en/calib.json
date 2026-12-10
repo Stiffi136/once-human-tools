@@ -1,0 +1,28 @@
+{
+  "calib": {
+    "attack": "Attack (Weapon DMG bonus)",
+    "attackSum": "Attack of the calibration: {{roll}} (roll) {{style}} (style) = {{sum}}. Attack bonuses add up with the other Attack % of the build (one sum in the formula).",
+    "choose": "Calibration blueprint",
+    "elemental": "Elemental DMG (all elements)",
+    "empty": "No calibration. Choose a blueprint of this weapon type: its style, Attack bonus and sub-attribute go into the result.",
+    "general": "General styles",
+    "heading": "Calibration",
+    "hint": "Since update 2.3.1 a calibration blueprint is added when the weapon is crafted: one per weapon. It has a style (the main effect), an Attack bonus and one sub-attribute. The values count only for this weapon, also when you switch weapons. Rolls: the range of the game data, the maximum by default.",
+    "loadError": "The calibrations could not be read.",
+    "none": "– no calibration –",
+    "noneForType": "No calibration blueprint for this weapon type.",
+    "otherWeapon": "This blueprint is for another weapon type: it does not count.",
+    "remove": "Remove the calibration",
+    "seasonal": "Seasonal styles",
+    "seasonalShort": "seasonal",
+    "stat": {
+      "draw": "Draw speed",
+      "holster": "Holster speed",
+      "range": "Range",
+      "reload": "Reload efficiency"
+    },
+    "sub": "Sub-attribute",
+    "subValue": "Value of the sub-attribute",
+    "unknown": "Unknown blueprint ({{id}})"
+  }
+}

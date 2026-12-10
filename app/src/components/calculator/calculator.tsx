@@ -49,6 +49,7 @@ import {
   saveCurrent,
   saveInventory,
   updateBuild,
+  weaponItem,
   type Bonuses,
   type BuildData,
   type CurrentState,
@@ -78,6 +79,14 @@ import {
 } from "../../lib/weapons";
 import { loadArmor } from "../../lib/armor";
 import { loadCradle } from "../../lib/cradle";
+import {
+  calibratedWeapon,
+  defaultCalibState,
+  loadCalibrations,
+  restoreCalibState,
+  type CalibState,
+} from "../../lib/calibration";
+import { loadFood } from "../../lib/food";
 import { BEHAVIOR_PREFIX, loadDeviations } from "../../lib/deviations";
 import { gameLang, routePath } from "../../speak-config";
 import { DataNotice, type DataNoticeInfo } from "../common/data-notice";
@@ -104,6 +113,15 @@ import {
   type CradleResult,
 } from "./cradle-view";
 import { DeviationPanel } from "./deviation-panel";
+import { CalibrationPanel } from "./calibration-panel";
+import { calibContext, calibName, type CalibContext } from "./calibration-view";
+import { FoodPanel } from "./food-panel";
+import {
+  emptyFoodResult,
+  foodContext,
+  type FoodContext,
+  type FoodResult,
+} from "./food-view";
 import {
   deviationContext,
   emptyDeviationResult,
@@ -304,6 +322,11 @@ export const Calculator = component$(() => {
   const deviationCtx = useSignal<NoSerialize<DeviationContext>>();
   const deviationStatus = useSignal<"loading" | "ready" | "error">("loading");
   const deviationResult = useSignal<DeviationResult>(emptyDeviationResult());
+  const calibCtx = useSignal<NoSerialize<CalibContext>>();
+  const calibStatus = useSignal<"loading" | "ready" | "error">("loading");
+  const foodCtx = useSignal<NoSerialize<FoodContext>>();
+  const foodStatus = useSignal<"loading" | "ready" | "error">("loading");
+  const foodResult = useSignal<FoodResult>(emptyFoodResult());
   const kwCtx = useSignal<NoSerialize<KeywordContext>>();
   const traitView = useSignal<TraitView | null>(null);
   const secTraitView = useSignal<TraitView | null>(null);
@@ -469,6 +492,33 @@ export const Calculator = component$(() => {
           void markUnreadable("cradle");
         }
       })();
+      // calibrations and food: optional parts, like the cradle
+      void (async () => {
+        try {
+          const [data, keywords] = await Promise.all([
+            loadCalibrations(getTable, ev),
+            keywordsLoaded,
+          ]);
+          calibCtx.value = noSerialize(calibContext(data, tr, keywords));
+          calibStatus.value = "ready";
+        } catch {
+          calibStatus.value = "error";
+          void markUnreadable("calibrations");
+        }
+      })();
+      void (async () => {
+        try {
+          const [data, keywords] = await Promise.all([
+            loadFood(getTable, ev),
+            keywordsLoaded,
+          ]);
+          foodCtx.value = noSerialize(foodContext(data, tr, keywords));
+          foodStatus.value = "ready";
+        } catch {
+          foodStatus.value = "error";
+          void markUnreadable("food");
+        }
+      })();
       void (async () => {
         try {
           const [data, keywords] = await Promise.all([
@@ -557,8 +607,10 @@ export const Calculator = component$(() => {
   });
 
   const result = useComputed$(() => {
-    const w = selected.value;
-    if (!w) return null;
+    const w0 = selected.value;
+    if (!w0) return null;
+    // the calibration of the main weapon (only for it)
+    const w = calibratedWeapon(w0, calibCtx.value?.data, build.calib);
     return computeBuild(
       w,
       build,
@@ -567,6 +619,7 @@ export const Calculator = component$(() => {
         ...slotBonuses(modViews.value, build.mods),
         ...cradleResult.value.bonuses,
         ...deviationResult.value.bonuses,
+        ...foodResult.value.bonuses,
       ],
       armorResult.value,
       undefined,
@@ -677,19 +730,52 @@ export const Calculator = component$(() => {
     });
   });
 
-  const chooseSecondary = $((id: string, tier?: number, star?: number) => {
-    const s = build.loadout.secondary;
-    s.weaponId = id;
-    s.use = true;
-    if (tier !== undefined) s.tier = tier;
-    if (star !== undefined) s.star = star;
-    const w = weapons.value?.byId.get(id);
-    if (w) {
-      if (!w.tiers.some((x) => x.tier === s.tier))
-        s.tier = w.tiers[w.tiers.length - 1].tier;
-      if (!w.stars.some((x) => x.star === s.star)) s.star = w.stars[0].star;
-    }
-  });
+  /**
+   * The calibration of a chosen weapon: the one of the inventory item, else the current one if it
+   * fits the weapon type, else none (lib/calibration.ts).
+   */
+  const calibFor = $(
+    (
+      cur: CalibState,
+      weaponType: number,
+      fromInventory: boolean,
+      calib?: Omit<CalibState, "effects">,
+    ): CalibState => {
+      if (fromInventory) return restoreCalibState(calib);
+      const p = cur.print ? calibCtx.value?.data.byId.get(cur.print) : null;
+      return !cur.print || (p && p.weaponTypes.includes(weaponType))
+        ? cur
+        : defaultCalibState();
+    },
+  );
+
+  const chooseSecondary = $(
+    async (
+      id: string,
+      tier?: number,
+      star?: number,
+      calib?: Omit<CalibState, "effects">,
+    ) => {
+      const s = build.loadout.secondary;
+      s.weaponId = id;
+      s.use = true;
+      if (tier !== undefined) s.tier = tier;
+      if (star !== undefined) s.star = star;
+      const w = weapons.value?.byId.get(id);
+      if (w)
+        s.calib = await calibFor(
+          s.calib,
+          w.weaponType,
+          tier !== undefined,
+          calib,
+        );
+      if (w) {
+        if (!w.tiers.some((x) => x.tier === s.tier))
+          s.tier = w.tiers[w.tiers.length - 1].tier;
+        if (!w.stars.some((x) => x.star === s.star)) s.star = w.stars[0].star;
+      }
+    },
+  );
   const chooseMelee = $((id: string, tier?: number, star?: number) => {
     const s = build.loadout.melee;
     s.weaponId = id;
@@ -704,18 +790,32 @@ export const Calculator = component$(() => {
     }
   });
 
-  const choose = $((id: string, tier?: number, star?: number) => {
-    build.weaponId = id;
-    if (tier !== undefined) build.tier = tier;
-    if (star !== undefined) build.star = star;
-    const w = weapons.value?.byId.get(id);
-    if (w) {
-      if (!w.tiers.some((x) => x.tier === build.tier))
-        build.tier = w.tiers[w.tiers.length - 1].tier;
-      if (!w.stars.some((x) => x.star === build.star))
-        build.star = w.stars[0].star;
-    }
-  });
+  const choose = $(
+    async (
+      id: string,
+      tier?: number,
+      star?: number,
+      calib?: Omit<CalibState, "effects">,
+    ) => {
+      build.weaponId = id;
+      if (tier !== undefined) build.tier = tier;
+      if (star !== undefined) build.star = star;
+      const w = weapons.value?.byId.get(id);
+      if (w)
+        build.calib = await calibFor(
+          build.calib,
+          w.weaponType,
+          tier !== undefined,
+          calib,
+        );
+      if (w) {
+        if (!w.tiers.some((x) => x.tier === build.tier))
+          build.tier = w.tiers[w.tiers.length - 1].tier;
+        if (!w.stars.some((x) => x.star === build.star))
+          build.star = w.stars[0].star;
+      }
+    },
+  );
 
   const resetBonuses = $(() => {
     Object.assign(build.bonuses, DEFAULT_BONUSES);
@@ -1116,7 +1216,12 @@ export const Calculator = component$(() => {
       if (weapon && wd)
         inventoryViews[x.id] = {
           name: wd.names.get(weapon.id) ?? weapon.id,
-          sub: wd.kinds.get(weapon.id) ?? "",
+          sub: [
+            wd.kinds.get(weapon.id) ?? "",
+            calibName(calibCtx.value, x.calib),
+          ]
+            .filter(Boolean)
+            .join(" · "),
           quality: weapon.quality,
           icons: iconNames(icons.value[weapon.id]),
           slot: "weapon",
@@ -1211,20 +1316,21 @@ export const Calculator = component$(() => {
             {w && weaponTab.value === "main" && (
               <div q:slot="actions" class="flex items-center gap-1">
                 <InventoryButton
-                  inInventory={inInventory(inventory.list, {
-                    kind: "weapon",
-                    weaponId: w.id,
-                    tier: build.tier,
-                    star: build.star,
-                  })}
+                  inInventory={inInventory(
+                    inventory.list,
+                    weaponItem(w.id, build.tier, build.star, build.calib),
+                  )}
                   onAdd$={$(() => {
                     if (!build.weaponId) return;
-                    inventory.list = addInventoryItem(inventory.list, {
-                      kind: "weapon",
-                      weaponId: build.weaponId,
-                      tier: build.tier,
-                      star: build.star,
-                    }).list;
+                    inventory.list = addInventoryItem(
+                      inventory.list,
+                      weaponItem(
+                        build.weaponId,
+                        build.tier,
+                        build.star,
+                        build.calib,
+                      ),
+                    ).list;
                   })}
                 />
                 <Button
@@ -1296,6 +1402,19 @@ export const Calculator = component$(() => {
                   pickingSecondary.value = true;
                 })}
               />
+            )}
+            {weaponTab.value === "secondary" && secW && (
+              <div class="mt-3">
+                <CalibrationPanel
+                  key={`calib-secondary-${secW.id}`}
+                  ctx={calibCtx}
+                  status={calibStatus}
+                  state={build.loadout.secondary.calib}
+                  weaponType={Number(secW.weaponType)}
+                  slot="secondary"
+                  labels={bucketLabels(bucketLabel)}
+                />
+              </div>
             )}
             {weaponTab.value === "melee" && (
               <MeleePanel
@@ -1437,6 +1556,16 @@ export const Calculator = component$(() => {
                   </dl>
                 </div>
 
+                <CalibrationPanel
+                  key={`calib-main-${w.id}`}
+                  ctx={calibCtx}
+                  status={calibStatus}
+                  state={build.calib}
+                  weaponType={Number(w.weaponType)}
+                  slot="main"
+                  labels={bucketLabels(bucketLabel)}
+                />
+
                 {traitView.value && (
                   <div class="border-t pt-3">
                     <TraitInfo
@@ -1500,6 +1629,15 @@ export const Calculator = component$(() => {
             inventory={inventory}
             result={deviationResult}
             psi={res?.psi ?? 0}
+            sim={simView}
+            labels={bucketLabels(bucketLabel)}
+          />
+
+          <FoodPanel
+            ctx={foodCtx}
+            status={foodStatus}
+            build={build}
+            result={foodResult}
             sim={simView}
             labels={bucketLabels(bucketLabel)}
           />
@@ -1683,7 +1821,9 @@ export const Calculator = component$(() => {
           weaponName={(w && wd?.names.get(w.id)) || ""}
           quality={w?.quality ?? 0}
           pellets={w?.pellets ?? 1}
-          reloadSeconds={w?.reloadSeconds ?? 0}
+          reloadSeconds={
+            res ? res.input.reloadSeconds : (w?.reloadSeconds ?? 0)
+          }
           numbers={res}
           view={traitView.value}
           other={link.compare ? evalB.value : null}

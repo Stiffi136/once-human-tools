@@ -18,6 +18,7 @@ import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import {
   addInventoryItem,
   inInventory,
+  weaponItem,
   type InventoryItem,
   type MeleeState,
   type SecondaryState,
@@ -172,22 +173,16 @@ export const SecondaryPanel = component$<SecondaryPanelProps>((props) => {
               <div class="flex items-center gap-1">
                 <InventoryButton
                   key={`sec-inv-${weaponKey}`}
-                  inInventory={inInventory(props.inventory.list, {
-                    kind: "weapon",
-                    weaponId: w.id,
-                    tier: tier,
-                    star: star,
-                  })}
+                  inInventory={inInventory(
+                    props.inventory.list,
+                    weaponItem(w.id, tier, star, s.calib),
+                  )}
                   onAdd$={$(() => {
                     if (!s.weaponId) return;
                     props.inventory.list = addInventoryItem(
                       props.inventory.list,
-                      {
-                        kind: "weapon",
-                        weaponId: s.weaponId,
-                        tier: s.tier,
-                        star: s.star,
-                      },
+                      // with the calibration of the secondary weapon (lib/calibration.ts)
+                      weaponItem(s.weaponId, s.tier, s.star, s.calib),
                     ).list;
                   })}
                 />

@@ -15,6 +15,8 @@ export const config: SpeakConfig = {
     "armor",
     "cradle",
     "deviation",
+    "calib",
+    "food",
     "datastatus",
   ],
   // translations with dynamic keys

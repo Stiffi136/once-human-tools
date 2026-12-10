@@ -1,0 +1,39 @@
+{
+  "food": {
+    "active": "Active effects",
+    "chef": "Chef",
+    "chefHint": "The Chef class (Glutton): two food effects and two drink effects at the same time.",
+    "count": "Food {{f}} · drinks {{d}}",
+    "drink": "Drink",
+    "emptyDrink": "Drink slot: empty",
+    "emptyFood": "Food slot: empty",
+    "filter": {
+      "all": "All",
+      "crit": "Crit, weakspot",
+      "damage": "Damage",
+      "defense": "HP, defense, stamina",
+      "drink": "Drinks",
+      "food": "Food",
+      "other": "Other",
+      "status": "Status, elements, keywords"
+    },
+    "food": "Food",
+    "heading": "Food and drinks",
+    "hint": "Dishes and drinks with a buff from the game data. One food effect and one drink effect at the same time (the Chef class: two of each); a new one replaces the oldest of its kind, the same buff counts once. Most effects last 30 minutes. Effects the calculator can read go into the result, the simulation and the comparison.",
+    "lasts": "lasts {{d}}",
+    "loadError": "The food could not be read.",
+    "loading": "Loading the food …",
+    "matches": "{{n}} items · click: eat or remove",
+    "minutes": "{{n}} min",
+    "off": "The food is off: it does not count. Switch it on to use it again.",
+    "remove": "Remove",
+    "replaced": "The slots of this kind were full: the oldest item was replaced.",
+    "same": "This buff is already active: it counts once.",
+    "search": "Search dish, drink or effect",
+    "total": "All food:",
+    "totalNone": "no bonuses yet",
+    "totalOff": "none (the food is off)",
+    "use": "Use food",
+    "useHint": "Off: the food stays chosen, but it does not count in the result, the simulation and the comparison."
+  }
+}

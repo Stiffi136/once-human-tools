@@ -57,8 +57,15 @@ export interface WeaponPickerProps {
   owned: WeaponItem[];
   /** The weapon of the build. */
   selected: string | null;
-  /** A weapon was chosen; with tier and star if it comes from the inventory. */
-  onPick$: QRL<(id: string, tier?: number, star?: number) => void>;
+  /** A weapon was chosen; with tier, star and calibration if it comes from the inventory. */
+  onPick$: QRL<
+    (
+      id: string,
+      tier?: number,
+      star?: number,
+      calib?: WeaponItem["calib"],
+    ) => void
+  >;
   /** Title of the dialog (default: "Choose a weapon"). */
   title?: string;
 }
@@ -195,7 +202,7 @@ export const WeaponPicker = component$<WeaponPickerProps>(
                     qualityOf(ITEM_QUALITY, x.quality).border,
                   )}
                   onClick$={async () => {
-                    await onPick$(x.weaponId, x.tier, x.star);
+                    await onPick$(x.weaponId, x.tier, x.star, x.calib);
                     show.value = false;
                   }}
                 >

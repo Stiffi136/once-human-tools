@@ -1,0 +1,28 @@
+{
+  "calib": {
+    "attack": "Angriff (Waffen-SDN-Bonus)",
+    "attackSum": "Angriff der Kalibrierung: {{roll}} (Wurf) {{style}} (Stil) = {{sum}}. Angriffsboni addieren sich mit den anderen Angriff-% des Builds (eine Summe in der Formel).",
+    "choose": "Kalibrierungsbauplan",
+    "elemental": "Elementar-SDN (alle Elemente)",
+    "empty": "Keine Kalibrierung. Wähle einen Bauplan dieses Waffentyps: Stil, Angriffsbonus und Nebenattribut gehen in das Ergebnis ein.",
+    "general": "Allgemeine Stile",
+    "heading": "Kalibrierung",
+    "hint": "Seit Update 2.3.1 kommt ein Kalibrierungsbauplan beim Herstellen in die Waffe: einer pro Waffe. Er hat einen Stil (den Haupteffekt), einen Angriffsbonus und ein Nebenattribut. Die Werte gelten nur für diese Waffe, auch beim Waffenwechsel. Würfe: der Bereich der Spieldaten, standardmäßig das Maximum.",
+    "loadError": "Die Kalibrierungen konnten nicht gelesen werden.",
+    "none": "– keine Kalibrierung –",
+    "noneForType": "Kein Kalibrierungsbauplan für diesen Waffentyp.",
+    "otherWeapon": "Dieser Bauplan ist für einen anderen Waffentyp: Er zählt nicht.",
+    "remove": "Kalibrierung entfernen",
+    "seasonal": "Saison-Stile",
+    "seasonalShort": "Saison",
+    "stat": {
+      "draw": "Ziehgeschwindigkeit",
+      "holster": "Wegsteckgeschwindigkeit",
+      "range": "Reichweite",
+      "reload": "Nachladeeffizienz"
+    },
+    "sub": "Nebenattribut",
+    "subValue": "Wert des Nebenattributs",
+    "unknown": "Unbekannter Bauplan ({{id}})"
+  }
+}

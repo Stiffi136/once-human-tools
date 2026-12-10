@@ -1,0 +1,39 @@
+{
+  "food": {
+    "active": "Aktive Effekte",
+    "chef": "Koch",
+    "chefHint": "Die Klasse Koch (Vielfraß): zwei Essens- und zwei Getränkeeffekte gleichzeitig.",
+    "count": "Essen {{f}} · Getränke {{d}}",
+    "drink": "Getränk",
+    "emptyDrink": "Getränkeplatz: leer",
+    "emptyFood": "Essensplatz: leer",
+    "filter": {
+      "all": "Alle",
+      "crit": "Krit., Schwachstelle",
+      "damage": "Schaden",
+      "defense": "LP, Abwehr, Ausdauer",
+      "drink": "Getränke",
+      "food": "Essen",
+      "other": "Sonstiges",
+      "status": "Status, Elemente, Stichwörter"
+    },
+    "food": "Essen",
+    "heading": "Essen und Getränke",
+    "hint": "Gerichte und Getränke mit einem Buff aus den Spieldaten. Ein Essens- und ein Getränkeeffekt gleichzeitig (die Klasse Koch: je zwei); ein neuer ersetzt den ältesten seiner Art, derselbe Buff zählt einmal. Die meisten Effekte halten 30 Minuten. Effekte, die der Rechner lesen kann, gehen in das Ergebnis, die Simulation und den Vergleich ein.",
+    "lasts": "hält {{d}}",
+    "loadError": "Das Essen konnte nicht gelesen werden.",
+    "loading": "Essen wird geladen …",
+    "matches": "{{n}} Einträge · Klick: essen oder entfernen",
+    "minutes": "{{n}} Min.",
+    "off": "Das Essen ist aus: Es zählt nicht. Schalte es ein, um es wieder zu nutzen.",
+    "remove": "Entfernen",
+    "replaced": "Die Plätze dieser Art waren voll: Der älteste Eintrag wurde ersetzt.",
+    "same": "Dieser Buff ist schon aktiv: Er zählt einmal.",
+    "search": "Gericht, Getränk oder Effekt suchen",
+    "total": "Alles Essen:",
+    "totalNone": "noch keine Boni",
+    "totalOff": "keine (das Essen ist aus)",
+    "use": "Essen nutzen",
+    "useHint": "Aus: Das Essen bleibt gewählt, zählt aber nicht im Ergebnis, in der Simulation und im Vergleich."
+  }
+}
