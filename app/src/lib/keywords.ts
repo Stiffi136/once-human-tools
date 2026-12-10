@@ -191,6 +191,11 @@ export interface KeywordParams {
   duration: number;
   /** Seconds between ticks (dot). */
   tick: number;
+  /**
+   * Life time of the keyword buff in s (buff_data): how long the target has the status after
+   * a proc (Power Surge 3 s, Burn 6 s, mark 12 s). Missing: the duration.
+   */
+  statusLife?: number;
 }
 
 export interface Keyword {
@@ -300,6 +305,7 @@ export async function loadKeywords(getTable: GetTable): Promise<KeywordData> {
         critEnable: init(spec.critAttr, 0) >= 1,
         duration,
         tick: spec.tick ?? 0,
+        statusLife: life(buffId),
       },
     };
   });

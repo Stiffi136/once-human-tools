@@ -18,7 +18,10 @@
  *                        only with the keyword's crit enable
  *
  * Crit DMG and Weakspot DMG are additive in one bucket; Vulnerability is its own factor.
- * All rates are fractions (0.25 = 25 %). The target is a training dummy (formula.ts).
+ * All rates are fractions (0.25 = 25 %). The target (target.ts) adds its damage reduction,
+ * resistances and body part; DMG against a target with a status counts with the share of
+ * time that the target has the status (fixed by the target, or estimated from the keyword:
+ * 1 − e^(−triggers per second × duration); the simulation sets it at each moment).
  *
  * Triggers per second = shots per second × chance × (1 + trigger chance bonus). DoT stacks
  * and buff uptime are averages over time (see keywordResult).
@@ -29,7 +32,6 @@ import {
   ELEMENT_TYPE,
   hitOutcomes,
   ATTACK_TYPE,
-  TRAINING_DUMMY,
   type FormulaGraph,
   type HitOutcomes,
   type HitSpec,
@@ -37,6 +39,16 @@ import {
 } from "./formula";
 import type { Element, KeywordId, KeywordParams } from "./keywords";
 import { FAST_GUNNER_ATTACK_PER_STACK } from "./keywords";
+import {
+  anyStatusShare,
+  DUMMY_TARGET,
+  STATUS_OF_KEYWORD,
+  statusUptime,
+  TARGET_STATUSES,
+  type ResistElement,
+  type TargetSpec,
+  type TargetStatus,
+} from "./target";
 import type { Falloff } from "./weapons";
 
 /** Bonuses of one keyword (sums of "kw.<id>.<stat>" and "kw.all.<stat>"). */
@@ -119,8 +131,16 @@ export interface DamageInput {
   finalDmg?: number;
   /** The damage formula of the game data (null / missing: the built-in copy). */
   formula?: FormulaGraph | null;
-  /** The target without the vulnerability (default: a training dummy). */
-  target?: Omit<TargetValues, "vulnerability">;
+  /** The target (default: a training dummy, target.ts DUMMY_TARGET); the vulnerability is the build's. */
+  target?: TargetSpec;
+  /** DMG against a target with a status (bucket "vs.<status>"; "all": any status). */
+  vsStatus?: Partial<Record<TargetStatus | "all", number>>;
+  /**
+   * Share of time (0..1) that the target has a status from the fight (the simulation: 0 or 1
+   * at this moment). Missing: estimated from the weapon's keyword. Statuses of the target
+   * itself (TargetSpec.statuses) always count.
+   */
+  statusUptime?: Partial<Record<TargetStatus, number>>;
 }
 
 /** What a buff keyword adds to the weapon damage. */
@@ -193,6 +213,10 @@ export interface DamageResult {
   totalSustainedDps: number;
   /** The formula used: the graph of the game data or the built-in copy, and its version. */
   formula: { source: "game" | "builtin"; version: number };
+  /** Share of time that the target has each status (fixed, from the keyword, or from the fight). */
+  statusShare: Partial<Record<TargetStatus, number>>;
+  /** DMG against the target's status of a weapon hit, weighted with the shares (fraction). */
+  statusBonus: number;
 }
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
@@ -222,10 +246,12 @@ export function computeDamage(i: DamageInput): DamageResult {
   const weaponDmg = i.weaponDmg + buff.weaponDmg;
   const vulnerability = i.vulnerability + buff.vulnerability;
   const formula = damageFormula(i.formula);
-  const target: TargetValues = { ...TRAINING_DUMMY, ...i.target, vulnerability };
+  const target: TargetSpec = i.target ?? DUMMY_TARGET;
+  const shares = statusShares(i, target, baseRpm, rpm);
+  const hb = hitBase(i, target, vulnerability, shares);
   // a bullet: attack type "remote" (Weapon DMG), physical, no keyword
   const o = hitOutcomes(formula, {
-    ...hitBase(i, target),
+    ...hb("physics", "remote", true),
     attack,
     attackType: ATTACK_TYPE.remote,
     element: ELEMENT_TYPE.physics,
@@ -253,12 +279,13 @@ export function computeDamage(i: DamageInput): DamageResult {
         attack,
         falloff: f,
         weaponDmg,
-        target,
         buff,
         formula,
+        hb,
       })
     : null;
 
+  const bullet = hb("physics", "remote", true);
   return {
     falloffFactor: f,
     normal: o.normal,
@@ -278,32 +305,87 @@ export function computeDamage(i: DamageInput): DamageResult {
     totalBurstDps: burstDps + (keyword?.burstDps ?? 0),
     totalSustainedDps: sustainedDps + (keyword?.sustainedDps ?? 0),
     formula: { source: formula.source, version: formula.version },
+    statusShare: shares,
+    statusBonus: (bullet.statusDmg ?? 0) + (bullet.statusAllDmg ?? 0),
   };
 }
 
-/** The values of a hit that do not depend on the kind of hit. */
-function hitBase(i: DamageInput, target: TargetValues): HitSpec {
-  return {
-    attack: 0,
-    attackType: ATTACK_TYPE.remote,
-    element: ELEMENT_TYPE.physics,
-    keyword: 0,
-    falloff: 1,
-    typeDmg: 0,
-    elementDmg: 0,
-    critRate: i.critRate,
-    critDmg: i.critDmg,
-    weakspotDmg: i.weakspotDmg,
-    enemyDmg: i.enemyDmg,
-    finalDmg: i.finalDmg ?? 0,
-    keywordDmg: 0,
-    keywordCritEnable: false,
-    keywordCritRate: 0,
-    keywordCritDmg: 0,
-    keywordWeakspotDmg: 0,
-    target,
+/**
+ * Share of time that the target has each status: 1 for the target's own statuses, the
+ * fight's value (simulation), or for the status of the weapon's keyword the uptime
+ * 1 − e^(−triggers per second while firing × duration of the status).
+ */
+function statusShares(
+  i: DamageInput,
+  target: TargetSpec,
+  baseRpm: number,
+  rpm: number,
+): Partial<Record<TargetStatus, number>> {
+  const out: Partial<Record<TargetStatus, number>> = {};
+  const kw = i.keyword;
+  const own = kw ? STATUS_OF_KEYWORD[kw.params.id] : undefined;
+  for (const s of TARGET_STATUSES) {
+    let v = 0;
+    if (target.statuses.includes(s)) v = 1;
+    else if (i.statusUptime?.[s] !== undefined) v = clamp01(i.statusUptime[s] ?? 0);
+    else if (kw && own === s) {
+      const { k, rate } = keywordRates(kw, kw.params.kind === "buff" ? baseRpm : rpm);
+      v = statusUptime(rate, k.duration > 0 ? k.duration : (kw.params.statusLife ?? 0));
+    }
+    if (v > 0) out[s] = v;
+  }
+  return out;
+}
+
+/** Resistance of the target for an element. */
+const resistOf = (t: TargetSpec, e: ResistElement) => t.resist[e] ?? 0;
+
+/**
+ * The values of a hit that do not depend on the kind of hit, for an element and an attack
+ * type. `partHit`: the hit lands on a body part (bullets, Shrapnel, Bounce; status damage
+ * not). `ownStatus`: the status that the hit itself belongs to (a Burn tick: the target burns).
+ */
+function hitBase(i: DamageInput, target: TargetSpec, vulnerability: number, shares: Partial<Record<TargetStatus, number>>) {
+  return (element: ResistElement, type: "remote" | "dot", partHit: boolean, ownStatus?: TargetStatus): HitSpec => {
+    const sh = ownStatus ? { ...shares, [ownStatus]: 1 } : shares;
+    const vs = i.vsStatus ?? {};
+    let statusDmg = 0;
+    for (const s of TARGET_STATUSES) statusDmg += (sh[s] ?? 0) * (vs[s] ?? 0);
+    const tv: TargetValues = {
+      vulnerability,
+      damageReduction: target.damageReduction,
+      elementResist: resistOf(target, element),
+      attackTypeResist: type === "dot" ? target.statusResist : target.weaponResist,
+      critDmgReduction: target.critDmgReduction,
+      weakspotDmgReduction: target.weakspotDmgReduction,
+      partRate: partHit ? target.partRate : 1,
+    };
+    return {
+      attack: 0,
+      attackType: ATTACK_TYPE.remote,
+      element: ELEMENT_TYPE.physics,
+      keyword: 0,
+      falloff: 1,
+      typeDmg: 0,
+      elementDmg: 0,
+      critRate: i.critRate,
+      critDmg: i.critDmg,
+      weakspotDmg: i.weakspotDmg,
+      enemyDmg: i.enemyDmg,
+      statusDmg,
+      statusAllDmg: anyStatusShare(sh) * (vs.all ?? 0),
+      finalDmg: i.finalDmg ?? 0,
+      keywordDmg: 0,
+      keywordCritEnable: false,
+      keywordCritRate: 0,
+      keywordCritDmg: 0,
+      keywordWeakspotDmg: 0,
+      target: tv,
+    };
   };
 }
+
+type HitBaseOf = ReturnType<typeof hitBase>;
 
 /** keyword_status_id of the damage keywords (keyword_type of the formula). */
 const KEYWORD_STATUS: Partial<Record<KeywordId, number>> = {
@@ -372,9 +454,9 @@ interface WeaponState {
   attack: number;
   falloff: number;
   weaponDmg: number;
-  target: TargetValues;
   buff: KeywordResult["buff"];
   formula: ReturnType<typeof damageFormula>;
+  hb: HitBaseOf;
 }
 
 function keywordResult(i: DamageInput, kw: KeywordInput, w: WeaponState): KeywordResult {
@@ -383,8 +465,8 @@ function keywordResult(i: DamageInput, kw: KeywordInput, w: WeaponState): Keywor
   const rate = k.p.kind === "buff" ? preRate : keywordRates(kw, w.rpm).rate;
   const sustainedRate = rate * w.firingShare;
   const b = k.b;
-  const kwHit: HitSpec = {
-    ...hitBase(i, w.target),
+  const status = STATUS_OF_KEYWORD[k.p.id];
+  const kwExtra = {
     keyword: KEYWORD_STATUS[k.p.id] ?? 0,
     keywordDmg: b.dmg,
     keywordCritEnable: k.crit,
@@ -397,7 +479,8 @@ function keywordResult(i: DamageInput, kw: KeywordInput, w: WeaponState): Keywor
   if (k.p.kind === "hit") {
     // Shrapnel, Bounce: weapon damage (attack type "remote") with the keyword's bonuses
     hit = hitOutcomes(w.formula, {
-      ...kwHit,
+      ...w.hb("physics", "remote", true),
+      ...kwExtra,
       attack: w.attack * k.base,
       attackType: ATTACK_TYPE.remote,
       falloff: w.falloff,
@@ -408,8 +491,10 @@ function keywordResult(i: DamageInput, kw: KeywordInput, w: WeaponState): Keywor
     // status damage (attack type "dot"): Psi Intensity × base, its element, no weakspot
     const psi = Math.max(0, (i.psiIntensity ?? 0) * (1 + (i.psiPct ?? 0)));
     const elem = k.p.element ? (i.elementalDmg?.[k.p.element] ?? 0) : 0;
+    // a tick of Burn / Frost Vortex: the target has the status
     hit = hitOutcomes(w.formula, {
-      ...kwHit,
+      ...w.hb(k.p.element ?? "physics", "dot", false, k.p.kind === "dot" ? status : undefined),
+      ...kwExtra,
       attack: psi * k.base,
       attackType: ATTACK_TYPE.dot,
       element: k.p.element ? ELEMENT_TYPE[k.p.element] : ELEMENT_TYPE.physics,

@@ -43,6 +43,7 @@ import {
   type ModelBucket,
 } from "./mods";
 import { buffKey, TreeRuntime, type RuntimeHost, type SimProgram, type Unit } from "./sim-tree";
+import { ANY_TARGET, countsAgainst, STATUS_OF_KEYWORD, TARGET_STATUSES, type TargetKind, type TargetStatus } from "./target";
 
 export type SimMode = "expected" | "random";
 
@@ -100,6 +101,11 @@ export interface SimInput {
   roots: SimRoot[];
   track: SimTrack[];
   weaponType: number;
+  /**
+   * Class and species of the target: attribute changes of the trees against another class
+   * or species do not count (default: not set, every change counts as in older versions).
+   */
+  target?: TargetKind;
 }
 
 /** Damage by source. */
@@ -136,6 +142,8 @@ export interface SimResult {
   dpsMax: number;
   /** Node types and checkers that the trees reached but the interpreter did not run. */
   missing: string[];
+  /** Share of the fight in which the target has a status (fixed by the target or from the keyword). */
+  statusShare: Partial<Record<TargetStatus, number>>;
   /** Milliseconds of computing time. */
   ms: number;
 }
@@ -248,6 +256,8 @@ interface RunOut {
   procs: number;
   extraHits: number;
   missing: Set<string>;
+  /** Seconds with each status on the target. */
+  statusTime: Partial<Record<TargetStatus, number>>;
 }
 
 /** Bucket changes from the live attribute changes of the trees. */
@@ -255,10 +265,13 @@ function bucketDeltas(
   rt: TreeRuntime,
   init: Record<string, number>,
   weaponHit: boolean,
+  target: TargetKind = ANY_TARGET,
 ): Partial<Record<ModelBucket, number>> {
   const d: Partial<Record<ModelBucket, number>> = {};
   const add = (b: ModelBucket, v: number) => (d[b] = (d[b] ?? 0) + v);
   for (const c of rt.attrChanges("self", weaponHit)) {
+    // DMG against another enemy class or species than the target's
+    if (!countsAgainst(c.attr, target)) continue;
     if (c.flat) {
       const b = bucketOf(c.attr);
       if (b !== "other") {
@@ -284,11 +297,15 @@ function bucketDeltas(
   return d;
 }
 
-/** The damage input with bucket changes and the state of a buff keyword. */
+/**
+ * The damage input with bucket changes, the state of a buff keyword and the statuses that the
+ * fight puts on the target at this moment (0 or 1).
+ */
 function inputWith(
   base: DamageInput,
   d: Partial<Record<ModelBucket, number>>,
   buff: KeywordBuffValues | null,
+  statusUptime?: Partial<Record<TargetStatus, number>>,
 ): DamageInput {
   const g = (b: ModelBucket) => d[b] ?? 0;
   const kw = base.keyword;
@@ -322,6 +339,11 @@ function inputWith(
     },
     keyword,
     keywordBuff: buff,
+    finalDmg: (base.finalDmg ?? 0) + g("finalDmg"),
+    vsStatus: Object.fromEntries(
+      [...TARGET_STATUSES, "all" as const].map((x) => [x, (base.vsStatus?.[x] ?? 0) + g(`vs.${x}`)]),
+    ),
+    ...(statusUptime ? { statusUptime } : {}),
   };
 }
 
@@ -361,7 +383,14 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
     procs: 0,
     extraHits: 0,
     missing: new Set(),
+    statusTime: {},
   };
+  const target = input.target ?? ANY_TARGET;
+  // the status that the weapon's keyword puts on the target, and until when it lasts
+  const kwStatus = kwp ? STATUS_OF_KEYWORD[kwp.id] : undefined;
+  let statusUntil = -Infinity;
+  const statusOn = () => statusUntil > now;
+  const fixed = new Set(input.base.target?.statuses ?? []);
 
   // keyword state: stacks / traps (expiry times), buff keyword expiry
   let kwStacks: number[] = [];
@@ -397,8 +426,8 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
       clip = Math.max(0, ignoreLimit ? clip + n : Math.min(magazine, clip + n));
       if (clip !== before) rt.emit({ kind: "property", name: "cur_clip_left" });
     },
-    keywordProc: (_kw, target) => {
-      if (input.trigger === "tree") proc(target);
+    keywordProc: (_kw, holder) => {
+      if (input.trigger === "tree") proc(holder);
     },
     schedule: (at, fn) => timers.add(at, fn),
     weaponType: input.weaponType,
@@ -414,14 +443,18 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
     count: number;
   } | null = null;
   const values = () => {
-    const key = `${rt.version}/${kwVersion}`;
+    const on = statusOn();
+    const key = `${rt.version}/${kwVersion}/${on ? 1 : 0}`;
     if (cache?.key === key) return cache;
     const buff = buffValues();
-    const dw = bucketDeltas(rt, input.program.attrInit, true);
-    const wIn = inputWith(input.base, dw, buff);
+    const st = kwStatus ? { [kwStatus]: on ? 1 : 0 } : undefined;
+    const dw = bucketDeltas(rt, input.program.attrInit, true, target);
+    const wIn = inputWith(input.base, dw, buff, st);
     const weapon = computeDamage(wIn);
     const hasWeaponOnly = rt.attrChanges("self", true).length !== rt.attrChanges("self", false).length;
-    const oIn = hasWeaponOnly ? inputWith(input.base, bucketDeltas(rt, input.program.attrInit, false), buff) : wIn;
+    const oIn = hasWeaponOnly
+      ? inputWith(input.base, bucketDeltas(rt, input.program.attrInit, false, target), buff, st)
+      : wIn;
     const other = hasWeaponOnly ? computeDamage(oIn) : weapon;
     const count = oIn.keyword ? Math.max(1, Math.round(oIn.keyword.params.count + oIn.keyword.bonuses.count)) : 1;
     cache = { key, weapon, other, critRate: Math.min(1, Math.max(0, wIn.critRate)), count };
@@ -448,7 +481,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
   const kwRates = () => values().other.keyword!;
 
   /** One proc of the keyword (a cast of the keyword buff, or the chance of the average model). */
-  const proc = (target: Unit) => {
+  const proc = (holder: Unit) => {
     if (!kwp) return;
     out.procs++;
     const v = values();
@@ -458,7 +491,12 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
     const count = v.count;
     // the keyword buff on its holder (for checks of the trees: buff exists, target status)
     const def = rt.def(input.keywordBuffId);
-    if (def) rt.addBuff(def, target, "self", 1, k.duration > 0 ? k.duration : def.life);
+    if (def) rt.addBuff(def, holder, "self", 1, k.duration > 0 ? k.duration : def.life);
+    // the status on the target (Burn, Power Surge, Frost Vortex, mark) lasts as the keyword buff
+    if (kwStatus) {
+      const life = k.duration > 0 ? k.duration : (kwp.statusLife ?? def?.life ?? 0);
+      statusUntil = Math.max(statusUntil, now + life);
+    }
     rt.emit({ kind: "keyword", id: keywordEventId(input.keywordBuffId), unit: "self" });
     if (kwp.kind === "hit" || kwp.kind === "burst") {
       // Shrapnel: hit parts (NodeCreateHitInfoEx select_count) × repeats (keyword_proc_time)
@@ -548,6 +586,10 @@ function runOnce(input: SimInput, s: SimSettings, seed: number): RunOut {
       } else v = rt.stacks("self", tr.id) || rt.stacks("enemy", tr.id);
       out.stacks[i][bin] += v / perBin;
     });
+    if (now < duration)
+      for (const st of TARGET_STATUSES)
+        if (fixed.has(st) || (st === kwStatus && statusOn()))
+          out.statusTime[st] = (out.statusTime[st] ?? 0) + sampleStep;
   };
   for (let i = 0; i < bins * perBin; i++) timers.add(i * sampleStep + sampleStep / 2, sample);
 
@@ -685,6 +727,11 @@ export function simulate(input: SimInput, settings: SimSettings): SimResult {
     for (const k of Object.keys(split) as (keyof SourceSplit)[]) timeline[bins - 1][k] /= lastLen;
   const missing = new Set<string>();
   for (const o of outs) for (const m of o.missing) missing.add(m);
+  const statusShare: Partial<Record<TargetStatus, number>> = {};
+  for (const st of TARGET_STATUSES) {
+    const tm = outs.reduce((a, o) => a + (o.statusTime[st] ?? 0), 0) / n;
+    if (tm > 0) statusShare[st] = Math.min(1, tm / s.duration);
+  }
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
   return {
     settings: s,
@@ -706,6 +753,7 @@ export function simulate(input: SimInput, settings: SimSettings): SimResult {
     dpsMin: Math.min(...dpsList),
     dpsMax: Math.max(...dpsList),
     missing: [...missing].sort(),
+    statusShare,
     ms: t1 - t0,
   };
 }

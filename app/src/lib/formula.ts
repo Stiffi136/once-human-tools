@@ -283,6 +283,12 @@ export const FED_LEAVES = [
   "BB.hurt_deepen_rate",
   "BB.ignore_dam_rate",
   "BB.element_type_ignore_dam_rate",
+  "BB.attack_type_ignore_dam_rate",
+  "BB.ignore_crit_dam_rate",
+  "BB.ignore_weak_dam_rate",
+  "BB.debuff_type",
+  "BB.debuff_type_dam_add_rate",
+  "debuff_type_dam_add_rate_all",
   "BB.pvp_adjust_factor",
 ];
 
@@ -338,7 +344,8 @@ const L = (l: Leaves, name: string, d = 0) => l[name] ?? d;
 
 /**
  * The game formula (version 14) for the leaves that the calculator sets (FED_LEAVES); the
- * other leaves stay at 0 (no melee, no special bullets, no shield, no debuffs, no field).
+ * other leaves stay at 0 (no melee, no special bullets, no shield, no field, no crit or
+ * weakspot bonus against a status: those are in the crit and weakspot buckets).
  * Tests check it against the graph of the game data.
  */
 export function builtinHit(l: Leaves, crit: number): FormulaHit {
@@ -358,19 +365,27 @@ export function builtinHit(l: Leaves, crit: number): FormulaHit {
   const useWeak = Math.min(1, Math.max(0, 1 - isBuff));
   const isWeak = useWeak * L(l, "is_weak");
   const weakDmg = Math.max(0, L(l, "weak_dam_rate") + isKw * L(l, "BB.keyword_proc_weak_dam_add_rate"));
+  // DMG against the target: status of the target + class / species (one sum, other_dam_rate)
+  const inBuff = Number(L(l, "BB.debuff_type") !== 0);
+  const otherDmg =
+    inBuff * (L(l, "BB.debuff_type_dam_add_rate") + L(l, "debuff_type_dam_add_rate_all")) +
+    L(l, "BB.unit_prototype_dam_add_rate");
   const additional =
     (1 + L(l, "BB.bound_attack_type_dam_add_rate")) *
     (1 + isKw * L(l, "BB.keyword_proc_dam_add_rate")) *
     L(l, "unit_part_weak_dam_rate") *
     (1 + isCrit * critDmg + isWeak * weakDmg) *
     Math.max(1 + L(l, "BB.bound_element_type_dam_add_rate"), 0) *
-    (1 + L(l, "BB.unit_prototype_dam_add_rate")) *
+    (1 + otherDmg) *
     L(l, "dis_dam_rate") *
     (1 + L(l, "final_dam_add_rate"));
   const useAdd = L(l, "use_final_dam_add_rate");
   const ignore =
     (1 + L(l, "BB.hurt_deepen_rate") - Math.max(L(l, "BB.ignore_dam_rate"), 0)) *
-    (1 - L(l, "BB.element_type_ignore_dam_rate"));
+    (1 - L(l, "BB.element_type_ignore_dam_rate")) *
+    (1 - L(l, "BB.attack_type_ignore_dam_rate")) *
+    (1 - isCrit * L(l, "BB.ignore_crit_dam_rate")) *
+    (1 - isWeak * L(l, "BB.ignore_weak_dam_rate"));
   const useIgnore = L(l, "use_final_ignore_dam_rate");
   const damage =
     L(l, "attack") *
@@ -391,22 +406,37 @@ export const ATTACK_TYPE = { melee: 1, remote: 2, bomb: 3, dot: 4, skill: 5, ite
 export const ELEMENT_TYPE = { physics: 0, blaze: 1, frost: 2, shock: 3, blast: 6 } as const;
 
 /**
- * Values of the target. The calculator has no target: a training dummy (no damage
- * reduction, no resistance, body part ×1) with the user's vulnerability.
+ * Values of the target for one hit (the resistances of the hit's element and attack type).
+ * The default is a training dummy (no damage reduction, no resistance, body part ×1); the
+ * calculator's target section sets them (target.ts).
  */
 export interface TargetValues {
   /** hurt_deepen_rate (G13), 0..1. */
   vulnerability: number;
   /** ignore_dam_rate (G11): damage reduction, −1..0.9. */
   damageReduction: number;
-  /** element_type_ignore_dam_rate_<element> (G41–G45): elemental resistance. */
+  /** element_type_ignore_dam_rate_<element> (G41–G45): elemental resistance of the hit's element. */
   elementResist: number;
+  /** attack_type_ignore_dam_rate_<type> (G51–G55): reduction of the hit's attack type (remote, dot). */
+  attackTypeResist?: number;
+  /** ignore_crit_dam_rate (E05): less damage of crits. */
+  critDmgReduction?: number;
+  /** ignore_weak_dam_rate (E06): less damage of weakspot hits. */
+  weakspotDmgReduction?: number;
   /** dam_rate of the hit body part (unit_part_weak_dam_rate). */
   partRate: number;
 }
 
 /** The default target: a training dummy. */
-export const TRAINING_DUMMY: TargetValues = { vulnerability: 0, damageReduction: 0, elementResist: 0, partRate: 1 };
+export const TRAINING_DUMMY: TargetValues = {
+  vulnerability: 0,
+  damageReduction: 0,
+  elementResist: 0,
+  attackTypeResist: 0,
+  critDmgReduction: 0,
+  weakspotDmgReduction: 0,
+  partRate: 1,
+};
 
 /** One hit of the calculator (weapon bullet, keyword hit or status tick). All rates are fractions. */
 export interface HitSpec {
@@ -424,8 +454,15 @@ export interface HitSpec {
   critRate: number;
   critDmg: number;
   weakspotDmg: number;
-  /** DMG against the target (enemy class, species, status of the target): one sum. */
+  /** DMG against the target (enemy class, species): one sum with the status bonus. */
   enemyDmg: number;
+  /**
+   * DMG against a target with a status (BB.debuff_type_dam_add_rate: the bonuses of the
+   * statuses that the target has, weighted with their share of time) and against any status
+   * (debuff_type_dam_add_rate_all, weighted with the share of time with at least one status).
+   */
+  statusDmg?: number;
+  statusAllDmg?: number;
   /** final_dam_add_rate (E98). */
   finalDmg: number;
   /** Bonuses of the keyword (keyword_proc_*_<kw>); used for keyword hits only. */
@@ -466,9 +503,16 @@ export function hitLeaves(h: HitSpec): Leaves {
     "BB.keyword_proc_crit_dam_add_rate": clamp(h.keywordCritDmg, -1, 10),
     "BB.keyword_proc_weak_dam_add_rate": clamp(h.keywordWeakspotDmg, -1, 10),
     "BB.unit_prototype_dam_add_rate": clamp(h.enemyDmg, -0.9, 10),
+    // the status bonuses are weighted already: "target in a status" is on when one is there
+    "BB.debuff_type": (h.statusDmg ?? 0) || (h.statusAllDmg ?? 0) ? 1 : 0,
+    "BB.debuff_type_dam_add_rate": clamp(h.statusDmg ?? 0, 0, 10),
+    debuff_type_dam_add_rate_all: clamp(h.statusAllDmg ?? 0, 0, 10),
     "BB.hurt_deepen_rate": clamp(h.target.vulnerability, 0, 1),
     "BB.ignore_dam_rate": clamp(h.target.damageReduction, -1, 0.9),
-    "BB.element_type_ignore_dam_rate": h.target.elementResist,
+    "BB.element_type_ignore_dam_rate": clamp(h.target.elementResist, -1, 0.9),
+    "BB.attack_type_ignore_dam_rate": clamp(h.target.attackTypeResist ?? 0, -1, 0.9),
+    "BB.ignore_crit_dam_rate": clamp(h.target.critDmgReduction ?? 0, -1, 0.9),
+    "BB.ignore_weak_dam_rate": clamp(h.target.weakspotDmgReduction ?? 0, -1, 0.9),
     "BB.pvp_adjust_factor": 1,
     is_weak: 0,
   };

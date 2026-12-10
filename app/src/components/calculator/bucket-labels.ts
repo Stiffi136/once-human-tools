@@ -7,13 +7,16 @@ import {
   GENERAL_BUCKETS,
   KEYWORD_IDS,
   MODEL_BUCKETS,
+  STATUS_BUCKETS,
   keywordBucket,
   parseKeywordBucket,
+  parseStatusBucket,
   type GeneralBucket,
   type KeywordId,
   type KeywordStat,
   type ModelBucket,
 } from "../../lib/mods";
+import type { TargetStatus } from "../../lib/target";
 
 /** The plain attribute of each bucket; other attributes (enemy class, target status) are named. */
 export const MAIN_ATTR = new Set([
@@ -32,9 +35,10 @@ export const MAIN_ATTR = new Set([
   "element_type_dam_add_rate_explode",
 ]);
 
-/** Buckets for own bonuses: the general ones and DMG / trigger chance per keyword. */
+/** Buckets for own bonuses: the general ones, DMG against a status, and DMG / trigger chance per keyword. */
 export const CUSTOM_BUCKETS: ModelBucket[] = [
   ...GENERAL_BUCKETS,
+  ...STATUS_BUCKETS,
   ...KEYWORD_IDS.flatMap((id) => [
     keywordBucket(id, "dmg"),
     keywordBucket(id, "chance"),
@@ -69,6 +73,16 @@ export function bucketLabeler(
     frostDmg: t("calc.bucket.frostDmg@@Frost DMG"),
     shockDmg: t("calc.bucket.shockDmg@@Shock DMG"),
     blastDmg: t("calc.bucket.blastDmg@@Blast DMG"),
+    finalDmg: t("calc.bucket.finalDmg@@Final DMG"),
+  };
+  const status: Record<TargetStatus | "all", string> = {
+    burn: t("calc.bucket.vsBurn@@DMG vs burning target"),
+    surge: t("calc.bucket.vsSurge@@DMG vs target with Power Surge"),
+    vortex: t("calc.bucket.vsVortex@@DMG vs target with Frost Vortex"),
+    mark: t("calc.bucket.vsMark@@DMG vs target with The Bull's Eye"),
+    frozen: t("calc.bucket.vsFrozen@@DMG vs frozen target"),
+    tearer: t("calc.bucket.vsTearer@@DMG vs target with Tearer"),
+    all: t("calc.bucket.vsAll@@DMG vs target with any status"),
   };
   const stat: Record<KeywordStat, string> = {
     dmg: t("calc.kwStat.dmg@@DMG"),
@@ -85,6 +99,8 @@ export function bucketLabeler(
   };
   const allKeywords = t("calc.kw.all@@All keywords");
   return (b) => {
+    const st = parseStatusBucket(b as ModelBucket);
+    if (st) return status[st];
     const k = parseKeywordBucket(b as ModelBucket);
     if (!k) return general[b as GeneralBucket] ?? b;
     const name = k.id === "all" ? allKeywords : (keywordNames[k.id] ?? k.id);

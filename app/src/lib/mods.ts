@@ -16,6 +16,7 @@
  * which reads new_mod_level_data[total].mod_quality.
  */
 import type { Value } from "./bindict";
+import { ANY_TARGET, classSuffix, speciesSuffix, targetAttr, TARGET_STATUSES, type TargetKind, type TargetStatus } from "./target";
 import { cleanText } from "./text";
 import type { GameText, GetTable } from "./weapons";
 
@@ -107,10 +108,28 @@ export type GeneralBucket =
   | "blazeDmg"
   | "frostDmg"
   | "shockDmg"
-  | "blastDmg";
+  | "blastDmg"
+  /** Final DMG (final_dam_add_rate, E98): a factor of its own in the formula. */
+  | "finalDmg";
+
+/**
+ * DMG against a target with a status (debuff_type_dam_add_rate_<status>, F71–F76; "all":
+ * F11, any status). Counts only while the target has the status (see target.ts).
+ */
+export type StatusBucket = `vs.${TargetStatus | "all"}`;
+
+export const STATUS_BUCKETS: StatusBucket[] = [...TARGET_STATUSES, "all" as const].map(
+  (s) => `vs.${s}` as StatusBucket,
+);
+
+/** Status of a status bucket ("vs.burn" -> "burn"), null for other buckets. */
+export function parseStatusBucket(b: Bucket): TargetStatus | "all" | null {
+  const m = /^vs\.(\w+)$/.exec(b);
+  return m ? (m[1] as TargetStatus | "all") : null;
+}
 
 /** Damage model buckets of the calculator; "other" = attribute the model does not use. */
-export type Bucket = GeneralBucket | KeywordBucket | "other";
+export type Bucket = GeneralBucket | KeywordBucket | StatusBucket | "other";
 export type ModelBucket = Exclude<Bucket, "other">;
 
 export const GENERAL_BUCKETS: GeneralBucket[] = [
@@ -130,13 +149,15 @@ export const GENERAL_BUCKETS: GeneralBucket[] = [
   "frostDmg",
   "shockDmg",
   "blastDmg",
+  "finalDmg",
 ];
 
 export const keywordBucket = (id: KeywordId | "all", stat: KeywordStat): KeywordBucket => `kw.${id}.${stat}`;
 
-/** All model buckets: the general ones, then the keyword buckets. */
+/** All model buckets: the general ones, the status buckets, then the keyword buckets. */
 export const MODEL_BUCKETS: ModelBucket[] = [
   ...GENERAL_BUCKETS,
+  ...STATUS_BUCKETS,
   ...([...KEYWORD_IDS, "all"] as const).flatMap((id) => KEYWORD_STATS.map((s) => keywordBucket(id, s))),
 ];
 
@@ -169,6 +190,18 @@ const BUCKET_BY_ATTR: Record<string, Bucket> = {
   element_type_dam_add_rate_lightning: "shockDmg", // E34
   element_type_dam_add_rate_explode: "blastDmg", // E38
   keyword_trap_num_vortex: "kw.vortex.stacks", // L141 max number of Frost Vortex
+  final_dam_add_rate: "finalDmg", // E98
+};
+
+/** debuff_type_dam_add_rate_<suffix> → status of the target. */
+const STATUS_BY_SUFFIX: Record<string, TargetStatus | "all"> = {
+  scorch: "burn",
+  surge: "surge",
+  vortex: "vortex",
+  mark: "mark",
+  frozen: "frozen",
+  bleeding: "tearer",
+  all: "all",
 };
 
 /** Attribute suffix → keyword ("all" counts for every keyword). */
@@ -203,7 +236,10 @@ const KEYWORD_PREFIX: [RegExp, KeywordStat][] = [
 
 /**
  * Bucket of a character attribute (char_property_data key). DMG against an enemy class
- * (E99–E102: normal, elite, leader, boss; E54–E61: Deviants, Metas, ...) goes to "enemyDmg".
+ * (E99 elite, E100 boss, E101 normal, E102 leader; E54–E61: Metas, Deviants, ...) goes to
+ * "enemyDmg"; crit rate / crit DMG against a species (E80–E95) to "critRate" / "critDmg";
+ * DMG against a target with a status (F71–F76, F11) to "vs.<status>". These count only
+ * against a fitting target (sumBuckets, target.ts countsAgainst).
  * Keyword attributes (keyword_proc_dam_add_rate_scorch, skill_dam_base_dam_shrap, ...) go to
  * the keyword buckets "kw.<keyword>.<stat>".
  */
@@ -211,6 +247,10 @@ export function bucketOf(attr: string): Bucket {
   const b = BUCKET_BY_ATTR[attr];
   if (b) return b;
   if (/^unit_prototype_dam_add_rate_/.test(attr) || /^species_dam_add_rate_/.test(attr)) return "enemyDmg";
+  if (/^species_type_crit_rate_add_rate_/.test(attr)) return "critRate";
+  if (/^species_type_crit_dam_add_rate_/.test(attr)) return "critDmg";
+  const st = /^debuff_type_dam_add_rate_(\w+)$/.exec(attr);
+  if (st && STATUS_BY_SUFFIX[st[1]]) return `vs.${STATUS_BY_SUFFIX[st[1]]}`;
   // against targets with a status (The Bull's Eye mark, Burn, ...): the same buckets, conditional
   if (/^debuff_type_crit_rate_add_rate_/.test(attr)) return "critRate";
   if (/^debuff_type_crit_dam_add_rate_/.test(attr)) return "critDmg";
@@ -530,21 +570,37 @@ export interface BucketValue {
   value: number;
 }
 
-const ENEMY_CLASS_ATTR = /^(unit_prototype|species)_dam_add_rate_/;
-
 /**
- * Sum attribute values per model bucket. DMG against enemy classes (normal, elite, boss,
- * Deviants, ...) is summed per class and only the highest class counts: one target
- * belongs to one class. Other "enemyDmg" values (typed in by the user) add to it.
+ * Sum attribute values per model bucket for a target. DMG against an enemy class and a
+ * species counts when it matches the target (class and species add up, as in the formula);
+ * crit bonuses against a species only for that species. With the class or the species not
+ * set ("any"), the highest bonus of that family counts; with both not set, the highest bonus
+ * of all classes and species counts (the rule of older versions: one target is one class).
+ * Other "enemyDmg" values (typed in by the user: "DMG vs this target") add to it.
  */
-export function sumBuckets(values: BucketValue[]): BucketTotals {
+export function sumBuckets(values: BucketValue[], target: TargetKind = ANY_TARGET): BucketTotals {
   const out = emptyTotals();
-  const enemy = new Map<string, number>();
+  const cls = new Map<string, number>();
+  const spc = new Map<string, number>();
+  const sp = speciesSuffix(target);
   for (const v of values) {
     if (v.bucket === "other" || !Number.isFinite(v.value)) continue;
-    if (v.bucket === "enemyDmg" && ENEMY_CLASS_ATTR.test(v.attr)) enemy.set(v.attr, (enemy.get(v.attr) ?? 0) + v.value);
-    else out[v.bucket] += v.value;
+    const a = targetAttr(v.attr);
+    if (a && v.bucket === "enemyDmg" && (a.family === "class" || a.family === "species")) {
+      const m = a.family === "class" ? cls : spc;
+      m.set(a.key, (m.get(a.key) ?? 0) + v.value);
+    } else if (a?.family === "speciesCrit") {
+      if (a.key === sp) out[v.bucket] += v.value;
+    } else out[v.bucket] += v.value;
   }
-  if (enemy.size) out.enemyDmg += Math.max(...enemy.values());
+  const max = (m: Map<string, number>) => (m.size ? Math.max(...m.values()) : 0);
+  if (target.enemyClass === "any" && target.species === "any") {
+    // older versions: one value of all classes and species
+    if (cls.size || spc.size) out.enemyDmg += Math.max(...cls.values(), ...spc.values());
+  } else {
+    const c = classSuffix(target);
+    out.enemyDmg += target.enemyClass === "any" ? max(cls) : (cls.get(c!) ?? 0);
+    out.enemyDmg += target.species === "any" ? max(spc) : sp ? (spc.get(sp) ?? 0) : 0;
+  }
   return out;
 }
