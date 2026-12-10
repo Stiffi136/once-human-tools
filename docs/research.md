@@ -906,8 +906,8 @@ Structure in the raw text (parsed by `lib/rich-text.ts`, shown by `game-text.tsx
 ## Simulation
 
 Code: `app/src/lib/sim-tree.ts` (logic tree interpreter), `app/src/lib/simulation.ts` (fight,
-damage, random modes), `app/src/lib/run-sim.ts` + `sim.worker.ts` (many random runs in a web
-worker), `app/src/components/calculator/sim-calc.ts` (which buffs of a build run, static
+damage, random modes), `app/src/components/calculator/calc.worker.ts` (the calculation worker,
+see "Main thread and worker"), `app/src/components/calculator/sim-calc.ts` (which buffs of a build run, static
 input without them, effect list, simulated effects and assumptions), `sim-result.tsx` (UI),
 `effect-controls.tsx` + `effect-rows.ts` + `effect-texts.ts` (effect rows of the panels), tests in
 `app/tests/simulation.test.ts` and `app/tests/effect-modes.test.ts`.
@@ -1105,10 +1105,59 @@ the share of the fight with each status.
 
 ### Performance
 
-The calculator recomputes the simulation after every input, 120 ms after the last one (fast
-typing runs it once). A run of 60 s takes a few milliseconds (Finale: about 5 ms in Node);
-more than 600 run-seconds (random mode with many runs) go to a web worker. Builds of the
-comparison are simulated when they change.
+A run of 60 s takes a few milliseconds (Finale: about 5 ms in Node); the search for the best plan
+of the switches 50–200 ms, random runs up to seconds. All of it runs in the calculation worker
+(next section); the main thread only sends the build.
+
+### Main thread and worker
+
+Code: `app/src/lib/calc-jobs.ts` (requests and jobs, pure), `app/src/components/calculator/`
+`calc-engine.ts` (game data and jobs of the worker), `calc.worker.ts`, `calc-client.ts` (the page's
+side), `calc-status.tsx` (the label in the result panel); tests in `app/tests/calc-jobs.test.ts`.
+
+- One long-lived worker per page. It reads the game data itself from IndexedDB (`data.ts` works in
+  a worker): weapons, melee weapons, keywords with the formula, mods, armor, cradle and, on demand,
+  the logic trees. The page sends `init` with a stamp of the active version (fingerprint and date
+  of the extraction) and the language; a new stamp makes the worker drop its decoded data and read
+  it again (a game update, another version, a new extraction).
+- The page sends only the build (settings and ids, as JSON) with a channel ("main": the build on
+  screen, "b": build B of the comparison, "a": build A of the comparison dialog) and a running
+  number. An older request of a channel is answered "stale" at once; a late answer to it is
+  dropped.
+- The worker keeps the newest job per channel and runs one at a time, "main" first. The
+  simulation runs step by step (`simulateSteps`: a generator that yields after each plan of the
+  search and each run); at each step the job reports its progress (at most every 40 ms) and, at
+  least every 12 ms, gives the event loop a turn: then a newer job of the same channel stops it,
+  and a job of a channel with a higher priority stops it and runs first (the stopped one runs
+  again after it).
+- The last 24 simulations stay in the worker by build: back to an earlier setting answers at once.
+- An error of a job (for example a table that cannot be decoded) is a message in the result
+  panel; the inputs keep working, and the next input tries again. A crashed worker is replaced on
+  the next request.
+- On the main thread stay what the inputs need at once and is cheap: the panels' views (texts,
+  effects, controls), the trait text, and `computeBuild` of the build on screen (base values,
+  damage per hit, magazine: about 0.2 ms in Node). A store change re-renders the inputs at once; the
+  request leaves 60 ms after the last change (a slider or fast typing sends one job). The result
+  panel shows "Calculating …" with the progress and dims the numbers of the simulation (also the
+  "Simulated · Ø stacks" of the effect rows and the plan of the switches) after 150 ms, so a fast
+  answer does not flicker. The build is written to `localStorage` after a pause of 250 ms, in an
+  idle moment.
+
+Measured in the production build (Chrome, `app/tests/browser/calc-perf.js`; SN700 - Finale with a
+weapon mod, five armor parts, AWS.338 - Bullseye and the Long Axe, automatic plan, B = KAM -
+Pioneer):
+
+| Input | before: answer / long tasks | worker: answer / long tasks | worker: new result |
+|---|---|---|---|
+| tier, stars, target preset | 265–300 ms / 1 × 130–160 ms | 15–25 ms / none | 210–225 ms (60 ms pause + search) |
+| mod level, effect switch | 510–525 ms / 2 × 130 ms | 20–30 ms / none | 210–215 ms |
+| uptime slider (8 steps, 30 ms apart) | about 280 ms per step / 8 × 140 ms | about 20 ms per step / none | 440–560 ms after the first step |
+| secondary weapon off / on | 185 / 290 ms / 0–1 × 140 ms | about 20 ms / none | 75–115 ms |
+| weapon change | 44 ms / 2 × 65–135 ms | 40–45 ms / none | about 140 ms |
+
+"Answer": from the input to the first frame that shows it (the mark, the value). Before, a Qwik
+task awaited the 120 ms pause and the simulation, which held back the render of the input itself.
+Back to the setting before takes about 75 ms (the worker's cache).
 
 ### Modes
 
@@ -1116,8 +1165,7 @@ comparison are simulated when they change.
   (u = frac(offset + n·φ)): the share equals the chance, evenly spread, the same every time.
   The damage of a hit is its expected value (crit rate, weakspot share). Reproducible.
 - Random (Monte Carlo): every hit, weakspot, crit and chance is drawn (seeded mulberry32),
-  N runs give mean, standard deviation, min and max. In the browser, more than 600 run-seconds
-  go to a web worker.
+  N runs give mean, standard deviation, min and max. The result panel shows the runs done.
 
 ### Assumptions and open points
 
@@ -1214,7 +1262,7 @@ and takes the one with the most damage: a few starting plans (main only; mark at
 heavy attacks 0–3, opening shots 0–3, refresh never / 0 / 1 / 2 / 4 s, shots 1–3, until status
 yes/no, instead of reloading yes/no) until nothing improves, at most 80 plans; a plan must be 0.01 %
 better (ties keep the simpler one). Deterministic. Typical: 13–23 plans, 50–200 ms in Node for
-60 s; the browser runs it in the web worker. The DPS with only the main weapon is a run of the
+60 s; the browser runs it in the calculation worker (the result panel shows the plans tried). The DPS with only the main weapon is a run of the
 same fight without switches (`SimPlanResult.baselineDps`).
 
 Examples (T5, ★1, no mods or armor, 30 % weakspot hits, 60 s, expected values; secondary

@@ -79,7 +79,9 @@ The data code in `app/src/lib/` has no framework dependency:
 | `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets, switch times; melee weapons |
 | `damage.ts` | damage model: hits, keyword damage, averages, burst and sustained DPS |
 | `target.ts` | the target: enemy classes, species, statuses, presets, which bonuses count |
-| `sim-tree.ts`, `simulation.ts`, `run-sim.ts`, `sim.worker.ts` | combat simulation: logic tree interpreter, a fight shot by shot (with weapon switches and the search for the best plan), Monte Carlo runs in a worker |
+| `sim-tree.ts`, `simulation.ts` | combat simulation: logic tree interpreter, a fight shot by shot (with weapon switches and the search for the best plan), Monte Carlo runs; step by step with progress |
+| `calc-jobs.ts` | requests of the calculation worker: running numbers, stale answers, checkpoints, priorities (pure functions) |
+| `idle-save.ts` | writes to `localStorage` after a short pause, in an idle moment |
 | `mods.ts` | mods: slots, levels, sub-attributes, core effects, shiny effects |
 | `buff-effects.ts` | mod effects evaluated from the buff logic trees |
 | `keywords.ts` | weapon trait keywords (Shrapnel, Burn, ...): base values, triggers |
@@ -89,6 +91,24 @@ The data code in `app/src/lib/` has no framework dependency:
 | `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
 | `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
 | `builds.ts` | builds (with secondary and melee weapon and the plan of the switches), saved builds and inventory (also melee weapons): data, `localStorage` (with migration), export / import |
+
+### Main thread and worker
+
+The calculator keeps its inputs on the main thread and calculates in a web worker, so every input
+answers at once (see [research notes](docs/research.md#main-thread-and-worker)):
+
+| Main thread | Calculation worker (`components/calculator/calc.worker.ts`) |
+|---|---|
+| the build (a store), the panels with their texts and views (mods, armor, cradle, trait), the numbers of the formula for the build on screen (`computeBuild`: base values, damage per hit), saving to `localStorage` (in an idle moment) | its own copy of the game data (weapons, melee weapons, keywords and formula, mods, armor, cradle, logic trees), read once from IndexedDB per version and language; the simulation of the build on screen (with the search for the best plan of the switches and the random runs), builds A and B of the comparison (numbers and simulation), the last 24 simulations |
+
+The page sends the build as plain data (`calc-client.ts`); each request has a running number, and
+only the answer to the newest one of a channel (build on screen, B, A) counts. A newer build stops
+a running calculation at its next checkpoint (between plans and runs). While it calculates, the
+result panel shows "Calculating …" (or "Searching the best switch plan … 12/18") on the edge of its
+header and dims the last result; an error of the worker is a message in the panel.
+`app/tests/browser/calc-perf.js` measures the response times in the browser (served like the slot
+check below; `calcPerf('setup')` sets up a build with a secondary and a melee weapon, then
+`calcPerf()` returns the times per input).
 
 Deployment: `.github/workflows/deploy.yml` builds and publishes the site on every push
 to `main` (repository settings: Pages, source "GitHub Actions").
