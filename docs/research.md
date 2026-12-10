@@ -532,7 +532,8 @@ Crescent, Mirror, Rhythm, Aero.
 - Not in the model: effects on allies (Fortress Warfare area buffs). Final DMG and DMG
   against a target with a status have buckets now (see "Target").
 - The calculator has one slot per equipment piece (weapon + 6 armor). A second weapon
-  mod slot and the deviation bonuses are not covered (the cradle is: see "Cradle").
+  mod slot is not covered (the cradle and the combat deviation are: see "Cradle", "Combat
+  deviations").
 
 ## Armor
 
@@ -847,6 +848,165 @@ build "off").
   selected/equipped variants); real images were not tested (the panel was checked with the
   letter placeholders).
 
+## Combat deviations
+
+Code: `app/src/lib/deviations.ts` (data, evaluation, `deviationBonuses`),
+`components/calculator/deviation-view.ts` (view, result), `deviation-panel.tsx` (section 3c),
+`deviation-picker.tsx` (the dialogs), state `build.deviation` in `lib/builds.ts`, tests in
+`app/tests/deviations.test.ts`. A combat deviation fights at the player's side; the game allows
+one at a time, so a build has one slot (with a switch "Use deviation").
+
+### Which deviations fight
+
+`deviation_combat_config_data` has 56 rows; `deviation_base_data.deviation_type` 3 ("Combat",
+`deviation_type_data`) marks all of them. The ids 991xxxxx and 999xxxxx are copies of the same
+deviations for other scenarios (the same texts, a few older values: 99900001 Butterfly's Emissary
+"15 + 5 × rating"); the calculator keeps one deviation per name (the 990xxxxx id first): **35
+combat deviations** in svn 2464723 (Shadow Hound is not one of them: the wolf of the game is
+Lonewolf's Whisper).
+
+| Role (from the data) | Deviations |
+|---|---|
+| debuff on the target **and** own hits (11) | Butterfly's Emissary, Polar Jelly, Invincible Sun, Pyro Dino, Shattered Maiden, Snowsprite, Zapamander, Chaosaurus, Chaos Snowsprite, ZapCam, Crimson Insight: ZapCam (the ZapCams without a readable attack table) |
+| debuff on the target, own hits not readable (3) | Lonewolf's Whisper, Whalepup, Soul Summoner |
+| own hits only (8) | Zeno-Purifier, Chaos Zeno-Purifier, Mini Feaster, Mr. Wish, Chaos Mr. Wish, Strange Goose: Mr. Wish, Grumpy Bulb, Behemoth |
+| control / support (13) | Festering Gel (shelter, healing), Dr. Teddy (healing), By-the-Wind, Radiant One, Brave George, Chuckles, Watcher (floating area), Enchanting Void, Voodoo Doll, Mini Wonder, Chaos - Mini Wonder, Blackblade, Silent Statue |
+
+"Damage" = a behaviour tree of its automatic attack has a `NodeAttack`; "buff" = the attack puts a
+rated change on the target or the player (below); "control / support" = neither.
+
+### Table chain
+
+| Value | Source |
+|---|---|
+| name, icon, unit | `deviation_base_data[id]`: `name`, `pal_icon` (folder `ui/dynamic_texpack/contain_system_ui/containment_icon/`, all 56 found in the index collection), `unit_id` |
+| automatic attack | `deviation_combat_config_data[id]`: `normal_skill_name`, `normal_skill_desc` with `{0}`, `{1}` … and `normal_skill_val_desc` (formulas, e.g. `"18.9+deviation_degree*6.3"`, `"5"`) |
+| command skill | `control_skill_name`, `control_skill_desc` (text only) |
+| battle skill and ultimate of the player | `deviation_combat_skill_data[id].a_skill_behavior_name` / `b_skill_behavior_name` → `character_active_skill_data` (`skill_name`, `skill_desc`, `skill_value_desc`): the skills that the player casts with the deviation since the combat update of December 2025 (text only) |
+| model number | `a_skill_behavior_name` "me30_skill01_pve" → "30" (else `pal_icon` "…sco_me30…") |
+| behaviour trees | `game_common/data/logic_tree/behavior_sco_me<NN>_*.pyc` (1,452 trees; extracted as `tree/behavior_sco_me…`, about 8 MB): the trees of the automatic attack are those without `sco_cs`, `pvp`, `devskill`, `bigskill`, `anniv`, `guide`, `wild`, `kol_`, `dead`, `born`, `teleport` … in the name (the deviation battles, skins, events, skills) |
+| combat unit | `game_common/data/unit_data/base_npc_data.pyc` (`data/unit_data/base_npc_data`, 1 MB) `[unit_id].combat_unit_no`, e.g. 92000600501 |
+| attack of the deviation | `combat_inherit_property_data[<first 6 digits><level 3 digits>01].attack` = `"k*skill_power"`: levels 1, 5, 10 … 60 give k = 2.5, 2.5, 3.125, 3.125, 3.75, 3.75, 4.375, 4.375, 5, 5.625, 6.25 (the same for all deviations) |
+| traits | `deviation_quality_data` rows of `type` 3 ("Combat", 42) and 7 ("Skill", 60) with a `buff_id` → `BuffEvaluator`; `group` = mutex group (`extra_info.mutex_groups`); `quality_name`, `effect_str_format` (text with the real numbers) |
+
+**Skill Rating.** `deviation_degree` (异能评级, English "Skill Rating", German "Fertigkeitswertung")
+is 1–5; the formulas of the texts and the trees use it. `NodeGetDeviationDegree` (or
+`NodeGetDeviationAttr` with `attr_type` 1 = `DeviationAttrType.deviation_degree`) is the level of a
+change. The deviation's own level 1–50 (`deviation_level_data`, `deviation_level_race_data`,
+`deviation_level_attr_coe_data`) and the traits of type 13 ("When this Deviation is summoned in
+Deviation: Survive, Capture, Preserve …") belong to the deviation battles and are not read.
+
+### The debuff of the automatic attack
+
+The trees cast buffs on the hit target (`NodeBreakHitInfo` → `target_uid`) or on the summon's
+owner (`NodeGetSummonOwnerID`); buffs that the deviation casts on itself are followed (some cast
+the debuff, some attack). A change counts if its level is the rating: `NodeChangeAttr` with
+`extra_level` ← `NodeGetDeviationDegree` (value + extra × rating), or `NodeChangeAttrInputValue`
+whose value is linear in the rating. Then it is checked against the formulas of the text:
+
+| Deviation | Tree | Text | Calculator |
+|---|---|---|---|
+| Butterfly's Emissary | buff 550000001 (5 s): `ignore_weak_dam_rate` −0.189 − 0.063 × rating | +18.9 % + 6.3 % × rating Weakspot DMG | weakspot DMG reduction of the target −25.2 % … −50.4 % |
+| Polar Jelly | 550000301: `element_type_ignore_dam_rate_ice` −0.147 − 0.049 × r | 14.7 + 4.9 × r Frost DMG | frost resistance |
+| Pyro Dino, Chaosaurus | 550000026: `_fire` −0.147 − 0.049 × r (the `_pve` trees: 5500105802 `attack_type_ignore_dam_rate_dot` −0.18 − 0.06 × r, 10 s: not the text, left out) | 14.7 + 4.9 × r Blaze DMG | blaze resistance |
+| Invincible Sun | 550002604 (3 s): `_fire` −0.15 − 0.05 × r | 15 + 5 × r | blaze resistance |
+| Shattered Maiden | 550000033: `_explode` −0.3 − 0.1 × r | 30 + 10 × r Explosion DMG | blast resistance |
+| Snowsprite, Chaos Snowsprite | 550005807 (4 s): `_ice` −0.18 − 0.06 × r | 18 + 6 × r | frost resistance |
+| ZapCam, Crimson Insight: ZapCam | 550004020 (3 s): `attack_type_ignore_dam_rate_remote` −0.162 − 0.054 × r | 16.2 + 5.4 × r Weapon DMG | weapon DMG reduction |
+| Lonewolf's Whisper, Soul Summoner | 550001103 / 550006651: `attack_type_ignore_dam_rate_remote` (and `_melee`) = `NodeCustomCalculate` "pve_rate·(deviation_degree + 5)/10·hurt_deepen_rate" | 18.75 + 6.25 × r Weapon DMG | the text's numbers (from "text") |
+| Zapamander, Whalepup | `attack_type_ignore_dam_rate_dot` by a battle formula (Zapamander's other tree: `_lightning` −0.18 − 0.05 × r, not the text) | 16.2 + 5.4 × r / 16.875 + 5.625 × r | status DMG reduction, the text's numbers |
+
+Rules: a change of the trees with the numbers of the text wins (the others belong to other modes
+and are left out); without one, a battle formula (`pve_rate` comes from
+`NodeGetCombat20FloatData`, not in the tables) takes the numbers of the only rated formula of the
+text; a reduction cast on the summon's owner (Snowsprite's ice summons, ZapCam's attachment) does
+not count for the player. 14 of 35 deviations have such an effect in the model.
+
+The debuffs lower the numbers of the target (section "Target"): `ignore_weak_dam_rate` (E06),
+`element_type_ignore_dam_rate_<element>` (G41–G45), `attack_type_ignore_dam_rate_remote` / `_dot`
+(G52 / G53), `ignore_dam_rate` (G11), `ignore_crit_dam_rate` (E05) (`targetWith`, values below 0 =
+more damage; the formula clamps at −100 %). `hurt_deepen_rate` goes to Vulnerability. Melee DMG
+taken is not in the model. The value is an expected value: debuff × uptime (the damage is linear
+in it). Example (SN700 - Finale, T5 ★1, 30 % weakspot hits, Psi Intensity 500, 60 s, expected
+values): 1,197 DPS without a deviation; Butterfly's Emissary at rating 5 without its own hits
+1,427 DPS (+19 %; weakspot hit 1,543 → 2,320); Lonewolf's Whisper at rating 5 (Weapon DMG
+taken +50 %) 1,796 DPS (+50 %).
+
+### Own hits
+
+`NodeAttack` of the attack trees (and of the buffs the deviation holds): attack value = the
+deviation's `attack` (`NodeGetTargetFloatAttr` / `NodeGetSnapshotProperty` of the holder) × a
+constant; the attacker snapshot is the summon's owner: the hit has the player's bonuses.
+`attack` = k(level) × `skill_power` of the owner (`combat_inherit_property_data`), so
+
+```
+hit = formula(attack value = Psi Intensity × k(level) × constant, formula_attack_type, element_type)
+      with the player's buckets: dot (4) → Status DMG, remote (2) → Weapon DMG and crits,
+      skill (5) → no attack-type bonus and no attack-type resistance; the element's DMG; no weakspot
+```
+
+Butterfly's Emissary (behavior_sco_me01_attack_attack): attack × 1.58, dot, physical → at level 60
+9.875 × Psi Intensity per hit. Readable for 11 deviations (Butterfly's Emissary, Polar Jelly ×1.8
+skill/frost, Invincible Sun ×1 skill/blaze, Pyro Dino and Chaosaurus ×1.057, Zeno-Purifier and
+Chaos Zeno-Purifier ×1.9, Shattered Maiden ×0.137, Snowsprite and Chaos Snowsprite ×1 dot/frost,
+Zapamander ×1 dot/shock); blackboard values that the AI sets ("factor",
+"sco_me58_ice_mult") count 1, buff stacks (Invincible Sun's Burn stacks) 0: shown as assumptions.
+The others use battle formulas (`NodeCustomCalculate` with `pve_rate`) or attack types 0: "not
+readable" (own bonus possible).
+
+**Rhythm.** The tables have no attack interval (the AI files `bt_sco_*` are not in the scripts):
+the user sets the seconds per hit, default 2 s (`DEFAULT_HIT_INTERVAL`), and an on/off switch with
+an uptime (the share of the fight in which it attacks; fewer hits). The simulation deals one hit
+every interval, the first after half an interval (60 s / 2 s = 30 hits), with the player's values of
+that moment (`values(arm).other.deviation`), as the source "Combat deviation" (teal in the chart,
+legend, table, comparison). Its hits are no hit events of the player's trees. The average model
+adds the deviation DPS to the total DPS. Example as above, Butterfly's Emissary with its own hits:
+4,938 per hit, 2,469 DPS, 3,896 DPS in total: the own hits are an estimate (see below).
+
+### Traits
+
+102 traits of the types "Combat" (42) and "Skill" (60); 20 have an effect in the model. Crack Shot
+(300010) Weapon DMG +5 %, Psychic Kid (300011) Status DMG +5 % ("while it fights alongside":
+`summer_checker`, which holds while the deviation is used, so the calculator drops the condition),
+the appearance traits "X - Lunar Oracle" / "Starfall Inversion" (only for that deviation: the name
+starts with the deviation's name) with +5 % and an extra +2.5 % under 30 % sanity or airborne,
+Starry Night (day/night), Marine Star (after a reload, random). The "Skill" traits are Deviant
+Power traits of the new combat system (Deviant Energy Enhancement: Weapon and Status DMG +0.5 % per
+point above 100 up to +25 %; Berserker, Heavy Shield Enhancement, Twin Butterflies …); exclusive
+ones (buff 385MM0xxx) belong to the deviation with model MM. A build keeps up to 3 traits, one per
+mutex group (assumption: the game data has the groups, not the number per deviation). Trait buffs
+on the player run in the simulation like cradle overrides (roots with a conditional effect: simulated
+or an assumption); the skill debuff and the own hits are assumptions with the user's uptime.
+
+### In the calculator
+
+Section 3c (after the cradle): the chosen deviation (round icon, name, roles), Skill Rating 1–5
+(`Segmented`), the automatic attack (text with the numbers of the rating, effect rows with switch
+and uptime, own bonuses), own damage (formula with the build's Psi Intensity, level of the attack
+table, seconds per hit, switch and uptime), traits (picker with search and "only calculated", cards
+with effect rows and own bonuses), and the player's battle skill, ultimate and the command skill as
+text. The switch "Use deviation" (`build.deviation.on`; off keeps the deviation dimmed; nothing
+counts). Choosing another deviation clears the traits and settings (another creature); the
+inventory keeps deviations with rating and traits (`DeviationItem`) and the picker shows them
+first. Older builds get `defaultDeviationState()` (none, off): their numbers stay the same.
+The comparison names the deviation (with "off") and has the rows "Combat deviation" (simulation)
+and "Combat deviation DPS" (average model).
+
+### Assumptions and open points
+
+- **Own hits are an estimate.** `skill_power` in `combat_inherit_property_data` is taken as the
+  player's Psi Intensity (the summon inherits it), the level of the table as the player's level
+  (default 60, the highest row), the "factor" of the AI as 1, the rhythm as 2 s. The
+  `DeviationCalculator` of the scripts has a `damage_factor` from the rating and the containment
+  (not decompiled): not used. Not verified in the game; switch the own hits off or lower their
+  uptime if they do not fit.
+- The battle skill and the ultimate (5 × 120 % Psi Intensity as Weapon DMG for Butterfly Swarm,
+  …) are cast by the player with cooldowns and Deviant Power: text only.
+- Debuffs count with the uptime (default 100 %: the deviation hits the target often enough to
+  keep a 3–5 s debuff up). The "Battle formula" values (from the text) may differ in the game.
+- Containment (Deviant Power cost per second, `per_cost`) and mood are not modelled.
+- Trait limit of 3 and one per group: assumption.
+
 ## Keywords and status damage
 
 Code: `app/src/lib/keywords.ts` (data), `app/src/lib/damage.ts` (formulas),
@@ -1123,8 +1283,8 @@ trees read attributes as `init_val` + build bucket + changes; `cur_clip_left` an
 
 ### Simulated effects and assumptions
 
-Every effect row of the calculator (mods, armor, hides, cradle) is one of two kinds; the rule is
-the same everywhere (`sim-calc.ts` `classify`, `EffectMode`):
+Every effect row of the calculator (mods, armor, hides, cradle, combat deviation) is one of two
+kinds; the rule is the same everywhere (`sim-calc.ts` `classify`, `EffectMode`):
 
 - **Simulated**: the simulation runs the effect from the logic tree: trigger, stacks, duration,
   course. Its root runs, every change node of the effect (`AttrEffect.sources`) is in the
@@ -1424,7 +1584,8 @@ Weapon DMG); melee DMG bonuses are not counted. It is shown apart (before the fi
 
 ## Next steps
 
-1. Calibrations, deviations from the game data instead of manual bonuses.
+1. Calibrations from the game data instead of manual bonuses; the battle skills of the combat
+   deviations (cooldowns, Deviant Power) in the simulation.
 2. The HP / Psi Intensity bonus of hides: find the numbers (server side?) or check in game.
 3. Simulation: own damage nodes of the traits (`NodeAttack`), traps of gun traits (Fortress
    Warfare), kills and target switches as options; melee attacks during the fight.

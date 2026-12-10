@@ -45,7 +45,11 @@ Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 desktop PC.
 
 The calculator page goes from left to right: weapons, mods, armor (with the hide of each
-part), cradle overrides, the target and manual bonuses in the left column, the result in the right column (always in view).
+part), cradle overrides, the combat deviation, the target and manual bonuses in the left column, the result in the right column (always in view).
+The combat deviation (one at a time, as in the game) has a Skill Rating, traits and a switch "use": its
+debuff on the target (Butterfly's Emissary: Weakspot DMG taken), the traits' buffs and its own hits
+(from your Psi Intensity, an estimate) go into the result, the simulation and the comparison (see
+[research notes](docs/research.md#combat-deviations)).
 The weapon section has three tabs: the main weapon, a secondary weapon (any gun, with its own
 weapon mod) and a melee weapon, each with a switch "use". With them the simulation switches
 weapons, automatically with the best plan it finds or with the user's plan (for example: mark the
@@ -60,7 +64,7 @@ runs the logic trees of the weapon trait, the mods, the armor and the cradle (st
 bullet, reloads, counters), with DPS over time and the damage by source (see
 [research notes](docs/research.md#simulation)); the damage per hit comes from the game's
 formula, and the details show the averages without special mechanics. The inventory holds the player's own
-weapons, mods and armor parts: when a slot is filled, the picker shows them first. Builds and
+weapons, mods, armor parts and combat deviations: when a slot is filled, the picker shows them first. Builds and
 inventory stay in the browser (`localStorage`); they can be exported to a JSON file and
 imported from one.
 
@@ -88,9 +92,10 @@ The data code in `app/src/lib/` has no framework dependency:
 | `armor.ts` | armor parts, sets and their effects; Psi Intensity and HP of the parts |
 | `hides.ts` | hides in armor parts: effect per slot, HP / Psi Intensity bonus by quality (assumed) |
 | `cradle.ts` | cradle overrides (8 slots): texts, effects, weapon-type checks |
+| `deviations.ts` | combat deviations: skill debuff by Skill Rating (behaviour trees `behavior_sco_me*`), own hits, traits |
 | `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
 | `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
-| `builds.ts` | builds (with secondary and melee weapon and the plan of the switches), saved builds and inventory (also melee weapons): data, `localStorage` (with migration), export / import |
+| `builds.ts` | builds (with secondary and melee weapon, the plan of the switches and the combat deviation), saved builds and inventory (also melee weapons and deviations): data, `localStorage` (with migration), export / import |
 
 ### Main thread and worker
 
@@ -200,7 +205,10 @@ panels with different items, switches back and forth and compares every panel wi
 that has only this slot filled. In the cradle it clicks overrides on and off and compares the
 card of every equipped override with a fresh page; it also checks the list (stages and rows of
 the game, "E" marks, counter, tooltip, limit of 8, another scenario list), the switch "Use
-cradle" and "Unequip all" (step "cradle" runs this alone). Then it chooses the main, secondary
+cradle" and "Unequip all" (step "cradle" runs this alone). For the combat deviation it chooses
+deviations and a trait and compares the card with a fresh page, clicks the Skill Rating, sets the
+level and checks the switch "Use deviation", the result row of its own hits and "Remove" (step
+"deviation" runs this alone). Then it chooses the main, secondary
 and melee weapon (and the secondary's mod) and compares the weapon tabs with fresh pages. It also clicks the tier and star
 buttons of the weapon tabs and the armor slots and checks that exactly one button of a group is
 marked and that it is the stored value (steps "segmented" and "armor-segmented" run this alone). Start it like this (own port, never 5174):
@@ -223,6 +231,7 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('setup');"))
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('switch');")); // [{ name, ok, detail }], about 35 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('replace');")); // new items in the same slots
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('weapons');")); // weapon tabs, about 60 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('deviation');")); // combat deviation, about 30 s
 ```
 
 All results must have `ok: true`. A failed result names the panel, the slot and the first text that
