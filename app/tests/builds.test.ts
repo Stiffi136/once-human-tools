@@ -70,9 +70,20 @@ function sample(): BuildData {
   b.mods[0].custom.push({ bucket: "critDmg", value: "8" });
   b.mods[2].code = "2400160";
   b.mods[2].shiny = true;
-  b.armor.slots[0] = { slot: "helmet", id: "21001201", tier: 4, star: 2 };
+  b.armor.slots[0] = {
+    slot: "helmet",
+    id: "21001201",
+    tier: 4,
+    star: 2,
+    hide: "30310119",
+  };
   b.armor.effects["set:1012:1:0"] = { on: true, stacks: 0, uptime: 0.8 };
+  b.armor.effects["hide:helmet:0"] = { on: false, stacks: 0, uptime: 1 };
   b.armor.custom["set:1012:4"] = [{ bucket: "weaponDmg", value: "5" }];
+  b.cradle.slots[0] = "5014";
+  b.cradle.slots[3] = "5018";
+  b.cradle.effects["cradle:5014:0"] = { on: true, stacks: 0, uptime: 0.5 };
+  b.cradle.custom["cradle:5018"] = [{ bucket: "statusDmg", value: "3" }];
   return b;
 }
 
@@ -114,6 +125,54 @@ describe("build data", () => {
     expect(b.armor.slots[0].tier).toBe(4);
     expect(b.bonuses.weaponDmg).toBe("12,5");
     expect(sameBuild(b, c)).toBe(false);
+  });
+
+  it("takes over builds of older versions without hides and cradle", () => {
+    // a stored build before hides and the cradle existed
+    const old = JSON.parse(JSON.stringify(sample())) as Record<string, unknown>;
+    delete old.cradle;
+    const armor = old.armor as { slots: Record<string, unknown>[] };
+    for (const s of armor.slots) delete s.hide;
+    const b = restoreBuild(old);
+    expect(b.armor.slots[0]).toEqual({
+      slot: "helmet",
+      id: "21001201",
+      tier: 4,
+      star: 2,
+      hide: null,
+    });
+    expect(b.cradle.slots).toEqual(Array(8).fill(null));
+    expect(b.cradle.effects).toEqual({});
+    // everything else stays
+    const want = sample();
+    want.armor.slots[0].hide = null;
+    want.cradle = defaultBuild().cradle;
+    expect(b).toEqual(want);
+  });
+
+  it("keeps 8 cradle slots, each override once", () => {
+    const b = restoreBuild({
+      cradle: {
+        slots: ["5014", 5, "5014", "", "5018", null, "x", "y", "z", "too many"],
+        effects: { "cradle:5014:0": { stacks: 1 }, bad: 1 },
+        custom: { "cradle:5014": [{ bucket: "weaponDmg", value: "2" }], e: [] },
+      },
+    });
+    expect(b.cradle.slots).toEqual([
+      "5014",
+      null,
+      null,
+      null,
+      "5018",
+      null,
+      "x",
+      "y",
+    ]);
+    expect(Object.keys(b.cradle.effects)).toEqual(["cradle:5014:0"]);
+    expect(Object.keys(b.cradle.custom)).toEqual(["cradle:5014"]);
+    const only = defaultBuild();
+    only.cradle.slots[2] = "5014";
+    expect(isEmptyBuild(only)).toBe(false);
   });
 
   it("restores broken data defensively", () => {
@@ -257,7 +316,14 @@ describe("inventory", () => {
       { kind: "weapon", weaponId: "13234301", tier: 5, star: 3 },
       { kind: "mod", code: "2400314", level: 12, shiny: false },
       { kind: "mod", code: "2400160", level: 17, shiny: true },
-      { kind: "armor", partId: "21001201", tier: 4, star: 2 },
+      // the hide crafted into the part belongs to the item
+      {
+        kind: "armor",
+        partId: "21001201",
+        tier: 4,
+        star: 2,
+        hide: "30310119",
+      },
     ]);
     const r = addBuildItems([], b, counter());
     expect(r.added).toBe(4);
@@ -409,6 +475,7 @@ describe("migration of the older settings", () => {
       id: "22001201",
       tier: 3,
       star: 4,
+      hide: null, // older settings have no hide
     });
     expect(b.armor.effects["set:1012:1:0"].uptime).toBe(0.5);
     expect(b.armor.custom["set:1012:4"]).toEqual([

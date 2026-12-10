@@ -27,9 +27,13 @@ import {
   BuffEvaluator,
   type EffectSetting,
   defaultSetting,
+  dedupeAlternatives,
   effectValue,
   entryEffect,
 } from "./buff-effects";
+
+export { dedupeAlternatives };
+import { EMPTY_HIDES, HIDE_STAT_AFFIXES, type HideData, loadHides } from "./hides";
 import { type BucketValue, type ModSlot, bucketOf, formatDesc } from "./mods";
 import type { GameText, GetTable } from "./weapons";
 
@@ -52,6 +56,8 @@ const SLOT_BY_TYPE: Record<number, ArmorSlot> = {
 
 /** Affix of the Psi Intensity base stat (drives status damage). */
 export const PSI_INTENSITY = "D4100";
+/** Affix of the HP base stat. */
+export const HP_AFFIX = "A0200";
 
 /** A base stat of a part (HP, pollution resistance, Psi Intensity ...). */
 export interface ArmorStat {
@@ -128,6 +134,8 @@ export interface ArmorData {
   attrName(attr: string): GameText;
   /** Affixes that are base stats of parts (HP, resistances, Psi Intensity ...). */
   statAffixes: string[];
+  /** Hides for the parts (see hides.ts); empty if their tables are missing. */
+  hides?: HideData;
 }
 
 const num = (v: Value | undefined, d = 0): number => (typeof v === "number" ? v : Number(v ?? d) || d);
@@ -339,6 +347,7 @@ export async function loadArmor(getTable: GetTable, ev: BuffEvaluator = new Buff
     set.bonuses.sort((a, c) => a.pieces - c.pieces);
     sets.push(set);
   }
+  const hides = loadHides(getTable, ev).catch(() => EMPTY_HIDES);
   await Promise.all(pending);
 
   parts.sort((a, c) => Number(a.id) - Number(c.id));
@@ -353,47 +362,8 @@ export async function loadArmor(getTable: GetTable, ev: BuffEvaluator = new Buff
     affixName: (affix: string) => affixes[affix]?.affix_name ?? affix,
     attrName: (attr: string) => charProps[attr]?.attr_chs_name ?? attr,
     statAffixes: [...statAffixes],
+    hides: await hides,
   };
-}
-
-/**
- * Conditions that only say how a buff is started (event triggers). The evaluator reports one effect
- * per start path (e.g. "after a reload" and "after using a syringe" for the same Bastille buff);
- * these are alternatives for the same value, not additive.
- */
-const TRIGGER_IDS = new Set([
-  "hit",
-  "kill",
-  "hurt",
-  "death",
-  "reload",
-  "keyword",
-  "item",
-  "counter",
-  "buff",
-  "use_heal_item_pre_effect_check",
-  "scene_checker",
-  "skill_checker",
-  "on_air_dist_trigger",
-]);
-
-const OBSCURE_IDS = new Set(["use_heal_item_pre_effect_check", "scene_checker", "skill_checker", "on_air_dist_trigger"]);
-
-/** Merge effects with the same numbers and the same non-trigger conditions: they are alternative start paths. */
-export function dedupeAlternatives(list: AttrEffect[]): AttrEffect[] {
-  const out = new Map<string, AttrEffect>();
-  for (const e of list) {
-    const rest = e.conditions
-      .filter((c) => !TRIGGER_IDS.has(c.id))
-      .map((c) => `${c.id}/${c.value ?? ""}`)
-      .sort();
-    const key = [e.attr, e.value, e.perStack, e.maxStacks, e.duration, e.target, ...rest].join("|");
-    const prev = out.get(key);
-    // keep the most general path: fewest conditions, then ids that have a readable label
-    const score = (x: AttrEffect) => x.conditions.length * 10 + x.conditions.filter((c) => OBSCURE_IDS.has(c.id)).length;
-    if (!prev || score(e) < score(prev)) out.set(key, e);
-  }
-  return [...out.values()];
 }
 
 /** Length of a game text without translating it (0 = empty). */
@@ -411,6 +381,8 @@ export interface ArmorSelection {
   id: string;
   tier: number;
   star: number;
+  /** Hide in the part (item id, see hides.ts), null = none. */
+  hide?: string | null;
 }
 
 /** Stats of a part at a tier and star: base values times the star multiplier. */
@@ -420,14 +392,31 @@ export function partStats(part: ArmorPart, tier: number, star: number): ArmorSta
   return (t?.stats ?? []).map((x) => ({ affix: x.affix, value: x.value * (s?.ratios[x.affix] ?? 1) }));
 }
 
+/**
+ * Stats of a part with the hide in it: the hide raises the base HP and Psi Intensity by its
+ * bonus (value × (1 + bonus)); `hide` is the part of the value that comes from the hide.
+ */
+export function partStatsWithHide(
+  part: ArmorPart,
+  tier: number,
+  star: number,
+  hideBonus: number,
+): (ArmorStat & { hide: number })[] {
+  return partStats(part, tier, star).map((s) => {
+    const extra = hideBonus && HIDE_STAT_AFFIXES.includes(s.affix) ? s.value * hideBonus : 0;
+    return { affix: s.affix, value: s.value + extra, hide: extra };
+  });
+}
+
 /** Where an effect comes from. */
 export type ArmorSource =
   | { type: "set"; setId: number; pieces: number }
-  | { type: "part"; slot: ArmorSlot; partId: string };
+  | { type: "part"; slot: ArmorSlot; partId: string }
+  | { type: "hide"; slot: ArmorSlot; hideId: string };
 
 /** An effect of an equipped part or an active set bonus. */
 export interface ArmorEffectInstance {
-  /** Key of the setting: "set:1007:3:0" (set, pieces, effect index) or "part:top:0". */
+  /** Key of the setting: "set:1007:3:0" (set, pieces, effect index), "part:top:0" or "hide:mask:0". */
   key: string;
   source: ArmorSource;
   effect: AttrEffect;
@@ -438,9 +427,9 @@ export interface ArmorEffectInstance {
   value: number;
 }
 
-/** Key prefix of a source ("set:1007:3", "part:top"): the settings of its effects start with it. */
+/** Key prefix of a source ("set:1007:3", "part:top", "hide:mask"): the settings of its effects start with it. */
 export const sourceKey = (s: ArmorSource): string =>
-  s.type === "set" ? `set:${s.setId}:${s.pieces}` : `part:${s.slot}`;
+  s.type === "set" ? `set:${s.setId}:${s.pieces}` : `${s.type}:${s.slot}`;
 
 export interface ArmorBonuses {
   /** Model bonuses of all active effects (fractions), ready for sumBuckets. */
@@ -451,13 +440,17 @@ export interface ArmorBonuses {
   setPieces: Map<number, number>;
   /** Summed base stats of the parts (with tier and star) plus direct set bonus values, by affix. */
   stats: Record<string, number>;
-  /** Psi Intensity of the parts (affix D4100): the base of status damage. */
+  /** Psi Intensity of the parts (affix D4100, with the hide bonus): the base of status damage. */
   psiIntensity: number;
+  /** HP of the parts (affix A0200, with the hide bonus). */
+  hp: number;
+  /** The part of the stats that comes from the hides, by affix. */
+  hideStats: Record<string, number>;
 }
 
 /**
- * Bonuses of the equipped armor: base stats, active set bonuses (by pieces worn per set)
- * and the effects of legendary single parts. `settings` holds the switches of the effects by
+ * Bonuses of the equipped armor: base stats, active set bonuses (by pieces worn per set),
+ * the effects of legendary single parts and of the hides in the parts. `settings` holds the switches of the effects by
  * key (missing = on, all stacks, always active).
  */
 export function armorBonuses(
@@ -466,6 +459,7 @@ export function armorBonuses(
   settings: Record<string, EffectSetting> = {},
 ): ArmorBonuses {
   const stats: Record<string, number> = {};
+  const hideStats: Record<string, number> = {};
   const effects: ArmorEffectInstance[] = [];
   const setPieces = new Map<number, number>();
   const seenSlots = new Set<ArmorSlot>();
@@ -485,9 +479,18 @@ export function armorBonuses(
     // one part per slot
     if (!sel || !part || seenSlots.has(part.slot)) continue;
     seenSlots.add(part.slot);
-    for (const s of partStats(part, sel.tier, sel.star)) stats[s.affix] = (stats[s.affix] ?? 0) + s.value;
+    const hideItem = sel.hide ? data.hides?.byId.get(sel.hide) : undefined;
+    // the hide counts only if it fits the slot (it has an effect for it)
+    const hideBonus = hideItem?.effects[part.slot] ? hideItem.statBonus : 0;
+    for (const s of partStatsWithHide(part, sel.tier, sel.star, hideBonus)) {
+      stats[s.affix] = (stats[s.affix] ?? 0) + s.value;
+      if (s.hide) hideStats[s.affix] = (hideStats[s.affix] ?? 0) + s.hide;
+    }
     if (part.suit) setPieces.set(part.suit, (setPieces.get(part.suit) ?? 0) + 1);
     if (part.skill) add({ type: "part", slot: part.slot, partId: part.id }, part.skill.effect.effects);
+    // the hide in the part: its effect for this slot
+    const hide = sel.hide ? data.hides?.byId.get(sel.hide)?.effects[part.slot] : undefined;
+    if (hide) add({ type: "hide", slot: part.slot, hideId: sel.hide! }, hide.effect.effects);
   }
 
   const statAffix = new Set(data.statAffixes);
@@ -510,5 +513,13 @@ export function armorBonuses(
   const bonuses: BucketValue[] = effects
     .filter((x) => x.inModel)
     .map((x) => ({ bucket: x.effect.bucket, attr: x.effect.attr, value: x.value }));
-  return { bonuses, effects, setPieces, stats, psiIntensity: stats[PSI_INTENSITY] ?? 0 };
+  return {
+    bonuses,
+    effects,
+    setPieces,
+    stats,
+    psiIntensity: stats[PSI_INTENSITY] ?? 0,
+    hp: stats[HP_AFFIX] ?? 0,
+    hideStats,
+  };
 }

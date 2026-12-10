@@ -35,6 +35,12 @@ export const ICON_FOLDERS = [
   "all_icon_res/armor_icon/female/",
   "all_icon_res/fashion_icon/male/",
   "all_icon_res/fashion_icon/female/",
+  // cradle overrides (icon_path; 128/ has only some of the selected and equipped variants)
+  "all_icon_res/cradle_override/80/",
+  // hides and other crafting materials of armor parts that are not in item_icon_new
+  "all_icon_res/item_icon_rubbish_new/",
+  "all_icon_res/item_icon_sea/",
+  "all_icon_res/item_icon/",
 ].map((f) => ROOT + f);
 
 type Row = Record<string, Value>;
@@ -86,12 +92,43 @@ export function armorIconNames(armorBlueprints: Table, items: Table): string[] {
   return out;
 }
 
-/** All icon names (cache keys, "icon/<name>") that the weapon, mod and armor tables use. */
+/** Icon file names of the cradle overrides (cradle_override_entry_data icon_path). */
+export function cradleIconNames(entries: Table): string[] {
+  const out = new Set<string>();
+  for (const k in entries) {
+    const p = entries[k]?.icon_path;
+    if (typeof p === "string" && p) out.add(p);
+  }
+  return [...out];
+}
+
+/**
+ * Icon file names of the hides and other materials that give an armor part an effect
+ * (forge_choice_material_data rows of the choice groups 8000..8999 with an effect -> item_data).
+ */
+export function hideIconNames(choices: Table, items: Table): string[] {
+  const out = new Set<string>();
+  for (const k in choices) {
+    const r = choices[k];
+    const types = r?.effect_type_list;
+    const group = Number(r?.identity);
+    if (!Array.isArray(types) || !types.length || !(group >= 8000 && group < 9000)) continue;
+    const item = items[String(r.item_id ?? "")];
+    for (const f of ["icon", "forge_icon"]) if (typeof item?.[f] === "string" && item[f]) out.add(item[f] as string);
+  }
+  return [...out];
+}
+
+/** All icon names (cache keys, "icon/<name>") that the weapon, mod, armor, hide and cradle tables use. */
 export function collectIconNames(tables: {
   blueprints?: Table;
   items?: Table;
   mods?: Table;
   armorBlueprints?: Table;
+  /** forge_choice_material_data (hides). */
+  hideChoices?: Table;
+  /** cradle_override_entry_data. */
+  cradle?: Table;
 }): Set<string> {
   const keys = new Set<string>();
   for (const w of Object.values(weaponIconNames(tables.blueprints ?? {}, tables.items ?? {}))) {
@@ -99,6 +136,8 @@ export function collectIconNames(tables: {
   }
   for (const n of Object.values(modIconNames(tables.mods ?? {}))) keys.add(iconKey(n));
   for (const n of armorIconNames(tables.armorBlueprints ?? {}, tables.items ?? {})) keys.add(iconKey(n));
+  for (const n of hideIconNames(tables.hideChoices ?? {}, tables.items ?? {})) keys.add(iconKey(n));
+  for (const n of cradleIconNames(tables.cradle ?? {})) keys.add(iconKey(n));
   return keys;
 }
 

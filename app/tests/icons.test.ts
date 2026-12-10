@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  ICON_FOLDERS,
   collectIconNames,
   cropFromMeta,
   decodePvrDxt5,
@@ -611,3 +612,31 @@ describe.skipIf(!haveGame || !fs.existsSync(TAR) || !fs.existsSync(WASM))(
     });
   },
 );
+
+describe("icon names of hides and cradle overrides", () => {
+  it("takes the item icons of hides with an effect and the override icons", () => {
+    const keys = collectIconNames({
+      items: {
+        "30310119": {
+          icon: "icon_xgrs_17.png",
+          forge_icon: "icon_xgrs_17.png",
+        },
+        "30320000": { icon: "icon_other.png" },
+      },
+      hideChoices: {
+        "1": { identity: 8064, item_id: 30310119, effect_type_list: [4016] },
+        // no effect, or not an armor choice group: no icon
+        "2": { identity: 8113, item_id: 30320000, effect_type_list: [] },
+        "3": { identity: 194, item_id: 30320000, effect_type_list: [4015] },
+      },
+      cradle: { "5014": { icon_path: "meme_cbt2_icon_skill_wqzsd.png" } },
+    });
+    expect([...keys].sort()).toEqual([
+      "icon/icon_xgrs_17",
+      "icon/meme_cbt2_icon_skill_wqzsd",
+    ]);
+    expect(ICON_FOLDERS).toContain(
+      "ui/dynamic_texpack/all_icon_res/cradle_override/80/",
+    );
+  });
+});

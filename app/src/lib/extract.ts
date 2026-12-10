@@ -230,7 +230,7 @@ export async function extract({
     onProgress({ step: "tables", done: i / jobs.length });
   }
 
-  // icons of weapons and mods
+  // icons of weapons, mods, armor, hides and cradle overrides
   let icons: [string, Uint8Array][] | null = null;
   let iconsWanted = 0;
   if (res.length) {
@@ -247,6 +247,8 @@ export async function extract({
       items: get("data/item_data"),
       mods: get("data/new_mod_property_data"),
       armorBlueprints: get("data/equip_blueprint_data"),
+      hideChoices: get("data/forge_choice_material_data"),
+      cradle: get("data/cradle_override_entry_data"),
     });
     iconsWanted = wanted.size;
     onProgress({ step: "icons", done: 0 });

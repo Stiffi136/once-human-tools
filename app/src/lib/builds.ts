@@ -3,7 +3,9 @@
  * migration of older settings, and the export / import as JSON.
  *
  * A build is everything the calculator needs: the weapon (tier, stars), the mods of the 7
- * slots, the 6 armor parts, the effect settings and the manual bonuses. It is plain JSON.
+ * slots, the 6 armor parts (with their hides), the cradle overrides, the effect settings and
+ * the manual bonuses. It is plain JSON. Fields added later (hides, cradle, simulation) are
+ * optional in stored data: older builds get the defaults.
  *
  * localStorage keys (the number is the format version of that key):
  *   oh-current-v2    the build in the calculator, the saved build it belongs to, the comparison
@@ -91,18 +93,20 @@ export interface ArmorSlotState {
   id: string | null;
   tier: number;
   star: number;
+  /** Hide in the part (item id, see lib/hides.ts), null = none. Added later: missing in older builds. */
+  hide: string | null;
 }
 
 export interface ArmorState {
   slots: ArmorSlotState[];
-  /** Settings per effect key ("set:1007:3:0", "part:top:0"). Missing = default (on, all stacks, always). */
+  /** Settings per effect key ("set:1007:3:0", "part:top:0", "hide:mask:0"). Missing = default (on, all stacks, always). */
   effects: Record<string, EffectSetting>;
-  /** Own bonuses for effects the calculator cannot read, per source key ("set:1007:4", "part:top"). */
+  /** Own bonuses for effects the calculator cannot read, per source key ("set:1007:4", "part:top", "hide:mask"). */
   custom: Record<string, CustomBonus[]>;
 }
 
 export const defaultArmorState = (): ArmorState => ({
-  slots: ARMOR_SLOTS.map((slot) => ({ slot, id: null, tier: 5, star: 1 })),
+  slots: ARMOR_SLOTS.map((slot) => ({ slot, id: null, tier: 5, star: 1, hide: null })),
   effects: {},
   custom: {},
 });
@@ -118,15 +122,57 @@ export function restoreArmorState(raw: unknown): ArmorState {
       s.id = typeof x.id === "string" ? x.id : null;
       s.tier = clampInt(x.tier, 1, 9, 5);
       s.star = clampInt(x.star, 1, 9, 1);
+      s.hide = typeof x.hide === "string" && x.hide ? x.hide : null;
     }
   }
   out.effects = restoreEffects(raw.effects);
-  if (isObject(raw.custom)) {
-    for (const k in raw.custom) {
-      const l = restoreCustom(raw.custom[k]);
-      if (l.length) out.custom[k] = l;
-    }
+  out.custom = restoreCustomMap(raw.custom);
+  return out;
+}
+
+/** Own bonuses per source key (empty lists are dropped). */
+function restoreCustomMap(raw: unknown): Record<string, CustomBonus[]> {
+  const out: Record<string, CustomBonus[]> = {};
+  if (!isObject(raw)) return out;
+  for (const k in raw) {
+    const l = restoreCustom(raw[k]);
+    if (l.length) out[k] = l;
   }
+  return out;
+}
+
+/** Number of cradle override slots (the game unlocks them one by one up to 8). */
+export const CRADLE_SLOTS = 8;
+
+export interface CradleState {
+  /** Override per slot (cradle_override_entry_data key, see lib/cradle.ts), null = empty. */
+  slots: (string | null)[];
+  /** Settings per effect key ("cradle:5014:0"). Missing = default (on, all stacks, always). */
+  effects: Record<string, EffectSetting>;
+  /** Own bonuses for effects the calculator cannot read, per source key ("cradle:5014"). */
+  custom: Record<string, CustomBonus[]>;
+}
+
+export const defaultCradleState = (): CradleState => ({
+  slots: Array.from({ length: CRADLE_SLOTS }, () => null),
+  effects: {},
+  custom: {},
+});
+
+/** Restore the cradle state (missing in builds of older versions: empty). An override is kept once. */
+export function restoreCradleState(raw: unknown): CradleState {
+  const out = defaultCradleState();
+  if (!isObject(raw)) return out;
+  if (Array.isArray(raw.slots)) {
+    const seen = new Set<string>();
+    (raw.slots as unknown[]).slice(0, CRADLE_SLOTS).forEach((x, i) => {
+      if (typeof x !== "string" || !x || seen.has(x)) return;
+      seen.add(x);
+      out.slots[i] = x;
+    });
+  }
+  out.effects = restoreEffects(raw.effects);
+  out.custom = restoreCustomMap(raw.custom);
   return out;
 }
 
@@ -228,6 +274,8 @@ export interface BuildData {
   /** The 7 mod slots (weapon + armor). */
   mods: ModSlotState[];
   armor: ArmorState;
+  /** Cradle overrides (added later: older builds get an empty cradle). */
+  cradle: CradleState;
   /** Combat simulation (added later: older builds get the defaults). */
   sim: SimSettingsState;
 }
@@ -239,6 +287,7 @@ export const defaultBuild = (): BuildData => ({
   bonuses: { ...DEFAULT_BONUSES },
   mods: defaultSlots(),
   armor: defaultArmorState(),
+  cradle: defaultCradleState(),
   sim: { ...DEFAULT_SIM },
 });
 
@@ -252,6 +301,7 @@ export function restoreBuild(raw: unknown): BuildData {
   out.bonuses = restoreBonuses(raw.bonuses);
   out.mods = restoreSlots(raw.mods);
   out.armor = restoreArmorState(raw.armor);
+  out.cradle = restoreCradleState(raw.cradle);
   out.sim = restoreSim(raw.sim);
   return out;
 }
@@ -263,9 +313,12 @@ export const cloneBuild = (b: BuildData): BuildData => restoreBuild(JSON.parse(J
 export const sameBuild = (a: BuildData, b: BuildData): boolean =>
   JSON.stringify(cloneBuild(a)) === JSON.stringify(cloneBuild(b));
 
-/** Whether a build has no weapon, no mod and no armor part (bonuses do not count). */
+/** Whether a build has no weapon, no mod, no armor part and no cradle override (bonuses do not count). */
 export const isEmptyBuild = (b: BuildData): boolean =>
-  !b.weaponId && b.mods.every((m) => !m.code) && b.armor.slots.every((s) => !s.id);
+  !b.weaponId &&
+  b.mods.every((m) => !m.code) &&
+  b.armor.slots.every((s) => !s.id) &&
+  b.cradle.slots.every((s) => !s);
 
 // ---------------------------------------------------------------- saved builds
 
@@ -420,6 +473,8 @@ export interface ArmorItem extends InventoryBase {
   partId: string;
   tier: number;
   star: number;
+  /** Hide crafted into the part (item id), missing = none. */
+  hide?: string;
 }
 
 export type InventoryItem = WeaponItem | ModItem | ArmorItem;
@@ -438,7 +493,7 @@ export function inventoryKey(i: NewInventoryItem): string {
     case "mod":
       return `mod:${i.code}:${i.level}:${i.shiny ? 1 : 0}`;
     case "armor":
-      return `armor:${i.partId}:${i.tier}:${i.star}`;
+      return `armor:${i.partId}:${i.tier}:${i.star}${i.hide ? `:${i.hide}` : ""}`;
   }
 }
 
@@ -468,6 +523,7 @@ function restoreItem(r: unknown, id: IdSource): InventoryItem | null {
       partId: r.partId,
       tier: clampInt(r.tier, 1, 9, 5),
       star: clampInt(r.star, 1, 9, 1),
+      ...(typeof r.hide === "string" && r.hide ? { hide: r.hide } : {}),
     };
   return null;
 }
@@ -502,12 +558,14 @@ export function addInventoryItem(
   return { list: [...list, { ...item, id: freshId(id, list), note: "" } as InventoryItem], added: true };
 }
 
-/** The weapon, the mods and the armor parts of a build as inventory items. */
+/** The weapon, the mods and the armor parts (with their hides) of a build as inventory items. */
 export function buildItems(b: BuildData): NewInventoryItem[] {
   const out: NewInventoryItem[] = [];
   if (b.weaponId) out.push({ kind: "weapon", weaponId: b.weaponId, tier: b.tier, star: b.star });
   for (const m of b.mods) if (m.code) out.push({ kind: "mod", code: m.code, level: m.level, shiny: m.shiny });
-  for (const s of b.armor.slots) if (s.id) out.push({ kind: "armor", partId: s.id, tier: s.tier, star: s.star });
+  for (const s of b.armor.slots)
+    if (s.id)
+      out.push({ kind: "armor", partId: s.id, tier: s.tier, star: s.star, ...(s.hide ? { hide: s.hide } : {}) });
   return out;
 }
 
