@@ -8,6 +8,11 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { extract, NEEDED_FILES, type InputFile } from "../src/lib/extract";
 import { decode, type Value } from "../src/lib/bindict";
+import {
+  readModule,
+  REFERENCE_MODULES,
+  resolveOpcodes,
+} from "../src/lib/pymodule";
 
 const GF = path.resolve(__dirname, "../../gamefiles");
 const WASM = path.resolve(__dirname, "../public/zstd.wasm");
@@ -68,6 +73,33 @@ describe.skipIf(!haveGame)("extraction from the game files", () => {
     });
     expect(meta.failed).toEqual([]);
     expect(meta.tables).toBeGreaterThan(2600);
+
+    // Python data modules (not bindict) and the reference modules of the opcode mapping
+    const keys = new Set(items.map(([k]) => k));
+    for (const k of [
+      "module/global_params_data",
+      "module/formula_data/damage_formula",
+      "module/formula_data/cure_formula",
+      "module/formula_data/building_damage_formula",
+      "module/formula_data/vehicle_damage_formula",
+    ]) {
+      expect(keys.has(k), k).toBe(true);
+    }
+    expect(meta.modules).toBeGreaterThanOrEqual(8);
+    for (const r of REFERENCE_MODULES)
+      expect(keys.has("pyref/" + r.key), r.key).toBe(true);
+    const refs = new Map(
+      items
+        .filter(([k]) => k.startsWith("pyref/"))
+        .map(([k, v]) => [k.slice(6), v]),
+    );
+    const map = resolveOpcodes(refs);
+    expect(map.status.problem).toBe("");
+    const gp = readModule(
+      items.find(([k]) => k === "module/global_params_data")![1],
+      map.names,
+    ) as { data: Record<string, { value: number }> };
+    expect(gp.data.craft_make_basic_attribute_hp_bonus_4.value).toBe(0.4);
     expect(meta.svn).toBeTypeOf("number");
 
     const diffs: string[] = [];

@@ -8,6 +8,11 @@
  *   "buff/<table>"        game_common/data/buff/<table>.pyc (buff_data*: life time, stacks, logic tree)
  *   "tree/<name>"         game_common/data/logic_tree/buff_*.pyc (buff behaviour graphs)
  *   "translate/<file>"    translate/<file>.pyc (only the chosen languages)
+ *   "module/<name>"       game_common/data/<name>.pyc that is plain Python code, not a bindict
+ *                         (global_params_data, ...), and game_common/data/formula_data/*.pyc:
+ *                         the .pyc bytes; read with moduleByKey (data.ts, pymodule.ts)
+ *   "pyref/<name>"        standard library modules of the game: reference for the opcode
+ *                         mapping of the module reader (see pymodule.ts)
  *
  * Besides, the icons of weapons and mods come from the resource archives
  * (res_normal_pack_N.npk): PNG bytes by key "icon/<name>" (see icons.ts).
@@ -16,6 +21,7 @@ import { readIndex, type NpkEntry } from "./npk";
 import { Zstd } from "./zstd";
 import { bindictBlob } from "./marshal";
 import { decode, type Value } from "./bindict";
+import { readModule, REFERENCE_MODULES, resolveOpcodes } from "./pymodule";
 import { collectIconNames, locateIcons, RES_ARCHIVE, unpackIcons } from "./icons";
 
 /** Later archives override earlier ones (patch overlays). */
@@ -25,6 +31,8 @@ export const VERSION_FILE = "package__npk__version__bin";
 export const NEEDED_FILES = [...ARCHIVES, EXE, VERSION_FILE];
 /** Game text languages we keep. */
 export const GAME_LANGS = ["en", "de"];
+
+const REF_FILES = new Map(REFERENCE_MODULES.map((r) => [r.file, r.key]));
 
 const DICT_MAGIC = [0x37, 0xa4, 0x30, 0xec];
 const DICT_SIZE = 0x40000;
@@ -45,6 +53,8 @@ export interface ExtractMeta {
   langs: string[];
   tables: number;
   translations: number;
+  /** Python data modules (key "module/..."): read by moduleByKey. */
+  modules: number;
   failed: [string, string][];
   bytes: number;
   /** Resource archives found in the game folder (0: no icons were read). */
@@ -101,6 +111,11 @@ export async function findDicts(exe: InputFile, onProgress?: (done: number) => v
 }
 
 function wanted(path: string, langs: string[]): string | null {
+  const ref = REF_FILES.get(path);
+  if (ref) return "pyref/" + ref;
+  if (path.startsWith("game_common/data/formula_data/") && path.endsWith(".pyc") && path.split("/").length === 4) {
+    return "module/formula_data/" + path.slice(30, -4);
+  }
   if (path.startsWith("game_common/data/") && path.endsWith(".pyc") && path.split("/").length === 3) {
     return "data/" + path.slice(17, -4);
   }
@@ -148,6 +163,24 @@ export interface ExtractOptions {
   /** Resource archives with the icons (see `resArchives`); none: no icons. */
   res?: [string, InputFile][];
   onProgress?: (p: Progress) => void;
+}
+
+/**
+ * Read every Python data module once: finds out now (and not when the data is used) if the opcode
+ * mapping is wrong or a module does more than build data. Problems go to `failed`.
+ */
+function checkModules(items: [string, Uint8Array][], failed: [string, string][]): void {
+  const refs = new Map(items.filter(([k]) => k.startsWith("pyref/")).map(([k, v]) => [k.slice(6), v]));
+  const map = resolveOpcodes(refs);
+  if (map.status.problem) failed.push(["opcode-map", map.status.problem]);
+  for (const [key, pyc] of items) {
+    if (!key.startsWith("module/")) continue;
+    try {
+      readModule(pyc, map.names);
+    } catch (err) {
+      failed.push([key, String((err as Error).message || err)]);
+    }
+  }
 }
 
 export async function extract({
@@ -220,8 +253,13 @@ export async function extract({
       try {
         const raw = buf.subarray(e.offset - first.offset, e.offset - first.offset + e.zsize);
         const pyc = e.flags === 0 ? raw : zstd.decompress(raw, e.size);
+        if (key.startsWith("module/") || key.startsWith("pyref/")) {
+          items.push([key, pyc.slice()]);
+          continue;
+        }
         const blob = bindictBlob(pyc);
         if (blob) items.push([key, blob.slice()]);
+        else if (key.startsWith("data/") && !key.endsWith("/__init__")) items.push(["module/" + key.slice(5), pyc.slice()]);
       } catch (err) {
         failed.push([key, String((err as Error).message || err)]);
       }
@@ -229,6 +267,8 @@ export async function extract({
     i = j + 1;
     onProgress({ step: "tables", done: i / jobs.length });
   }
+
+  checkModules(items, failed);
 
   // icons of weapons, mods, armor, hides and cradle overrides
   let icons: [string, Uint8Array][] | null = null;
@@ -263,8 +303,9 @@ export async function extract({
     svn: version?.svn_no ?? null,
     packageType: version?.package_type ?? null,
     langs,
-    tables: items.filter(([k]) => !k.startsWith("translate/")).length,
+    tables: items.filter(([k]) => !/^(translate|module|pyref)\//.test(k)).length,
     translations: items.filter(([k]) => k.startsWith("translate/")).length,
+    modules: items.filter(([k]) => k.startsWith("module/")).length,
     failed,
     bytes: items.reduce((s, [, b]) => s + b.length, 0),
     resArchives: res.length,

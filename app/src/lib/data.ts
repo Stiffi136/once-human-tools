@@ -5,11 +5,14 @@ import { getBlob, getBlobs, getIcons, loadMeta } from "./store";
 import { decode, isCall, type Value } from "./bindict";
 import { cleanText } from "./text";
 import { iconKey, modIconNames, weaponIconNames, type WeaponIconNames } from "./icons";
+import { PyModuleError, REFERENCE_MODULES, readModule, resolveOpcodes, type OpcodeMap } from "./pymodule";
 
 type Rows = Record<string, Record<string, Value>>;
 export type Translate = (text: string) => string;
 
 const tables = new Map<string, Promise<Value>>();
+const modules = new Map<string, Promise<Record<string, unknown>>>();
+let opcodes: Promise<OpcodeMap> | null = null;
 const translators = new Map<string, Promise<Translate | null>>();
 const iconUrls = new Map<string, Promise<string | null>>();
 let iconQueue: { key: string; resolve: (url: string | null) => void }[] = [];
@@ -17,6 +20,8 @@ let iconQueue: { key: string; resolve: (url: string | null) => void }[] = [];
 /** Forget decoded data (after a new extraction). */
 export function resetDataCache(): void {
   tables.clear();
+  modules.clear();
+  opcodes = null;
   translators.clear();
   iconUrls.clear(); // the object URLs stay valid for images that are already shown
 }
@@ -37,6 +42,48 @@ export function tableByKey(key: string): Promise<Value> {
 /** Decoded table game_common/data/<name>, e.g. table("gun_base_params_data"). */
 export function table(name: string): Promise<Value> {
   return tableByKey("data/" + name);
+}
+
+/**
+ * Opcode mapping of the game's Python modules: derived from the reference modules in the cache,
+ * compared with the table of the repository (see pymodule.ts). A difference is reported once
+ * on the console and in the status.
+ */
+export function opcodeMap(): Promise<OpcodeMap> {
+  if (!opcodes) {
+    opcodes = (async () => {
+      const blobs = await getBlobs(REFERENCE_MODULES.map((r) => "pyref/" + r.key));
+      const refs = new Map<string, Uint8Array>();
+      REFERENCE_MODULES.forEach((r, i) => {
+        const b = blobs[i];
+        if (b) refs.set(r.key, b);
+      });
+      const map = resolveOpcodes(refs);
+      if (map.status.problem) console.warn("[pymodule] " + map.status.problem);
+      return map;
+    })();
+  }
+  return opcodes;
+}
+
+/**
+ * The global names of a game module that is plain Python code (not a bindict table), as plain
+ * values: key "module/<path below game_common/data without .pyc>", e.g. "module/global_params_data"
+ * (value: `{data: {<param>: {value: ...}}}`) or "module/formula_data/damage_formula".
+ * Throws a PyModuleError if the module is missing or does something other than building data.
+ */
+export function moduleByKey(name: string): Promise<Record<string, unknown>> {
+  const key = name.startsWith("module/") ? name : "module/" + name;
+  let m = modules.get(key);
+  if (!m) {
+    m = (async () => {
+      const [pyc, map] = await Promise.all([getBlob(key), opcodeMap()]);
+      if (!pyc) throw new PyModuleError(`module ${key} is not in the cache`);
+      return readModule(pyc, map.names);
+    })();
+    modules.set(key, m);
+  }
+  return m;
 }
 
 /** Game text translator for a language ("en", "de"); null if the language was not extracted. */
