@@ -16,18 +16,26 @@ import {
   type SimSettingsState,
 } from "../../lib/builds";
 import { gameText, tableByKey } from "../../lib/data";
-import { modDetails, type BucketValue } from "../../lib/mods";
+import {
+  bucketOf,
+  bucketOfBase,
+  modDetails,
+  type BucketValue,
+} from "../../lib/mods";
 import {
   analyzeBuff,
   buffKey,
+  killOf,
   loadSimProgram,
   staticLimits,
+  type AttackInfo,
   type SimProgram,
   type TreeSupport,
 } from "../../lib/sim-tree";
 import { computeDamage, type DamageInput } from "../../lib/damage";
 import { keywordBonusesOf } from "../../lib/keywords";
 import {
+  changeFraction,
   cleanPlan,
   DEFAULT_SIM_SETTINGS,
   simulate,
@@ -67,6 +75,7 @@ import {
   type TraitView,
 } from "./build-calc";
 import { calibratedWeapon } from "../../lib/calibration";
+import { killCheck, meleeInput, simKillOf } from "./kill-calc";
 import { computeFood, type FoodResult, type FoodView } from "./food-view";
 import {
   customValue,
@@ -145,6 +154,15 @@ export interface SimPlan {
   buffNames: Record<string, string>;
   /** Names of the weapons of the loadout (only with a secondary or melee weapon). */
   armNames: Partial<Record<ArmKey, string>>;
+  /** Buffs that a kill can cast (melee kill switch): the effect they belong to and their changes. */
+  killInfo: Record<string, KillBuffInfo>;
+}
+
+/** A buff that a kill casts: the name of its effect (trait, mod, armor) and its own changes. */
+export interface KillBuffInfo {
+  name: string;
+  /** Changes of its entry flow (bucket, fraction: 0.3 = +30 %). */
+  effects: { bucket: string; value: number }[];
 }
 
 /** The combat deviation of a build for the simulation (view: its effects; result: target, own hits). */
@@ -166,6 +184,8 @@ export interface SimPlanOptions {
   deviation?: SimDeviation;
   /** Food and drinks (missing: none). */
   food?: SimFood;
+  /** The kills of the fight (the melee kill switch, see killOf; missing: the target does not die). */
+  kills?: AttackInfo[];
 }
 
 export interface SimContext {
@@ -282,6 +302,7 @@ export async function simPlan(
 ): Promise<SimPlan> {
   const getTable = c.getTable ?? tableByKey;
   const switching = !!opts.switching;
+  const kills = opts.kills ?? [];
   const prefix = opts.modPrefix ?? MAIN_MODS;
   const kwData = c.keywords.data;
   const keywordBuffs = new Map<number, string>(
@@ -524,7 +545,7 @@ export async function simPlan(
     const support = analyzeBuff(
       program,
       buffKey(cand.root.buffId, cand.root.level),
-      { switching },
+      { switching, kills },
     );
     const runs =
       cand.source === "trait"
@@ -561,7 +582,10 @@ export async function simPlan(
   const closureOf = new Map<SimRoot, Set<number>>();
   const assumed = new Set<string>();
   for (const r of roots) {
-    const sup = analyzeBuff(program, buffKey(r.buffId, r.level), { switching });
+    const sup = analyzeBuff(program, buffKey(r.buffId, r.level), {
+      switching,
+      kills,
+    });
     closureOf.set(r, idsOf(sup));
     for (const a of sup.assumed) assumed.add(a);
   }
@@ -817,6 +841,7 @@ export async function simPlan(
   for (const r of roots) {
     for (const k of analyzeBuff(program, buffKey(r.buffId, r.level), {
       switching,
+      kills,
     }).buffs) {
       const def = program.buffs[k];
       if (!def || def.keyword || def.maxStack <= 1 || seen.has(def.id))
@@ -867,6 +892,12 @@ export async function simPlan(
     if (row?.buff_name)
       buffNames[def.id] = gameText(row.buff_name as never, tr);
   }
+  // buffs that a kill can cast: the name of the effect whose tree casts them
+  const killInfo: Record<string, KillBuffInfo> = {};
+  if (kills.length)
+    for (const cand of candidates)
+      if (roots.includes(cand.root))
+        addKillInfo(killInfo, program, cand.root, cand.name, kills);
   return {
     input,
     effects,
@@ -875,7 +906,70 @@ export async function simPlan(
     boundRoots,
     buffNames,
     armNames: {},
+    killInfo,
   };
+}
+
+/** The changes of a buff's entry flow (NodeChangeAttr behind NodeBuffNone only). */
+function entryChanges(
+  program: SimProgram,
+  key: string,
+): { bucket: string; value: number }[] {
+  const tree = program.buffs[key]?.tree;
+  if (!tree) return [];
+  const out: { bucket: string; value: number }[] = [];
+  const seen = new Set<number>();
+  const visit = (id: number) => {
+    const n = tree.nodes[String(id)];
+    if (!n || seen.has(id)) return;
+    seen.add(id);
+    if (n.type === "NodeChangeAttr") {
+      const items = Array.isArray(n.params.change_attr)
+        ? n.params.change_attr
+        : [];
+      for (const x of items) {
+        const c = (x ?? {}) as Record<string, unknown>;
+        const attr = String(c.attribute ?? "");
+        const v = Number(c.value) || 0;
+        const pct = Number(c.value_type ?? 1) === 2;
+        const base = bucketOfBase(attr);
+        const bucket = pct && base !== "other" ? base : bucketOf(attr);
+        if (bucket === "other" || !v) continue;
+        out.push({
+          bucket,
+          value: changeFraction({
+            attr,
+            flat: pct ? 0 : v,
+            pct: pct ? v : 0,
+          }),
+        });
+      }
+      return;
+    }
+    if (n.type !== "NodeBuffNone") return;
+    for (const port in n.out) for (const x of n.out[port]) visit(x);
+  };
+  visit(tree.entry);
+  return out;
+}
+
+/**
+ * The buffs that the tree of a root can cast, with the name of the root's effect (the result shows
+ * only the ones that a kill really cast, SimResult.killBuffs).
+ */
+function addKillInfo(
+  info: Record<string, KillBuffInfo>,
+  program: SimProgram,
+  root: SimRoot,
+  name: string,
+  kills: AttackInfo[],
+) {
+  const key = buffKey(root.buffId, root.level);
+  for (const k of analyzeBuff(program, key, { switching: true, kills }).buffs) {
+    const def = program.buffs[k];
+    if (!def || def.keyword || k === key || String(def.id) in info) continue;
+    info[def.id] = { name, effects: entryChanges(program, k) };
+  }
 }
 
 /**
@@ -991,6 +1085,8 @@ export interface SimView extends SimResult {
   armNames: Partial<Record<ArmKey, string>>;
   /** Mode and activity of every effect of the calculator (keys: see SimPlan.modes). */
   effectInfo: Record<string, EffectInfo>;
+  /** The buffs that the kills cast (SimResult.killBuffs): effect name and changes. */
+  killInfo: Record<string, KillBuffInfo>;
 }
 
 /** A build of the comparison with its simulation (null: not simulated). */
@@ -1019,6 +1115,13 @@ export async function runPlan(
   for (const sw of r.swaps)
     for (const x of sw.reset)
       if (plan.buffNames[x.id]) buffNames[x.id] = plan.buffNames[x.id];
+  // the buffs that the kills cast; a kill buff outside the closures keeps the game's buff name
+  const killInfo: Record<string, KillBuffInfo> = {};
+  for (const x of r.killBuffs ?? [])
+    killInfo[x.id] = plan.killInfo?.[x.id] ?? {
+      name: plan.buffNames[x.id] ?? String(x.id),
+      effects: [],
+    };
   return {
     ...r,
     effects: plan.effects,
@@ -1026,6 +1129,7 @@ export async function runPlan(
     effectInfo,
     buffNames,
     armNames: plan.armNames,
+    killInfo,
   };
 }
 
@@ -1039,6 +1143,8 @@ export interface LoadoutContext {
   ) => { view: CradleView; result: CradleResult } | null;
   /** Translated weapon names by id (guns and melee weapons). */
   names?: Map<string, string>;
+  /** Translated trait names by weapon id (missing: the weapon names). */
+  traitNames?: Map<string, string>;
 }
 
 /** The secondary and the melee weapon that a build uses (null: switched off or unknown). */
@@ -1075,6 +1181,10 @@ export function swapPlanOf(b: BuildData): SimLoadout["plan"] {
       refreshBelow: p.refreshBelow.trim() ? n(p.refreshBelow, 0) : null,
       refreshShots: n(p.refreshShots, 1),
       onEmpty: p.onEmpty,
+      preKills: n(p.preKills ?? "", 0),
+      killHeavy: !!p.killHeavy,
+      killCycle: p.killCycle,
+      killEvery: n(p.killEvery ?? "", 10),
     }),
   };
 }
@@ -1107,10 +1217,14 @@ export async function loadoutPlan(
     return simPlan(c, w, b, tv, views, armor, cradle, { deviation, food });
   const getTable = c.getTable ?? tableByKey;
   const names = lc?.names ?? new Map<string, string>();
+  // the melee kill switch: the fight has kills of an object (light and heavy hits of the melee weapon)
+  const kills: AttackInfo[] =
+    mel && b.loadout.melee.kill ? [killOf(false), killOf(true)] : [];
   const main = await simPlan(c, w, b, tv, views, armor, cradle, {
     switching: true,
     deviation,
     food,
+    kills,
   });
   let program = main.input.program;
   const effects = [...main.effects];
@@ -1119,6 +1233,7 @@ export async function loadoutPlan(
   const muted = new Set(main.input.muted ?? []);
   const buffNames = { ...main.buffNames };
   const trackNames = { ...main.trackNames };
+  const killInfo = { ...main.killInfo };
   const track = [...main.input.track];
   const armNames: Partial<Record<ArmKey, string>> = {
     main: names.get(w.id) ?? w.id,
@@ -1137,7 +1252,7 @@ export async function loadoutPlan(
     const tv2 = await traitViewOf(
       sec,
       c.keywords,
-      names.get(sec.id) ?? "",
+      lc?.traitNames?.get(sec.id) ?? names.get(sec.id) ?? "",
       getTable,
     );
     const v2 = c.mods ? await slotView(c.mods, smod) : null;
@@ -1150,7 +1265,9 @@ export async function loadoutPlan(
       modPrefix: SECONDARY_MODS,
       deviation,
       food,
+      kills,
     });
+    for (const id in p2.killInfo) killInfo[id] ??= p2.killInfo[id];
     program = mergePrograms(program, p2.input.program);
     secondary = {
       base: p2.input.base,
@@ -1189,33 +1306,17 @@ export async function loadoutPlan(
     const tvM = await traitViewOf(
       mel,
       c.keywords,
-      names.get(mel.id) ?? "",
+      lc?.traitNames?.get(mel.id) ?? names.get(mel.id) ?? "",
       getTable,
     );
     const kwData = c.keywords.data;
     const kw = tvM?.keyword ? (kwData.byId.get(tvM.keyword) ?? null) : null;
-    const tier =
-      mel.tiers.find((x) => x.tier === mb.tier) ??
-      mel.tiers[mel.tiers.length - 1];
-    const star = mel.stars.find((x) => x.star === mb.star) ?? mel.stars[0];
     const mainStar = w.stars.find((x) => x.star === b.star) ?? w.stars[0];
     const mi = main.input.base;
     const base: DamageInput = {
-      ...mi,
-      attack: tier.attack * star.attackRatio * mel.heavyRate,
-      pellets: 1,
-      rpm: 60 / MELEE_HEAVY_INTERVAL,
-      magazine: 1,
-      reloadSeconds: 0,
       // the build's crit bonuses on the melee weapon's own values; Weapon DMG is for guns
-      critRate: star.critRate + (mi.critRate - mainStar.critRate),
-      critDmg: star.critDmg + (mi.critDmg - mainStar.critDmg),
-      weakspotDmg: star.weakspotDmg,
-      weaponDmg: 0,
-      falloff: null,
-      distance: undefined,
-      fireRate: 0,
-      magazinePct: 0,
+      ...meleeInput(mel, mb, mi, mainStar, mel.heavyRate),
+      rpm: 60 / MELEE_HEAVY_INTERVAL,
       keyword: kw
         ? {
             params: { ...kw.params },
@@ -1242,7 +1343,16 @@ export async function loadoutPlan(
         roots.push(root);
         const sup = analyzeBuff(pm, buffKey(root.buffId, 1), {
           switching: true,
+          kills,
         });
+        if (kills.length)
+          addKillInfo(
+            killInfo,
+            pm,
+            root,
+            tvM?.traitName || mel.trait.code,
+            kills,
+          );
         // the area of the melee keyword (Fortress Warfare) is a proc here (trapKeyword)
         const unsupported = sup.unsupported.filter(
           (x) => !(x === "NodeBuffCreateTrap" && kw?.params.kind === "buff"),
@@ -1280,6 +1390,9 @@ export async function loadoutPlan(
       unequipTime: mel.unequipTime,
       recovery: 0,
       heavyDamage,
+      kill: kills.length
+        ? simKillOf(killCheck(mel, mb, mi, mainStar), mb)
+        : null,
     };
     armNames.melee = names.get(mel.id) ?? mel.id;
   }
@@ -1307,6 +1420,7 @@ export async function loadoutPlan(
     boundRoots: main.boundRoots,
     buffNames,
     armNames,
+    killInfo,
   };
 }
 
@@ -1381,6 +1495,7 @@ export async function simOfBuild(
       ? (wt) => computeCradle(cradleCtx, b.cradle, wt)
       : undefined,
     names: new Map([...g.weaponNames, ...(g.meleeNames ?? new Map())]),
+    traitNames: g.traitNames,
   };
   const devCtx = g.deviation;
   const deviation = devCtx ? computeDeviation(devCtx, b.deviation) : null;

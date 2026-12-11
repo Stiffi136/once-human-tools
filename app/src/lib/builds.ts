@@ -463,6 +463,13 @@ export interface SwapPlanState {
   refreshShots: string;
   /** With an empty main magazine: the secondary's magazine first, then reload. */
   onEmpty: boolean;
+  /** Kills of an object before the fight (melee kill switch; added later). */
+  preKills: string;
+  /** The kills with a heavy attack (else a light one). */
+  killHeavy: boolean;
+  /** Kills in the fight: none, every `killEvery` s, at each empty magazine (see lib/simulation.ts KillCycle). */
+  killCycle: "off" | "every" | "reload";
+  killEvery: string;
 }
 
 export const DEFAULT_SWAP_PLAN: SwapPlanState = {
@@ -473,6 +480,10 @@ export const DEFAULT_SWAP_PLAN: SwapPlanState = {
   refreshBelow: "1",
   refreshShots: "3",
   onEmpty: false,
+  preKills: "1",
+  killHeavy: false,
+  killCycle: "every",
+  killEvery: "10",
 };
 
 /** A second ranged weapon with its own weapon mod (one mod slot "weapon"). */
@@ -492,7 +503,18 @@ export interface MeleeState {
   weaponId: string | null;
   tier: number;
   star: number;
+  /**
+   * Trigger the kill effects of the build with this weapon: the player breaks objects (ice cubes of
+   * the Sticky Ice Crystal) for a kill (an assumption; added later: off).
+   */
+  kill: boolean;
+  /** Seconds of a light and of a heavy swing until it hits (strings as typed; empty: the default). */
+  lightTime: string;
+  heavyTime: string;
 }
+
+/** Seconds of a light and a heavy swing until it hits (assumption; the animations are not in the tables). */
+export const DEFAULT_SWING_TIMES = { light: 0.5, heavy: 1 };
 
 /**
  * Secondary and melee weapon of a build and the plan of the switches. Added later: older builds
@@ -510,7 +532,7 @@ export const secondaryModSlot = (): ModSlotState[] => [
 
 export const defaultLoadout = (): LoadoutState => ({
   secondary: { use: false, weaponId: null, tier: 5, star: 1, mods: secondaryModSlot(), calib: defaultCalibState() },
-  melee: { use: false, weaponId: null, tier: 5, star: 1 },
+  melee: { use: false, weaponId: null, tier: 5, star: 1, kill: false, lightTime: "", heavyTime: "" },
   plan: { ...DEFAULT_SWAP_PLAN },
 });
 
@@ -530,15 +552,23 @@ export function restoreLoadout(raw: unknown): LoadoutState {
   out.melee.weaponId = typeof mel.weaponId === "string" && mel.weaponId ? mel.weaponId : null;
   out.melee.tier = clampInt(mel.tier, 1, 9, 5);
   out.melee.star = clampInt(mel.star, 1, 9, 1);
+  out.melee.kill = mel.kill === true;
+  for (const k of ["lightTime", "heavyTime"] as const) {
+    const v = mel[k];
+    if (typeof v === "string") out.melee[k] = v;
+    else if (typeof v === "number" && Number.isFinite(v)) out.melee[k] = String(v);
+  }
   const p = isObject(raw.plan) ? raw.plan : {};
   if (p.mode === "manual" || p.mode === "auto") out.plan.mode = p.mode;
-  for (const k of ["meleeHeavies", "openShots", "refreshBelow", "refreshShots"] as const) {
+  for (const k of ["meleeHeavies", "openShots", "refreshBelow", "refreshShots", "preKills", "killEvery"] as const) {
     const v = p[k];
     if (typeof v === "string") out.plan[k] = v;
     else if (typeof v === "number" && Number.isFinite(v)) out.plan[k] = String(v);
   }
   if (typeof p.untilStatus === "boolean") out.plan.untilStatus = p.untilStatus;
   if (typeof p.onEmpty === "boolean") out.plan.onEmpty = p.onEmpty;
+  if (typeof p.killHeavy === "boolean") out.plan.killHeavy = p.killHeavy;
+  if (p.killCycle === "off" || p.killCycle === "every" || p.killCycle === "reload") out.plan.killCycle = p.killCycle;
   return out;
 }
 
