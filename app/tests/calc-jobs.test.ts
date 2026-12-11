@@ -260,6 +260,11 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
       refreshBelow: 1,
       refreshShots: 3,
       onEmpty: false,
+      // no melee kill switch: no kills
+      preKills: 0,
+      killHeavy: false,
+      killCycle: "off",
+      killEvery: 10,
     });
     expect(s.plan!.baselineDps).toBeCloseTo(1197.4149599999996, 6);
     expect(s.plan!.tried).toBe(17);

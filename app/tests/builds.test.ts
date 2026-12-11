@@ -262,7 +262,13 @@ describe("secondary and melee weapon (loadout)", () => {
         },
       ],
     };
-    b.loadout.melee = { use: true, weaponId: "13931301", tier: 3, star: 5 };
+    b.loadout.melee = {
+      ...b.loadout.melee,
+      use: true,
+      weaponId: "13931301",
+      tier: 3,
+      star: 5,
+    };
     b.loadout.plan = {
       ...b.loadout.plan,
       mode: "manual",
@@ -283,7 +289,16 @@ describe("secondary and melee weapon (loadout)", () => {
     });
     expect(r.secondary).toMatchObject({ use: false, weaponId: null, tier: 9 });
     expect(r.secondary.mods).toEqual(secondaryModSlot());
-    expect(r.melee).toEqual({ use: true, weaponId: "x", tier: 5, star: 1 });
+    expect(r.melee).toEqual({
+      use: true,
+      weaponId: "x",
+      tier: 5,
+      star: 1,
+      // the melee kill switch (added later): off
+      kill: false,
+      lightTime: "",
+      heavyTime: "",
+    });
     expect(r.plan).toMatchObject({
       mode: "auto",
       openShots: "2",
