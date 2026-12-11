@@ -64,7 +64,11 @@ weapon mod) and a melee weapon, each with a switch "use". With them the simulati
 weapons, automatically with the best plan it finds or with the user's plan (for example: mark the
 target with AWS.338 - Bullseye, back to the main weapon; Fortress Warfare with the Long Axe before
 the fight), and shows the damage by weapon and the switches (see
-[research notes](docs/research.md#weapon-swap)). A build can be saved under a
+[research notes](docs/research.md#weapon-swap)). A switch on the melee weapon ("Trigger the kill
+effects", off by default) assumes that the player breaks own ice cubes (Sticky Ice Crystal) for a
+kill: the kill effects of the logic trees run (the Kukri's Wilderness Hunter, Ferocious Charge, …),
+before the fight and in a kill cycle of the plan; the result shows the kills and the uptime of the
+kill buffs (see [research notes](docs/research.md#melee-kill-trigger)). A build can be saved under a
 name, and two builds can be compared (the result shows the difference to build B). The
 target (training dummy, normal, elite, leader, boss; species; status; DMG reduction and
 resistances) decides which bonuses count (see [research notes](docs/research.md#target)).
@@ -223,7 +227,9 @@ result, Activity Rating, timing, use switch), the switch "Use deviation", the re
 "deviation" runs this alone). The calibrations (step "calib"): a blueprint on the main and the
 secondary weapon, sub-attribute and roll, tab switches, each compared with a fresh page, the
 inventory item and "Remove". Food (step "food"): search, filter, two items, a replaced food, the
-Chef switch, "Use food", compared with a fresh page. Then it chooses the main, secondary
+Chef switch, "Use food", compared with a fresh page. Melee kill trigger (step "kill"): the Kukri,
+the kill switch, swing times and the ice cube check, the melee tab compared with a fresh page, the kill
+settings of the manual plan, the kills and the kill buff in the result (manual and automatic plan). Then it chooses the main, secondary
 and melee weapon (and the secondary's mod) and compares the weapon tabs with fresh pages. It also clicks the tier and star
 buttons of the weapon tabs and the armor slots and checks that exactly one button of a group is
 marked and that it is the stored value (steps "segmented" and "armor-segmented" run this alone). Start it like this (own port, never 5174):
@@ -249,6 +255,7 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('weapons');"
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('deviation');")); // combat deviation, about 30 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('calib');")); // calibrations, about 20 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('food');")); // food and drinks, about 20 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('kill');")); // melee kill trigger, about 30 s
 ```
 
 All results must have `ok: true`. A failed result names the panel, the slot and the first text that

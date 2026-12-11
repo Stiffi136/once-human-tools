@@ -1320,7 +1320,8 @@ Checkers: `attack_checker` and the hit nodes (`check_args`: `keyword` + `keyword
 `buff_stack_checker`, `bb_data_checker`, `keyword_event_checker`, `custom_event_checker`,
 `unit_prototype_checker`, `target_buff_tag_checker`, `buff_tag_type_checker`, `state_checker`,
 `attr_value_checker` / `attr_percent_comp_checker` (assumed character state, see below);
-`kill_checker` never fires, `enter_state_checker` only for the weapon switch (state 45; "leave"
+`kill_checker` and `NodeKillEvent` fire only for the kills of the melee kill cycle (see "Melee kill
+trigger"; the target does not die), `enter_state_checker` only for the weapon switch (state 45; "leave"
 and `state_checker` of state 45 and `switch_gun_checker` only in a fight with switches).
 
 Enums from the scripts: `OpType` (`dcs_extend/checker/common`) GE 0, LE 1, GREATER 2, LESS 3,
@@ -1382,7 +1383,8 @@ kinds; the rule is the same everywhere (`sim-calc.ts` `classify`, `EffectMode`):
   The switch stays: "off" mutes the change nodes of the effect in the simulation
   (`SimInput.muted`, "buff:node|attribute"), the rest of the tree runs on.
 - **Assumption**: the simulation cannot decide when the effect holds. Paths behind
-  `kill_checker` / `NodeKillEvent` (the target does not die), `enter_state_checker` (every
+  `kill_checker` / `NodeKillEvent` (the target does not die; with the melee kill switch a kill
+  check that accepts the kill of an ice cube is simulated, see "Melee kill trigger"), `enter_state_checker` (every
   state but the weapon switch at the start), `state_checker` with `in_state` (airborne,
   rolling, aiming, …) and `attr_value_checker` / `attr_percent_comp_checker` (HP, stamina,
   sanity thresholds) are assumptions (`analyzeBuff` → `TreeSupport.assumed`); so are all
@@ -1510,7 +1512,8 @@ Back to the setting before takes about 75 ms (the worker's cache).
 
 ### Assumptions and open points
 
-- A training dummy: one target that does not die (no kill events), no character states
+- A training dummy: one target that does not die (no kill events except the ice cubes of the melee
+  kill switch), no character states
   (aiming, airborne) except one weapon switch at the start, full health / stamina / sanity,
   no shield, no diseases. Effects behind these are assumptions with the user's uptime.
 - Without a secondary or melee weapon the weapon switch at the start is the only one: Weapon
@@ -1595,7 +1598,9 @@ which switches ended buffs (`SimSwap.reset`: buff, stacks before and after).
 `SwapPlan`: heavy attacks before the fight (0–3), shots of the secondary at the start, "until the
 status of its keyword is on the target", again when that status ends in less than x s (or never),
 shots per phase, and "the secondary's magazine first when the main magazine is empty". After a
-phase that did not put the status on the target, no new phase for 3 s (`REFRESH_RETRY`).
+phase that did not put the status on the target, no new phase for 3 s (`REFRESH_RETRY`). With the
+melee kill switch also the kills (see "Melee kill trigger"): kills before the fight (0–3), a kill
+cycle in the fight (off, every x s, at an empty magazine) and light or heavy attacks.
 
 Manual: the user's plan. Automatic: `searchPlans` runs plans with expected values (one run each)
 and takes the one with the most damage: a few starting plans (main only; mark at the start and
@@ -1634,8 +1639,9 @@ stacks every time and falls to 1,831 DPS.
 - No reload while holstered, a switch cancels a reload, the magazine stays (not checked in
   the game).
 - A shot can be followed by a switch after `shoot_back_swing_time`.
-- The melee weapon is used only before the fight (a heavy attack during the fight costs about
-  2–3 s of switching and attacking for 5 s of +20 %: not offered). The time between heavy attacks
+- The melee weapon hits the target only before the fight (a heavy attack during the fight costs
+  about 2–3 s of switching and attacking for 5 s of +20 %: not offered); in the fight it only breaks
+  ice cubes of the kill cycle (see "Melee kill trigger"). The time between heavy attacks
   (1.5 s) and from the draw to the first hit (1 s) are assumptions (the animations are not in the
   tables).
 - The player stands in the Fortress Warfare area (2 m) for its whole duration.
@@ -1668,6 +1674,99 @@ before (the chance of the average model).
 The melee damage is rough: Attack of the tier × star × heavy factor, with the weapon's crit values
 and the build's crit bonuses, through the damage formula as a bullet (attack type remote, no
 Weapon DMG); melee DMG bonuses are not counted. It is shown apart (before the fight).
+
+## Melee kill trigger
+
+Code: `app/src/lib/sim-tree.ts` (kill event, `killOf`, `killFires`, `analyzeBuff` with `kills`),
+`app/src/lib/simulation.ts` (`SimKill`, `KillCycle`, the kill phases in `runOnce`, `searchPlanSteps`),
+`app/src/components/calculator/kill-calc.ts` (melee input, the ice cube check), `sim-calc.ts`
+(`loadoutPlan`: the kills, `killInfo`), `loadout-panel.tsx` (switch, swing times, cube check, plan),
+`sim-result.tsx` and `compare-dialog.tsx` (result); tests in `app/tests/melee-kill.test.ts`.
+
+Many effects start "after a kill" (weapon traits, mods, sets). The target of the simulation does not
+die, so these effects are assumptions with the user's uptime. Players trigger them on purpose: they
+place their own ice cubes (item "Sticky Ice Crystal" 30152190) and break them with the melee weapon.
+That is a kill: the kill effects start and also work for the gun. A switch on the melee weapon
+("Trigger the kill effects (e.g. ice cubes)", `MeleeState.kill`, off by default and in older builds)
+makes these kills part of the simulation.
+
+### Data
+
+| Value | Source |
+|---|---|
+| Kukri | blueprint 13910401, items 10910401–05 (T1–T5); Attack 202 / 311 / 498 / 778 / 1,183 (`equip_origin_data`), stars ×1.00–1.25; `close_weapon_type` 1: light combo 1.0 / 1.0 / 1.2, heavy 2.0, dash 1.1; draw / put away 0.45 / 0.3 s (posture "broadsword") |
+| Wilderness Hunter | trait WS47007 (`passive_skill_data`: its name is the weapon's, "Kukri"; the name "Wilderness Hunter" is the one of buff 590002400), tree `buff_590002400`: `NodeKillEvent` (`formula_attack_type` [1], `target_type` [98] negated: no vehicles) → 599002500 on the holder: `final_dam_add_rate` +0.3 and `crit_rate` +0.15, 10 s, no stacks (a new kill restarts the time), no cooldown, no `destroy_condition_list` (stays over a switch); a second `NodeKillEvent` with `sub_melee_attack_type` [2] (heavy attack) → 599003300: `skill_power` +20 % (`value_type` 2), 10 s, and a heal (`NodeHeal`, skipped) |
+| ice cube | item 30152190 makes unit 700011 (`unit_prototype` 4 = `DESTRUCTIBLE` of `dcs_extend/const/unit_const`); HP = 2.5 × the player's Psi Intensity (`skill_power`), 20 s life, at most 10 at once, no cooldown (`cd_id` 0) |
+| Ferocious Charge (shoes, 2400746; also 2400070) | tree `buff_589414000`: `NodeKillEvent` (no restriction) → `NodeCompareVector` (`operation` 1 = LE) of the positions of the killer and the victim (`NodeGetTargetPos` of the event's `attacker` and `victim`) with 10 m → 589414100 (the text: Melee, Weapon and Status DMG +20 % for 8 s) |
+| Reload Rampage (2203, buff 589311000) | a kill sets the blackboard key `kill`: `NodeAddAmmunition` into the weapon `hold_item_id` (the weapon in hand: the melee weapon, no magazine) — useless with a melee kill; but its Weapon and Status DMG +10 % (`attack_type_dam_add_rate_remote` / `_dot`) is a player attribute until `enter_state_checker` state 18 (`StateAction.RELOAD`): it would work for the gun until its next reload. The tree has `NodeGetStrAttr`, so it does not run: the DMG stays an assumption with the user's uptime |
+| Ruthless Reaper (2204, buff 589412000) | `kill_checker` counts kills (blackboard `head_count`); at 2 it refills the magazine of `hold_item_id` (the melee weapon): useless with a melee kill. No damage effect |
+
+Kill checks in the trees (game version svn 2464723, 238 trees with a kill check): most have no
+restriction; 29 + 13 need a weapon kill (`formula_attack_type` [2]: a melee kill does not count), 16
+need a species (`unit_species`: a cube has none), a few leave out destructible objects (`target_type`
+[4, 98] negated). The check of the kill is the one of the hits (`matchAttack`), with the prototype of
+the victim (4) instead of the enemy's (1).
+
+### In the simulation
+
+- The kill of a cube is an event `kill` (attacker the player, `formula_attack_type` 1,
+  `sub_melee_attack_type` 1 light / 2 heavy, victim prototype 4, no crit, no weakspot). Before it
+  every swing is a hit event on the cube (a heavy one also sends `axe_field`, as the heavy attacks
+  before the fight); the cube is not the target: no damage on the target, no buffs on it, casts on the
+  victim are dropped (`HIT_OBJECT`).
+- `NodeKillEvent` and `kill_checker` fire when their check accepts the kill. The analysis of the trees
+  (`analyzeBuff` with `kills`: a light and a heavy kill) takes a kill path as simulated if its check
+  accepts one of them; else it stays an assumption. `NodeCompareVector` of the killer's and the
+  victim's position (only this shape) is supported with the switch: the cube lies at the player's feet
+  (2 m, `KILL_DISTANCE`). Without the switch nothing changes (the analysis and the fight of older
+  versions).
+- Hits per kill: HP of a cube = 2.5 × Psi Intensity of the build (with percent bonuses, static
+  values); the damage of a hit: Attack of the melee weapon (tier × star × combo or heavy factor)
+  through the formula, no crit, no target bonuses or reductions (`killCheck`). Hits until the sum
+  reaches the HP (at most 5). The melee tab shows the check and warns when one hit is not enough.
+- A kill phase: the switch from the main weapon to the melee weapon (the switch time of "Weapon swap":
+  put away the gun, draw the melee weapon from `equip_posture_data`), the swings (each takes the
+  user's time until it hits: light 0.5 s, heavy 1 s by default; `MeleeState.lightTime`, `heavyTime`),
+  the kill, the switch back. The trait of the melee weapon runs while it is in hand; its kill buff
+  stays (no SWITCH_GUN). The switches do what every switch does: buffs with SWITCH_GUN end (Reverb of
+  Finale), the gun's trait and weapon mod start again, Weapon Symphony and the other "after a switch"
+  effects start.
+- Before the fight: after the heavy attacks on the target, `preKills` kills (each the swings of one
+  cube), then the switch to the first gun ends at t = 0.
+- In the fight (`killCycle`): "every": a phase starts when the main weapon is ready and the kill would
+  come `killEvery` s after the last one (switch time and swings counted ahead); "reload": when the
+  main magazine is empty, first the kill, then the reload (a switch cancels a reload; the reload starts
+  when the gun is back). Kill phases start only from the main weapon, never in a phase of the secondary
+  weapon; its refresh and "instead of reloading" come first. No phase that would end after the fight.
+- The deviation skills are cast only with a gun in hand; their busy time delays a kill phase. The
+  combat deviation's own hits go on during a kill phase (with the values of the weapon in hand).
+- Result: the kills (`SimResult.kills`, before and in the fight), the buffs that the kills cast on the
+  player (`killBuffs`: id and share of the fight; windows of kind "kill" in the strip of the
+  switches) with the name of the effect whose tree casts them and their changes (`SimView.killInfo`:
+  "Wilderness Hunter: Final DMG +30 %, Crit rate +15 %"). The comparison shows the kills in the fight
+  and the uptime of the longest kill buff.
+- Search (automatic plan, with the switch): kills before the fight 0–3, cycle off / every / reload,
+  interval 6, 8, 10, 12, 15, 20, 30 s, light or heavy; a starting plan "1 kill before the fight, one
+  every 10 s". Settings that do nothing (an interval without the cycle "every", heavy without kills)
+  are one plan (`plainPlan`).
+
+Example (KAM - Pioneer T5 ★1, 30 % weakspot hits, Kukri T5 ★1, no mods or armor, 60 s, expected
+values): without the switch 1,660 DPS; with it 1,905 DPS (+14.7 %): the best plan is 1 light kill
+before the fight and one every 10 s (5 kills in the fight); Wilderness Hunter is active 96.7 % of
+the fight. Ferocious Charge (shoes) with the switch: simulated, active about 78 % (8 s per 10 s).
+
+### Assumptions and open points
+
+- The swing times (light 0.5 s, heavy 1 s until the hit) are assumptions (the animations are not in
+  the tables); the user can set them.
+- A cube is placed in advance and in reach; placing it costs no time (it lives 20 s, up to 10 at
+  once). The kill check of the trees is the one of the hits; `check_all_hit_same_one` and
+  `multi_bullet_one_attack` are not decoded.
+- The HP of a cube uses the static Psi Intensity of the build (a heavy kill's +20 % makes the next
+  cube stronger in the game); the hit on the cube ignores crit and melee DMG bonuses.
+- Effects whose trees do not run (unsupported nodes, e.g. Reload Rampage with `NodeGetStrAttr`) stay
+  assumptions with the user's uptime, also with the switch.
+- `NodeCompareVector` is supported only for the positions of a kill's killer and victim.
 
 ## Calibrations
 
