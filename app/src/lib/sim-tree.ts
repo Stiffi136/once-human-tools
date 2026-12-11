@@ -267,22 +267,32 @@ const simulatedState = (p: Obj, switching: boolean): boolean =>
   num(p.state) === WEAPON_SWITCH_STATE && (p.enter_state !== false || switching);
 
 /**
+ * Does a kill check (`check_args` of NodeKillEvent or kill_checker) accept one of the kills that
+ * the fight has (`kills`: the melee kills of an object, see killOf)? No kills: never.
+ */
+export function killFires(args: Value | undefined, kills: readonly AttackInfo[]): boolean {
+  const a = objOf(args);
+  return kills.some((k) => matchAttack(a, k));
+}
+
+/**
  * A checker whose outcome the simulation cannot know: it never fires (kill, states) or it is an
  * assumption about the character (HP, stamina). Effects behind it are assumptions of the user
- * (uptime in the calculator), not simulated.
+ * (uptime in the calculator), not simulated. A kill check that accepts a kill of the fight
+ * (`kills`, see killOf) is simulated.
  */
-function assumedChecker(c: Obj, switching: boolean): boolean {
+function assumedChecker(c: Obj, switching: boolean, kills: readonly AttackInfo[]): boolean {
   const t = String(c.type ?? "");
   const p = objOf(c.params);
-  if (t === "kill_checker") return true;
+  if (t === "kill_checker") return !killFires(p.check_args, kills);
   if (t === "enter_state_checker") return !simulatedState(p, switching);
   if (t === "state_checker") return !!p.in_state && !(switching && num(p.state) === WEAPON_SWITCH_STATE);
   return t === "attr_value_checker" || t === "attr_percent_comp_checker";
 }
 
 /** A list of checkers with its op (1 = all, else any) depends on an assumption. */
-function assumedList(cs: Value | undefined, op: number, switching: boolean): boolean {
-  const l = list(cs).map((c) => assumedChecker(objOf(c), switching));
+function assumedList(cs: Value | undefined, op: number, switching: boolean, kills: readonly AttackInfo[]): boolean {
+  const l = list(cs).map((c) => assumedChecker(objOf(c), switching, kills));
   if (!l.length) return false;
   return op === 1 ? l.some(Boolean) : l.every(Boolean);
 }
@@ -309,6 +319,57 @@ const PROPERTIES = new Set(["cur_clip_left"]);
 
 /** Prototype (target_type) of the enemy: not a player (0) and not 98. Assumption. */
 export const ENEMY_PROTOTYPE = 1;
+
+/**
+ * Prototype of a destructible object (dcs_extend/const/unit_const DESTRUCTIBLE 4): the ice cube of
+ * the Sticky Ice Crystal (unit 700011) that the player breaks with the melee weapon for a kill.
+ */
+export const DESTRUCTIBLE_PROTOTYPE = 4;
+
+/**
+ * The object that a melee hit of the kill cycle hits and destroys (not the target): payloads name it
+ * as attacker or victim; casts on it and positions other than the player's are not followed.
+ */
+export const HIT_OBJECT = "object";
+
+/** Meters between the player and the object of a kill (it lies in melee reach; assumption). */
+export const KILL_DISTANCE = 2;
+
+/**
+ * The kill of an object with a melee hit (`heavy`: a heavy attack, else a light one): the event
+ * that the fight sends, and the kills that the analysis of the trees takes as possible.
+ */
+export const killOf = (heavy: boolean, damage = 0): AttackInfo => ({
+  attacker: "self",
+  victim: "enemy",
+  victimType: DESTRUCTIBLE_PROTOTYPE,
+  weak: false,
+  crit: false,
+  keyword: 0,
+  formula: 1,
+  damage,
+  falloff: 1,
+  melee: heavy ? 2 : 1,
+});
+
+/**
+ * NodeCompareVector of a kill tree that compares the positions of the killer and the victim of
+ * its NodeKillEvent (Ferocious Charge: "kill within 10 m"): both pins are NodeGetTargetPos of
+ * the event's attacker or victim. Only such a comparison runs (the object lies at the player's
+ * feet); other positions are not known.
+ */
+function killDistanceNode(tree: SimTree, n: SimNode): boolean {
+  const fromKill = (pin: string) => {
+    const l = n.pins[pin];
+    if (!Array.isArray(l) || l.length < 2 || l[1] !== "utility") return false;
+    const pos = tree.nodes[String(num(l[0]))];
+    if (pos?.type !== "NodeGetTargetPos") return false;
+    const t = pos.pins.target_id;
+    if (!Array.isArray(t) || t.length < 3 || t[1] !== "trigger") return false;
+    return tree.nodes[String(num(t[0]))]?.type === "NodeKillEvent" && (t[2] === "attacker" || t[2] === "victim");
+  };
+  return fromKill("data1") && fromKill("data2");
+}
 
 // ---------------------------------------------------------------- loading
 
@@ -452,8 +513,14 @@ export function staticLimits(program: SimProgram, rootKey: string): AttrLimit[] 
  * Walk the nodes a buff can reach (flow outputs and data pins), also in the buffs it casts,
  * and list what the interpreter cannot run.
  */
-export function analyzeBuff(program: SimProgram, rootKey: string, opts: { switching?: boolean } = {}): TreeSupport {
+export function analyzeBuff(
+  program: SimProgram,
+  rootKey: string,
+  opts: { switching?: boolean; kills?: readonly AttackInfo[] } = {},
+): TreeSupport {
   const switching = !!opts.switching;
+  // the kills of the fight (the melee kill cycle; none: the target does not die)
+  const kills = opts.kills ?? [];
   const unsupported = new Set<string>();
   const never = new Set<string>();
   const seenBuffs = new Set<string>();
@@ -478,6 +545,7 @@ export function analyzeBuff(program: SimProgram, rootKey: string, opts: { switch
         if (!SUPPORTED_CHECKERS.has(t)) unsupported.add("checker:" + t);
         else if (t === "enter_state_checker" && simulatedState(p, switching)) continue;
         else if (t === "state_checker" && switching && num(p.state) === WEAPON_SWITCH_STATE) continue;
+        else if (t === "kill_checker" && killFires(p.check_args, kills)) continue;
         else if (NEVER.has(t)) never.add(t === "kill_checker" ? "kill" : "state");
         else if (t === "define_property_value_checker" && !PROPERTIES.has(String(p.check_property)))
           unsupported.add("property:" + String(p.check_property));
@@ -493,7 +561,9 @@ export function analyzeBuff(program: SimProgram, rootKey: string, opts: { switch
     const visitData = (id: number, depth: number) => {
       const n = tree.nodes[String(id)];
       if (!n || depth > 20) return;
-      if (!UTILITY.has(n.type) && !COSMETIC.has(n.type) && !TASK.has(n.type)) unsupported.add(n.type);
+      const killDistance = n.type === "NodeCompareVector" && kills.length > 0 && killDistanceNode(tree, n);
+      if (!UTILITY.has(n.type) && !COSMETIC.has(n.type) && !TASK.has(n.type) && !killDistance)
+        unsupported.add(n.type);
       for (const k in n.pins) {
         const l = n.pins[k];
         if (Array.isArray(l) && l.length >= 2 && l[1] === "utility") visitData(num(l[0]), depth + 1);
@@ -508,16 +578,17 @@ export function analyzeBuff(program: SimProgram, rootKey: string, opts: { switch
       if (COSMETIC.has(n.type)) return;
       if (CHANGE_NODES.has(n.type)) (simPath ? simChanges : assumedChanges).add(`${def.id}:${id}`);
       // the outputs of a node with an assumed checker (or a kill event) are assumptions
+      const killOk = n.type !== "NodeKillEvent" || killFires(n.params.check_args, kills);
       const simOut =
         simPath &&
-        n.type !== "NodeKillEvent" &&
-        !assumedList(n.params.trigger_checker, num(n.params.trigger_op, 1), switching) &&
-        !assumedList(n.params.condition, num(n.params.condition_op, 1), switching);
+        killOk &&
+        !assumedList(n.params.trigger_checker, num(n.params.trigger_op, 1), switching, kills) &&
+        !assumedList(n.params.condition, num(n.params.condition_op, 1), switching, kills);
       if (!FLOW.has(n.type) && !TASK.has(n.type) && !EFFECT.has(n.type)) {
         unsupported.add(n.type);
         ok = false;
       }
-      if (n.type === "NodeKillEvent") never.add("kill");
+      if (!killOk) never.add("kill");
       if (n.type === "NodeWeaponEffect" && (n.params.override_attack_type || list(n.params.trigger_checker).length))
         unsupported.add("NodeWeaponEffect (damage type)");
       checkers(n.params.trigger_checker);
@@ -556,27 +627,38 @@ export function analyzeBuff(program: SimProgram, rootKey: string, opts: { switch
 
 // ---------------------------------------------------------------- runtime
 
+/** A hit (event "attack") or the kill that a hit made (event "kill"). */
+export interface AttackInfo {
+  attacker: Unit;
+  victim: Unit;
+  /**
+   * Prototype (target_type) of the unit that was hit, if it is not the target (ENEMY_PROTOTYPE):
+   * DESTRUCTIBLE_PROTOTYPE for the object of the melee kill cycle.
+   */
+  victimType?: number;
+  weak: boolean;
+  crit: boolean;
+  /** keyword_status_id of a keyword hit (312 Shrapnel, ...), 0 for a weapon hit. */
+  keyword: number;
+  /** formula_attack_type: 1 melee, 2 weapon, 4 status. */
+  formula: number;
+  damage: number;
+  falloff: number;
+  /** Melee hits: sub_melee_attack_type (melee_type_data: 1 combo, 2 heavy, 3 dash). */
+  melee?: number;
+}
+
+/** A hit of something that is not the target (the object of a kill). */
+const onObject = (ev: AttackInfo): boolean => ev.victimType !== undefined && ev.victimType !== ENEMY_PROTOTYPE;
+
 /** Events of the simulation. */
 export type SimEvent =
-  | {
-      kind: "attack";
-      attacker: Unit;
-      victim: Unit;
-      weak: boolean;
-      crit: boolean;
-      /** keyword_status_id of a keyword hit (312 Shrapnel, ...), 0 for a weapon hit. */
-      keyword: number;
-      /** formula_attack_type: 1 melee, 2 weapon, 4 status. */
-      formula: number;
-      damage: number;
-      falloff: number;
-      /** Melee hits: sub_melee_attack_type (melee_type_data: 1 combo, 2 heavy, 3 dash). */
-      melee?: number;
-    }
+  | ({ kind: "attack" } & AttackInfo)
   | { kind: "miss" }
   | { kind: "shoot" }
   | { kind: "reload" }
-  | { kind: "kill" }
+  /** A unit died (on_killed): only the object of the melee kill cycle (the target does not die). */
+  | ({ kind: "kill" } & AttackInfo)
   /** The unit enters (or with `enter` false leaves) a state (StateAction id; only the weapon switch). */
   | { kind: "state"; state: number; unit: Unit; enter?: boolean }
   /** The player switches the weapon (on_switch_gun: switch_gun_checker, DestroyCondition.SWITCH_GUN). */
@@ -750,7 +832,7 @@ export function calculate(op: number, a: number, b: number): number {
 }
 
 /** Does an attack event match the check_args of an attack, kill or hit checker? */
-export function matchAttack(args: Obj, ev: Extract<SimEvent, { kind: "attack" }>): boolean {
+export function matchAttack(args: Obj, ev: AttackInfo): boolean {
   const inList = (key: string, v: number) => list(args[key]).some((x) => num(x) === v);
   if (list(args.keyword).length && inList("keyword", ev.keyword) === !!args.keyword_negate) return false;
   const formulas = list(args.formula_attack_type);
@@ -764,7 +846,7 @@ export function matchAttack(args: Obj, ev: Extract<SimEvent, { kind: "attack" }>
   if (args.crit_attack && !ev.crit) return false;
   if (args.weak_attack && !ev.weak) return false;
   const targets = list(args.target_type);
-  if (targets.length && inList("target_type", ENEMY_PROTOTYPE) === !!args.target_negate) return false;
+  if (targets.length && inList("target_type", ev.victimType ?? ENEMY_PROTOTYPE) === !!args.target_negate) return false;
   const elements = list(args.element_type);
   if (elements.length && inList("element_type", 0) === !!args.element_negate) return false;
   if (list(args.hit_part).length) return false;
@@ -1157,6 +1239,21 @@ export class TreeRuntime {
         return num(inst.bb.get(String(p.bb_key ?? "")));
       case "NodeBBLoadIdData":
         return inst.bb.get(String(p.bb_key ?? "")) ?? null;
+      case "NodeGetTargetPos": {
+        // only the player and the object of a kill (see killDistanceNode)
+        const u = this.val(inst, n, "target_id", ctx, depth);
+        return u === "self" || u === HIT_OBJECT ? { at: u } : undefined;
+      }
+      case "NodeCompareVector": {
+        const a = objOf(this.val(inst, n, "data1", ctx, depth)).at;
+        const b = objOf(this.val(inst, n, "data2", ctx, depth)).at;
+        const d = v("data3");
+        if (!a || !b || d === undefined) {
+          this.missing.add(n.type);
+          return undefined;
+        }
+        return compare(num(p.operation), a === b ? 0 : KILL_DISTANCE, d);
+      }
       case "NodeGetTargetBBFloatData": {
         const unit = this.unitOf(this.val(inst, n, "target_id", ctx, depth)) ?? inst.unit;
         const b = this.instances(unit, num(p.buff_id))[0];
@@ -1187,9 +1284,9 @@ export class TreeRuntime {
       case "attack_checker":
         return ev?.kind === "attack" && ev.attacker === unit && matchAttack(args, ev);
       case "attacked_checker":
-        return ev?.kind === "attack" && ev.victim === unit && matchAttack(args, ev);
+        return ev?.kind === "attack" && ev.victim === unit && !onObject(ev) && matchAttack(args, ev);
       case "kill_checker":
-        return false;
+        return ev?.kind === "kill" && ev.attacker === unit && matchAttack(args, ev);
       case "enter_state_checker":
         return (
           ev?.kind === "state" &&
@@ -1231,7 +1328,8 @@ export class TreeRuntime {
       case "target_buff_tag_checker":
       case "buff_tag_type_checker": {
         const who = type === "target_buff_tag_checker" ? (ev?.kind === "attack" ? ev.victim : "enemy") : unit;
-        const n = this.tagStacks(who, num(p.check_buff_tag));
+        // the object of a kill has no buffs
+        const n = ev?.kind === "attack" && onObject(ev) && type === "target_buff_tag_checker" ? 0 : this.tagStacks(who, num(p.check_buff_tag));
         return p.check_exist === false ? n === 0 : n > 0 && compare(num(p.op), n, num(p.check_num));
       }
       case "state_checker": {
@@ -1265,6 +1363,8 @@ export class TreeRuntime {
       case "attack_checker":
       case "attacked_checker":
         return ev.kind === "attack";
+      case "kill_checker":
+        return ev.kind === "kill";
       case "shoot_once_checker":
         return ev.kind === "shoot";
       case "reload_once_suc_checker":
@@ -1351,7 +1451,7 @@ export class TreeRuntime {
         this.trigger(t, "trigger", {
           damage: ev.damage,
           attacker: ev.attacker,
-          victim: ev.victim,
+          victim: onObject(ev) ? HIT_OBJECT : ev.victim,
           hit_pos: null,
           dis_dam_rate: ev.falloff,
           part_name: ev.weak ? "weak" : "body",
@@ -1365,8 +1465,19 @@ export class TreeRuntime {
       case "NodeAttackEmptyEvent":
         if (ev.kind === "miss" && unit === "self") this.trigger(t, "trigger", { attacker: "self" });
         return;
-      case "NodeKillEvent":
-        return; // the target does not die
+      case "NodeKillEvent": {
+        // the target does not die: only the object of the melee kill cycle
+        if (ev.kind !== "kill" || ev.attacker !== unit) return;
+        if (!matchAttack(objOf(p.check_args), ev)) return;
+        if (!this.checkAll(list(p.trigger_checker), 1, ev, t.inst, unit)) return;
+        this.trigger(t, "trigger", {
+          damage: ev.damage,
+          attacker: ev.attacker,
+          victim: onObject(ev) ? HIT_OBJECT : ev.victim,
+          hit_pos: null,
+        });
+        return;
+      }
       case "NodeReloadSucEvent":
         if (ev.kind === "reload" && unit === "self")
           this.trigger(t, "trigger", { cur_clip_left: this.host.property("cur_clip_left") ?? 0 });
@@ -1550,7 +1661,10 @@ export class TreeRuntime {
           return;
         }
         case "NodeCastBuffToTarget": {
-          const target = this.unitOf(this.val(inst, n, "target_uid", ctx)) ?? inst.unit;
+          const to = this.val(inst, n, "target_uid", ctx);
+          // a cast on the object of a kill: it is gone
+          if (to === HIT_OBJECT) return;
+          const target = this.unitOf(to) ?? inst.unit;
           const caster = this.unitOf(this.val(inst, n, "caster_uid", ctx)) ?? inst.unit;
           const bid = this.numVal(inst, n, "buff_id", ctx) ?? num(p.buff_id);
           const level = p.mapping_buff ? inst.def.level : num(p.buff_lv, 1) || 1;

@@ -44,6 +44,7 @@ import {
 } from "./mods";
 import {
   buffKey,
+  killOf,
   limitOf,
   TreeRuntime,
   type AttrLimit,
@@ -210,7 +211,32 @@ export interface SimArm {
 export interface SimMeleeArm extends SimArm {
   /** Damage of one heavy attack (rough: Attack × heavy factor with crit; see sim-calc.ts). */
   heavyDamage: number;
+  /**
+   * Kills of an object (an ice cube of the Sticky Ice Crystal) with this weapon: they trigger the
+   * kill effects of the trees (null: switched off; the kills of a plan do nothing).
+   */
+  kill?: SimKill | null;
 }
+
+/**
+ * The kill of an object with the melee weapon (see docs/research.md, "Melee kill trigger"): the
+ * object is not the target, so its hits deal no damage to the target.
+ */
+export interface SimKill {
+  /** Seconds of one swing until it hits (from the draw or the hit before; assumption of the user). */
+  lightTime: number;
+  heavyTime: number;
+  /** Hits until the object breaks (its HP / the damage of a hit, rounded up; at least 1). */
+  lightSwings: number;
+  heavySwings: number;
+  /** Damage of one hit on the object (for the events of the trees). */
+  lightHit: number;
+  heavyHit: number;
+}
+
+/** Kills in the fight: none, every `killEvery` s, or at each empty magazine of the main weapon (before its reload). */
+export type KillCycle = "off" | "every" | "reload";
+export const KILL_CYCLES: KillCycle[] = ["off", "every", "reload"];
 
 export interface SimLoadout {
   /** Roots of SimInput.roots that belong to the main weapon (trait, weapon mod). */
@@ -244,6 +270,14 @@ export interface SwapPlan {
   refreshShots: number;
   /** With an empty main magazine: fire the secondary's magazine first, then reload the main weapon. */
   onEmpty: boolean;
+  /** Kills of an object with the melee weapon before the fight (0–3; after the heavy attacks). Needs SimMeleeArm.kill. */
+  preKills: number;
+  /** The kills with a heavy attack (else a light one). */
+  killHeavy: boolean;
+  /** Kills in the fight (see KillCycle). */
+  killCycle: KillCycle;
+  /** Seconds from one kill to the next with the cycle "every". */
+  killEvery: number;
 }
 
 /** Only the main weapon. */
@@ -254,6 +288,10 @@ export const MAIN_ONLY: SwapPlan = {
   refreshBelow: null,
   refreshShots: 1,
   onEmpty: false,
+  preKills: 0,
+  killHeavy: false,
+  killCycle: "off",
+  killEvery: 10,
 };
 
 /** Seconds between two heavy attacks before the fight (no data: assumption). */
@@ -286,10 +324,18 @@ export interface SimSegment {
 
 /** A status on the target or a buff keyword on the player, from `from` to `to` (s). */
 export interface SimWindow {
-  /** "deviation": the buff of a deviation skill on the player. */
-  kind: TargetStatus | "fortress" | "deviation";
+  /** "deviation": the buff of a deviation skill on the player; "kill": a buff that a kill cast (`buff`). */
+  kind: TargetStatus | "fortress" | "deviation" | "kill";
   from: number;
   to: number;
+  /** The buff of a "kill" window. */
+  buff?: number;
+}
+
+/** A kill of the melee kill cycle (s; negative: before the fight). */
+export interface SimKillEvent {
+  at: number;
+  heavy: boolean;
 }
 
 /** The plan of a fight with weapon switches. */
@@ -364,6 +410,10 @@ export interface SimResult {
   swaps: SimSwap[];
   segments: SimSegment[];
   windows: SimWindow[];
+  /** Kills of the melee kill cycle (first run; also before the fight). */
+  kills: SimKillEvent[];
+  /** Buffs on the player that the kills cast, with their share of the fight (mean of the runs). */
+  killBuffs: { id: number; uptime: number }[];
   /** The plan of a loadout (null: one weapon). */
   plan: SimPlanResult | null;
   /** Mean over the runs. */
@@ -526,6 +576,9 @@ interface RunOut {
   swaps: SimSwap[];
   segments: SimSegment[];
   windows: SimWindow[];
+  kills: SimKillEvent[];
+  /** Seconds in the fight with each buff that a kill cast. */
+  killTime: Map<number, number>;
 }
 
 /** Value of a change as a fraction of its bucket (as AttrEffect.value: percent units / 100). */
@@ -725,6 +778,8 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     swaps: [],
     segments: [],
     windows: [],
+    kills: [],
+    killTime: new Map(),
   };
   // followed effects by source
   const watchBySource = new Map<string, SimWatch[]>();
@@ -769,8 +824,13 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
   });
   const commonRoots = multi ? input.roots.filter((r) => !mainRootKeys.has(keyOf(r))) : [];
   const sec = multi && lo!.secondary ? mkArm("secondary", lo!.secondary) : null;
+  // kills of an object with the melee weapon (only with SimMeleeArm.kill: the user's switch)
+  const killCfg = multi && lo!.melee?.kill ? lo!.melee.kill : null;
+  const killsOn = !!killCfg && (plan!.preKills > 0 || plan!.killCycle !== "off");
   const melee =
-    multi && lo!.melee && plan!.meleeHeavies > 0 ? mkArm("melee", lo!.melee, lo!.melee.heavyDamage) : null;
+    multi && lo!.melee && (plan!.meleeHeavies > 0 || killsOn)
+      ? mkArm("melee", lo!.melee, lo!.melee.heavyDamage)
+      : null;
   const arms = [main, sec, melee].filter((x): x is Arm => !!x);
   let held: Arm | null = main;
   const anyBuffKeyword = arms.some((a) => a.kwp?.kind === "buff");
@@ -1049,6 +1109,8 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     ? [...kwStatuses, ...(arms.some((a) => a.kwp?.id === "fortress") ? (["fortress"] as const) : [])]
     : [];
   const openWindow = new Map<SimWindow["kind"], SimWindow>();
+  const killBuffIds = new Set<number>();
+  const killWindow = new Map<number, SimWindow>();
   const sample = () => {
     const bin = Math.min(bins - 1, Math.floor(now + 1e-9));
     input.track.forEach((tr, i) => {
@@ -1067,11 +1129,25 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       for (const st of TARGET_STATUSES)
         if (fixed.has(st) || (kwStatuses.includes(st) && statusOn(st)))
           out.statusTime[st] = (out.statusTime[st] ?? 0) + sampleStep;
+    // buffs that the kills cast: windows and the time in the fight
+    for (const id of killBuffIds) {
+      const on = rt.stacks("self", id) > 0;
+      if (on && now < duration) out.killTime.set(id, (out.killTime.get(id) ?? 0) + sampleStep);
+      const w = killWindow.get(id);
+      if (on && !w) {
+        const nw: SimWindow = { kind: "kill", buff: id, from: Math.max(0, now - sampleStep / 2), to: duration };
+        out.windows.push(nw);
+        killWindow.set(id, nw);
+      } else if (!on && w) {
+        w.to = Math.max(w.from, now - sampleStep / 2);
+        killWindow.delete(id);
+      }
+    }
     for (const kind of windowKinds) {
       const on =
         kind === "fortress"
           ? arms.some((a) => a.kwp?.id === "fortress" && a.kwBuffUntil > now)
-          : kind === "deviation"
+          : kind === "deviation" || kind === "kill"
             ? false
             : statusOn(kind);
       const w = openWindow.get(kind);
@@ -1277,6 +1353,18 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     rt.emit({ kind: "property", name: "cur_clip_left" });
     kwVersion++;
     nextShot = now;
+    // a kill phase: swings at the object until it breaks, then back to the main weapon
+    if (arm.melee && killPending) {
+      for (let i = 0; i < killSwings; i++) {
+        const last = i === killSwings - 1;
+        timers.add(now + (i + 1) * swingTime, () => {
+          swing(last);
+          if (!last) return;
+          killPending = false;
+          switchTo(main);
+        });
+      }
+    }
   };
   const speed = (from: Arm, attr: string) =>
     Math.max(-0.9, attrValue(input.program, from.totals, rt, "self", attr, input.limits));
@@ -1311,6 +1399,40 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     if (phase && phase.kind === "refresh" && phase.untilStatus && !statusApplied(phase))
       refreshBlockedUntil = now + REFRESH_RETRY;
     phase = null;
+  };
+
+  // ---- kills of an object with the melee weapon (see SimKill): no damage on the target
+  let killPending = false;
+  let lastKill = -Infinity;
+  /** The empty magazine of the main weapon had its kill (cycle "reload"); bullets in it clear this. */
+  let emptyKillDone = false;
+  const killSwings = killCfg
+    ? Math.max(1, Math.round(plan!.killHeavy ? killCfg.heavySwings : killCfg.lightSwings))
+    : 1;
+  const swingTime = killCfg ? Math.max(0.05, plan!.killHeavy ? killCfg.heavyTime : killCfg.lightTime) : 0;
+  /** One swing at the object; the last one breaks it (event "kill"). */
+  const swing = (last: boolean) => {
+    const heavy = plan!.killHeavy;
+    const ev = killOf(heavy, heavy ? killCfg!.heavyHit : killCfg!.lightHit);
+    rt.emit({ kind: "attack", ...ev });
+    // the heavy attack behaviour sends it whatever it hits (Long Axe: Fortress Warfare)
+    if (heavy) rt.emit({ kind: "custom", name: "axe_field", unit: "self", data: null });
+    if (!last) return;
+    out.kills.push({ at: now, heavy });
+    lastKill = now;
+    const before = new Map(rt.casts);
+    rt.emit({ kind: "kill", ...ev });
+    // the buffs that the kill cast (the result follows them)
+    for (const [id, n] of rt.casts) if (n > (before.get(id) ?? 0) && !rt.def(id)?.keyword) killBuffIds.add(id);
+  };
+  /** Seconds from the start of a kill phase to the kill (switch to the melee weapon, swings). */
+  const killLead = () => main.unequipTime + (melee?.equipTime ?? 0) + killSwings * swingTime;
+  /** A kill phase starts now (the main weapon is in hand and ready). */
+  const killDue = (arm: Arm) => {
+    if (!killsOn || !melee || arm !== main || now + killLead() >= duration) return false;
+    if (plan!.killCycle === "every") return now + killLead() >= lastKill + plan!.killEvery - 1e-9;
+    if (plan!.killCycle === "reload") return arm.clip <= 0 && !emptyKillDone;
+    return false;
   };
 
   // ---- shots
@@ -1378,6 +1500,10 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       pendingSwitch = sec;
       nextShot = soon;
       return;
+    } else if (arm === main && arm.clip <= 0 && plan!.killCycle === "reload" && killDue(arm)) {
+      // the kill first (act at `soon`), the reload after it
+      nextShot = soon;
+      return;
     }
     if (arm.clip <= 0) startReload(arm, interval);
     else nextShot = now + interval;
@@ -1403,6 +1529,13 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       ) {
         phase = { kind: "refresh", shots: Math.max(1, plan!.refreshShots), untilStatus: plan!.untilStatus, start: now };
         switchTo(sec);
+        return;
+      }
+      if (arm === main && arm.clip > 0) emptyKillDone = false;
+      if (killDue(arm)) {
+        if (plan!.killCycle === "reload") emptyKillDone = true;
+        killPending = true;
+        switchTo(melee!);
         return;
       }
     }
@@ -1433,21 +1566,38 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
   } else {
     const first = plan!.openShots > 0 && sec ? sec : main;
     if (first === sec) phase = { kind: "open", shots: plan!.openShots, untilStatus: plan!.untilStatus, start: 0 };
-    if (melee) {
-      // before the fight: heavy attacks, then the switch to the first gun ends at about t = 0
-      const n = Math.max(1, Math.round(plan!.meleeHeavies));
+    const heavies = Math.max(0, Math.round(plan!.meleeHeavies));
+    const preKills = killsOn ? Math.max(0, Math.round(plan!.preKills)) : 0;
+    if (melee && heavies + preKills > 0) {
+      // before the fight: heavy attacks on the target, then the kills of objects; the switch to the
+      // first gun ends at about t = 0. Times of the hits from the draw:
+      const hits: { at: number; heavy: boolean; last: boolean }[] = [];
+      let t = 0;
+      for (let i = 0; i < heavies; i++) {
+        t += i === 0 ? MELEE_WINDUP : MELEE_HEAVY_INTERVAL;
+        hits.push({ at: t, heavy: true, last: false });
+      }
+      for (let k = 0; k < preKills; k++)
+        for (let i = 0; i < killSwings; i++) {
+          t += swingTime;
+          hits.push({ at: t, heavy: false, last: i === killSwings - 1 });
+        }
       const sw = melee.unequipTime + first.equipTime;
       const lastHit = -sw;
-      const firstHit = lastHit - (n - 1) * MELEE_HEAVY_INTERVAL;
-      now = firstHit - MELEE_WINDUP;
+      const start = lastHit - t;
+      now = start;
       for (const r of commonRoots) {
         const def = rt.def(r.buffId, r.level);
         if (def) rt.addBuff(def, "self", "self", 1, def.life);
       }
       draw(melee, true);
       held = melee;
-      for (let i = 0; i < n; i++) {
-        timers.add(firstHit + i * MELEE_HEAVY_INTERVAL, () => {
+      for (const h of hits) {
+        if (!h.heavy) {
+          timers.add(start + h.at, () => swing(h.last));
+          continue;
+        }
+        timers.add(start + h.at, () => {
           const dmg = melee.heavyDamage;
           deal("weapon", dmg, melee);
           rt.emit({ kind: "custom", name: "axe_field", unit: "self", data: null });
@@ -1509,10 +1659,34 @@ export function cleanPlan(p: Partial<SwapPlan>): SwapPlan {
       typeof below === "number" && Number.isFinite(below) ? Math.min(60, Math.max(0, below)) : null,
     refreshShots: int(p.refreshShots, 1, 50, 1),
     onEmpty: !!p.onEmpty,
+    preKills: int(p.preKills, 0, 3, 0),
+    killHeavy: !!p.killHeavy,
+    killCycle: KILL_CYCLES.includes(p.killCycle as KillCycle) ? (p.killCycle as KillCycle) : "off",
+    killEvery:
+      typeof p.killEvery === "number" && Number.isFinite(p.killEvery)
+        ? Math.min(120, Math.max(1, p.killEvery))
+        : MAIN_ONLY.killEvery,
   };
 }
 
 const planKey = (p: SwapPlan) => JSON.stringify(p);
+
+/**
+ * The same plan without settings that do nothing (the interval of another kill cycle, a heavy kill
+ * without kills, kills without the melee weapon's kill), so the search runs it once.
+ */
+export function plainPlan(p: SwapPlan, kills: boolean): SwapPlan {
+  if (!kills) return { ...p, preKills: 0, killHeavy: false, killCycle: "off", killEvery: MAIN_ONLY.killEvery };
+  const any = p.preKills > 0 || p.killCycle !== "off";
+  return {
+    ...p,
+    killHeavy: any && p.killHeavy,
+    killEvery: p.killCycle === "every" ? p.killEvery : MAIN_ONLY.killEvery,
+  };
+}
+
+/** Intervals of the kill cycle that the search tries (s). */
+export const KILL_EVERY_VALUES = [6, 8, 10, 12, 15, 20, 30];
 
 /**
  * Progress of a simulation: plans of the search ("plans") or runs ("runs"); `total` of the plans
@@ -1552,9 +1726,10 @@ export function* searchPlanSteps(
   const lo = input.loadout!;
   const exp: SimSettings = { ...s, mode: "expected", runs: 1 };
   const memo = new Map<string, number>();
+  const kills = !!lo.melee?.kill;
   let estimate = 0;
   function* score(p: SwapPlan): SimSteps<number> {
-    const k = planKey(p);
+    const k = planKey(plainPlan(p, kills));
     let v = memo.get(k);
     if (v === undefined) {
       v = memo.size < PLAN_SEARCH_LIMIT ? runOnce(input, exp, exp.seed, p).total : -Infinity;
@@ -1568,8 +1743,14 @@ export function* searchPlanSteps(
   }
   const secKw = lo.secondary?.base.keyword?.params;
   const secStatus = !!secKw && !!STATUS_OF_KEYWORD[secKw.id];
-  const dims: { key: keyof SwapPlan; values: (number | boolean | null)[] }[] = [];
+  const dims: { key: keyof SwapPlan; values: (number | boolean | string | null)[] }[] = [];
   if (lo.melee) dims.push({ key: "meleeHeavies", values: [0, 1, 2, 3] });
+  if (kills) {
+    dims.push({ key: "preKills", values: [0, 1, 2, 3] });
+    dims.push({ key: "killCycle", values: [...KILL_CYCLES] });
+    dims.push({ key: "killEvery", values: KILL_EVERY_VALUES });
+    dims.push({ key: "killHeavy", values: [false, true] });
+  }
   if (lo.secondary) {
     dims.push({ key: "openShots", values: [0, 1, 2, 3] });
     if (secStatus) {
@@ -1585,6 +1766,12 @@ export function* searchPlanSteps(
   if (lo.melee) {
     seeds.push({ ...MAIN_ONLY, meleeHeavies: 1 });
     if (lo.secondary && secStatus) seeds.push({ ...mark, meleeHeavies: 1 });
+  }
+  if (kills) {
+    // a kill before the fight and one every 10 s (the length of a typical kill buff)
+    const kill = { ...MAIN_ONLY, preKills: 1, killCycle: "every" as const, killEvery: 10 };
+    seeds.push(kill);
+    if (lo.secondary && secStatus) seeds.push({ ...mark, preKills: 1, killCycle: "every", killEvery: 10 });
   }
   // the starting plans and one pass over each setting (a value per setting is the plan of
   // the pass before): a rough upper end for the progress
@@ -1603,7 +1790,7 @@ export function* searchPlanSteps(
     let improved = false;
     for (const d of dims) {
       for (const x of d.values) {
-        const p = { ...best, [d.key]: x } as SwapPlan;
+        const p = plainPlan({ ...best, [d.key]: x } as SwapPlan, kills);
         const v = yield* score(p);
         if (better(v)) {
           best = p;
@@ -1776,6 +1963,11 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
     swaps: outs[0].swaps,
     segments: outs[0].segments,
     windows: outs[0].windows,
+    kills: outs[0].kills,
+    killBuffs: [...new Set(outs.flatMap((o) => [...o.killTime.keys()]))].map((id) => ({
+      id,
+      uptime: Math.min(1, outs.reduce((a, o) => a + (o.killTime.get(id) ?? 0), 0) / n / s.duration),
+    })),
     plan: planResult,
     total: mean((o) => o.total),
     dps,
