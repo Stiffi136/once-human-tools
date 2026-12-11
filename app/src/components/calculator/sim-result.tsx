@@ -10,6 +10,7 @@ import { chartAxis, highestBars, type ChartScale } from "./sim-chart";
 import { fieldClass } from "./effect-controls";
 import type { SimStatus, SimView } from "./sim-calc";
 import { swapTexts } from "./swap-texts";
+import { bucketLabeler } from "./bucket-labels";
 import { targetLabeler } from "./target-labels";
 
 const ARMS: ArmKey[] = ["main", "secondary", "melee"];
@@ -32,6 +33,7 @@ const WINDOW_COLOUR: Record<SimWindow["kind"], string> = {
   frozen: "fill-cyan-100 bg-cyan-100",
   tearer: "fill-red-800 bg-red-800",
   deviation: "fill-pink-300 bg-pink-300",
+  kill: "fill-lime-400 bg-lime-400",
 };
 
 export interface SimResultProps {
@@ -107,7 +109,9 @@ export const SimResult = component$<SimResultProps>((props) => {
       ? t("calc.swap.fortress@@Fortress Warfare")
       : k === "deviation"
         ? t("calc.sim.skillBuff@@Buff of a deviation skill")
-        : tl.status[k];
+        : k === "kill"
+          ? t("calc.kill.buff@@Buff of a kill")
+          : tl.status[k];
   const armName = (k: ArmKey) => sim?.armNames?.[k] || swap.arm(k);
 
   const sourceName = (k: keyof SourceSplit) =>
@@ -232,9 +236,29 @@ export const SimResult = component$<SimResultProps>((props) => {
       : 0;
   const windowKinds = sim
     ? [...new Set(sim.windows.map((x) => x.kind))].filter(
-        (k) => k !== "deviation",
+        (k) => k !== "deviation" && k !== "kill",
       )
     : ([] as SimWindow["kind"][]);
+  // kills of the melee kill cycle: the kills, a row per buff that they cast (the longest first)
+  const bl = bucketLabeler();
+  const killBuffs = sim
+    ? [...(sim.killBuffs ?? [])].sort((a, b) => b.uptime - a.uptime)
+    : [];
+  const killLabel = (id: number) => {
+    const info = sim?.killInfo?.[id];
+    if (!info) return sim?.buffNames?.[id] ?? String(id);
+    const fx = info.effects
+      .map(
+        (e) =>
+          `${bl(e.bucket === "psiPct" ? "psiIntensity" : e.bucket)} ${signed(e.value * 100, 1)} %`,
+      )
+      .join(", ");
+    return fx ? `${info.name}: ${fx}` : info.name;
+  };
+  const kills = sim?.kills ?? [];
+  const killCount = kills.filter((k) => k.at >= 0).length;
+  const preKillCount = kills.length - killCount;
+  const stripRows = windowKinds.length + killBuffs.length;
   // casts of the deviation skills and the windows of their buffs
   const casts = sim?.casts ?? [];
   const skillWindows = sim
@@ -630,10 +654,10 @@ export const SimResult = component$<SimResultProps>((props) => {
               {t("calc.swap.timeline@@Weapons and switches")}
             </div>
             <svg
-              viewBox={`0 0 ${W} ${12 + 8 * windowKinds.length}`}
+              viewBox={`0 0 ${W} ${12 + 8 * stripRows}`}
               preserveAspectRatio="none"
               class="bg-background w-full rounded-md border"
-              style={{ height: `${14 + 9 * windowKinds.length}px` }}
+              style={{ height: `${14 + 9 * stripRows}px` }}
               role="img"
               aria-label={t("calc.swap.timeline@@Weapons and switches")}
             >
@@ -664,6 +688,38 @@ export const SimResult = component$<SimResultProps>((props) => {
                     <title>{resetText(x.reset)}</title>
                   </circle>
                 ))}
+              {kills
+                .filter((k) => k.at >= 0)
+                .map((k, i) => (
+                  <rect
+                    key={`kill${i}`}
+                    x={Math.max(0, sx(k.at) - 0.6)}
+                    y={0}
+                    width={1.2}
+                    height={10}
+                    data-sim-kill={k.heavy ? "heavy" : "light"}
+                    class="fill-lime-300"
+                  >
+                    <title>{`${t("calc.kill.mark@@Kill")}: ${n1(k.at)} s`}</title>
+                  </rect>
+                ))}
+              {killBuffs.map((kb, row) =>
+                sim.windows
+                  .filter((w) => w.kind === "kill" && w.buff === kb.id)
+                  .map((w, i) => (
+                    <rect
+                      key={`kw${kb.id}-${i}`}
+                      x={sx(w.from)}
+                      y={12 + (windowKinds.length + row) * 8}
+                      width={Math.max(0.3, sx(w.to) - sx(w.from))}
+                      height={6}
+                      data-sim-kill-window={kb.id}
+                      class={WINDOW_COLOUR.kill.split(" ")[0]}
+                    >
+                      <title>{`${killLabel(kb.id)}: ${n1(w.from)}–${n1(w.to)} s`}</title>
+                    </rect>
+                  )),
+              )}
               {windowKinds.map((k, row) =>
                 sim.windows
                   .filter((w) => w.kind === k)
@@ -713,8 +769,46 @@ export const SimResult = component$<SimResultProps>((props) => {
                     {t("calc.swap.resetLegend@@switch ends buffs")}
                   </span>
                 )}
+                {killCount > 0 && (
+                  <span class="flex items-center gap-1">
+                    <span class="inline-block h-2.5 w-0.5 bg-lime-300" />
+                    {t("calc.kill.mark@@Kill")}
+                  </span>
+                )}
+                {killBuffs.length > 0 && (
+                  <span class="flex items-center gap-1">
+                    <span class="inline-block h-1.5 w-3 rounded-xs bg-lime-400" />
+                    {t("calc.kill.buff@@Buff of a kill")}
+                  </span>
+                )}
               </div>
             }
+            {kills.length > 0 && (
+              <div
+                data-sim-kills
+                class="text-muted-foreground flex flex-col gap-0.5 text-[11px] text-pretty tabular-nums"
+              >
+                <span>
+                  {t(
+                    "calc.kill.summary@@Kills of ice cubes: {{killCount}} in the fight, {{preKillCount}} before it.",
+                    { killCount: killCount, preKillCount: preKillCount },
+                  )}
+                </span>
+                {killBuffs.map((kb) => {
+                  const label = killLabel(kb.id);
+                  const uptime = p1(kb.uptime);
+                  return (
+                    <span key={kb.id} data-sim-kill-uptime={kb.id}>
+                      <span class="mr-1.5 inline-block h-1.5 w-3 rounded-xs bg-lime-400" />
+                      {t(
+                        "calc.kill.uptime@@{{label}}: active {{uptime}} of the fight.",
+                        { label: label, uptime: uptime },
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
             <table class="mt-1 w-full text-xs tabular-nums">
               <thead>
                 <tr class="text-muted-foreground">

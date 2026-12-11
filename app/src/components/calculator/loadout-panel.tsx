@@ -24,7 +24,8 @@ import {
   type SecondaryState,
   type SwapPlanState,
 } from "../../lib/builds";
-import type { SimPlanResult } from "../../lib/simulation";
+import type { KillCycle, SimPlanResult } from "../../lib/simulation";
+import { DEFAULT_SWING_TIMES } from "../../lib/builds";
 import type { MeleeWeapon, Weapon } from "../../lib/weapons";
 import { EmptyState } from "../common/empty-state";
 import { ITEM_QUALITY, qualityOf } from "../common/quality";
@@ -34,6 +35,7 @@ import { Badge, Button, Switch } from "../ui";
 import { STALE_DIM } from "./calc-status";
 import type { TraitView } from "./build-calc";
 import { fieldClass } from "./effect-controls";
+import type { KillCheck } from "./kill-calc";
 import { SectionHeading } from "./game-text";
 import { InventoryButton } from "./inventory-button";
 import { ModPanel } from "./mod-panel";
@@ -282,6 +284,8 @@ export interface MeleePanelProps {
   names: ArmNames & { speed: string; reach: string };
   traitView: TraitView | null;
   inventory: { list: InventoryItem[] };
+  /** The hits on an ice cube with the build's values (a plain copy; null: no weapon or no build). */
+  killCheck: KillCheck | null;
   onPick$: QRL<() => void>;
 }
 
@@ -310,6 +314,17 @@ export const MeleePanel = component$<MeleePanelProps>((props) => {
   const tierList = w ? w.tiers.map((x) => x.tier) : [];
   const starList = w ? w.stars.map((x) => x.star) : [];
   const weaponKey = `${w?.id}:${tierShown}:${starShown}`;
+  // the kill of an ice cube (the melee kill switch): plain values for the texts
+  const killOn = !!s.kill;
+  const kc = props.killCheck;
+  const cubeHp = kc ? fn(Math.round(kc.cubeHp)) : "";
+  const psi = kc ? fn(Math.round(kc.psi)) : "";
+  const lightHit = kc ? fn(Math.round(kc.light)) : "";
+  const heavyHit = kc ? fn(Math.round(kc.heavy)) : "";
+  const lightSwings = kc ? kc.lightSwings : 1;
+  const heavySwings = kc ? kc.heavySwings : 1;
+  const lightPlaceholder = n1(DEFAULT_SWING_TIMES.light);
+  const heavyPlaceholder = n1(DEFAULT_SWING_TIMES.heavy);
   return (
     <div class="flex flex-col gap-3">
       <label class="flex cursor-pointer items-center gap-2 text-sm">
@@ -462,6 +477,96 @@ export const MeleePanel = component$<MeleePanelProps>((props) => {
               />
             </div>
           )}
+          <div data-melee-kill class="flex flex-col gap-2 border-t pt-3">
+            <label class="flex cursor-pointer items-center gap-2 text-sm">
+              <Switch
+                key="melee-kill"
+                checked={killOn}
+                onInput$={(_, el) => (s.kill = el.checked)}
+              />
+              {t(
+                "calc.loadout.killSwitch@@Trigger the kill effects (e.g. ice cubes)",
+              )}
+            </label>
+            <p class="text-muted-foreground text-xs text-pretty">
+              {t(
+                "calc.loadout.killHint@@An assumption: you place your own ice cubes (Sticky Ice Crystal) and break them with this weapon. That counts as a kill: the kill effects of the build (the trait of this weapon, mods, sets) start and also work for the gun. The cube is not the target: its hits deal no damage to the target. The plan of the switches decides when (before the fight, every few seconds, at an empty magazine).",
+              )}
+            </p>
+            {killOn && (
+              <>
+                <div class="grid grid-cols-2 gap-x-3 gap-y-2">
+                  <label class="flex flex-col gap-1 text-xs">
+                    <span class="text-muted-foreground">
+                      {t("calc.loadout.lightTime@@Light attack until it hits")}
+                    </span>
+                    <span class="flex items-center gap-1">
+                      <input
+                        id="melee-light-time"
+                        class={cn(fieldClass, "w-full min-w-0 tabular-nums")}
+                        inputMode="decimal"
+                        value={s.lightTime}
+                        placeholder={lightPlaceholder}
+                        onInput$={(_, el) => (s.lightTime = el.value)}
+                      />
+                      <span class="text-muted-foreground w-4 shrink-0">s</span>
+                    </span>
+                  </label>
+                  <label class="flex flex-col gap-1 text-xs">
+                    <span class="text-muted-foreground">
+                      {t("calc.loadout.heavyTime@@Heavy attack until it hits")}
+                    </span>
+                    <span class="flex items-center gap-1">
+                      <input
+                        id="melee-heavy-time"
+                        class={cn(fieldClass, "w-full min-w-0 tabular-nums")}
+                        inputMode="decimal"
+                        value={s.heavyTime}
+                        placeholder={heavyPlaceholder}
+                        onInput$={(_, el) => (s.heavyTime = el.value)}
+                      />
+                      <span class="text-muted-foreground w-4 shrink-0">s</span>
+                    </span>
+                  </label>
+                </div>
+                {kc && (
+                  <p
+                    data-kill-check
+                    class="text-muted-foreground text-xs text-pretty tabular-nums"
+                  >
+                    {t(
+                      "calc.loadout.cubeCheck@@An ice cube has 2.5 × Psi Intensity = {{cubeHp}} HP (Psi Intensity {{psi}}). One hit breaks it only if it deals at least that much: light hit {{lightHit}}, heavy hit {{heavyHit}} (no crit).",
+                      {
+                        cubeHp: cubeHp,
+                        psi: psi,
+                        lightHit: lightHit,
+                        heavyHit: heavyHit,
+                      },
+                    )}
+                  </p>
+                )}
+                {kc && (lightSwings > 1 || heavySwings > 1) && (
+                  <p
+                    data-kill-warning
+                    class="text-alert text-xs font-medium text-pretty"
+                  >
+                    {heavySwings > 1
+                      ? t(
+                          "calc.loadout.cubeWarnBoth@@One hit is not enough: a kill takes {{lightSwings}} light or {{heavySwings}} heavy hits. The simulation counts these hits.",
+                          {
+                            lightSwings: lightSwings,
+                            heavySwings: heavySwings,
+                          },
+                        )
+                      : t(
+                          "calc.loadout.cubeWarnLight@@One light hit is not enough: a kill takes {{lightSwings}} light hits (a heavy hit is enough). The simulation counts these hits.",
+                          { lightSwings: lightSwings },
+                        )}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
         </>
       )}
     </div>
@@ -473,6 +578,8 @@ export interface SwapPlanPanelProps {
   plan: SwapPlanState;
   hasSecondary: boolean;
   hasMelee: boolean;
+  /** The melee kill switch is on (kills of ice cubes in the plan). */
+  hasKill: boolean;
   /** Names for the steps of the plan. */
   main: string;
   secondary: string;
@@ -501,7 +608,11 @@ export const SwapPlanPanel = component$<SwapPlanPanelProps>((props) => {
           melee: props.melee,
           status: props.status,
         },
-        { secondary: props.hasSecondary, melee: props.hasMelee },
+        {
+          secondary: props.hasSecondary,
+          melee: props.hasMelee,
+          kill: props.hasKill,
+        },
         n1,
       )
     : [];
@@ -510,7 +621,13 @@ export const SwapPlanPanel = component$<SwapPlanPanelProps>((props) => {
   const field = (
     id: string,
     label: string,
-    key: "meleeHeavies" | "openShots" | "refreshBelow" | "refreshShots",
+    key:
+      | "meleeHeavies"
+      | "openShots"
+      | "refreshBelow"
+      | "refreshShots"
+      | "preKills"
+      | "killEvery",
     unit: string,
     placeholder = "",
   ) => (
@@ -531,6 +648,14 @@ export const SwapPlanPanel = component$<SwapPlanPanelProps>((props) => {
   );
   const untilOn = !!p.untilStatus;
   const emptyOn = !!p.onEmpty;
+  const killHeavyOn = !!p.killHeavy;
+  const cycle = p.killCycle;
+  const cycleName = (c: KillCycle) =>
+    c === "off"
+      ? t("calc.swap.killOff@@no kills")
+      : c === "every"
+        ? t("calc.swap.killEvery@@every x s")
+        : t("calc.swap.killReload@@at an empty magazine");
   return (
     <div data-swap-plan class="flex flex-col gap-3 rounded-md border px-3 py-3">
       <div class="flex flex-wrap items-center gap-3">
@@ -567,7 +692,13 @@ export const SwapPlanPanel = component$<SwapPlanPanelProps>((props) => {
         {auto
           ? t(
               "calc.swap.autoHint@@The simulation tries a small set of plans (shots of the secondary weapon at the start, again before the status ends, heavy attacks before the fight, the secondary weapon instead of reloading) with expected values and takes the one with the most damage.",
-            )
+            ) +
+            (props.hasMelee && props.hasKill
+              ? " " +
+                t(
+                  "calc.swap.autoKillHint@@With the kill switch it also tries kills: before the fight (0–3), in the fight every few seconds or at an empty magazine, with a light or a heavy attack.",
+                )
+              : "")
           : t(
               "calc.swap.manualHint@@Your plan: the simulation switches as set here.",
             )}
@@ -628,6 +759,62 @@ export const SwapPlanPanel = component$<SwapPlanPanelProps>((props) => {
               {t("calc.swap.onEmpty@@Secondary instead of reloading")}
             </label>
           )}
+        </div>
+      )}
+      {!auto && props.hasMelee && props.hasKill && (
+        <div data-plan-kill class="grid grid-cols-3 gap-x-3 gap-y-2.5">
+          {field(
+            "plan-prekills",
+            t("calc.swap.preKills@@Kills before the fight"),
+            "preKills",
+            "",
+            "0",
+          )}
+          <div class="col-span-2 flex flex-col gap-1 text-xs">
+            <span class="text-muted-foreground">
+              {t("calc.swap.killCycle@@Kills in the fight")}
+            </span>
+            <div
+              role="radiogroup"
+              aria-label={t("calc.swap.killCycle@@Kills in the fight")}
+              class="bg-background inline-flex self-start rounded-md border p-0.5"
+            >
+              {(["off", "every", "reload"] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  role="radio"
+                  data-kill-cycle={c}
+                  aria-checked={cycle === c}
+                  class={cn(
+                    "focus-visible:ring-ring h-6 rounded-sm px-2 text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
+                    cycle === c
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                  onClick$={() => (p.killCycle = c)}
+                >
+                  {cycleName(c)}
+                </button>
+              ))}
+            </div>
+          </div>
+          {cycle === "every" &&
+            field(
+              "plan-killevery",
+              t("calc.swap.killEveryField@@A kill every"),
+              "killEvery",
+              "s",
+              "10",
+            )}
+          <label class="flex cursor-pointer items-center gap-2 self-end pb-1.5 text-xs">
+            <Switch
+              key="plan-killheavy"
+              checked={killHeavyOn}
+              onInput$={(_, el) => (p.killHeavy = el.checked)}
+            />
+            {t("calc.swap.killHeavy@@Kills with a heavy attack")}
+          </label>
         </div>
       )}
       {r && (

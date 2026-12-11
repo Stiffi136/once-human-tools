@@ -47,6 +47,17 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
     x
       ? (x.byWeapon?.[k] ?? (k === "main" ? x.total : 0)) / x.settings.duration
       : undefined;
+  /** Kills of the melee kill cycle in the fight (before it: not counted). */
+  const killCount = (x: typeof sa) =>
+    x ? (x.kills ?? []).filter((k) => k.at >= 0).length : undefined;
+  /** Share of the fight with the longest-running buff of the kills (0 without kills). */
+  const killUptime = (x: typeof sa) =>
+    x ? Math.max(0, ...(x.killBuffs ?? []).map((k) => k.uptime)) : undefined;
+  const anyKills = !!(sa?.kills?.length || sb?.kills?.length);
+  const killsText = (x: BuildEvalSim) => {
+    const count = x.sim?.kills?.length ?? 0;
+    return count ? t("calc.cmp.kills@@kills: {{count}}", { count: count }) : "";
+  };
 
   const format = (x: number, kind: Kind) =>
     kind === "percent"
@@ -145,6 +156,7 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
               {[
                 e.sim?.armNames?.secondary,
                 e.sim?.armNames?.melee,
+                killsText(e),
                 e.sim?.plan?.mode === "auto"
                   ? t("calc.swap.auto@@Automatic (best)")
                   : t("calc.swap.manual@@Manual"),
@@ -411,6 +423,19 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
                   t("calc.cmp.preFight@@Melee damage before the fight"),
                   sa?.preFight,
                   sb?.preFight,
+                )}
+              {anyKills &&
+                row(
+                  t("calc.cmp.killCount@@Kills in the fight (melee)"),
+                  killCount(sa),
+                  killCount(sb),
+                )}
+              {anyKills &&
+                row(
+                  t("calc.cmp.killUptime@@Uptime of the kill buff"),
+                  killUptime(sa),
+                  killUptime(sb),
+                  "percent",
                 )}
 
               {group(t("calc.avg.heading@@Without special mechanics"))}

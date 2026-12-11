@@ -156,6 +156,7 @@ import { TargetPanel } from "./target-panel";
 import { STATUS_OF_KEYWORD } from "../../lib/target";
 import type { BuildEvalSim, SimView } from "./sim-calc";
 import { MeleePanel, SecondaryPanel, SwapPlanPanel } from "./loadout-panel";
+import { killCheck } from "./kill-calc";
 import { TraitInfo } from "./trait-info";
 import { WEAPON_FRAME, WeaponPicker, type WeaponOption } from "./weapon-picker";
 
@@ -1138,6 +1139,15 @@ export const Calculator = component$(() => {
   const meleeName = meleeNames.name;
   const useSecondary = !!build.loadout.secondary.use && !!secW;
   const useMelee = !!build.loadout.melee.use && !!melW;
+  const useKill = useMelee && !!build.loadout.melee.kill;
+  // the hits of the melee weapon on an ice cube (melee kill switch), with the build's static values
+  const mainStarRow = w
+    ? (w.stars.find((x) => x.star === build.star) ?? w.stars[0])
+    : null;
+  const killCheckCopy =
+    melW && res && mainStarRow && build.loadout.melee.kill
+      ? killCheck(melW, build.loadout.melee, res.input, mainStarRow)
+      : null;
   const mainName = (w && wd?.names.get(w.id)) || "";
   const secKw = secTraitView.value?.keyword;
   const secStatusName =
@@ -1424,6 +1434,7 @@ export const Calculator = component$(() => {
                 names={meleeNames}
                 traitView={meleeTraitView.value}
                 inventory={inventory}
+                killCheck={killCheckCopy}
                 onPick$={$(() => {
                   pickingMelee.value = true;
                 })}
@@ -1584,6 +1595,7 @@ export const Calculator = component$(() => {
                   plan={build.loadout.plan}
                   hasSecondary={useSecondary}
                   hasMelee={useMelee}
+                  hasKill={useKill}
                   main={mainName}
                   secondary={secName}
                   melee={meleeName}

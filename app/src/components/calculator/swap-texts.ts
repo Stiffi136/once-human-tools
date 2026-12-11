@@ -28,7 +28,7 @@ export function swapTexts() {
   const steps = (
     p: SwapPlan,
     n: PlanNames,
-    has: { secondary: boolean; melee: boolean },
+    has: { secondary: boolean; melee: boolean; kill?: boolean },
     fmt: (x: number) => string,
   ): string[] => {
     const out: string[] = [];
@@ -37,15 +37,51 @@ export function swapTexts() {
     const melee = n.melee;
     const status = n.status;
     const first = has.secondary && p.openShots > 0 ? sec : main;
+    // kills of an object (melee kill switch): before the fight and in the fight
+    const kill = has.melee && !!has.kill;
+    const preKills = kill ? (p.preKills ?? 0) : 0;
+    const attack = p.killHeavy
+      ? t("calc.swap.heavyAttack@@heavy attack")
+      : t("calc.swap.lightAttack@@light attack");
     if (has.melee && p.meleeHeavies > 0) {
       const count = p.meleeHeavies;
       out.push(
+        preKills > 0
+          ? t(
+              "calc.swap.stepMeleeTarget@@Before the fight: {{count}} heavy attack(s) with {{melee}} on the target.",
+              { count: count, melee: melee },
+            )
+          : t(
+              "calc.swap.stepMelee@@Before the fight: {{count}} heavy attack(s) with {{melee}}, then switch to {{first}}.",
+              { count: count, melee: melee, first: first },
+            ),
+      );
+    }
+    if (preKills > 0) {
+      const count = preKills;
+      out.push(
         t(
-          "calc.swap.stepMelee@@Before the fight: {{count}} heavy attack(s) with {{melee}}, then switch to {{first}}.",
-          { count: count, melee: melee, first: first },
+          "calc.swap.stepPreKills@@Before the fight: {{count}} kill(s) with {{melee}} ({{attack}} on an ice cube), then switch to {{first}}.",
+          { count: count, melee: melee, attack: attack, first: first },
         ),
       );
     }
+    if (kill && p.killCycle === "every") {
+      const every = fmt(p.killEvery);
+      out.push(
+        t(
+          "calc.swap.stepKillEvery@@In the fight: a kill every {{every}} s: switch to {{melee}}, {{attack}} on an ice cube, back to {{main}}.",
+          { every: every, melee: melee, attack: attack, main: main },
+        ),
+      );
+    }
+    if (kill && p.killCycle === "reload")
+      out.push(
+        t(
+          "calc.swap.stepKillReload@@In the fight: at each empty magazine of {{main}} a kill with {{melee}} ({{attack}} on an ice cube), then reload.",
+          { main: main, melee: melee, attack: attack },
+        ),
+      );
     if (has.secondary && p.openShots > 0) {
       const shots = p.openShots;
       out.push(
