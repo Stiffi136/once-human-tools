@@ -34,7 +34,7 @@
  *      (tests/browser/load-game.js), then open <base>/ in the same tab (same origin, own port).
  *   2. Start with an empty build (the check replaces the build in localStorage of the origin).
  *   3. Run this body in the page; the last line calls it and returns [{ name, ok, detail }].
- *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented"), in
+ *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "kill"), in
  *      this order. "weapons" chooses the main, secondary and melee weapon (and the secondary's
  *      mod) and visits the weapon tabs. "cradle" runs the cradle part alone (about 45 s; it
  *      starts with an empty cradle). "deviation" runs the deviation part alone (about 30 s; with
@@ -45,6 +45,10 @@
  * switches, each compared with a fresh page; the inventory item keeps the calibration; "Remove".
  * Food ("food"): search, the drink filter, a food and a drink, a second food replaces the first,
  * the Chef switch (two foods), "Use food" off and on; the cards compared with a fresh page.
+ * Melee kill trigger ("kill", also in "all" after "food"): the Kukri as the melee weapon, the switch
+ * "Trigger the kill effects", the swing times and the ice cube check, the melee tab compared with a
+ * fresh page, the kill settings of the manual plan (cycle buttons, interval), the kills and the kill
+ * buff in the result (manual and automatic plan), the switch off again.
  *
  * Use a test origin (own port): the check overwrites the current build.
  */
@@ -1638,6 +1642,172 @@ async function slotPanelsCheck(step = "all") {
     );
   };
 
+  // ---- the melee kill trigger: the Kukri, the switch, the plan, the kills in the result
+  const visitKill = async (label) => {
+    const name = (x) => `${label}: kill: ${x}`;
+    const w = () => section(document, WEAPONS);
+    const stored = () => JSON.parse(localStorage.getItem(KEY)).build;
+    // the build is written after a short pause, in an idle moment: wait for it
+    const storedSoon = (fn) =>
+      waitFor(() => fn(stored()), "stored", 4000).catch(() => false);
+    if (!stored().weaponId) {
+      await weaponTab(0);
+      await pickIn(w(), /^(Choose a weapon|Change weapon)$/, 5);
+    }
+    // the Kukri (Wilderness Hunter) as the melee weapon
+    await weaponTab(2);
+    const btn = buttonByText(
+      w(),
+      /^(Choose a melee weapon|Change melee weapon)$/,
+    );
+    btn.click();
+    const dlg = await waitFor(
+      () => document.querySelector("dialog[open]"),
+      "melee picker",
+    );
+    await sleep(300);
+    const row = [...dlg.querySelectorAll("section button")].find((b) =>
+      /Kukri/.test(b.textContent),
+    );
+    if (!row) throw new Error("no Kukri in the melee picker");
+    row.click();
+    await waitFor(() => !document.querySelector("dialog[open]"), "closes");
+    await sleep(400);
+    await setUse(true);
+    check(
+      name("Kukri chosen"),
+      stored().loadout.melee.weaponId === "13910401",
+      stored().loadout.melee.weaponId,
+    );
+    await weaponTab(2);
+    const killBox = () =>
+      w().querySelector("[data-melee-kill] label input[type=checkbox]");
+    if (!killBox().checked) killBox().click();
+    await storedSoon((b) => b.loadout.melee.kill === true);
+    await sleep(300);
+    check(
+      name("switch on: stored, swing times and the ice cube check shown"),
+      stored().loadout.melee.kill === true &&
+        !!w().querySelector("#melee-light-time") &&
+        !!w().querySelector("#melee-heavy-time") &&
+        /2\.5 × Psi Intensity/.test(
+          w().querySelector("[data-kill-check]")?.textContent ?? "",
+        ),
+      w().querySelector("[data-kill-check]")?.textContent ?? "no check",
+    );
+    const light = w().querySelector("#melee-light-time");
+    light.value = "0.6";
+    light.dispatchEvent(new Event("input", { bubbles: true }));
+    await storedSoon((b) => b.loadout.melee.lightTime === "0.6");
+    check(
+      name("light swing time stored"),
+      stored().loadout.melee.lightTime === "0.6",
+      stored().loadout.melee.lightTime,
+    );
+    // the melee tab after tab switches: as a fresh page
+    const expected = await weaponTruth(JSON.parse(localStorage.getItem(KEY)));
+    const bad = [];
+    for (const i of [2, 0, 2, 1, 2]) {
+      await weaponTab(i);
+      await sleep(500);
+      if (i !== 2) continue;
+      const d = diff(weaponSignature(document), expected[2]);
+      if (d) bad.push(d);
+    }
+    check(name("melee tab matches a fresh page"), !bad.length, bad[0] ?? "");
+    // the manual plan: kill settings
+    const plan = () => w().querySelector("[data-swap-plan]");
+    buttonByText(plan(), /^Manual$/)?.click();
+    await sleep(400);
+    const cycle = (c) => plan().querySelector(`[data-kill-cycle="${c}"]`);
+    check(
+      name("manual plan shows the kill settings"),
+      !!plan().querySelector("[data-plan-kill]") && !!cycle("every"),
+      "",
+    );
+    for (const c of ["reload", "off", "every"]) {
+      cycle(c).click();
+      await storedSoon((b) => b.loadout.plan.killCycle === c);
+      const marked = [
+        ...plan().querySelectorAll("[data-kill-cycle][aria-checked=true]"),
+      ].map((x) => x.dataset.killCycle);
+      check(
+        name(`cycle ${c}: stored, one button marked`),
+        stored().loadout.plan.killCycle === c &&
+          marked.length === 1 &&
+          marked[0] === c,
+        `${stored().loadout.plan.killCycle} / ${marked.join(",")}`,
+      );
+    }
+    const every = plan().querySelector("#plan-killevery");
+    every.value = "8";
+    every.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(300);
+    const pre = plan().querySelector("#plan-prekills");
+    pre.value = "1";
+    pre.dispatchEvent(new Event("input", { bubbles: true }));
+    await storedSoon(
+      (b) =>
+        b.loadout.plan.killEvery === "8" && b.loadout.plan.preKills === "1",
+    );
+    check(
+      name("interval stored"),
+      stored().loadout.plan.killEvery === "8",
+      stored().loadout.plan.killEvery,
+    );
+    // the result: kills, the buff window and its uptime
+    const kills = () => document.querySelector("[data-sim-kills]");
+    await waitFor(
+      () => kills() && document.querySelectorAll("[data-sim-kill]").length > 0,
+      "kills in the result",
+      20000,
+    );
+    await sleep(800);
+    check(
+      name("manual: kills, the buff window and the uptime in the result"),
+      document.querySelectorAll("[data-sim-kill]").length >= 5 &&
+        document.querySelectorAll("[data-sim-kill-window]").length > 0 &&
+        !!document.querySelector("[data-sim-kill-uptime]") &&
+        /a kill every 8 s/.test(plan().textContent),
+      norm(kills()?.textContent ?? ""),
+    );
+    // automatic: the best plan with kills
+    buttonByText(plan(), /^Automatic \(best\)$/)?.click();
+    await sleep(500);
+    await waitFor(
+      () => /Best plan of the simulation/.test(plan().textContent),
+      "best plan",
+      30000,
+    );
+    await waitFor(
+      () => document.querySelectorAll("[data-sim-kill]").length > 0,
+      "kills of the best plan",
+      30000,
+    );
+    check(
+      name("automatic: the best plan has kills"),
+      /kill/i.test(plan().querySelector("ol")?.textContent ?? "") &&
+        !!document.querySelector("[data-sim-kill-uptime]"),
+      norm(plan().querySelector("ol")?.textContent ?? ""),
+    );
+    // the switch off: no kills
+    await weaponTab(2);
+    killBox().click();
+    await storedSoon((b) => b.loadout.melee.kill === false);
+    await waitFor(
+      () => !document.querySelector("[data-sim-kills]"),
+      "no kills without the switch",
+      30000,
+    );
+    check(
+      name("switch off: stored, no kills in the result, no kill settings"),
+      stored().loadout.melee.kill === false &&
+        !document.querySelector("[data-sim-kill]") &&
+        !w().querySelector("#melee-light-time"),
+      "",
+    );
+  };
+
   try {
     if (step === "deviation" || step === "all")
       await visitDeviation("deviation");
@@ -1674,6 +1844,7 @@ async function slotPanelsCheck(step = "all") {
     // calibrations (with the main and the secondary weapon) and the food
     if (step === "all" || step === "calib") await visitCalibrations("calib");
     if (step === "all" || step === "food") await visitFood("food");
+    if (step === "all" || step === "kill") await visitKill("kill");
     if (step === "segmented") await checkSegmented("segmented");
     if (step === "armor-segmented") await checkArmorSegmented("segmented");
   } catch (e) {
