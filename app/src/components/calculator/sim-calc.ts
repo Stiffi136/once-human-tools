@@ -897,7 +897,14 @@ export async function simPlan(
   if (kills.length)
     for (const cand of candidates)
       if (roots.includes(cand.root))
-        addKillInfo(killInfo, program, cand.root, cand.name, kills);
+        addKillInfo(
+          killInfo,
+          program,
+          cand.root,
+          // a trait: the name of its buff (Wilderness Hunter; the trait record names the weapon)
+          (cand.source === "trait" && buffNames[cand.root.buffId]) || cand.name,
+          kills,
+        );
   return {
     input,
     effects,
@@ -1345,14 +1352,6 @@ export async function loadoutPlan(
           switching: true,
           kills,
         });
-        if (kills.length)
-          addKillInfo(
-            killInfo,
-            pm,
-            root,
-            tvM?.traitName || mel.trait.code,
-            kills,
-          );
         // the area of the melee keyword (Fortress Warfare) is a proc here (trapKeyword)
         const unsupported = sup.unsupported.filter(
           (x) => !(x === "NodeBuffCreateTrap" && kw?.params.kind === "buff"),
@@ -1377,6 +1376,16 @@ export async function loadoutPlan(
             c.keywords.tr,
           );
       }
+      // the buffs of the kills: the name of the trait's buff (Wilderness Hunter; the trait record
+      // of the Kukri names the weapon)
+      if (kills.length && roots.length)
+        addKillInfo(
+          killInfo,
+          pm,
+          root,
+          buffNames[root.buffId] || tvM?.traitName || mel.trait.code,
+          kills,
+        );
     }
     melee = {
       base,
