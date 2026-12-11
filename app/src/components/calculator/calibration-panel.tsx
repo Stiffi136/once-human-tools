@@ -2,6 +2,7 @@ import {
   $,
   component$,
   useComputed$,
+  useSignal,
   type NoSerialize,
   type Signal,
 } from "@builder.io/qwik";
@@ -9,7 +10,8 @@ import { cn } from "@qwik-ui/utils";
 import { LuBan, LuFileCog, LuX } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import {
-  choosePrint,
+  defaultCalibState,
+  switchPrint,
   WEAPON_STAT_ATTRS,
   type CalibState,
 } from "../../lib/calibration";
@@ -62,9 +64,27 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
       ctx.value ? calibView(ctx.value, state, weaponType) : null,
     );
 
+    // last state before "no calibration": comes back when the same blueprint is chosen again
+    // (running state only, not saved in the build)
+    const parked = useSignal<CalibState | null>(null);
+
     const pick = $((id: string) => {
-      const c = ctx.value;
-      choosePrint(state, (id && c?.data.byId.get(id)) || null);
+      const byId = ctx.value?.data.byId;
+      const next = (id && byId?.get(id)) || null;
+      const from = (state.print && byId?.get(state.print)) || null;
+      if (!next) {
+        if (from) parked.value = { ...state, effects: { ...state.effects } };
+        switchPrint(state, null, null);
+      } else if (from) {
+        switchPrint(state, next, from);
+      } else if (parked.value?.print) {
+        // restore through the old blueprint, so the rolls follow the new range
+        const old = byId?.get(parked.value.print) ?? null;
+        Object.assign(state, defaultCalibState(), parked.value);
+        switchPrint(state, next, old);
+      } else {
+        switchPrint(state, next, null);
+      }
     });
 
     const p1 = (x: number, sign = true) =>

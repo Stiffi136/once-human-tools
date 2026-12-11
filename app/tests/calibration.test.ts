@@ -14,6 +14,7 @@ import {
   choosePrint,
   defaultCalibState,
   loadCalibrations,
+  switchPrint,
   printsFor,
   restoreCalibState,
   type CalibPrint,
@@ -441,5 +442,92 @@ describe("calibration in builds and the inventory", () => {
     expect(inventoryKey(a)).not.toBe(inventoryKey(plain));
     expect(inventoryKey(a)).toBe(`weapon:w1:5:1:${calibKey(c)}`);
     expect(inventoryKey(plain)).toBe("weapon:w1:5:1");
+  });
+});
+
+describe("switching the blueprint", () => {
+  const base = synthetic().prints[0];
+  const epic: CalibPrint = {
+    ...base,
+    id: "p2",
+    quality: 3,
+    attack: { min: 0.26, max: 0.42 },
+    subs: [{ ...base.subs[0], id: "s2", min: 0.2, max: 0.3 }],
+  };
+  const other: CalibPrint = {
+    ...epic,
+    id: "p3",
+    styleId: 3,
+    subs: [{ ...epic.subs[0], id: "s3", kind: "critRate" }],
+  };
+  const start = () => {
+    const s = defaultCalibState();
+    s.print = "p1";
+    s.sub = "s1";
+    return s;
+  };
+
+  it("keeps the maximum as the maximum", () => {
+    const s = start();
+    switchPrint(s, epic, base);
+    expect(s).toMatchObject({
+      print: "p2",
+      attack: null,
+      sub: "s2",
+      subValue: null,
+    });
+  });
+
+  it("keeps the relative position in another range", () => {
+    const s = start();
+    s.attack = 0.42; // 50 % of 0.34 .. 0.5
+    s.subValue = 0.35; // 50 % of 0.3 .. 0.4
+    switchPrint(s, epic, base);
+    expect(s.attack).toBeCloseTo(0.34);
+    expect(s.subValue).toBeCloseTo(0.25);
+    switchPrint(s, base, epic);
+    expect(s.attack).toBeCloseTo(0.42);
+    expect(s.subValue).toBeCloseTo(0.35);
+  });
+
+  it("keeps a value in an equal range and stays inside the range", () => {
+    const s = start();
+    s.attack = 0.4;
+    switchPrint(s, { ...base, id: "p9" }, base);
+    expect(s.attack).toBe(0.4);
+    s.attack = 9; // out of range: clamped
+    switchPrint(s, epic, base);
+    expect(s.attack).toBeCloseTo(0.42);
+  });
+
+  it("keeps the effect settings of equal effects", () => {
+    const s = start();
+    s.effects["calib:0"] = { on: false, stacks: 0, uptime: 1 };
+    switchPrint(s, epic, base);
+    expect(s.effects["calib:0"]?.on).toBe(false);
+    const changed: CalibPrint = {
+      ...epic,
+      effect: {
+        ...epic.effect,
+        effects: [{ ...epic.effect.effects[0], attr: "x" }],
+      },
+    };
+    switchPrint(s, changed, epic);
+    expect(s.effects).toEqual({});
+  });
+
+  it("falls back to the first sub-attribute if the new blueprint has none like it", () => {
+    const s = start();
+    s.subValue = 0.35;
+    switchPrint(s, other, base);
+    expect(s).toMatchObject({ sub: "s3", subValue: null });
+  });
+
+  it("without a blueprint before it works like choosePrint", () => {
+    const s = defaultCalibState();
+    switchPrint(s, epic, null);
+    expect(s).toMatchObject({ print: "p2", sub: "s2", attack: null });
+    switchPrint(s, null, epic);
+    expect(s.print).toBe("");
   });
 });

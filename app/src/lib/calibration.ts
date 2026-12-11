@@ -276,7 +276,52 @@ export function choosePrint(state: CalibState, print: CalibPrint | null): void {
   state.effects = {};
 }
 
+
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+
+/**
+ * A roll moved to another range at the same relative position (the maximum stays the maximum,
+ * the minimum the minimum). Clamping would pile different rolls up at one bound; the position
+ * keeps the quality of the roll. null (= maximum) stays null; equal ranges keep the value.
+ */
+export function carryRoll(
+  value: number | null,
+  from: { min: number; max: number },
+  to: { min: number; max: number },
+): number | null {
+  if (value === null) return null;
+  if (from.min === to.min && from.max === to.max) return clamp(value, to.min, to.max);
+  const span = from.max - from.min;
+  const pos = span > 0 ? clamp((value - from.min) / span, 0, 1) : 1;
+  return Math.round((to.min + pos * (to.max - to.min)) * 1000) / 1000;
+}
+
+/**
+ * Switch the blueprint and keep the settings that still fit (`from` = the blueprint before):
+ *   - Attack roll: same relative position in the new range,
+ *   - sub-attribute: the same term, else one of the same kind (e.g. Crit rate of another quality),
+ *     with its value at the same relative position; else the first option, at the maximum,
+ *   - effect settings: kept for each effect of the new style that has the same attribute and
+ *     bucket as the one at the same place in the old style.
+ * Without an old blueprint (or none new) this is `choosePrint`.
+ */
+export function switchPrint(state: CalibState, print: CalibPrint | null, from: CalibPrint | null): void {
+  if (!print || !from) return choosePrint(state, print);
+  const attack = state.attack !== null && from.attack && print.attack ? carryRoll(state.attack, from.attack, print.attack) : null;
+  const oldSub = from.subs.find((s) => s.id === state.sub);
+  const newSub = oldSub ? (print.subs.find((s) => s.id === oldSub.id) ?? print.subs.find((s) => s.kind === oldSub.kind)) : undefined;
+  const effects: Record<string, EffectSetting> = {};
+  print.effect.effects.forEach((e, i) => {
+    const o = from.effect.effects[i];
+    const key = calibEffectKey(i);
+    if (o && o.attr === e.attr && o.bucket === e.bucket && state.effects[key]) effects[key] = state.effects[key];
+  });
+  state.print = print.id;
+  state.attack = attack;
+  state.sub = newSub?.id ?? print.subs[0]?.id ?? "";
+  state.subValue = oldSub && newSub ? carryRoll(state.subValue, oldSub, newSub) : null;
+  state.effects = effects;
+}
 
 // ---------------------------------------------------------------- calculation
 
