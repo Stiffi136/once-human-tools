@@ -368,7 +368,6 @@ key, `food` and `calibration` = item number, `hide` = item number, `deviation` =
 | `kb:check` "has no German translation" | The game has no German text for this quote. Quote another cell, or keep the quote and add a `<Callout kind="note">`. |
 | a fact that is not in the data (animation times, server logic) | Write it only with a source (research notes, test in the game) and inside `<Callout kind="assumption">`. |
 | no `gamefiles/json` | `kb:check` runs only the structure checks. Say in the report that the data checks did not run. MUST NOT guess ids. |
-| a game text looks broken (letters missing after a colour mark, e.g. "create  large ice cube") | Known parser limit of `lib/rich-text.ts` (colour codes followed by a–f). Do not quote this text; report it. |
 
 ## 8. Code: how the KB works
 

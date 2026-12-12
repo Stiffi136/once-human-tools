@@ -13,7 +13,7 @@ const H = "[#＃]";
 
 const TAG_WITH_ARGS = new RegExp(`${H}[tEpP]\\([^)]*\\)`, "g");
 const STYLE_TAG = new RegExp(`${H}\\[[^\\]]*\\]`, "g");
-const COLOR = new RegExp(`${H}c[0-9a-fA-F]{6,8}`, "g");
+const COLOR = new RegExp(`${H}c[0-9a-fA-F]{6}`, "g");
 const NUMBER_MARK = new RegExp(`${H}\\d+${H}`, "g");
 const SINGLE = new RegExp(`${H}[lnreEpbBsSzFgiQODR]`, "g");
 

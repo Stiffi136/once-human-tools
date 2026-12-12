@@ -12,7 +12,7 @@
  *    an explanation in the game. "{param}" is filled by the game; the keyword is found by its
  *    name here. The tag name is translated ("KEYWORD", "STICHWORT", "SCHLÜSSELWORT" …)
  *  - "#7#+5%#7#", "#12#…#12#": number highlight between two equal marks
- *  - "#c2bfba4…#n": colour (2bfba4 turquoise, d1356a red)
+ *  - "#c2bfba4…#n": colour (always 6 hex digits, no alpha) (2bfba4 turquoise, d1356a red)
  *  - "[Reverb]" (EN/DE text) or "【残响】": a term the trait defines itself (a status name)
  *  - "#t(武器)", "#p(ui/…)": tags with arguments, dropped; "{1}": value placeholder, filled
  *    from desc_value before parsing (see fillPlaceholders)
@@ -187,7 +187,7 @@ export function parseRichText(raw: string, opts: ParseOptions = {}): RichParagra
       i += 1 + m[0].length;
     } else if ((m = /^[tpP]\([^)]*\)/.exec(rest))) {
       i += 1 + m[0].length;
-    } else if ((m = /^c([0-9a-fA-F]{6,8})/.exec(rest))) {
+    } else if ((m = /^c([0-9a-fA-F]{6})/.exec(rest))) {
       flush();
       state.color = m[1];
       i += 1 + m[0].length;

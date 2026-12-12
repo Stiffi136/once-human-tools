@@ -193,6 +193,41 @@ describe("parseRichText: synthetic cases", () => {
   });
 });
 
+describe("colour codes have exactly six hex digits", () => {
+  const EN =
+    "Use to create #c2bfba4a large ice cube#n at the target location or #c2bfba4attach#n to other ice cubes.";
+  const DE =
+    "Verwenden, um #c2bfba4einen großen Eiswürfel#n am Zielort zu erzeugen oder an anderen Eiswürfeln zu #c2bfba4befestigen#n.";
+
+  it("Sticky Ice Crystal (EN): keeps a, ttach is not cut", () => {
+    const [p] = parseRichText(EN);
+    expect(show(p)).toBe(
+      "Use to create {a large ice cube} at the target location or {attach} to other ice cubes.",
+    );
+  });
+
+  it("Sticky Ice Crystal (DE): keeps e and b", () => {
+    const [p] = parseRichText(DE);
+    expect(show(p)).toBe(
+      "Verwenden, um {einen großen Eiswürfel} am Zielort zu erzeugen oder an anderen Eiswürfeln zu {befestigen}.",
+    );
+  });
+
+  it("digits after the colour are text (#c2bfba425% = 25%)", () => {
+    expect(richPlain(parseRichText("Restore #c2bfba425%#n of HP"))).toBe(
+      "Restore 25% of HP",
+    );
+    expect(cleanText("Restore #c2bfba425%#n of HP")).toBe("Restore 25% of HP");
+  });
+
+  it("cleanText agrees", () => {
+    expect(cleanText(EN)).toBe(
+      "Use to create a large ice cube at the target location or attach to other ice cubes.",
+    );
+    expect(cleanText(DE)).toContain("einen großen Eiswürfel");
+  });
+});
+
 describe("richLookup (no game data)", () => {
   it("without keywords nothing is known", () => {
     const l = richLookup(null, null);
