@@ -1,0 +1,862 @@
+/**
+ * Knowledge base registry: for each kind (weapon, mod, armor, buff …) the loader of its records,
+ * its fields (typed, with a number format), its game texts, its tables and its sources.
+ *
+ * The automatic pages, the MDX components (<V>, <Quote>, <StatTable> …) and `npm run kb:check`
+ * read the game data only through this registry, so a value looks the same everywhere.
+ * The loaders are the ones of the calculator (weapons.ts, mods.ts, armor.ts …).
+ */
+import { loadArmor, partStats, type ArmorData, type ArmorPart, type ArmorSet } from "../armor";
+import type { Value } from "../bindict";
+import { isCall } from "../bindict";
+import { loadCalibrations, type CalibPrint } from "../calibration";
+import { BEHAVIOR_PREFIX, formulaValue, loadDeviations, type CombatDeviation } from "../deviations";
+import { loadFood, type FoodItem } from "../food";
+import type { Hide } from "../hides";
+import { coreLevelOf, loadMods, modDetails, type Mod, type ModData } from "../mods";
+import { ARMOR_SLOTS } from "../armor";
+import {
+  loadMeleeWeapons,
+  loadWeapons,
+  type GameText,
+  type MeleeWeapon,
+  type Weapon,
+  type WeaponStar,
+} from "../weapons";
+import type {
+  AnyKindDef,
+  KbFieldDef,
+  KbKind,
+  KbKindDef,
+  KbLoadContext,
+  KbRef,
+  KbSource,
+  KbTextValue,
+  KbVariant,
+} from "./types";
+
+type Row = Record<string, Value>;
+type Table = Record<string, Row>;
+
+const num = (v: Value | undefined, d = 0): number => (typeof v === "number" ? v : Number(v ?? d) || d);
+const str = (v: Value | undefined): string => (v === null || v === undefined ? "" : String(v));
+const strings = (v: Value | undefined): string[] => (Array.isArray(v) ? v.map((x) => str(x)) : []);
+const game = (v: GameText | undefined | null) => (v === undefined || v === null || v === "" ? null : { game: v });
+const isGameText = (v: Value | undefined): boolean => isCall(v) && (v as { __call__?: string }).__call__ === "lan_translate";
+
+/** A table, or an empty one if it is missing (the loaders of the calculator do the same). */
+const tableOf = (ctx: KbLoadContext, key: string): Promise<Table> =>
+  ctx.getTable(key).then((t) => (t && typeof t === "object" ? (t as Table) : {}), () => ({}) as Table);
+
+/** One promise per load context: kinds that share a loader (armor, sets, hides) read it once. */
+function shared<T>(load: (ctx: KbLoadContext) => Promise<T>): (ctx: KbLoadContext) => Promise<T> {
+  const cache = new WeakMap<KbLoadContext, Promise<T>>();
+  return (ctx) => {
+    let p = cache.get(ctx);
+    if (!p) cache.set(ctx, (p = load(ctx)));
+    return p;
+  };
+}
+
+const one = (v: Required<KbVariant>, k: keyof KbVariant): number => v[k];
+
+// ---------------------------------------------------------------- weapons
+
+/** A weapon of the knowledge base: a gun or a melee weapon (same blueprint tables). */
+export interface KbWeapon {
+  id: string;
+  gun: Weapon | null;
+  melee: MeleeWeapon | null;
+  name: GameText;
+  kind: GameText;
+  quality: number;
+  icons: string[];
+  /** First item of the blueprint (item_data row of tier 1 or the lowest tier). */
+  itemId: string;
+  flavor: GameText;
+  /** Name of the trait: the name of its buff ("Wilderness Hunter"), else of the trait record. */
+  traitName: GameText;
+  traitText: KbTextValue | null;
+}
+
+const starOf = (w: KbWeapon, star: number): WeaponStar | undefined =>
+  (w.gun ?? w.melee)!.stars.find((s) => s.star === star);
+const tiersOf = (w: KbWeapon) => (w.gun ?? w.melee)!.tiers;
+
+const loadKbWeapons = shared(async (ctx): Promise<KbWeapon[]> => {
+  const [guns, melee, blueprints, items, levels] = await Promise.all([
+    loadWeapons(ctx.getTable),
+    loadMeleeWeapons(ctx.getTable).catch(() => [] as MeleeWeapon[]),
+    tableOf(ctx, "data/gun_blueprint_data"),
+    tableOf(ctx, "data/item_data"),
+    tableOf(ctx, "data/buff_level_data"),
+  ]);
+  const out: KbWeapon[] = [];
+  const add = (gun: Weapon | null, m: MeleeWeapon | null) => {
+    const w = (gun ?? m)!;
+    const itemId = w.tiers[0]?.itemId ?? str(blueprints[w.id]?.gun_item_no);
+    const item = items[str(blueprints[w.id]?.gun_item_no)] ?? items[itemId] ?? {};
+    const icons = [str(item.icon), str(item.forge_icon), str(item.icon_equip)].filter(Boolean);
+    const buff = w.trait?.buffId ? levels[`(${w.trait.buffId}, 1)`] : undefined;
+    out.push({
+      id: w.id,
+      gun,
+      melee: m,
+      name: w.name,
+      kind: w.kind,
+      quality: w.quality,
+      icons,
+      itemId,
+      flavor: item.short_desc ?? "",
+      traitName: buff?.buff_name ?? w.trait?.name ?? "",
+      traitText: buff ? { text: buff.buff_desc ?? "", values: strings(buff.desc_value) } : null,
+    });
+  };
+  for (const g of guns) add(g, null);
+  for (const m of melee) add(null, m);
+  return out;
+});
+
+const gunField = (
+  get: (g: Weapon) => number | null,
+  format: KbFieldDef<KbWeapon>["format"],
+  column?: string,
+): KbFieldDef<KbWeapon> => ({
+  format,
+  get: (w) => (w.gun ? get(w.gun) : null),
+  source: (w) => ({ table: "gun_base_params_data", row: w.gun?.gunNo, column }),
+});
+
+const weaponKind: KbKindDef<KbWeapon> = {
+  kind: "weapon",
+  load: loadKbWeapons,
+  id: (w) => w.id,
+  name: (w) => w.name,
+  type: (w) => game(w.kind),
+  icons: (w) => w.icons,
+  iconStyle: "weapon",
+  quality: (w) => w.quality,
+  qualityScale: "item",
+  defaults: (w) => ({ tier: Math.max(...tiersOf(w).map((t) => t.tier)), star: 1, level: 1 }),
+  ranges: (w) => ({ tier: tiersOf(w).map((t) => t.tier), star: (w.gun ?? w.melee)!.stars.map((s) => s.star) }),
+  fields: {
+    attack: {
+      format: "number",
+      variants: ["tier", "star"],
+      get: (w, v) => {
+        const t = tiersOf(w).find((x) => x.tier === v.tier);
+        if (!t) return null;
+        return Math.round(t.attack * (starOf(w, v.star)?.attackRatio ?? 1));
+      },
+      source: (w, v) => ({
+        table: "equip_origin_data",
+        row: tiersOf(w).find((x) => x.tier === v.tier)?.itemId,
+        column: "gun_preset_attack",
+      }),
+    },
+    attackRatio: {
+      format: "x",
+      variants: ["star"],
+      get: (w, v) => starOf(w, v.star)?.attackRatio ?? null,
+      source: (w, v) => ({ table: "gun_blueprint_attr_data", row: `(${w.id}, ${v.star})`, column: "preset_attack_radio" }),
+    },
+    critRate: { format: "pct", variants: ["star"], get: (w, v) => starOf(w, v.star)?.critRate ?? null },
+    critDmg: { format: "pct", variants: ["star"], get: (w, v) => starOf(w, v.star)?.critDmg ?? null },
+    weakspotDmg: { format: "pct", variants: ["star"], get: (w, v) => starOf(w, v.star)?.weakspotDmg ?? null },
+    calibrationSlots: {
+      format: "number",
+      variants: ["star"],
+      get: (w, v) => (w.gun ? (starOf(w, v.star)?.calibrationSlots ?? null) : null),
+    },
+    rpm: gunField((g) => g.rpm, "number", "weapon_rpm_affix_value"),
+    magazine: gunField((g) => g.magazine, "number", "weapon_magazine_size_affix_value"),
+    reload: gunField((g) => g.reloadSeconds, "s", "reload_loop_time"),
+    range: gunField((g) => g.range, "m", "weapon_range_affix_value"),
+    pellets: gunField((g) => g.pellets, "number"),
+    falloffFull: gunField((g) => g.falloff?.fullRange ?? null, "m", "dis_damage_value1"),
+    falloffMin: gunField((g) => g.falloff?.minRange ?? null, "m", "dis_damage_value2"),
+    falloffFactor: gunField((g) => g.falloff?.minFactor ?? null, "pct", "dis_damage_value2"),
+    heavyRate: { format: "x", get: (w) => w.melee?.heavyRate ?? null },
+    comboRates: {
+      format: "text",
+      get: (w) => (w.melee ? w.melee.comboRates.map((r) => `×${Math.round(r * 100) / 100}`).join(" / ") : null),
+    },
+    speed: { format: "text", get: (w) => (w.melee ? game(w.melee.speed) : null) },
+    reach: { format: "text", get: (w) => (w.melee ? game(w.melee.reach) : null) },
+    equipTime: { format: "s", get: (w) => (w.gun ?? w.melee)!.equipTime },
+    unequipTime: { format: "s", get: (w) => (w.gun ?? w.melee)!.unequipTime },
+    trait: { format: "text", get: (w) => game(w.traitName) },
+    type: { format: "text", get: (w) => game(w.kind) },
+  },
+  texts: {
+    trait: {
+      get: (w) => w.traitText,
+      source: (w) => ({ table: "buff_level_data", row: `(${w.gun?.trait?.buffId ?? w.melee?.trait?.buffId}, 1)`, column: "buff_desc" }),
+    },
+    flavor: {
+      get: (w) => (w.flavor ? { text: w.flavor, values: [] } : null),
+      source: (w) => ({ table: "item_data", row: w.itemId, column: "short_desc" }),
+    },
+  },
+  tables: {
+    tiers: { rows: "tier", columns: ["attack"], values: (w) => tiersOf(w).map((t) => t.tier) },
+    stars: {
+      rows: "star",
+      columns: ["attackRatio", "critRate", "critDmg", "weakspotDmg"],
+      values: (w) => (w.gun ?? w.melee)!.stars.map((s) => s.star),
+    },
+  },
+  main: [
+    "attack",
+    "critRate",
+    "critDmg",
+    "weakspotDmg",
+    "rpm",
+    "magazine",
+    "reload",
+    "range",
+    "pellets",
+    "falloffFull",
+    "falloffMin",
+    "falloffFactor",
+    "heavyRate",
+    "comboRates",
+    "speed",
+    "reach",
+    "equipTime",
+    "unequipTime",
+  ],
+  list: ["type", "attack", "trait"],
+  related: (w) => {
+    const t = w.gun?.trait ?? w.melee?.trait;
+    return t?.buffId ? [{ kind: "buff", id: String(t.buffId) }] : [];
+  },
+  sources: (w) => {
+    const t = w.gun?.trait ?? w.melee?.trait;
+    const out: KbSource[] = [
+      { table: "gun_blueprint_data", row: w.id },
+      { table: "item_data", row: w.itemId },
+      { table: "equip_data", row: w.itemId },
+    ];
+    if (w.gun) out.push({ table: "gun_base_params_data", row: w.gun.gunNo });
+    if (t) out.push({ table: "passive_skill_data", row: t.code });
+    if (t?.buffId) out.push({ table: "buff_level_data", row: `(${t.buffId}, 1)` });
+    return out;
+  },
+};
+
+// ---------------------------------------------------------------- mods
+
+export interface KbMod {
+  mod: Mod;
+  data: ModData;
+}
+
+const loadKbMods = shared(async (ctx): Promise<KbMod[]> => {
+  const data = await loadMods(ctx.getTable);
+  return data.mods.map((mod) => ({ mod, data }));
+});
+
+const subText = (i: number) => ({
+  variants: ["level" as const],
+  get: (m: KbMod, v: Required<KbVariant>): KbTextValue | null => {
+    const e = modDetails(m.data, m.mod, v.level, false).subs[i];
+    return e ? { text: e.desc, values: e.descValues } : null;
+  },
+  source: (m: KbMod) => ({ table: "mod_entry_data", row: String(m.data.frames.get(m.mod.frame)?.subEntries[i] ?? "") }),
+});
+
+const modKind: KbKindDef<KbMod> = {
+  kind: "mod",
+  load: loadKbMods,
+  id: (m) => m.mod.code,
+  name: (m) => m.mod.name,
+  type: (m) => `enum:slot.${m.mod.slot}`,
+  icons: (m) => (m.mod.icon ? [m.mod.icon] : []),
+  iconStyle: "mod",
+  defaults: (m) => ({ tier: 1, star: 1, level: m.data.maxLevel }),
+  ranges: (m) => ({ level: m.data.levels.map((l) => l.level) }),
+  fields: {
+    slot: { format: "text", get: (m) => `enum:slot.${m.mod.slot}` },
+    frame: { format: "text", get: (m) => game(m.mod.frameName) },
+    coreLevel: { format: "number", variants: ["level"], get: (m, v) => coreLevelOf(m.data, v.level) },
+    maxLevel: { format: "number", get: (m) => m.data.maxLevel },
+    item: { format: "id", get: (m) => (m.mod.itemNo ? String(m.mod.itemNo) : null) },
+  },
+  texts: {
+    core: {
+      variants: ["level"],
+      get: (m, v) => {
+        const e = modDetails(m.data, m.mod, v.level, false).core;
+        return e ? { text: e.desc, values: e.descValues } : null;
+      },
+      source: (m, v) => ({ table: "mod_entry_data", row: `(${m.mod.mainEntry}, ${coreLevelOf(m.data, v.level)})`, column: "desc" }),
+    },
+    shiny: {
+      get: (m) => {
+        const e = m.mod.shinyBuffId ? m.data.buff(m.mod.shinyBuffId, 1) : null;
+        return e ? { text: e.desc, values: e.descValues } : null;
+      },
+      source: (m) => ({ table: "buff_level_data", row: `(${m.mod.shinyBuffId}, 1)`, column: "buff_desc" }),
+    },
+    sub1: subText(0),
+    sub2: subText(1),
+    sub3: subText(2),
+    sub4: subText(3),
+  },
+  main: ["slot", "frame", "maxLevel"],
+  list: ["slot", "frame"],
+  related: (m) => {
+    const out: KbRef[] = [];
+    const core = m.data.entry(m.mod.mainEntry, 1);
+    if (core?.buffId) out.push({ kind: "buff", id: String(core.buffId) });
+    if (m.mod.shinyBuffId) out.push({ kind: "buff", id: String(m.mod.shinyBuffId) });
+    return out;
+  },
+  sources: (m) => [
+    { table: "new_mod_property_data", row: m.mod.code },
+    { table: "mod_entry_data", row: `(${m.mod.mainEntry}, 1)` },
+    { table: "new_mod_frame_lib_data", row: String(m.mod.frame) },
+  ],
+};
+
+// ---------------------------------------------------------------- armor, sets, hides
+
+const loadArmorData = shared((ctx): Promise<ArmorData> => loadArmor(ctx.getTable, ctx.ev));
+
+export interface KbArmor {
+  part: ArmorPart;
+  data: ArmorData;
+}
+export interface KbSet {
+  set: ArmorSet;
+  data: ArmorData;
+}
+
+const statField = (affix: string): KbFieldDef<KbArmor> => ({
+  format: "number",
+  variants: ["tier", "star"],
+  get: (a, v) => {
+    const s = partStats(a.part, v.tier, v.star).find((x) => x.affix === affix);
+    return s ? Math.round(s.value) : null;
+  },
+  source: (a, v) => ({
+    table: "equip_origin_data",
+    row: a.part.tiers.find((t) => t.tier === v.tier)?.itemId,
+    column: "base_attr_val_list",
+  }),
+});
+
+const armorKind: KbKindDef<KbArmor> = {
+  kind: "armor",
+  load: async (ctx) => {
+    const data = await loadArmorData(ctx);
+    return data.parts.map((part) => ({ part, data }));
+  },
+  id: (a) => a.part.id,
+  name: (a) => a.part.name,
+  type: (a) => `enum:slot.${a.part.slot}`,
+  icons: (a) => a.part.icons,
+  iconStyle: "plain",
+  quality: (a) => a.part.quality,
+  qualityScale: "item",
+  defaults: (a) => ({ tier: Math.max(...a.part.tiers.map((t) => t.tier)), star: 1, level: 1 }),
+  ranges: (a) => ({ tier: a.part.tiers.map((t) => t.tier), star: a.part.stars.map((s) => s.star) }),
+  fields: {
+    slot: { format: "text", get: (a) => `enum:slot.${a.part.slot}` },
+    set: {
+      format: "text",
+      get: (a) => {
+        const s = a.data.setById.get(a.part.suit);
+        return s ? game(s.name) : null;
+      },
+    },
+    hp: statField("A0200"),
+    psi: statField("D4100"),
+    skill: { format: "text", get: (a) => (a.part.skill ? game(a.part.skill.name) : null) },
+  },
+  texts: {
+    skill: {
+      get: (a) => (a.part.skill ? { text: a.part.skill.text, values: a.part.skill.descValues } : null),
+      source: (a) => ({ table: "passive_skill_data", row: a.part.skill?.code }),
+    },
+  },
+  tables: { tiers: { rows: "tier", columns: ["hp", "psi"], values: (a) => a.part.tiers.map((t) => t.tier) } },
+  main: ["slot", "set", "hp", "psi"],
+  list: ["slot", "set", "hp"],
+  related: (a) => (a.part.suit && a.data.setById.has(a.part.suit) ? [{ kind: "set", id: String(a.part.suit) }] : []),
+  sources: (a) => [
+    { table: "equip_blueprint_data", row: a.part.blueprint },
+    { table: "item_data", row: a.part.id },
+    ...(a.part.suit ? [{ table: "suit_data", row: String(a.part.suit) }] : []),
+  ],
+};
+
+const setBonus = (pieces: number) => ({
+  get: (s: KbSet): KbTextValue | null => {
+    const b = s.set.bonuses.find((x) => x.pieces === pieces);
+    return b ? { text: b.text, values: b.descValues } : null;
+  },
+  source: (s: KbSet) => ({ table: "suit_data", row: String(s.set.id), column: "affix_suit_value_list" }),
+});
+
+const setKind: KbKindDef<KbSet> = {
+  kind: "set",
+  load: async (ctx) => {
+    const data = await loadArmorData(ctx);
+    return data.sets.map((set) => ({ set, data }));
+  },
+  id: (s) => String(s.set.id),
+  name: (s) => s.set.name,
+  icons: (s) => (s.set.icon ? [s.set.icon] : []),
+  iconStyle: "plain",
+  quality: (s) => s.set.quality,
+  qualityScale: "item",
+  fields: {
+    pieces: { format: "number", get: (s) => Object.keys(s.set.parts).length },
+  },
+  texts: { bonus1: setBonus(1), bonus2: setBonus(2), bonus3: setBonus(3), bonus4: setBonus(4) },
+  main: ["pieces"],
+  list: ["pieces"],
+  related: (s) =>
+    ARMOR_SLOTS.filter((slot) => s.set.parts[slot]).map((slot) => ({ kind: "armor" as const, id: s.set.parts[slot]! })),
+  sources: (s) => [{ table: "suit_data", row: String(s.set.id) }],
+};
+
+export interface KbHide {
+  hide: Hide;
+}
+
+const hideSlotText = (slot: (typeof ARMOR_SLOTS)[number]) => ({
+  get: (h: KbHide): KbTextValue | null => {
+    const e = h.hide.effects[slot];
+    return e ? { text: e.text, values: [] } : null;
+  },
+  source: () => ({ table: "forge_choice_material_data", column: "describe" }),
+});
+
+const hideKind: KbKindDef<KbHide> = {
+  kind: "hide",
+  load: async (ctx) => {
+    const data = await loadArmorData(ctx);
+    return (data.hides?.hides ?? []).map((hide) => ({ hide }));
+  },
+  id: (h) => h.hide.id,
+  name: (h) => h.hide.name,
+  icons: (h) => h.hide.icons,
+  iconStyle: "plain",
+  quality: (h) => h.hide.quality,
+  qualityScale: "item",
+  fields: {
+    statBonus: { format: "pct", get: (h) => h.hide.statBonus },
+  },
+  texts: Object.fromEntries(ARMOR_SLOTS.map((s) => [s, hideSlotText(s)])),
+  main: ["statBonus"],
+  list: ["statBonus"],
+  sources: (h) => [
+    { table: "item_data", row: h.hide.id },
+    { table: "forge_choice_material_data", column: "item_id" },
+  ],
+};
+
+// ---------------------------------------------------------------- buffs
+
+export interface KbBuff {
+  id: string;
+  levels: number[];
+  rows: Map<number, Row>;
+  info: Row | null;
+}
+
+const loadKbBuffs = shared(async (ctx): Promise<KbBuff[]> => {
+  const [levels, main] = await Promise.all([tableOf(ctx, "data/buff_level_data"), tableOf(ctx, "buff/buff_data")]);
+  let data = main;
+  if (!Object.keys(data).length) {
+    // older caches: the shards buff_data_0 … (see buff-effects.ts)
+    data = {};
+    for (let i = 0; i < 16; i++) {
+      const t = await tableOf(ctx, `buff/buff_data_${i}`);
+      if (!Object.keys(t).length) break;
+      Object.assign(data, t);
+    }
+  }
+  const byId = new Map<string, KbBuff>();
+  for (const key in levels) {
+    const m = /^\((\d+), (\d+)\)$/.exec(key);
+    if (!m) continue;
+    let b = byId.get(m[1]);
+    if (!b) byId.set(m[1], (b = { id: m[1], levels: [], rows: new Map(), info: null }));
+    const l = Number(m[2]);
+    b.levels.push(l);
+    b.rows.set(l, levels[key]);
+  }
+  const out: KbBuff[] = [];
+  for (const b of byId.values()) {
+    b.levels.sort((x, y) => x - y);
+    const r = b.rows.get(b.levels[0]);
+    if (!r || !isGameText(r.buff_name)) continue;
+    b.info = (data[`(${b.id}, 1)`]?.buff_params as Row | undefined) ?? null;
+    out.push(b);
+  }
+  return out.sort((a, b) => Number(a.id) - Number(b.id));
+});
+
+const buffRow = (b: KbBuff, level: number): Row =>
+  b.rows.get(level) ?? b.rows.get(b.levels.filter((l) => l <= level).pop() ?? b.levels[0]) ?? {};
+
+const buffKind: KbKindDef<KbBuff> = {
+  kind: "buff",
+  load: loadKbBuffs,
+  id: (b) => b.id,
+  name: (b) => buffRow(b, 1).buff_name ?? b.id,
+  type: (b) => game(buffRow(b, 1).buff_type),
+  icons: (b) => [str(buffRow(b, 1).icon_path)].filter(Boolean),
+  iconStyle: "plain",
+  defaults: (b) => ({ tier: 1, star: 1, level: b.levels[0] }),
+  ranges: (b) => ({ level: b.levels }),
+  fields: {
+    duration: {
+      format: "s",
+      get: (b) => {
+        const t = num(b.info?.life_time, 0);
+        return t > 0 ? t : b.info ? "enum:permanent" : null;
+      },
+      source: (b) => ({ table: "buff/buff_data", row: `(${b.id}, 1)`, column: "life_time" }),
+    },
+    maxStacks: {
+      format: "number",
+      get: (b) => {
+        if (!b.info) return null;
+        const n = num(b.info.buff_max_stack, -1);
+        return n > 0 ? n : 1;
+      },
+      source: (b) => ({ table: "buff/buff_data", row: `(${b.id}, 1)`, column: "buff_max_stack" }),
+    },
+    levels: { format: "number", get: (b) => b.levels.length },
+    type: { format: "text", get: (b) => game(buffRow(b, 1).buff_type) },
+    value1: valueField(0),
+    value2: valueField(1),
+    value3: valueField(2),
+    value4: valueField(3),
+    value5: valueField(4),
+  },
+  texts: {
+    desc: {
+      variants: ["level"],
+      get: (b, v) => {
+        const r = buffRow(b, v.level);
+        return r.buff_desc ? { text: r.buff_desc, values: strings(r.desc_value) } : null;
+      },
+      source: (b, v) => ({ table: "buff_level_data", row: `(${b.id}, ${v.level})`, column: "buff_desc" }),
+    },
+  },
+  main: ["type", "duration", "maxStacks", "levels"],
+  list: ["type", "duration"],
+  sources: (b) => [
+    { table: "buff_level_data", row: `(${b.id}, ${b.levels[0]})` },
+    { table: "buff/buff_data", row: `(${b.id}, 1)` },
+  ],
+};
+
+/** The n-th display value of the description ("{1}" … of buff_desc), as a number. */
+function valueField(i: number): KbFieldDef<KbBuff> {
+  return {
+    format: "number",
+    variants: ["level"],
+    get: (b, v) => {
+      const s = strings(buffRow(b, v.level).desc_value)[i];
+      if (s === undefined || s === "") return null;
+      const n = Number(s);
+      return Number.isFinite(n) ? n : s;
+    },
+    source: (b, v) => ({ table: "buff_level_data", row: `(${b.id}, ${v.level})`, column: `desc_value[${i}]` }),
+  };
+}
+
+// ---------------------------------------------------------------- food, calibrations, deviations
+
+const foodKind: KbKindDef<FoodItem> = {
+  kind: "food",
+  load: async (ctx) => (await loadFood(ctx.getTable, ctx.ev)).items,
+  id: (f) => f.id,
+  name: (f) => f.name,
+  type: (f) => `enum:food.${f.kind}`,
+  icons: (f) => (f.icon ? [f.icon] : []),
+  iconStyle: "plain",
+  quality: (f) => f.quality,
+  qualityScale: "item",
+  fields: {
+    kind: { format: "text", get: (f) => `enum:food.${f.kind}` },
+    duration: { format: "s", get: (f) => (f.duration > 0 ? f.duration : null) },
+    effect: { format: "text", get: (f) => game(f.buffName) },
+  },
+  texts: {
+    effect: {
+      get: (f) => ({ text: f.text, values: f.descValues }),
+      source: (f) => ({ table: "buff_level_data", row: `(${f.buffId}, 1)`, column: "buff_desc" }),
+    },
+  },
+  main: ["kind", "effect", "duration"],
+  list: ["kind", "duration"],
+  related: (f) => [{ kind: "buff", id: String(f.buffId) }],
+  sources: (f) => [
+    { table: "item_data", row: f.id },
+    { table: "item_use_para_data", row: f.id },
+  ],
+};
+
+const calibrationKind: KbKindDef<CalibPrint> = {
+  kind: "calibration",
+  load: async (ctx) => (await loadCalibrations(ctx.getTable, ctx.ev)).prints,
+  id: (c) => c.id,
+  name: (c) => c.name,
+  type: (c) => game(c.style),
+  icons: (c) => (c.icon ? [c.icon] : []),
+  iconStyle: "plain",
+  quality: (c) => c.quality,
+  qualityScale: "item",
+  fields: {
+    style: { format: "text", get: (c) => game(c.style) },
+    attackMin: { format: "pct", get: (c) => c.attack?.min ?? null },
+    attackMax: { format: "pct", get: (c) => c.attack?.max ?? null },
+    subs: { format: "number", get: (c) => c.subs.length },
+    seasonal: { format: "text", get: (c) => (c.seasonal ? "enum:yes" : "enum:no") },
+  },
+  texts: {
+    style: {
+      get: (c) => ({ text: c.text, values: c.descValues }),
+      source: (c) => ({ table: "buff_level_data", row: `(${c.buffId}, ${c.level})`, column: "buff_desc" }),
+    },
+  },
+  main: ["style", "attackMin", "attackMax", "subs", "seasonal"],
+  list: ["style", "attackMax"],
+  related: (c) => (c.buffId ? [{ kind: "buff", id: String(c.buffId) }] : []),
+  sources: (c) => [
+    { table: "gun_correct_print_data", row: c.id },
+    { table: "item_data", row: c.id },
+  ],
+};
+
+/** A text of a deviation: "{0}" … are formulas of the Skill Rating (deviation_degree). */
+const ratedText = (text: GameText, formulas: string[], rating: number): KbTextValue => ({
+  text,
+  values: formulas.map((f) => {
+    const n = formulaValue(f, rating);
+    return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : f;
+  }),
+  zeroBased: true,
+});
+
+const deviationSkill = (kind: "battle" | "ultimate") => ({
+  variants: ["level" as const],
+  get: (d: CombatDeviation, v: Required<KbVariant>): KbTextValue | null => {
+    const s = d.skills.find((x) => x.kind === kind);
+    return s ? ratedText(s.text, s.values, v.level) : null;
+  },
+  source: (d: CombatDeviation) => ({ table: "deviation_combat_config_data", row: d.id }),
+});
+
+const deviationKind: KbKindDef<CombatDeviation> = {
+  kind: "deviation",
+  load: async (ctx) => (await loadDeviations(ctx.getTable, ctx.ev, await ctx.keys(BEHAVIOR_PREFIX))).list,
+  id: (d) => d.id,
+  name: (d) => d.name,
+  icons: (d) => d.icons,
+  iconStyle: "plain",
+  defaults: () => ({ tier: 1, star: 1, level: 5 }),
+  ranges: () => ({ level: [1, 2, 3, 4, 5] }),
+  fields: {
+    skill: { format: "text", get: (d) => game(d.normal.name) },
+    control: { format: "text", get: (d) => game(d.control.name) },
+    powerRegen: { format: "number", get: (d) => d.powerRegen || null },
+  },
+  texts: {
+    skill: {
+      variants: ["level"],
+      get: (d, v) => ratedText(d.normal.text, d.normal.values, v.level),
+      source: (d) => ({ table: "deviation_combat_config_data", row: d.id, column: "normal_skill_desc" }),
+    },
+    control: {
+      get: (d) => ({ text: d.control.text, values: [] }),
+      source: (d) => ({ table: "deviation_combat_config_data", row: d.id, column: "control_skill_desc" }),
+    },
+    battle: deviationSkill("battle"),
+    ultimate: deviationSkill("ultimate"),
+  },
+  main: ["skill", "control"],
+  list: ["skill"],
+  sources: (d) => [
+    { table: "deviation_combat_config_data", row: d.id },
+    { table: "deviation_base_data", row: d.id },
+  ],
+};
+
+// ---------------------------------------------------------------- items
+
+export interface KbItem {
+  id: string;
+  row: Row;
+}
+
+const itemKind: KbKindDef<KbItem> = {
+  kind: "item",
+  load: async (ctx) => {
+    const items = await tableOf(ctx, "data/item_data");
+    const out: KbItem[] = [];
+    for (const id in items) {
+      const row = items[id];
+      if (!isGameText(row.name)) continue;
+      out.push({ id, row });
+    }
+    return out.sort((a, b) => Number(a.id) - Number(b.id));
+  },
+  id: (i) => i.id,
+  name: (i) => i.row.name ?? i.id,
+  type: (i) => game(i.row.item_type_name),
+  icons: (i) => [str(i.row.icon), str(i.row.forge_icon)].filter(Boolean),
+  iconStyle: "plain",
+  quality: (i) => num(i.row.quality),
+  qualityScale: "item",
+  fields: {
+    type: { format: "text", get: (i) => game(i.row.item_type_name) },
+    weight: { format: "number", get: (i) => (typeof i.row.weight === "number" ? i.row.weight : null) },
+    stack: { format: "number", get: (i) => (typeof i.row.stack_num === "number" ? i.row.stack_num : null) },
+    durability: { format: "number", get: (i) => (typeof i.row.durability === "number" ? i.row.durability : null) },
+  },
+  texts: {
+    desc: {
+      get: (i) => (i.row.short_desc ? { text: i.row.short_desc, values: [] } : null),
+      source: (i) => ({ table: "item_data", row: i.id, column: "short_desc" }),
+    },
+    source: {
+      get: (i) => (i.row.gain_path ? { text: i.row.gain_path, values: [] } : null),
+      source: (i) => ({ table: "item_data", row: i.id, column: "gain_path" }),
+    },
+  },
+  main: ["type", "weight", "stack", "durability"],
+  list: ["type"],
+  sources: (i) => [{ table: "item_data", row: i.id }],
+};
+
+// ---------------------------------------------------------------- game rules
+
+export interface KbAttr {
+  id: string;
+  row: Row;
+}
+
+/** Character attributes with val_type 2 are rates (fractions). */
+const attrFormat = (a: KbAttr) => (num(a.row.val_type) === 2 ? "pct" : "number");
+
+const attrKind: KbKindDef<KbAttr> = {
+  kind: "attr",
+  load: async (ctx) => {
+    const rows = await tableOf(ctx, "data/char_property_data");
+    return Object.keys(rows)
+      .sort()
+      .map((id) => ({ id, row: rows[id] }));
+  },
+  id: (a) => a.id,
+  name: (a) => a.row.attr_chs_name ?? a.id,
+  type: (a) => str(a.row.attr_id) || null,
+  fields: {
+    min: { format: "pct", formatOf: attrFormat, get: (a) => num(a.row.min_val), source: (a) => ({ table: "char_property_data", row: a.id, column: "min_val" }) },
+    max: { format: "pct", formatOf: attrFormat, get: (a) => num(a.row.max_val), source: (a) => ({ table: "char_property_data", row: a.id, column: "max_val" }) },
+    init: { format: "pct", formatOf: attrFormat, get: (a) => num(a.row.init_val), source: (a) => ({ table: "char_property_data", row: a.id, column: "init_val" }) },
+    attrId: { format: "id", get: (a) => str(a.row.attr_id) || null },
+    key: { format: "id", get: (a) => a.id },
+  },
+  main: ["key", "attrId", "min", "max", "init"],
+  list: ["attrId", "min", "max"],
+  sources: (a) => [{ table: "char_property_data", row: a.id }],
+};
+
+export interface KbFormula {
+  id: string;
+  module: string;
+  data: Record<string, unknown>;
+}
+
+const FORMULA_MODULES: Record<string, string> = {
+  damage: "module/formula_data/damage_formula",
+};
+const count = (v: unknown) => (Array.isArray(v) ? v.length : null);
+
+const formulaKind: KbKindDef<KbFormula> = {
+  kind: "formula",
+  load: async (ctx) => {
+    const out: KbFormula[] = [];
+    for (const id in FORMULA_MODULES) {
+      const data = await ctx.getTable(FORMULA_MODULES[id]).catch(() => null);
+      if (data && typeof data === "object") out.push({ id, module: FORMULA_MODULES[id], data: data as Record<string, unknown> });
+    }
+    return out;
+  },
+  id: (f) => f.id,
+  name: (f) => f.module.slice("module/".length),
+  fields: {
+    version: { format: "id", get: (f) => (typeof f.data.version === "number" ? f.data.version : null) },
+    leaves: { format: "number", get: (f) => count(f.data.Leaves) },
+    attackerLeaves: { format: "number", get: (f) => count(f.data.AttackerLeaves) },
+    targetLeaves: { format: "number", get: (f) => count(f.data.TargetLeaves) },
+    exprs: { format: "number", get: (f) => count(f.data.Exprs) },
+    targets: { format: "number", get: (f) => count(f.data.Targets) },
+  },
+  main: ["version", "leaves", "attackerLeaves", "targetLeaves", "exprs", "targets"],
+  list: ["version", "exprs"],
+  sources: (f) => [{ table: f.module }],
+};
+
+export interface KbParam {
+  id: string;
+  value: Value;
+}
+
+const paramKind: KbKindDef<KbParam> = {
+  kind: "param",
+  load: async (ctx) => {
+    const mod = (await ctx.getTable("module/global_params_data").catch(() => null)) as { data?: Record<string, Row> } | null;
+    const data = mod?.data ?? {};
+    return Object.keys(data)
+      .sort()
+      .map((id) => ({ id, value: data[id]?.value ?? null }));
+  },
+  id: (p) => p.id,
+  name: (p) => p.id,
+  fields: {
+    value: {
+      format: "number",
+      get: (p) => {
+        const v = p.value;
+        if (typeof v === "number") return v;
+        if (typeof v === "string") return v;
+        if (isGameText(v)) return { game: v };
+        return v === null || v === undefined ? null : JSON.stringify(v);
+      },
+      source: (p) => ({ table: "module/global_params_data", row: p.id, column: "value" }),
+    },
+  },
+  main: ["value"],
+  list: ["value"],
+  sources: (p) => [{ table: "module/global_params_data", row: p.id }],
+};
+
+// ---------------------------------------------------------------- the registry
+
+export const KB_REGISTRY: Record<KbKind, AnyKindDef> = {
+  weapon: weaponKind,
+  mod: modKind,
+  armor: armorKind,
+  set: setKind,
+  calibration: calibrationKind,
+  buff: buffKind,
+  food: foodKind,
+  hide: hideKind,
+  deviation: deviationKind,
+  item: itemKind,
+  attr: attrKind,
+  formula: formulaKind,
+  param: paramKind,
+};
+
+export const kindDef = (kind: KbKind): AnyKindDef => KB_REGISTRY[kind];

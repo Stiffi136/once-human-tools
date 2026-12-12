@@ -1,0 +1,151 @@
+/**
+ * Knowledge base: shared types. No framework code here: the app (components/kb), the tests and
+ * `npm run kb:check` use the same types and the same registry (registry.ts).
+ */
+import type { Value } from "../bindict";
+import type { BuffEvaluator } from "../buff-effects";
+import type { Translate } from "../data";
+import type { GameText, GetTable } from "../weapons";
+
+/** The kinds of entities that have an automatic page. Order: order of the lists and the search. */
+export const KB_KINDS = [
+  "weapon",
+  "mod",
+  "armor",
+  "set",
+  "calibration",
+  "buff",
+  "food",
+  "hide",
+  "deviation",
+  "item",
+  "attr",
+  "formula",
+  "param",
+] as const;
+export type KbKind = (typeof KB_KINDS)[number];
+
+export const isKbKind = (s: string): s is KbKind => (KB_KINDS as readonly string[]).includes(s);
+
+/** A stable reference to an entity: kind and the id of the game data ("weapon:13910401"). */
+export interface KbRef {
+  kind: KbKind;
+  id: string;
+}
+
+/** Number format of a value (see format.ts). */
+export type KbFormat =
+  /** a fraction shown in percent: 0.15 -> "15 %" */
+  | "pct"
+  /** a number that is already in percent: 15 -> "15 %" */
+  | "pct100"
+  /** seconds: "10 s" */
+  | "s"
+  /** metres: "55 m" */
+  | "m"
+  /** a factor: "×1.25" */
+  | "x"
+  /** a number with grouping: "1,183" */
+  | "number"
+  /** an id or a code: no grouping ("13910401") */
+  | "id"
+  /** plain text (a game text is translated) */
+  | "text";
+
+/** Variants of a value: the tier (1–5), the star (1–6) or the level (mods 1–17, buffs). */
+export type KbVariantKey = "tier" | "star" | "level";
+export type KbVariant = Partial<Record<KbVariantKey, number>>;
+
+/** Where a value or a text comes from: a table (cache key without "data/"), a row and a column. */
+export interface KbSource {
+  table: string;
+  row?: string;
+  column?: string;
+}
+
+/** What a loader gets: the tables of the data source (cache keys as in lib/data.ts). */
+export interface KbLoadContext {
+  getTable: GetTable;
+  /** Cache keys of the active data version with a prefix (e.g. the deviations' behaviour trees). */
+  keys(prefix: string): Promise<string[]>;
+  /** One evaluator per data version (shared by the loaders, it caches the logic trees). */
+  ev: BuffEvaluator;
+}
+
+/**
+ * A value of a field: a number (formatted by the field's format), a text, a game text, or a
+ * label of the UI ("enum:slot.helmet", "enum:permanent": translated by components/kb/labels.ts).
+ */
+export type KbFieldValue = number | string | { game: GameText } | null;
+
+export interface KbFieldDef<R> {
+  format: KbFormat;
+  /** The format of one record, if it differs (e.g. attributes: rates or plain numbers). */
+  formatOf?(r: R): KbFormat;
+  /** Variants the field depends on (the default of each: KbKindDef.defaults). */
+  variants?: KbVariantKey[];
+  get(r: R, v: Required<KbVariant>): KbFieldValue;
+  source?(r: R, v: Required<KbVariant>): KbSource;
+}
+
+/** A game text of an entity: a template with "{1}" placeholders and its values. */
+export interface KbTextValue {
+  text: GameText;
+  values: string[];
+  /** The placeholders start at "{0}" (deviation texts), not at "{1}". */
+  zeroBased?: boolean;
+}
+
+export interface KbTextDef<R> {
+  variants?: KbVariantKey[];
+  get(r: R, v: Required<KbVariant>): KbTextValue | null;
+  source?(r: R, v: Required<KbVariant>): KbSource;
+}
+
+/** A table of an entity: rows of a variant (e.g. the tiers) with field columns. */
+export interface KbTableDef<R> {
+  /** The variant of the rows. */
+  rows: KbVariantKey;
+  /** Field ids of the columns. */
+  columns: string[];
+  /** The values of the variant (e.g. the tiers that exist). */
+  values(r: R): number[];
+}
+
+/** One kind of entity: how its records are loaded and what they show. */
+export interface KbKindDef<R> {
+  kind: KbKind;
+  /** All records of the kind (language independent: names are game texts). */
+  load(ctx: KbLoadContext): Promise<R[]>;
+  id(r: R): string;
+  name(r: R): GameText;
+  /** A second line, e.g. the weapon type ("Assault Rifle"); also the filter of the list. */
+  type?(r: R): KbFieldValue;
+  /** Icon file names, best first. */
+  icons?(r: R): string[];
+  /** How icons are drawn: weapon pictures need a light frame, mod icons are white silhouettes. */
+  iconStyle?: "weapon" | "mod" | "plain";
+  /** Rarity number and its scale ("item": 1 fine … 4 legendary; "mod": 1 common … 5 legendary). */
+  quality?(r: R): number;
+  qualityScale?: "item" | "mod";
+  /** Default variants (e.g. the highest tier); a field's variant that is not given takes this. */
+  defaults?(r: R): Required<KbVariant>;
+  /** Ranges of the variants (shown as "Tier 1–5"). */
+  ranges?(r: R): Partial<Record<KbVariantKey, number[]>>;
+  fields: Record<string, KbFieldDef<R>>;
+  texts?: Record<string, KbTextDef<R>>;
+  tables?: Record<string, KbTableDef<R>>;
+  /** Fields of the stat block of the automatic page (and of the list columns: `list`). */
+  main: string[];
+  list?: string[];
+  /** Entities this one refers to (its trait buff, its set …). */
+  related?(r: R): KbRef[];
+  /** The rows of the game data the entity comes from. */
+  sources(r: R): KbSource[];
+}
+
+/** Any kind definition (the record type is private to the registry). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyKindDef = KbKindDef<any>;
+
+export type { GameText, Value, Translate };
