@@ -3,6 +3,7 @@
  * entries cut out of the game's resource archives). Used by the icon and snapshot tests.
  */
 import fs from "node:fs";
+import { crc32 } from "../src/lib/icons";
 
 export interface Item {
   path: string; // with backslashes, like the game
@@ -85,16 +86,30 @@ export function readTar(
   return out;
 }
 
-/** A resource archive (res_normal_pack_N.npk) with all icon entries of oh-icons.tar. */
-export function iconArchive(tar: string): Uint8Array {
+/**
+ * A resource archive (res_normal_pack_N.npk) with all icon entries of oh-icons.tar.
+ * `crc`: give every entry a checksum (CRC-32 of its stored bytes; the game's value is unknown but
+ * also follows the content), else 0. `replace`: entry path -> path of the entry whose data it gets
+ * (a changed icon).
+ */
+export function iconArchive(
+  tar: string,
+  {
+    crc = false,
+    replace,
+  }: { crc?: boolean; replace?: Map<string, string> } = {},
+): Uint8Array {
+  const files = readTar(tar);
   const items: Item[] = [];
-  for (const [p, e] of readTar(tar)) {
+  for (const [p, e0] of files) {
+    const e = files.get(replace?.get(p) ?? p) ?? e0;
     if (p.endsWith(".pvr") || p.endsWith(".pvr.meta"))
       items.push({
         path: p.replaceAll("/", "\\"),
         data: e.data,
         size: e.size,
         flags: e.flags,
+        crc: crc ? crc32([e.data]) : 0,
       });
   }
   return makeNpk(items);
