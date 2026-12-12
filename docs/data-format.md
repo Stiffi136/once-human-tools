@@ -389,11 +389,14 @@ functions with tests; `store.ts` applies it.
 
 ### Reading an update
 
-1. **Fingerprint** (size and date of the game files, see `extract.ts`): files that match the active
+1. **Fingerprint** (content based: per wanted entry the `crc` and size of the NPK index, the version
+   file and `EXTRACT_SCHEMA`, see `contentFingerprint` in `extract.ts`): files that match the active
    or the previous version are not read again; this keeps a switch to the older version in place.
    Files of a failed update are not tried again with the same app build (`failed.appBuild`); a new
    app build tries them again, because the fix may be in the app. "Try again" forces a new reading.
-2. **Extraction** in the worker as before: nothing is stored when it throws.
+2. **Extraction** in the worker: with a usable snapshot of the site only what differs from it is
+   unpacked ([data-snapshot.md](data-snapshot.md), "Incremental reading"), else everything; nothing
+   is stored when it throws.
 3. **Validation** (`validate.ts`, in the worker, before anything is stored), see below.
 4. **Saving** (`saveExtract`):
    - no critical problem: the slot that is not active is emptied (the old previous version is

@@ -10,7 +10,10 @@ app keeps the last working version and says so
 (see [Updates and fallback](docs/data-format.md#8-updates-and-fallback)). Until a visitor reads
 their own data, the site uses a built-in snapshot of the game data (the newer game version wins;
 see [data snapshot](docs/data-snapshot.md)). The repository's `main` branch holds no game data: the
-snapshot lives on the orphan branch `data-snapshot`.
+snapshot lives on the orphan branch `data-snapshot`. With it, reading the own game data is quicker:
+the app compares the archive indexes with the snapshot and unpacks only what changed ("Read
+everything again" reads all), and the data page shows what changed between the snapshot and the
+own data (values per weapon, mod, armor …, game texts old and new).
 
 Fan project. Not affiliated with Starry Studio or NetEase.
 
@@ -105,7 +108,9 @@ The data code in `app/src/lib/` has no framework dependency:
 | File | Purpose |
 |---|---|
 | `npk.ts`, `zstd.ts`, `marshal.ts`, `bindict.ts` | file formats |
-| `extract.ts`, `extract.worker.ts`, `run-extract.ts` | extraction in a web worker |
+| `extract.ts`, `extract.worker.ts`, `run-extract.ts` | extraction in a web worker; content fingerprint of the game files |
+| `extract-incremental.ts`, `tree-closure.ts` | incremental reading: only what differs from the site's snapshot is unpacked; the logic trees that data reaches |
+| `data-diff.ts`, `blob-source.ts`, `diff.worker.ts`, `run-diff.ts` | the changes between two data versions (data page) |
 | `store.ts` | IndexedDB cache with a fingerprint of the game files; two versions (active and previous) in two slots |
 | `snapshot-format.ts`, `snapshot.ts` | the data snapshot of the site: format, schema, lazy loading of its packs in the browser |
 | `source-choice.ts`, `data-source.ts` | own data or snapshot (the newer game version, or the visitor's choice); the backend of `data.ts` |

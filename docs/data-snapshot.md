@@ -20,8 +20,12 @@ Follow it exactly.
   when the app needs data that the snapshot does not hold yet (a new table, a new key prefix, a loader
   that reads more). Then build and commit the snapshot again. An app never reads a snapshot of another
   schema (section 6).
-- MUST: run `npx vitest run tests/snapshot.test.ts` after changes to the extraction, the loaders, the
-  key selection or the format. It checks that the snapshot gives the same values as the extraction.
+- MUST: run `npx vitest run tests/snapshot.test.ts tests/incremental.test.ts` after changes to the
+  extraction, the loaders, the key selection or the format. They check that the snapshot and the
+  incremental reading give the same values as the full extraction.
+- MUST: increase `EXTRACT_SCHEMA` (`app/src/lib/extract.ts`) when `extract` makes other items from the
+  same game files. It is part of the content fingerprint (stored own data is read again) and of the
+  manifest (an older snapshot is not used for the incremental reading); build the snapshot again.
 - The build MUST work without a snapshot (then the site has no fallback, as before).
 
 ## 2. Overview
@@ -37,7 +41,9 @@ Follow it exactly.
 | runtime | `app/src/lib/snapshot.ts` | manifest, index and packs in the browser (lazy, page and workers) |
 | choice | `app/src/lib/source-choice.ts` (pure), `app/src/lib/data-source.ts` | own data or snapshot; the backend of `data.ts` |
 | UI | `components/data-panel/` (`source-view.ts`), `components/common/data-notice.tsx`, `calculator.tsx` | source, version, date, switch, notices |
-| tests | `app/tests/snapshot.test.ts` | rule, schema, files, generator, roundtrip, simulation, icons |
+| incremental reading | `app/src/lib/extract-incremental.ts`, `app/src/lib/tree-closure.ts` | own game files: only what differs from the snapshot is unpacked (section 8) |
+| diff | `app/src/lib/data-diff.ts`, `blob-source.ts`, `diff.worker.ts`, `run-diff.ts`, `components/data-panel/diff-panel.tsx` | the changes between two data versions on the data page (section 9) |
+| tests | `app/tests/snapshot.test.ts`, `app/tests/incremental.test.ts` (fixtures: `game-fixtures.ts`) | rule, schema, files, generator, roundtrip, simulation, icons; incremental = full, fallbacks, fingerprint, diff |
 | deploy | `.github/workflows/deploy.yml` | checks out `data-snapshot` to `snapshot/` before the build |
 
 The blobs of the snapshot are the same bytes as in IndexedDB (bindict blobs, `.pyc` of the modules,
@@ -51,9 +57,9 @@ The snapshot folder (the root of the branch `data-snapshot`):
 
 | File | Content |
 |---|---|
-| `manifest.json` | `format`, `schema`, `id` (hash of the content), `createdAt`, `game` (svn, package type, fingerprint), `langs`, `counts`, `extracted`, `validation` (warnings), the files below with SHA-256 and sizes |
+| `manifest.json` | `format`, `schema`, `extractSchema` (`EXTRACT_SCHEMA` of `extract.ts`), `id` (hash of the content), `createdAt`, `game` (svn, package type, content fingerprint), `langs`, `counts`, `extracted`, `validation` (warnings), the files below with SHA-256 and sizes |
 | `index-<hash>.json.gz` | per pack: `[key, offset, length, hash]`; `hash` = first 16 hex digits of the SHA-256 of the blob |
-| `sources-<hash>.json.gz` | the source entries (section 8) |
+| `sources-<hash>.json.gz` | the source entries with their NPK checksums, the dictionaries, the reached buffs (section 8) |
 | `<pack>-<hash>.bin.gz` | the blobs of a pack, one after the other (gzip) |
 | `README.md` | a short note (not copied into the site) |
 
@@ -161,52 +167,92 @@ simulated with both (the same result without the time fields), the same files fr
 the icons with a resource archive made from `gamefiles/oh-icons.tar`. The build without a snapshot:
 `SNAPSHOT_DIR=/nonexistent BASE_PATH=/once-human-tools/ npm run build`.
 
-## 8. Phase 2 (planned): incremental reading and a diff
+`app/tests/incremental.test.ts` (about 90 s): incremental = full for the same files, an older state
+(snapshot of `script.npk` only) and a newer one, and a changed patch archive (`game-fixtures.ts`:
+the Kukri's Attack at tier 5 changed from 1,183 to 1,200 in place, a tree replaced by one that
+reaches trees outside the snapshot, a new tree); the fallbacks; the content fingerprint; the diff
+("Kukri · Attack (Tier 5 · ★1) 1,183 → 1,200", no difference for the same data, texts old/new).
+In the browser: `window.__ohRun(files, undefined, force, full)` on the data page with `?devtest`
+(`full`: the full extraction).
 
-The manifest points to `sources-<hash>.json.gz` (`SnapshotSources`). It records, for every entry that
-the extraction read (also the ones that are not in the snapshot):
+## 8. Incremental reading of the own game files
 
-- `entries`: `[archive, path, crc, size, zsize, flags, keys]`: the winning entry of the archives
-  (`Documents/patch.npk` over `Documents/script.npk` over `script.npk`), the fields of the NPK index,
-  and the cache keys made from it (`data/…`, `module/…` for data modules that are no bindict,
-  `translate/…`, `icon/…` for the `.pvr` and `.pvr.meta` entries of the resource archives);
-- `derived`: snapshot keys made from several entries (`texts/en` from `translate/translate_data_en*`);
-- `dicts`: offset, dictionary id and SHA-256 of the zstd dictionaries in `ONCE_HUMAN.exe`;
-- `files`: sizes, the SHA-256 of `package__npk__version__bin`, and `version` (svn, package type).
+With a usable snapshot the data page reads the visitor's game files incrementally
+(`extractIncremental`, called by `extract.worker.ts`; the progress shows the step "Compare" instead
+of "Dictionary"):
 
-The index has a content hash per snapshot key.
+1. Read the indexes of the three archives (`pickEntries`, the same as `extract`): the winning entry
+   of every wanted path (`Documents/patch.npk` over `Documents/script.npk` over `script.npk`).
+2. Compare each winner with the snapshot's source entry of the same path (`sources-*.json.gz`):
+   the same `crc` and size: same; else changed; no source entry: added; a source entry without a
+   winner: removed. `crc` is the checksum of the unpacked data in the NPK index: the same content
+   has the same value in every archive, other content another one (checked on 1,474 identical and
+   837 changed entries), so the comparison needs no unpacking. A path that now wins in another
+   archive is compared by its content, not by its archive.
+3. Same entries: their keys come from the snapshot (the same bytes). Changed and added entries are
+   unpacked, also the ones the snapshot does not hold.
+4. The trees that the changed data reaches: `closeTrees` (`tree-closure.ts`, the same code as the
+   generator) starts at the changed entries that the snapshot keeps (what the app reads) and at the
+   buffs that the snapshot's closure reached (`reachedBuffs`: a buff that gets another tree);
+   trees that are not in the result are unpacked.
+5. Texts: no change at all: the snapshot's merged texts (`texts/<lang>`); else all translation
+   tables of the languages are unpacked (the snapshot has only the texts it uses, they cannot be
+   merged with a changed file).
+6. Icons (with resource archives): the located icons whose `.pvr` and `.pvr.meta` entries are the
+   same come from the snapshot, the rest is unpacked.
+7. Validation as before (`validateExtract`); `gameTables` (the tables of the game files) replaces
+   the stored count for the check against the active version.
 
-What the NPK index gives (checked on game version 2464723): `crc` (the 6th field) is a checksum of
-the unpacked data. It is not a plain CRC32, but the same content has the same `crc` in every archive
-(1,474 of 1,474 identical entries of `script.npk` and `Documents/script.npk`), other content another
-one (837 of 837 changed entries; no two of 20,000 data entries share one). `zcrc` is a checksum of
-the stored bytes and changes with the compression (zstd with or without dictionary), so it is no
-content id. `sign` is a hash of the path (the same in every archive, not unique). Every entry has a
-path in the `NXFN` block.
+The result is the own data: the keys of the snapshot plus every changed or new entry, the reached
+trees and the texts. The calculator and the knowledge base get the same data as from a full
+extraction (`tests/incremental.test.ts`: every KB list and entity page in both languages, the game
+context, 871 mods and a build with weapon switches simulated, for the same files, an older and a
+newer state, and a changed patch archive). The table browser shows the tables of this data (the
+ones the app reads and the changed ones); "Read everything again" (data page) extracts fully.
+`meta.mode` is `"incremental"` or `"full"`; `meta.incremental` has the counts and the first 200
+changed, added and removed paths; `meta.fallback` says why a full reading happened.
 
-**Incremental reading** (`size` + `crc` per winning entry):
+Fallback to the full extraction (`FallbackReason`): `exe` (the dictionaries at the recorded offsets
+of `ONCE_HUMAN.exe` have another SHA-256, or no `crypto.subtle`), `extract-schema` (another
+`EXTRACT_SCHEMA` or other languages), `no-sources` (a snapshot of an older generator),
+`snapshot-error` (the snapshot cannot be loaded), `no-crc`, any other error, and the button "Read
+everything again" (`asked`).
 
-1. Read the indexes of the three archives (the `script.npk` index is 9 MB of 375 MB; about 0.15 s)
-   and `package__npk__version__bin`. With the resource archives: their indexes, as `locateIcons`
-   already does.
-2. Find the winning entry of every wanted path (as `extract.ts` does) and compare `archive`, `path`,
-   `size`, `crc` with `sources`. A path that now wins in another archive, a new path and a removed path
-   count as changed.
-3. Unpack only the changed entries. The dictionaries: read 256 KiB at the recorded offsets and
-   compare the SHA-256; scan the exe only when they differ (and only when a changed entry needs one).
-4. Take the rest from the snapshot (same bytes); merge the texts again when a `translate/` entry
-   changed (this needs the full translation tables of that language).
-5. Validate the merged set (the loaders, about 0.6 s; decode only the changed blobs) and store it.
-   Storing only the keys of the snapshot selection plus the changes would also shrink IndexedDB from
-   163 MB to about 50 MB.
+**Content fingerprint.** `contentFingerprint` (extract.ts) hashes `EXTRACT_SCHEMA`, the languages,
+the version file and, per wanted key, `crc` and size of the winning entry (the indexes, about
+10 MB, 0.15 s); the resource archives still count by number, size and date. `updateAction`
+(versions.ts) compares it as before: copied or touched files give "current", any changed entry or a
+new `EXTRACT_SCHEMA` reads again. Versions stored by an older app have the old fingerprint and are
+read again once.
 
-**Diff** on the data page: changed, new and removed source entries (from `sources`), and per snapshot
-key the content hash (own blobs: the same SHA-256 prefix); then per KB entity a diff of the values
-(`KbResolver.entity` with the snapshot and with the own data, field by field).
+**Times** (browser, local game files from a local server, Chromium; the snapshot already in the HTTP
+cache): full reading 5.2–5.4 s; incremental, no change 1.7–1.9 s; incremental with 2 changed and
+1 new entry 2.7–2.9 s (the translation tables are unpacked and validated); the check "current"
+0.16 s.
 
-Stumbling blocks: the overlay order (a patch entry can appear or go away; compare the winner, not one
-archive), modules that are no bindict (`data/x` becomes `module/x`), the merged texts (one changed file
-changes `texts/<lang>`), the selection depends on the app (a new loader needs keys that the snapshot
-lacks: increase the schema), the unknown `crc` algorithm (compare only index values, it cannot be
-computed from the bytes), the exe (a new build moves the dictionaries), and the 500+ resource archives
-(their indexes stay the main cost of the icons).
+Stumbling blocks: a game update almost always changes a translation file, so the texts are
+unpacked in nearly every real update; a new table that the app starts to read is no reason to keep
+it in an incremental reading (the app does not know it yet): increase `SNAPSHOT_SCHEMA` and build
+the snapshot again; the `crc` algorithm is unknown (only index values are compared); a new
+executable moves the dictionaries (fallback); the 500+ resource archives stay the main cost of the
+icons.
+
+## 9. Diff on the data page
+
+The section "Changes" of the data page compares two data versions: the snapshot and the own data
+when both exist, else the previous and the active own version (`diffPair`, the older one first;
+the same game version: the snapshot first). "Compare" runs `computeDiff` in `diff.worker.ts` (about
+6 s in the browser) and keeps the last result per language in IndexedDB (`kv` key `diff:<lang>`).
+
+- Per kind of the knowledge base: the new, changed and removed entities (`KbResolver` on both
+  versions, `blob-source.ts` reads the snapshot and any IndexedDB slot). An entity with the same
+  record (JSON with maps) and no changed text key is the same.
+- Per changed entity: every field at the default variant and every cell of its tables (e.g. each
+  tier), formatted by the registry (`KbResolver.value`), with the source; the game texts
+  (`KbResolver.text`, plain) as old and new; the name and a link to its KB page.
+- Game texts of the language: changed, new and removed keys (the snapshot holds only the texts it
+  uses: its missing keys are no removal, and own keys it lacks are not counted as new); at most
+  400 are listed.
+- UI: overview table (click: filter), search, area and change filters, 50 entities per page,
+  details per entity. Values are turquoise (`DATA_REF_CLASS`) with the source as a tooltip, the old
+  one struck through; the status badges keep their own colours. Texts: assets `diff` and `data`.
