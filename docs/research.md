@@ -61,8 +61,11 @@ No third-party extraction tool is used in this project.
   the game has an anti-cheat.
 - Game updates change the data. The web app reads the data again from the player's
   installation, so the tool itself does not need an update.
-- Legal: the NetEase terms probably forbid reverse engineering. This project does not
-  publish game data; each user reads their own installation.
+- Legal: the NetEase terms probably forbid reverse engineering. The repository holds no game
+  data on `main`; each user can read their own installation. The site ships a snapshot of the
+  game data that the app reads (tables, logic trees, the game texts it uses; branch
+  `data-snapshot`, see [data-snapshot.md](data-snapshot.md)) as a fallback: this is a decision of
+  the project owner and publishes that part of the game data.
 
 ## Existing databases (for cross-checks)
 

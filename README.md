@@ -3,11 +3,14 @@
 Tools for [Once Human](https://www.oncehuman.game/) players: a damage calculator that
 uses the real game data, a knowledge base, and a browser for the game tables.
 
-The game data is not shipped with this project. The web app reads it from your own
-game installation, directly in your browser: nothing is uploaded. When the game gets
-an update, the app reads the new data, so the tool stays current without changes. A game update that the app
-cannot read completely does not break it: the app keeps the last working version and says so
-(see [Updates and fallback](docs/data-format.md#8-updates-and-fallback)).
+The web app reads the game data from your own game installation, directly in your browser:
+nothing is uploaded. When the game gets an update, the app reads the new data, so the tool stays
+current without changes. A game update that the app cannot read completely does not break it: the
+app keeps the last working version and says so
+(see [Updates and fallback](docs/data-format.md#8-updates-and-fallback)). Until a visitor reads
+their own data, the site uses a built-in snapshot of the game data (the newer game version wins;
+see [data snapshot](docs/data-snapshot.md)). The repository's `main` branch holds no game data: the
+snapshot lives on the orphan branch `data-snapshot`.
 
 Fan project. Not affiliated with Starry Studio or NetEase.
 
@@ -18,8 +21,9 @@ Fan project. Not affiliated with Starry Studio or NetEase.
 | `app/` | Web app (Qwik + TypeScript, static site for GitHub Pages) |
 | `tools/` | Python reference tools: extract the game data to JSON |
 | `wasm/` | Build of the zstd decoder (`zstd.wasm`) from the official zstd source |
-| `docs/` | [Data format](docs/data-format.md), [research notes](docs/research.md), [knowledge base guide](docs/knowledge-base.md) |
+| `docs/` | [Data format](docs/data-format.md), [research notes](docs/research.md), [knowledge base guide](docs/knowledge-base.md), [data snapshot](docs/data-snapshot.md) |
 | `gamefiles/` | Local copy of game files for development (not in git) |
+| `snapshot/` | Worktree of the branch `data-snapshot`: the game data snapshot of the site (not on `main`) |
 
 ## Web app
 
@@ -37,7 +41,13 @@ npm test               # unit tests (the data test needs gamefiles/, see below)
 npm run i18n.extract   # update the translation files in app/i18n
 npm run kb:check       # check the knowledge base texts (with gamefiles/json: against the game data)
 npm run kb:find -- Kukri   # ids, fields and quote keys for knowledge base texts
+npm run snapshot:build     # game data snapshot from gamefiles/ into ../snapshot ($SNAPSHOT_DIR)
+npm run snapshot:update    # the same, committed on the branch data-snapshot (--push only when told)
 ```
+
+The build copies the snapshot from `$SNAPSHOT_DIR` (default `../snapshot`) to
+`dist/<base>/snapshot/`; without one the site has no built-in data. A build in another worktree
+sets `SNAPSHOT_DIR` to the snapshot worktree. See [data snapshot](docs/data-snapshot.md).
 
 Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 [qwik-speak](https://github.com/robisim74/qwik-speak) for i18n, Tailwind CSS v4 and the
@@ -97,10 +107,13 @@ The data code in `app/src/lib/` has no framework dependency:
 | `npk.ts`, `zstd.ts`, `marshal.ts`, `bindict.ts` | file formats |
 | `extract.ts`, `extract.worker.ts`, `run-extract.ts` | extraction in a web worker |
 | `store.ts` | IndexedDB cache with a fingerprint of the game files; two versions (active and previous) in two slots |
+| `snapshot-format.ts`, `snapshot.ts` | the data snapshot of the site: format, schema, lazy loading of its packs in the browser |
+| `source-choice.ts`, `data-source.ts` | own data or snapshot (the newer game version, or the visitor's choice); the backend of `data.ts` |
+| `game-texts.ts` | translation tables: keys of a language, merging, lookup |
 | `versions.ts` | which version becomes active after an update, switching, fallback notices (pure functions) |
 | `validate.ts` | checks freshly extracted data (decode all tables, run the loaders, minimum counts) before it is stored |
 | `folder.ts` | folder access (File System Access API or `webkitdirectory`) |
-| `data.ts` | `table(name)`, `translator(lang)`, `localize()`, `iconUrl(name)` for the UI |
+| `data.ts` | `table(name)`, `translator(lang)`, `localize()`, `iconUrl(name)` for the UI, from the data in use (own data or snapshot) |
 | `icons.ts` | weapon and mod icons from the resource archives (PVR/DXT5 to PNG) |
 | `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets, switch times; melee weapons |
 | `damage.ts` | damage model: hits, keyword damage, averages, burst and sustained DPS |
@@ -129,7 +142,7 @@ answers at once (see [research notes](docs/research.md#main-thread-and-worker)):
 
 | Main thread | Calculation worker (`components/calculator/calc.worker.ts`) |
 |---|---|
-| the build (a store), the panels with their texts and views (mods, armor, cradle, trait), the numbers of the formula for the build on screen (`computeBuild`: base values, damage per hit), saving to `localStorage` (in an idle moment) | its own copy of the game data (weapons, melee weapons, keywords and formula, mods, armor, cradle, logic trees), read once from IndexedDB per version and language; the simulation of the build on screen (with the search for the best plan of the switches and the random runs), builds A and B of the comparison (numbers and simulation), the last 24 simulations |
+| the build (a store), the panels with their texts and views (mods, armor, cradle, trait), the numbers of the formula for the build on screen (`computeBuild`: base values, damage per hit), saving to `localStorage` (in an idle moment) | its own copy of the game data (weapons, melee weapons, keywords and formula, mods, armor, cradle, logic trees), read once per version and language (from IndexedDB or the snapshot, the same source as the page); the simulation of the build on screen (with the search for the best plan of the switches and the random runs), builds A and B of the comparison (numbers and simulation), the last 24 simulations |
 
 The page sends the build as plain data (`calc-client.ts`); each request has a running number, and
 only the answer to the newest one of a channel (build on screen, B, A) counts. A newer build stops
@@ -141,7 +154,9 @@ check below; `calcPerf('setup')` sets up a build with a secondary and a melee we
 `calcPerf()` returns the times per input).
 
 Deployment: `.github/workflows/deploy.yml` builds and publishes the site on every push
-to `main` (repository settings: Pages, source "GitHub Actions").
+to `main` (repository settings: Pages, source "GitHub Actions"). It checks out the branch
+`data-snapshot` (when it exists) to `snapshot/`, so the site has the built-in data; after a new
+snapshot, start the workflow by hand (a push to `data-snapshot` does not).
 
 ## Qwik pitfalls in this project
 

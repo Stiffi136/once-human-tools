@@ -40,8 +40,11 @@ index: count x 28 bytes = 7 x u32: sign, offset, zsize, size, zcrc, crc, flags
 then:  "NXFN" + 12 bytes, then null-terminated file paths in index order
 ```
 
-All values are little endian. `sign` is a hash of the path. The CRC fields are not
-plain CRC32 and are not needed. The low 16 bits of `flags` select the compression:
+All values are little endian. `sign` is a hash of the path (the same in every archive, not
+unique). The CRC fields are not plain CRC32. `crc` is a checksum of the unpacked data: the same
+content has the same `crc` in every archive, other content another one; `zcrc` covers the stored
+bytes and changes with the compression. The extraction does not need them; the snapshot keeps
+`crc` to find changed entries from the index alone ([data-snapshot.md](data-snapshot.md), section 8). The low 16 bits of `flags` select the compression:
 
 | flags | Compression |
 |---|---|
@@ -362,7 +365,9 @@ the hide bonus: 0.16 / 0.25 / 0.33 / 0.40 for quality 1 to 4 (HP and Psi Intensi
 ## 8. Updates and fallback
 
 A game update must not break the app. The app keeps **two versions** of the data in the browser
-(IndexedDB `once-human-data`, version 3) and only uses a new one when it can work with it.
+(IndexedDB `once-human-data`, version 3) and only uses a new one when it can work with it. Besides,
+the site can ship a fixed version, the snapshot ([data-snapshot.md](data-snapshot.md)): without own
+data, or when it is the newer game version, `data.ts` reads the snapshot instead of the active slot.
 
 ### Versions and slots
 

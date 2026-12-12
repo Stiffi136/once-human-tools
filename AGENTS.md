@@ -9,8 +9,10 @@ Instructions for AI agents in this repository. Read the linked documents before 
   [docs/knowledge-base.md](docs/knowledge-base.md) (rules, syntax, templates, workflow, `npm run kb:find`,
   `npm run kb:check`).
 - Game data: research notes in [docs/research.md](docs/research.md), formats in
-  [docs/data-format.md](docs/data-format.md). Game data (`gamefiles/`) MUST NOT go into the repository or
-  the build.
+  [docs/data-format.md](docs/data-format.md). Game data (`gamefiles/`) MUST NOT go into `main` or
+  `app/public`. The only game data of the site is the snapshot on the orphan branch `data-snapshot`
+  (fallback data, made by `npm run snapshot:update`): follow [docs/data-snapshot.md](docs/data-snapshot.md)
+  (rules, format, update, `SNAPSHOT_DIR`, `SNAPSHOT_SCHEMA`). No push without an instruction.
 - Texts of the UI: `t("asset.key@@English")`, German in `app/i18n/de/<asset>.json`, then
   `npm run i18n.extract`. Params only as `key: variable`.
 - Before a commit, in `app/`: `npx tsc --noEmit -p .`, `npx eslint "src/**/*.ts*"`, `npx vitest run`;

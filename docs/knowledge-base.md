@@ -2,7 +2,8 @@
 
 The knowledge base (KB) of the web app lives at `/kb/` (English) and `/de/kb/` (German). Its texts
 are MDX files in `app/src/content/kb`. Values and game texts are never written into the text: the
-files hold placeholders (`<V>`, `<Quote>` …) that the browser fills from the visitor's own game data.
+files hold placeholders (`<V>`, `<Quote>` …) that the browser fills from the game data in use: the
+visitor's own game data or the snapshot of the site ([data snapshot](data-snapshot.md)).
 This guide is for AI agents that write or change KB texts or the KB code. Follow it exactly.
 
 ## 1. Rules
@@ -35,7 +36,9 @@ This guide is for AI agents that write or change KB texts or the KB code. Follow
   attributes of the components). `kb:check` fails on 4-digit numbers and snake_case names in the text.
 - MUST NOT: speculate without marking it. MUST NOT invent mechanics, ids, keys or translations.
 - MUST NOT: copy game data (tables, JSON, translated texts, icons) into the repository or the build.
-  `gamefiles/` stays local.
+  `gamefiles/` stays local. The only game data of the site is the snapshot of the branch
+  `data-snapshot`, made by its generator ([data snapshot](data-snapshot.md)); never by hand, never on
+  `main`.
 - MUST NOT: import anything in an MDX file. The components come from `app/src/components/kb/mdx.tsx`.
 - MUST NOT: use a `<Quote tkey>` (translation key) when `of`+`text` or `table`+`row`+`column` works.
 - Style: English texts in plain technical English (short sentences, active voice, simple tenses). German
@@ -430,7 +433,7 @@ key, `unit` = `combat_prototype_data` key of a unit that a throw item creates (`
 | `app/src/lib/kb/types.ts` | kinds, references, formats, the types of the registry |
 | `app/src/lib/kb/registry.ts` | per kind: loader (the calculator's loaders), fields, texts, tables, related, sources |
 | `app/src/lib/kb/resolve.ts` | `KbResolver`: values, quotes, entity pages, lists, search names as plain data |
-| `app/src/lib/kb/source.ts`, `source-idb.ts` | `KbDataSource`: the data source; now IndexedDB (the visitor's data) |
+| `app/src/lib/kb/source.ts`, `source-app.ts` | `KbDataSource`: the data source; in the browser the game data in use (own data in IndexedDB or the snapshot, `lib/data-source.ts`) |
 | `app/src/components/kb/` | components: `<V>`, `<Quote>` …, layouts (`kb-layouts.tsx`), entity page, list, start page, search, labels (`labels.ts`, asset `kb`) |
 | `app/src/content/kb/index.ts` | the MDX files as documents (frontmatter, title, entity) |
 | `app/src/routes/[...lang]/kb/` | routes: start page, `[kind]` (list and `?id=`), `[kind]/[slug]` (texts) |
@@ -458,8 +461,12 @@ section 4.2. A field returns a number (formatted by `format`), a text, `{ game: 
 `"enum:<key>"` (a UI label of `labels.ts`); `null` when the entity has no value.
 
 The data source: the components get the data only through `KbResolver` and `KB_SOURCE`
-(`components/kb/kb-client.ts`). A fixed snapshot for a demo implements `KbDataSource` (`info`, `getTable`,
-`keys`, `translator`) and replaces `KB_SOURCE`; the icons still come from `GameIcon` (IndexedDB).
+(`components/kb/kb-client.ts`) = `appDataSource` (`lib/kb/source-app.ts`). It reads through `data.ts`,
+like the calculator: the visitor's own data or the snapshot of the site, whichever is in use
+(`lib/data-source.ts`, [data snapshot](data-snapshot.md)); `info().origin` says which. The icons come
+from `GameIcon` (`iconUrl`, the same source). A new kind or field that reads data the snapshot does not
+hold yet needs a new snapshot (and a higher `SNAPSHOT_SCHEMA`); `npx vitest run tests/snapshot.test.ts`
+compares every KB page with the snapshot and with the full data.
 
 Qwik rules (README, "Qwik pitfalls"): a `component$` gets plain strings or copies as props, never an MDX
 document (`Content` cannot be serialized: pass `kind`/`slug`/`lang`). Links to `?id=` pages are plain
