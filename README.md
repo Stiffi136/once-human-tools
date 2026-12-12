@@ -1,7 +1,7 @@
 # Once Human Tools
 
 Tools for [Once Human](https://www.oncehuman.game/) players: a damage calculator that
-uses the real game data, and a browser for the game tables.
+uses the real game data, a knowledge base, and a browser for the game tables.
 
 The game data is not shipped with this project. The web app reads it from your own
 game installation, directly in your browser: nothing is uploaded. When the game gets
@@ -18,7 +18,7 @@ Fan project. Not affiliated with Starry Studio or NetEase.
 | `app/` | Web app (Qwik + TypeScript, static site for GitHub Pages) |
 | `tools/` | Python reference tools: extract the game data to JSON |
 | `wasm/` | Build of the zstd decoder (`zstd.wasm`) from the official zstd source |
-| `docs/` | [Data format](docs/data-format.md), [research notes](docs/research.md) |
+| `docs/` | [Data format](docs/data-format.md), [research notes](docs/research.md), [knowledge base guide](docs/knowledge-base.md) |
 | `gamefiles/` | Local copy of game files for development (not in git) |
 
 ## Web app
@@ -35,14 +35,23 @@ npm run dev            # development server
 npm run build          # static site in app/dist (BASE_PATH=/repo-name/ for GitHub Pages)
 npm test               # unit tests (the data test needs gamefiles/, see below)
 npm run i18n.extract   # update the translation files in app/i18n
+npm run kb:check       # check the knowledge base texts (with gamefiles/json: against the game data)
+npm run kb:find -- Kukri   # ids, fields and quote keys for knowledge base texts
 ```
 
 Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 [qwik-speak](https://github.com/robisim74/qwik-speak) for i18n, Tailwind CSS v4 and the
 [Qwik UI](https://qwikui.com/) styled kit (shadcn-style components in
-`app/src/components/ui`). Pages: calculator at `/`, game data at `/data/`; German at
-`/de/...`. The app is made for desktop screens (1024 px and wider): the game runs on a
+`app/src/components/ui`). Pages: calculator at `/`, knowledge base at `/kb/`, game data at `/data/`;
+German at `/de/...`. The app is made for desktop screens (1024 px and wider): the game runs on a
 desktop PC.
+
+The knowledge base (`/kb/`) has a page for every weapon, mod, armor part, set, buff, item and more,
+made in the browser from the visitor's game data (lists with search, a start page, a search over names
+and articles), and articles. Its texts are MDX files in `app/src/content/kb` (English and German) with
+placeholders for values and quotes of the game texts; without game data the text and structure stay
+readable. Writing texts and adding kinds: [knowledge base guide](docs/knowledge-base.md) (written for
+AI agents).
 
 The calculator page goes from left to right: weapons, mods, armor (with the hide of each
 part), cradle overrides, the combat deviation, food and drinks, the target and manual bonuses in the left column, the result in the right column (always in view).
@@ -110,6 +119,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `deviations.ts` | combat deviations: skill debuff by Skill Rating (behaviour trees `behavior_sco_me*`), own hits, traits, battle skill and ultimate (`behavior/player/*`, Activity Rating) |
 | `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
 | `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
+| `kb/` | knowledge base: registry of the kinds (loaders, fields, texts), resolver, data source (see [guide](docs/knowledge-base.md)) |
 | `builds.ts` | builds (with secondary and melee weapon, the plan of the switches and the combat deviation), saved builds and inventory (also melee weapons and deviations): data, `localStorage` (with migration), export / import |
 
 ### Main thread and worker

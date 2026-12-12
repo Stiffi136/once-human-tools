@@ -1,0 +1,409 @@
+# Knowledge base: guide for agents
+
+The knowledge base (KB) of the web app lives at `/kb/` (English) and `/de/kb/` (German). Its texts
+are MDX files in `app/src/content/kb`. Values and game texts are never written into the text: the
+files hold placeholders (`<V>`, `<Quote>` …) that the browser fills from the visitor's own game data.
+This guide is for AI agents that write or change KB texts or the KB code. Follow it exactly.
+
+## 1. Rules
+
+- MUST: put every number from the game data into a placeholder (`<V>`, `<Stat>`, `<StatTable>`). MUST NOT
+  type a value of the game data into the text ("30 %", "10 s", "1,183").
+- MUST: quote the game's own text with `<Quote>` when a statement depends on it. MUST NOT copy or
+  translate a game text by hand.
+- MUST: refer to entities by stable ids (`weapon:13910401`), never by name. Names come from the data
+  (`<EntityLink>`).
+- MUST: write every text twice, `<slug>.en.mdx` and `<slug>.de.mdx`, with the same placeholders (same
+  components, same `of`, `field`, `text`, `table`, `row`, `column`, `tkey`, variants and `format`; the
+  order and the prose may differ). `entity` and `related` in the frontmatter MUST be the same.
+- MUST: run `npm run kb:check` and `npx vitest run tests/kb.test.ts` in `app/` before a commit. Both
+  MUST be green.
+- MUST: mark every statement that the game data does not prove with `<Callout kind="assumption">`. Name
+  the source of other statements (game text, table, research notes in `docs/research.md`).
+- MUST NOT: speculate without marking it. MUST NOT invent mechanics, ids, keys or translations.
+- MUST NOT: copy game data (tables, JSON, translated texts, icons) into the repository or the build.
+  `gamefiles/` stays local.
+- MUST NOT: import anything in an MDX file. The components come from `app/src/components/kb/mdx.tsx`.
+- MUST NOT: use a `<Quote tkey>` (translation key) when `of`+`text` or `table`+`row`+`column` works.
+- Style: English texts in plain technical English (short sentences, active voice, simple tenses). German
+  texts in the same plain style, "du" form. An entity text: 150–400 words. An article: 300–900 words.
+  Headings `##` and `###` only (the page has the title). No emojis.
+
+## 2. Workflow
+
+1. Find the data. `cd app && npm run kb:find -- <word>` lists the entities whose English or German name
+   contains the word, with their reference, fields and values, texts and tables. Add `--kind <kind>` to
+   narrow, `--cells` for game texts in the translation tables and the table cells that use them. See
+   section 6.
+2. Write the values only as placeholders (section 4). Check the default variant (tier, star, level) of
+   each value; set it when the text needs another one.
+3. Back statements with quotes (`<Quote>`) or sources (`<Sources>`, research notes). Mark assumptions.
+4. Write the English and the German file with identical placeholders (templates: section 5).
+5. Run in `app/`: `npm run kb:check`, `npx vitest run tests/kb.test.ts`. Fix every error (section 7).
+   For new components or routes also run `npx tsc --noEmit -p .`, `npx eslint "src/**/*.ts*"`,
+   `npx vitest run` and the build.
+6. Commit with an English message ("KB: Kukri page"). Do not push unless told.
+
+## 3. Files, addresses, frontmatter
+
+| File | Page | Use |
+|---|---|---|
+| `app/src/content/kb/articles/<slug>.<lang>.mdx` | `/kb/articles/<slug>/` | topic article (mechanics, formulas) |
+| `app/src/content/kb/<kind>/<slug>.<lang>.mdx` | `/kb/<kind>/<slug>/`; `/kb/<kind>/?id=<id>` shows it too | text of an entity page (below the values) |
+| — | `/kb/<kind>/?id=<id>` | automatic page of every entity (no file needed) |
+| — | `/kb/<kind>/`, `/kb/` | list of a kind, start page |
+
+`<slug>`: lower case letters, digits, `-` (the English name: `kukri`, `ferocious-charge`). `<lang>`:
+`en` or `de`. A new file is a new static page at the next build.
+
+Frontmatter (YAML):
+
+| Key | Required | Value |
+|---|---|---|
+| `title` | yes | page title (in the language of the file) |
+| `summary` | yes (warning) | one sentence for lists and the page description |
+| `entity` | entity texts only | `<kind>:<id>`; the kind MUST be the folder |
+| `tags` | no | list of words, e.g. `[melee, kill effects]` |
+| `related` | no | list of references, shown beside the article, e.g. `[buff:590002400, item:30152190]` |
+
+## 4. Syntax reference
+
+References: `<kind>:<id>`. Kinds: `weapon`, `mod`, `armor`, `set`, `calibration`, `buff`, `food`, `hide`,
+`deviation`, `item`, `attr`, `formula`, `param`. Numbers in attributes use braces: `tier={5}`.
+
+| Component | Attributes | Shows |
+|---|---|---|
+| `<V of field [tier] [star] [level] [format] />` | `of` reference, `field` (section 4.2) | a value in the line: `1,183` |
+| `<Stat of field [tier] [star] [level] [format] [label] />` | as `<V>`; `label` replaces the field name | a small card with name and value |
+| `<StatTable of fields="a, b" [tier] [star] [level] />` | fields as a comma list | name/value list |
+| `<StatTable of table="tiers" />` | a table of the kind (section 4.2) | rows per tier, star or level |
+| `<Quote of text [tier] [star] [level] [inline] [bullets] />` | a text of the kind (section 4.2) | the game text, its highlights and source |
+| `<Quote table row column [inline] />` | table without `data/` (`item_data`, `buff/buff_data`), row key, column | a game text from a table cell; `desc_value` of the row fills `{1}` … |
+| `<Quote tkey="<Chinese source text>" />` | key of `translate_data_<lang>` | last resort: keys change with updates (kb:check warns) |
+| `<EntityLink of [icon={false}]>fallback</EntityLink>` | children: text without game data | icon and current name, link to the entity page |
+| `<Callout [kind] [title]>…</Callout>` | `kind`: `note` (default), `tip`, `warning`, `assumption` | a box; `assumption` for unproven statements |
+| `<Sources of="ref ref …">[more text]</Sources>` | references, space or comma separated | the tables and rows of the entities |
+| `[text](/kb/articles/x/)` | a path that starts with `/` | link in the page language, with the base path |
+
+Formats (`format`): `pct` (0.15 → `15 %`), `pct100` (15 → `15 %`), `s`, `m`, `x` (`×1.25`), `number`
+(`1,183`), `id` (no grouping), `text`. Default: the format of the field. Buff values (`value1` …) are
+already in percent when the text shows percent: use `format="pct100"`.
+
+Variants: `tier` (1–5), `star` (1–6), `level` (mod level 1–17, buff level, deviation Skill Rating 1–5).
+A field uses only the variants listed for it; a variant that is not given takes the default of the
+entity (weapons and armor: highest tier, star 1; mods: highest level; buffs: first level; deviations:
+rating 5). The tooltip of a value names its variant and source.
+
+States (no setting needed): while the data loads a grey bar; without game data `—` (and a banner with
+"Load game data"); an id that is not in the data `—` with the badge "not in your data"; a wrong field
+`?field` in red.
+
+### 4.2 Fields, texts and tables of the registry
+
+Source: `app/src/lib/kb/registry.ts`. `kb:find` prints the values of one entity.
+
+#### `weapon`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `attack` | number | tier, star | Attack per bullet or hit (tier × star factor), rounded |
+| `attackRatio` | x | star | damage factor of the star |
+| `critRate` | pct | star | crit rate of the star |
+| `critDmg` | pct | star | crit DMG of the star |
+| `weakspotDmg` | pct | star | weakspot DMG of the star |
+| `calibrationSlots` | number | star | calibration slots (guns) |
+| `rpm` | number | — | fire rate (guns) |
+| `magazine` | number | — | magazine (guns) |
+| `reload` | s | — | reload time (guns) |
+| `range` | m | — | range (guns) |
+| `pellets` | number | — | pellets per shot (guns) |
+| `falloffFull` | m | — | full damage up to (guns) |
+| `falloffMin` | m | — | minimum damage from (guns) |
+| `falloffFactor` | pct | — | damage factor at the minimum (guns) |
+| `heavyRate` | x | — | heavy attack factor (melee) |
+| `comboRates` | text | — | light combo factors (melee) |
+| `speed` | text | — | attack speed text (melee) |
+| `reach` | text | — | reach text (melee) |
+| `equipTime` | s | — | draw time in a switch |
+| `unequipTime` | s | — | holster time in a switch |
+| `trait` | text | — | trait name (name of the trait buff) |
+| `type` | text | — | weapon type |
+
+Texts: `trait`, `flavor`.
+Tables: `tiers`, `stars`.
+
+#### `mod`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `slot` | text | — | slot (UI label) |
+| `frame` | text | — | variant name (<Wild> …) |
+| `coreLevel` | number | level | core effect level (1–5) at a mod level |
+| `maxLevel` | number | — | highest mod level |
+| `item` | id | — | item number |
+
+Texts: `core` (level), `shiny`, `sub1` (level), `sub2` (level), `sub3` (level), `sub4` (level).
+
+#### `armor`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `slot` | text | — | slot (UI label) |
+| `set` | text | — | set name |
+| `hp` | number | tier, star | HP |
+| `psi` | number | tier, star | Psi Intensity |
+| `skill` | text | — | name of the unique effect |
+
+Texts: `skill`.
+Tables: `tiers`.
+
+#### `set`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `pieces` | number | — | number of parts |
+
+Texts: `bonus1`, `bonus2`, `bonus3`, `bonus4`.
+
+#### `calibration`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `style` | text | — | style name |
+| `attackMin` | pct | — | Attack roll from |
+| `attackMax` | pct | — | Attack roll up to |
+| `subs` | number | — | sub-attributes in the pool |
+| `seasonal` | text | — | seasonal (UI label) |
+
+Texts: `style`.
+
+#### `buff`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `duration` | s | — | life_time (or UI label permanent) |
+| `maxStacks` | number | — | max. stacks |
+| `levels` | number | — | number of levels |
+| `type` | text | — | buff type text |
+| `value1` | number | level | display value {1} of the description |
+| `value2` | number | level | display value {2} |
+| `value3` | number | level | display value {3} |
+| `value4` | number | level | display value {4} |
+| `value5` | number | level | display value {5} |
+
+Texts: `desc` (level).
+
+#### `food`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `kind` | text | — | food or drink (UI label) |
+| `duration` | s | — | buff duration |
+| `effect` | text | — | name of the buff |
+
+Texts: `effect`.
+
+#### `hide`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `statBonus` | pct | — | HP and Psi Intensity bonus on the part |
+
+Texts: `helmet`, `mask`, `top`, `gloves`, `bottoms`, `shoes`.
+
+#### `deviation`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `skill` | text | — | name of the automatic attack |
+| `control` | text | — | name of the control skill |
+| `powerRegen` | number | — | Deviant Power per second |
+
+Texts: `skill` (level), `control`, `battle` (level), `ultimate` (level).
+
+#### `item`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `type` | text | — | item type text |
+| `weight` | number | — | weight |
+| `stack` | number | — | stack size |
+| `durability` | number | — | durability |
+
+Texts: `desc`, `source`.
+
+#### `attr`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `min` | pct or number | — | min_val |
+| `max` | pct or number | — | max_val |
+| `init` | pct or number | — | init_val |
+| `attrId` | id | — | attr_id (E01 …) |
+| `key` | id | — | attribute key |
+
+#### `formula`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `version` | id | — | version of the module |
+| `leaves` | number | — | inputs |
+| `attackerLeaves` | number | — | inputs of the attacker |
+| `targetLeaves` | number | — | inputs of the target |
+| `exprs` | number | — | expressions |
+| `targets` | number | — | named results |
+
+#### `param`
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `value` | number | — | value (number, text or game text) |
+
+## 5. Templates
+
+Entity text, `app/src/content/kb/weapon/<slug>.en.mdx`:
+
+```mdx
+---
+title: <English name>
+summary: <One sentence: what the page explains.>
+entity: weapon:<id>
+tags: [<tag>]
+related: [buff:<id>]
+---
+
+## <Trait name>
+
+The <name> has the trait <EntityLink of="buff:<id>"><trait name></EntityLink>. The game describes it like this:
+
+<Quote of="weapon:<id>" text="trait" />
+
+At tier <n> its Attack is <V of="weapon:<id>" field="attack" tier={<n>} />.
+
+<Callout kind="assumption">
+<What the data does not prove, and why you think it.>
+</Callout>
+
+<Sources of="weapon:<id> buff:<id>" />
+```
+
+Entity text, `app/src/content/kb/weapon/<slug>.de.mdx` (same placeholders):
+
+```mdx
+---
+title: <deutscher Name>
+summary: <Ein Satz: was die Seite erklärt.>
+entity: weapon:<id>
+tags: [<Stichwort>]
+related: [buff:<id>]
+---
+
+## <Name der Eigenschaft>
+
+Der <Name> hat die Eigenschaft <EntityLink of="buff:<id>"><Name der Eigenschaft></EntityLink>. Das Spiel beschreibt sie so:
+
+<Quote of="weapon:<id>" text="trait" />
+
+Auf Stufe <n> ist sein Angriff <V of="weapon:<id>" field="attack" tier={<n>} />.
+
+<Callout kind="assumption">
+<Was die Daten nicht belegen, und warum du es annimmst.>
+</Callout>
+
+<Sources of="weapon:<id> buff:<id>" />
+```
+
+Article, `app/src/content/kb/articles/<slug>.en.mdx` (German file: same structure and placeholders):
+
+```mdx
+---
+title: <Title>
+summary: <One sentence.>
+tags: [mechanics]
+related: [formula:damage, attr:crit_rate]
+---
+
+<Intro: what the mechanic is, with values: <V of="formula:damage" field="version" />.>
+
+## <Section>
+
+<Statement.> <Quote table="char_property_data" row="crit_rate" column="attr_chs_name" inline />
+
+| Attribute | Maximum |
+|---|---|
+| <EntityLink of="attr:crit_rate" icon={false}>crit_rate</EntityLink> | <V of="attr:crit_rate" field="max" /> |
+
+<Sources of="formula:damage attr:crit_rate" />
+```
+
+Examples in the repository: `weapon/kukri`, `mod/ferocious-charge`, `articles/damage-formula`.
+
+## 6. Finding ids, fields and quote keys
+
+All commands run in `app/` and need `gamefiles/json` (README, "Python tools").
+
+| Goal | Command |
+|---|---|
+| entity by name (EN or DE) or id, with fields, values, texts, tables, related, sources | `npm run kb:find -- Kukri` |
+| only one kind | `npm run kb:find -- "Ferocious Charge" --kind mod` |
+| more results | `npm run kb:find -- ice --limit 30` |
+| game texts with a word and the table cells that use them (for `<Quote table row column>`) | `npm run kb:find -- "Last-hit" --cells` |
+| a table row by hand | `python3 -c "import json;print(json.load(open('../gamefiles/json/game_common/data/item_data.json'))['30152190'])"` |
+| research notes on a mechanic (ids, trees) | `grep -n "Wilderness Hunter" ../docs/research.md` |
+
+Ids: `weapon` = blueprint (`gun_blueprint_data`), `mod` = mod code (`new_mod_property_data`), `armor` =
+item of the first tier, `set` = `suit_data` key, `buff` = buff id (`buff_level_data`), `item` = `item_data`
+key, `food` and `calibration` = item number, `hide` = item number, `deviation` =
+`deviation_combat_config_data` key, `attr` = `char_property_data` key (`crit_rate`), `formula` = `damage`,
+`param` = key of `global_params_data`.
+
+## 7. Errors and missing data
+
+| Situation | What to do |
+|---|---|
+| `kb:check` "id not in the game data" | Check the id with `kb:find`. If the game removed it, remove the placeholder or the page, and say so in the commit message. MUST NOT keep a value from memory. |
+| `kb:check` "has no field / text / table" | Use a field of section 4.2. If the value exists in the data but not in the registry, add the field (section 8); do not hard-code the value. |
+| `kb:check` "no value in the game data" | The entity has no value for the field (a melee weapon has no magazine). Remove the placeholder or use another field. |
+| `kb:check` "placeholder … missing or different" | Make the EN and DE files use the same placeholders. |
+| `kb:check` "has no German translation" | The game has no German text for this quote. Quote another cell, or keep the quote and add a `<Callout kind="note">`. |
+| a fact that is not in the data (animation times, server logic) | Write it only with a source (research notes, test in the game) and inside `<Callout kind="assumption">`. |
+| no `gamefiles/json` | `kb:check` runs only the structure checks. Say in the report that the data checks did not run. MUST NOT guess ids. |
+| a game text looks broken (letters missing after a colour mark, e.g. "create  large ice cube") | Known parser limit of `lib/rich-text.ts` (colour codes followed by a–f). Do not quote this text; report it. |
+
+## 8. Code: how the KB works
+
+| Path | Content |
+|---|---|
+| `app/src/lib/kb/types.ts` | kinds, references, formats, the types of the registry |
+| `app/src/lib/kb/registry.ts` | per kind: loader (the calculator's loaders), fields, texts, tables, related, sources |
+| `app/src/lib/kb/resolve.ts` | `KbResolver`: values, quotes, entity pages, lists, search names as plain data |
+| `app/src/lib/kb/source.ts`, `source-idb.ts` | `KbDataSource`: the data source; now IndexedDB (the visitor's data) |
+| `app/src/components/kb/` | components: `<V>`, `<Quote>` …, layouts (`kb-layouts.tsx`), entity page, list, start page, search, labels (`labels.ts`, asset `kb`) |
+| `app/src/content/kb/index.ts` | the MDX files as documents (frontmatter, title, entity) |
+| `app/src/routes/[...lang]/kb/` | routes: start page, `[kind]` (list and `?id=`), `[kind]/[slug]` (texts) |
+| `app/scripts/kb/` | `kb:check` (`check.ts`, `scan.ts`), `kb:find`, the Node data source (gamefiles/json) |
+| `app/tests/kb.test.ts` | tests; the data tests skip without `gamefiles/json` |
+
+A new kind:
+
+1. Add the id to `KB_KINDS` in `lib/kb/types.ts`.
+2. Add a `KbKindDef` to `KB_REGISTRY` in `lib/kb/registry.ts`: `load` (reuse a loader of `lib/`),
+   `id`, `name`, optional `type`, `icons`, `iconStyle`, `quality`, `defaults`, `ranges`; `fields` (each
+   with `format`, `variants`, `get`, `source`), `texts`, `tables`, `main` (fields of the page), `list`
+   (columns of the list), `related`, `sources`.
+3. Add the names to `components/kb/labels.ts` (kind, kinds, kindInfo, new field and text names) and the
+   kind to a group in `KB_GROUPS` (`components/kb/kb-home.tsx`).
+4. `npm run i18n.extract`, then the German texts in `app/i18n/de/kb.json`.
+5. Update the tables of this guide (section 4.2), run `npx vitest run tests/kb.test.ts` and the build.
+
+A new field: add it to `fields` of the kind (with a label in `labels.ts` if the name is new) and to
+section 4.2. A field returns a number (formatted by `format`), a text, `{ game: <game text> }`, or
+`"enum:<key>"` (a UI label of `labels.ts`); `null` when the entity has no value.
+
+The data source: the components get the data only through `KbResolver` and `KB_SOURCE`
+(`components/kb/kb-client.ts`). A fixed snapshot for a demo implements `KbDataSource` (`info`, `getTable`,
+`keys`, `translator`) and replaces `KB_SOURCE`; the icons still come from `GameIcon` (IndexedDB).
+
+Qwik rules (README, "Qwik pitfalls"): a `component$` gets plain strings or copies as props, never an MDX
+document (`Content` cannot be serialized: pass `kind`/`slug`/`lang`). Links to `?id=` pages are plain
+links (`KbLink`): Qwik City drops the query of a client-side navigation to a static page.

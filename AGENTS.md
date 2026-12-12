@@ -1,0 +1,18 @@
+# Agents
+
+Instructions for AI agents in this repository. Read the linked documents before you change their area.
+
+- Overview, commands, stack, browser checks: [README.md](README.md). The repository is in English.
+- Qwik rule for props of child components (lint rule `local/no-member-prop-to-component`):
+  [README, "Qwik pitfalls in this project"](README.md#qwik-pitfalls-in-this-project).
+- Knowledge base texts (`app/src/content/kb`, MDX with placeholders) and KB code: follow
+  [docs/knowledge-base.md](docs/knowledge-base.md) (rules, syntax, templates, workflow, `npm run kb:find`,
+  `npm run kb:check`).
+- Game data: research notes in [docs/research.md](docs/research.md), formats in
+  [docs/data-format.md](docs/data-format.md). Game data (`gamefiles/`) MUST NOT go into the repository or
+  the build.
+- Texts of the UI: `t("asset.key@@English")`, German in `app/i18n/de/<asset>.json`, then
+  `npm run i18n.extract`. Params only as `key: variable`.
+- Before a commit, in `app/`: `npx tsc --noEmit -p .`, `npx eslint "src/**/*.ts*"`, `npx vitest run`;
+  for KB texts also `npm run kb:check`. Run prettier only on the files you changed.
+- Browser checks: own port (never 5174), no test files under `app/public`.
