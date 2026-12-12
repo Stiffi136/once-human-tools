@@ -174,3 +174,64 @@
     display: none;
   }
 }
+
+/*
+ * Text of the knowledge base (MDX in src/content/kb): headings, paragraphs, lists, tables.
+ * Only direct children (the Markdown): the components in the text (<Quote>, <Callout>, <StatTable> …)
+ * bring their own style.
+ */
+@layer components {
+  .kb-prose {
+    @apply text-foreground/90 text-sm leading-relaxed;
+  }
+  .kb-prose > :first-child {
+    @apply mt-0;
+  }
+  .kb-prose > h1 {
+    @apply mt-6 mb-3 text-lg font-semibold tracking-tight;
+  }
+  .kb-prose > h2 {
+    @apply border-primary mt-6 mb-2 border-l-2 pl-2 text-base font-semibold tracking-tight;
+  }
+  .kb-prose > h3 {
+    @apply mt-5 mb-1.5 text-sm font-semibold;
+  }
+  .kb-prose > p {
+    @apply my-2.5 max-w-[75ch] text-pretty;
+  }
+  .kb-prose > ul,
+  .kb-prose > ol {
+    @apply my-2.5 max-w-[75ch] pl-5;
+  }
+  .kb-prose > ul {
+    @apply list-disc;
+  }
+  .kb-prose > ol {
+    @apply list-decimal;
+  }
+  .kb-prose > ul > li,
+  .kb-prose > ol > li {
+    @apply my-1;
+  }
+  .kb-prose strong {
+    @apply text-foreground font-semibold;
+  }
+  .kb-prose > .table-wrapper {
+    @apply my-4 overflow-x-auto rounded-md border;
+  }
+  .kb-prose > .table-wrapper > table {
+    @apply w-full text-sm;
+  }
+  .kb-prose > .table-wrapper th {
+    @apply bg-muted/40 text-muted-foreground px-3 py-1.5 text-left text-xs font-medium;
+  }
+  .kb-prose > .table-wrapper td {
+    @apply border-t px-3 py-1.5;
+  }
+  .kb-prose > pre {
+    @apply bg-background my-3 overflow-x-auto rounded-md border p-3 text-xs;
+  }
+  .kb-prose > pre code {
+    @apply bg-transparent p-0;
+  }
+}

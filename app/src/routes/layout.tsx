@@ -1,9 +1,9 @@
-import { component$, Slot } from "@builder.io/qwik";
+import { component$, Slot, useSignal, useVisibleTask$ } from "@builder.io/qwik";
 import { Link, useLocation } from "@builder.io/qwik-city";
 import { cn } from "@qwik-ui/utils";
-import { LuCalculator, LuDatabase } from "@qwikest/icons/lucide";
-import { inlineTranslate, localizePath, useSpeakLocale } from "qwik-speak";
-import { routePath } from "../speak-config";
+import { LuBookOpen, LuCalculator, LuDatabase } from "@qwikest/icons/lucide";
+import { inlineTranslate, useSpeakLocale } from "qwik-speak";
+import { langPath, routePath } from "../speak-config";
 
 const LANG_NAMES: Record<string, string> = { en: "English", de: "Deutsch" };
 
@@ -11,10 +11,22 @@ export default component$(() => {
   const t = inlineTranslate();
   const loc = useLocation();
   const locale = useSpeakLocale();
-  const getPath = localizePath();
   const calcPath = routePath(locale.lang, "/");
   const dataPath = routePath(locale.lang, "/data/");
+  const kbPath = routePath(locale.lang, "/kb/");
   const here = loc.url.pathname;
+  // the query of a static page (e.g. /kb/weapon/?id=…) is only known in the browser: keep it in the language links
+  const search = useSignal("");
+  // eslint-disable-next-line qwik/no-use-visible-task -- reads window.location
+  useVisibleTask$(
+    ({ track }) => {
+      track(() => loc.url.href);
+      search.value = window.location.search.includes("id=")
+        ? window.location.search
+        : "";
+    },
+    { strategy: "document-ready" },
+  );
   const navClass = (active: boolean) =>
     cn(
       "flex h-full items-center gap-2 border-b-2 px-1 text-sm transition-colors",
@@ -43,6 +55,10 @@ export default component$(() => {
               <LuCalculator class="size-4" />
               {t("app.navCalculator@@Calculator")}
             </Link>
+            <Link href={kbPath} class={navClass(here.startsWith(kbPath))}>
+              <LuBookOpen class="size-4" />
+              {t("app.navKb@@Knowledge base")}
+            </Link>
             <Link href={dataPath} class={navClass(here === dataPath)}>
               <LuDatabase class="size-4" />
               {t("app.navData@@Game data")}
@@ -56,7 +72,7 @@ export default component$(() => {
               // a full page load is needed to change the language
               <a
                 key={lang}
-                href={getPath(here, lang)}
+                href={langPath(here, lang) + search.value}
                 hreflang={lang}
                 aria-current={locale.lang === lang ? "true" : undefined}
                 class={cn(

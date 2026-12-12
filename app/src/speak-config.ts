@@ -18,6 +18,7 @@ export const config: SpeakConfig = {
     "calib",
     "food",
     "datastatus",
+    "kb",
   ],
   // translations with dynamic keys
   runtimeAssets: [],
@@ -33,3 +34,21 @@ export const gameLang = (lang: string): string => (lang === "de" ? "de" : "en");
  */
 export const routePath = (lang: string, route: string): string =>
   `${basePath}${lang === config.defaultLocale.lang ? "" : `/${lang}`}${route}`;
+
+/**
+ * The same page in another language: "/base/de/kb/" -> ("en") "/base/kb/". qwik-speak's
+ * localizePath loses the base path after a client-side navigation (its config is serialized without
+ * basePath), so the language links use this.
+ */
+export function langPath(pathname: string, lang: string): string {
+  let p =
+    basePath && pathname.startsWith(basePath + "/")
+      ? pathname.slice(basePath.length)
+      : pathname;
+  for (const l of config.supportedLocales) {
+    if (l.lang === config.defaultLocale.lang) continue;
+    if (p === `/${l.lang}` || p.startsWith(`/${l.lang}/`))
+      p = p.slice(l.lang.length + 1) || "/";
+  }
+  return routePath(lang, p);
+}

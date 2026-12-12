@@ -22,7 +22,14 @@ export default defineConfig((): UserConfig => {
     // id of this build: a game update that failed is read again after an app update (lib/app-build.ts)
     define: { __OH_BUILD__: JSON.stringify(Date.now().toString(36)) },
     plugins: [
-      qwikCity(),
+      // MDX of the knowledge base (src/content/kb): headings keep their ids, no anchor icons
+      qwikCity({
+        mdxPlugins: {
+          remarkGfm: true,
+          rehypeSyntaxHighlight: true,
+          rehypeAutolinkHeadings: false,
+        },
+      }),
       qwikVite(),
       qwikSpeakInline({
         supportedLangs: ["en", "de"],
