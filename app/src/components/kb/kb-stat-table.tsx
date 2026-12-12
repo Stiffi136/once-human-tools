@@ -44,7 +44,11 @@ export const StatListView = (props: {
               <span class="text-muted-foreground/70 ml-1.5 text-xs">{vs}</span>
             )}
           </dt>
-          <dd class={cn("text-right", DATA_REF_CLASS)} data-kb-field={f}>
+          <dd
+            class={cn("text-right", s?.source && DATA_REF_CLASS)}
+            title={sourceText(s?.source)}
+            data-kb-field={f}
+          >
             {props.L.shown(s)}
           </dd>
         </div>
@@ -80,7 +84,14 @@ export const StatTableView = (props: {
               {props.L.variant(props.kind, props.table.rows, row.value)}
             </td>
             {row.cells.map((c, i) => (
-              <td key={i} class={cn("px-3 py-1.5 text-right", DATA_REF_CLASS)}>
+              <td
+                key={i}
+                class={cn(
+                  "px-3 py-1.5 text-right",
+                  c?.source && DATA_REF_CLASS,
+                )}
+                title={sourceText(c?.source)}
+              >
                 {props.L.shown(c)}
               </td>
             ))}

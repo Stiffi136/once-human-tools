@@ -4,8 +4,9 @@
 import type { RichTone } from "../../lib/rich-text";
 
 /**
- * A value read from the game data: <V>, <Stat>, stat tables, the numbers of a game text.
- * Turquoise means only this.
+ * A value from the game data: <V>, <Stat>, stat tables, list cells (in the KB each with its
+ * source as a tooltip: table, row, column) and the effect values of the calculator (calculated
+ * from the game data). Turquoise means only this; there is no green variant.
  */
 export const DATA_REF_CLASS = "font-medium text-data-ref tabular-nums";
 
@@ -15,3 +16,15 @@ export const GAME_HIGHLIGHT_CLASS: Record<RichTone, string> = {
   warn: "font-medium text-game-highlight-warn",
   note: "text-game-highlight-note",
 };
+
+/**
+ * The classes of a marked piece of a game text ("num" or "style" segment): a marked number gets
+ * the same colour as marked words. Never `DATA_REF_CLASS`.
+ */
+export function gameHighlightClass(s: {
+  kind: "num" | "style";
+  tone?: RichTone;
+}): string {
+  if (s.kind === "num") return GAME_HIGHLIGHT_CLASS.highlight;
+  return s.tone ? GAME_HIGHLIGHT_CLASS[s.tone] : "text-foreground font-medium";
+}

@@ -1,10 +1,7 @@
 import { Slot, component$ } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
 import type { RichSegment } from "../../lib/rich-text";
-import {
-  DATA_REF_CLASS,
-  GAME_HIGHLIGHT_CLASS,
-} from "../common/semantic-colors";
+import { gameHighlightClass } from "../common/semantic-colors";
 import { Tooltip } from "../ui";
 import type { RichView } from "./rich-view";
 
@@ -22,22 +19,13 @@ const INLINE_TOOLTIP = "[&_[id$=-root]]:inline";
 
 function renderSegment(s: RichSegment, tip: string, key: string) {
   switch (s.kind) {
-    case "num":
-      return (
-        <span key={key} class={DATA_REF_CLASS}>
-          {s.text}
-        </span>
-      );
+    case "num": // a number that the game marks: a highlight like a word
     case "style":
       return (
         <span
           key={key}
-          class={
-            s.tone
-              ? GAME_HIGHLIGHT_CLASS[s.tone]
-              : "text-foreground font-medium"
-          }
-          data-game-highlight={s.tone}
+          class={gameHighlightClass(s)}
+          data-game-highlight={s.kind === "num" ? "highlight" : s.tone}
         >
           {s.text}
         </span>
@@ -83,8 +71,8 @@ function renderSegment(s: RichSegment, tip: string, key: string) {
 }
 
 /**
- * A game text as the game shows it: paragraphs (bullets), numbers (turquoise: values of the
- * game data), coloured words (light pink, red for warnings, grey for notes), keywords with their
+ * A game text as the game shows it: paragraphs (bullets), marked numbers and words (light
+ * pink, red for warnings, grey for notes; never turquoise), keywords with their
  * explanation as a tooltip, own terms in brackets. For weapon traits, mod
  * effects and armor effects.
  */

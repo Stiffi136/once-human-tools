@@ -6,7 +6,7 @@
  * Markup (seen in buff_desc of weapon traits, mod effects, armor effects):
  *  - "\n" starts a new paragraph (the game shows one bullet per paragraph); some texts
  *    begin the paragraph with "▪" or a space
- *  - "#[k=b4]40%#l": number or stat highlight (turquoise); "#[k=b5]…#l": keyword colour
+ *  - "#[k=b4]40%#l": number or stat highlight (pink in the app); "#[k=b5]…#l": keyword colour
  *    (gold); "#[k=b8]…#l", "#[k=b66]…#l": other highlights (item quality, element type)
  *  - "#[u]#[k=b5]#E(KEYWORD:{param})Shrapnel#e#l#[/u]": keyword link: gold, underlined, with
  *    an explanation in the game. "{param}" is filled by the game; the keyword is found by its
@@ -14,7 +14,7 @@
  *  - "#7#+5%#7#", "#12#…#12#": number highlight between two equal marks
  *  - "#c2bfba4…#n": colour (always 6 hex digits, no alpha): 2bfba4 turquoise (numbers and
  *    highlighted words), d1356a red (limits, warnings), c4aa80 sand (side notes), a few others.
- *    A coloured number is a "num" segment; coloured words are a "style" segment with a tone
+ *    A coloured number is a "num" segment (shown like a highlighted word); coloured words are a "style" segment with a tone
  *    (see toneOfColor). The app shows the tones with its own colours, not the game's.
  *  - "[Reverb]" (EN/DE text) or "【残响】": a term the trait defines itself (a status name)
  *  - "#t(武器)", "#p(ui/…)": tags with arguments, dropped; "{1}": value placeholder, filled
@@ -26,7 +26,7 @@
 export type RichSegment =
   /** Plain text. */
   | { kind: "text"; text: string }
-  /** Highlighted number or value ("40%", "4"), turquoise in the game. */
+  /** Highlighted number ("40%", "4"); the app shows it like a highlighted word. */
   | { kind: "num"; text: string }
   /** Keyword: `id` = keyword_status_id (buff_tag_data), null if the name is unknown. */
   | { kind: "kw"; text: string; id: number | null }

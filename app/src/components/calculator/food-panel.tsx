@@ -592,9 +592,7 @@ export const FoodPanel = component$<FoodPanelProps>(
                       class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap"
                     >
                       {bucketLabel(b)}{" "}
-                      <span class="text-emerald-300 tabular-nums">
-                        {pv(b, x)}
-                      </span>
+                      <span class="text-data-ref tabular-nums">{pv(b, x)}</span>
                     </span>
                   ))}
                 {Object.values(totals).every((x) => x === 0) && (

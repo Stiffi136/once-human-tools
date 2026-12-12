@@ -346,7 +346,7 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
                       state.attack = Number(el.value);
                     }}
                   />
-                  <span class="w-16 text-emerald-300 tabular-nums">
+                  <span class="text-data-ref w-16 tabular-nums">
                     {p1(attackRoll)}
                   </span>
                   <span class="text-muted-foreground text-xs tabular-nums">
@@ -390,7 +390,7 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
                           state.subValue = Number(el.value);
                         }}
                       />
-                      <span class="w-16 text-emerald-300 tabular-nums">
+                      <span class="text-data-ref w-16 tabular-nums">
                         {p1(v.subValue)}
                       </span>
                       <span class="text-muted-foreground text-xs tabular-nums">

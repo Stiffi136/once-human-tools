@@ -663,7 +663,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                         {n0(x.value)}
                         {x.hide > 0 && (
                           <span
-                            class="ml-1 text-xs font-normal text-emerald-300"
+                            class="text-data-ref ml-1 text-xs font-normal"
                             title={
                               part.hide?.statBonusAssumed
                                 ? t(
@@ -966,7 +966,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                 class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap"
               >
                 {bucketLabel(b)}{" "}
-                <span class="text-emerald-300 tabular-nums">{pv(b, x)}</span>
+                <span class="text-data-ref tabular-nums">{pv(b, x)}</span>
               </span>
             ))}
           {Object.values(totals).every((x) => x === 0) && (
@@ -983,7 +983,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
             <span class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap">
               {t("armor.hp@@HP")} <span class="tabular-nums">{n0(hp)}</span>
               {hpHide > 0 && (
-                <span class="ml-1 text-emerald-300 tabular-nums">
+                <span class="text-data-ref ml-1 tabular-nums">
                   {hideTag(hpHide)}
                 </span>
               )}
@@ -992,7 +992,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
               {t("calc.kw.psi@@Psi Intensity")}{" "}
               <span class="text-primary tabular-nums">{n0(psi)}</span>
               {psiHide > 0 && (
-                <span class="ml-1 text-emerald-300 tabular-nums">
+                <span class="text-data-ref ml-1 tabular-nums">
                   {hideTag(psiHide)}
                 </span>
               )}

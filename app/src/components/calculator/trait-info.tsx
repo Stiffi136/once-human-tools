@@ -174,7 +174,7 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
                     class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap"
                   >
                     {x.name}{" "}
-                    <span class="text-emerald-300 tabular-nums">
+                    <span class="text-data-ref tabular-nums">
                       {isAbsoluteBucket(x.bucket)
                         ? `+${n2(x.value)}`
                         : `+${p1(x.value)}`}

@@ -32,9 +32,9 @@
     --success: var(--color-emerald-400);
     /*
      * Colours with one meaning each (docs/knowledge-base.md "Colours"):
-     *  - data-ref: a value read from the game data (<V>, <Stat>, tables, numbers of a game text).
-     *    Nothing else is turquoise.
-     *  - game-highlight: words that a game text marks with a colour. Light pink: far from the
+     *  - data-ref: a value read from the game data (<V>, <Stat>, tables, list cells; in the KB
+     *    with its source as a tooltip; calculated values of the calculator). Nothing else is turquoise.
+     *  - game-highlight: words and numbers that a game text marks with a colour. Light pink: far from the
      *    turquoise of the values, from the orange of links, keywords and headings, and from the
      *    rarity colours (green, blue, violet, gold) of item names.
      *  - game-highlight-warn: a limit or warning in a game text (the game's reds).

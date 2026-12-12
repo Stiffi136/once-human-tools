@@ -16,6 +16,7 @@ import type { KbListView, KbShown } from "../../lib/kb/resolve";
 import { isKbKind, type KbKind } from "../../lib/kb/types";
 import { gameLang } from "../../speak-config";
 import { DATA_REF_CLASS } from "../common/semantic-colors";
+import { sourceText } from "./kb-value";
 import { Skeleton } from "../ui";
 import { kbResolver } from "./kb-client";
 import { KbIcon, qualityText } from "./kb-icon";
@@ -240,12 +241,16 @@ export const KbList = component$<{ kind: string }>((props) => {
                       key={i}
                       class={cn(
                         "px-3 py-1.5",
-                        c && !c.enumKey && /\d/.test(c.text)
+                        c?.source && !c.enumKey && /\d/.test(c.text)
                           ? DATA_REF_CLASS
                           : "",
                       )}
                     >
-                      {L.shown(c)}
+                      {c?.source && !c.enumKey && /\d/.test(c.text) ? (
+                        <span title={sourceText(c.source)}>{L.shown(c)}</span>
+                      ) : (
+                        L.shown(c)
+                      )}
                     </td>
                   ))}
                   <td class="text-muted-foreground px-3 py-1.5 text-right font-mono text-xs">

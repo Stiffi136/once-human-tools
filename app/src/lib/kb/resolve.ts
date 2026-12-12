@@ -29,6 +29,8 @@ import {
 export interface KbShown {
   text: string;
   enumKey?: string;
+  /** Where the value comes from (game table, row, column); the mark for turquoise text. */
+  source?: KbSource | null;
 }
 
 export type KbValueView =
@@ -183,6 +185,11 @@ export class KbResolver {
     return t ? { text: t } : null;
   }
 
+  /** A shown value with the source of its field (as `value` gives it). */
+  private withSource(s: KbShown | null, def: AnyKindDef, f: AnyKindDef["fields"][string], r: unknown, at: Required<KbVariant>): KbShown | null {
+    return s && { ...s, source: f.source?.(r, at) ?? def.sources(r)[0] ?? null };
+  }
+
   /** The value of a field: `format` overrides the field's format. */
   async value(ref: KbRef, field: string, given: KbVariant, lang: string, format?: KbFormat): Promise<KbValueView> {
     const def = KB_REGISTRY[ref.kind];
@@ -276,7 +283,7 @@ export class KbResolver {
     const v = this.variantOf(def, r, {});
     const field = (id: string, at: Required<KbVariant>): KbShown | null => {
       const f = def.fields[id];
-      return f ? this.shown(f.get(r, at), f.formatOf?.(r) ?? f.format, lang, tr) : null;
+      return f ? this.withSource(this.shown(f.get(r, at), f.formatOf?.(r) ?? f.format, lang, tr), def, f, r, at) : null;
     };
     const stats: KbStatView[] = [];
     for (const id of def.main) {
@@ -333,7 +340,7 @@ export class KbResolver {
         ...this.summaryOf(def, r, lang, tr),
         cells: columns.map((c) => {
           const f = def.fields[c];
-          return f ? this.shown(f.get(r, v), f.formatOf?.(r) ?? f.format, lang, tr) : null;
+          return f ? this.withSource(this.shown(f.get(r, v), f.formatOf?.(r) ?? f.format, lang, tr), def, f, r, v) : null;
         }),
       });
     }

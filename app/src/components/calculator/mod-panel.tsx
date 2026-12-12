@@ -637,7 +637,7 @@ export const ModPanel = component$<ModPanelProps>(
                 class="bg-muted rounded-sm px-1.5 py-0.5 whitespace-nowrap"
               >
                 {bucketLabel(b)}{" "}
-                <span class="text-emerald-300 tabular-nums">
+                <span class="text-data-ref tabular-nums">
                   {bv(b, totals.value[b])}
                 </span>
               </span>

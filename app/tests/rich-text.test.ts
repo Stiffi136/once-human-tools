@@ -134,7 +134,7 @@ describe("parseRichText: synthetic cases", () => {
     expect(
       show(parseRichText("below #c2bfba4{1}#n now, #cd1356a-5#n bad")[0]),
     ).toBe("below {{1}} now, ~warn:-5~ bad");
-    // a turquoise number is a value, turquoise words are a highlight
+    // a turquoise number and turquoise words are both highlights (the same colour in the app)
     expect(
       show(parseRichText("#c2bfba4+25%#n for #c2bfba4all allies#n")[0]),
     ).toBe("{+25%} for ~highlight:all allies~");

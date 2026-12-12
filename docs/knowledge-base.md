@@ -291,8 +291,8 @@ Each text colour has one meaning. The tokens are in `app/src/global.css`, the cl
 
 | Colour | Token | Meaning | Where |
 |---|---|---|---|
-| Turquoise | `data-ref` | a value read from the game data | `<V>`, `<Stat>`, `<StatTable>`, list cells, the numbers of a game text |
-| Light pink | `game-highlight` | words that the game text marks with a colour | `<Quote>`, game texts on entity pages and in the calculator |
+| Turquoise | `data-ref` | a value from the game data (in the KB always with its source as a tooltip; in the calculator also values calculated from it) | `<V>`, `<Stat>`, `<StatTable>`, numeric list cells, effect values in the calculator |
+| Light pink | `game-highlight` | words and numbers that the game text marks with a colour | `<Quote>`, game texts on entity pages and in the calculator |
 | Rose | `game-highlight-warn` | a limit or warning in a game text (the game's reds) | as above |
 | Warm grey | `game-highlight-note` | a side note in a game text (the game's sand colour) | as above |
 | Gold, underlined | – | a keyword of the game with its explanation | as above |
@@ -300,12 +300,16 @@ Each text colour has one meaning. The tokens are in `app/src/global.css`, the cl
 
 Rules:
 
-- Turquoise means only "value from the game data". Do not use it for emphasis; write `**bold**`.
+- Turquoise = a value from the game data. In the KB it always shows its source (table, row,
+  column) as a tooltip; text without a source hint is never turquoise there. In the calculator
+  the values calculated from the game data are turquoise too (one colour, no green variant).
+  Do not use it for emphasis; write `**bold**`. Status and good/bad marks (green and red deltas,
+  state pills) and chart series colours are not values and keep their own colours.
 - A highlight of a game text is never turquoise and never orange: the game's colour codes
   (`#c2bfba4`, `#cd1356a`, `#cc4aa80` …) map to the three `game-highlight` tones
-  (`toneOfColor` in `app/src/lib/rich-text.ts`). A number that the game marks stays turquoise:
-  it is a value of the game data.
-- A new component that shows a value from the game data uses `DATA_REF_CLASS`.
+  (`toneOfColor` in `app/src/lib/rich-text.ts`). Numbers that the game marks (`30%`, `+20%`) get
+  the same pink as marked words: there is no special case for numbers.
+- A new component that shows a value from the game data uses `DATA_REF_CLASS` and sets the source as `title`.
 
 ## 5. Templates
 

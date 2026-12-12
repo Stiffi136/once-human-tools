@@ -126,7 +126,7 @@ export const EffectRow = component$<EffectRowProps>(
                 <span key={i}>
                   {i > 0 && ", "}
                   <span class="font-medium">{x.label}</span>{" "}
-                  <span class="text-emerald-300 tabular-nums">{x.value}</span>
+                  <span class="text-data-ref tabular-nums">{x.value}</span>
                 </span>
               ))}
             </span>
