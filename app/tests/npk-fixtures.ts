@@ -9,6 +9,8 @@ export interface Item {
   data: Uint8Array;
   size: number;
   flags: number;
+  /** Checksum of the unpacked data (index field `crc`); 0 when not given. */
+  crc?: number;
 }
 
 /** A minimal NPK archive: header, data, index (28 bytes per entry), "NXFN" block with the paths. */
@@ -34,6 +36,7 @@ export function makeNpk(items: Item[]): Uint8Array {
     dv.setUint32(o + 4, offsets[i], true);
     dv.setUint32(o + 8, it.data.length, true);
     dv.setUint32(o + 12, it.size, true);
+    dv.setUint32(o + 20, it.crc ?? 0, true);
     dv.setUint32(o + 24, it.flags | 0x10000, true); // upper bits are not part of the method
   });
   let p = idx + items.length * 28;

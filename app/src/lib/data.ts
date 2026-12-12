@@ -5,6 +5,7 @@
 import { activeData, resetActiveData } from "./data-source";
 import { decode, isCall, isCompactKey, type Value } from "./bindict";
 import { mergeTexts, textLookup, translationKeys } from "./game-texts";
+import { textsKey } from "./snapshot-format";
 import { cleanText } from "./text";
 import { iconKey, modIconNames, weaponIconNames, type WeaponIconNames } from "./icons";
 import { PyModuleError, REFERENCE_MODULES, readModule, resolveOpcodes, type OpcodeMap } from "./pymodule";
@@ -132,7 +133,14 @@ export function translator(lang: string): Promise<Translate | null> {
         const map = await b.texts(lang);
         return map ? textLookup(map) : null;
       }
-      const keys = translationKeys((await b.meta())?.keys ?? [], lang);
+      const all = (await b.meta())?.keys ?? [];
+      // own data read incrementally without a change: the snapshot's merged texts
+      if (all.includes(textsKey(lang))) {
+        const [blob] = await b.getBlobs([textsKey(lang)]);
+        if (!blob) return null;
+        return textLookup(new Map(Object.entries(JSON.parse(new TextDecoder().decode(blob)) as Record<string, string>)));
+      }
+      const keys = translationKeys(all, lang);
       if (!keys.length) return null;
       const blobs = await b.getBlobs(keys);
       return textLookup(mergeTexts(blobs.filter((x) => !!x).map((x) => decode(x!) as Record<string, string>)));

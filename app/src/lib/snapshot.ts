@@ -14,6 +14,7 @@ import {
   type SnapshotFile,
   type SnapshotIndex,
   type SnapshotManifest,
+  type SnapshotSources,
 } from "./snapshot-format";
 
 export type SnapshotState =
@@ -76,6 +77,7 @@ export class SnapshotData {
   private indexP: Promise<Map<string, Entry>> | null = null;
   private packs = new Map<string, Promise<Uint8Array>>();
   private texts_ = new Map<string, Promise<Map<string, string> | null>>();
+  private sourcesP: Promise<SnapshotSources> | null = null;
 
   constructor(
     readonly manifest: SnapshotManifest,
@@ -141,6 +143,19 @@ export class SnapshotData {
         if (!blob) return null;
         const data = JSON.parse(new TextDecoder().decode(blob)) as Record<string, string>;
         return new Map(Object.entries(data));
+      },
+    );
+  }
+
+  /** Where the content came from: the NPK entries with their checksums (incremental reading, diff). */
+  sources(): Promise<SnapshotSources> {
+    return retrying(
+      () => this.sourcesP,
+      (p) => (this.sourcesP = p),
+      async () => {
+        const f = this.manifest.sources;
+        if (!f) throw new Error("the snapshot has no sources file");
+        return JSON.parse(new TextDecoder().decode(await readChecked(this.read, f))) as SnapshotSources;
       },
     );
   }

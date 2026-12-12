@@ -86,7 +86,9 @@ export const KNOWN_UNDECODABLE = [
 
 const MODULE_PREFIX = "module/";
 const DAMAGE_FORMULA = "module/formula_data/damage_formula";
-const isBindict = (key: string) => !/^(module|pyref)\//.test(key);
+const isBindict = (key: string) => !/^(module|pyref|texts)\//.test(key);
+/** The merged game texts of a language (JSON), as the snapshot and an unchanged incremental reading store them. */
+const TEXTS_PREFIX = "texts/";
 const seconds = (t0: number) => Math.round((Date.now() - t0)) / 1000;
 const msg = (e: unknown) => String((e as Error)?.message || e);
 
@@ -101,6 +103,11 @@ export interface ValidateInput {
   resArchives?: number;
   /** Table count of the active version: a new version with far fewer tables is critical. */
   baselineTables?: number;
+  /**
+   * Tables of the new game files for that check, when not all of them are stored (the incremental
+   * reading keeps only what the app reads): `ExtractMeta.gameTables`.
+   */
+  gameTables?: number;
   /** Replace the loaders (tests of the checks themselves). */
   loaders?: Partial<Loaders>;
 }
@@ -172,6 +179,8 @@ export async function validateExtract(input: ValidateInput): Promise<ValidationR
     }
   }
   for (const key of CORE_TABLES) {
+    // the merged texts replace the English translation tables
+    if (key === "translate/translate_data_en" && blobs.has(TEXTS_PREFIX + "en")) continue;
     if (!blobs.has(key) && !(input.failed ?? []).some(([k]) => k === key)) {
       critical.push({ code: "table-missing", target: key, message: "not in the game files" });
     }
@@ -184,10 +193,11 @@ export async function validateExtract(input: ValidateInput): Promise<ValidationR
       message: `${unreadable} of ${counts.tables} tables cannot be decoded: the data format probably changed`,
     });
   }
-  if (input.baselineTables && counts.tables < input.baselineTables * LIMITS.tableShare) {
+  const gameTables = input.gameTables ?? counts.tables;
+  if (input.baselineTables && gameTables < input.baselineTables * LIMITS.tableShare) {
     critical.push({
       code: "tables-few",
-      message: `only ${counts.tables} tables, the current version has ${input.baselineTables}`,
+      message: `only ${gameTables} tables, the current version has ${input.baselineTables}`,
     });
   }
   phases.decode = seconds(tp);
@@ -331,6 +341,8 @@ export async function validateExtract(input: ValidateInput): Promise<ValidationR
   }
   // the translations: English is the fallback language of the app
   const en = await run("translation", "critical", async () => {
+    const merged = blobs.get(TEXTS_PREFIX + "en");
+    if (merged) return Object.keys(JSON.parse(new TextDecoder().decode(merged)) as Record<string, string>).length;
     const t = (await getTable("translate/translate_data_en")) as Record<string, string>;
     return Object.keys(t).length;
   });
@@ -338,7 +350,11 @@ export async function validateExtract(input: ValidateInput): Promise<ValidationR
     counts.textsEn = en;
     if (en < 1000) critical.push({ code: "texts-few", target: "translate/translate_data_en", message: `${en} English texts found` });
   }
-  if (!blobs.has("translate/translate_data_de") && !(input.failed ?? []).some(([k]) => k.startsWith("translate/translate_data_de"))) {
+  if (
+    !blobs.has("translate/translate_data_de") &&
+    !blobs.has(TEXTS_PREFIX + "de") &&
+    !(input.failed ?? []).some(([k]) => k.startsWith("translate/translate_data_de"))
+  ) {
     warnings.push({ code: "de-missing", target: "translate/translate_data_de", message: "German texts not found" });
   }
   phases.loaders = seconds(tp);

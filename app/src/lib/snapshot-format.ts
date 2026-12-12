@@ -52,6 +52,11 @@ export interface SnapshotPack extends SnapshotFile {
 export interface SnapshotManifest {
   format: typeof SNAPSHOT_FORMAT;
   schema: number;
+  /**
+   * EXTRACT_SCHEMA of the extraction that made the blobs (extract.ts). The incremental reading uses
+   * a snapshot only when the app extracts the same way; absent in snapshots of older generators.
+   */
+  extractSchema?: number;
   /** Stable id of the content (hash of the packs and the schema). */
   id: string;
   /** When this content was generated (ISO); kept when the content does not change. */
@@ -123,6 +128,12 @@ export interface SnapshotSources {
   entries: SourceEntry[];
   /** Snapshot keys that are made from several extraction keys ("texts/en" from the translate/ files). */
   derived: Record<string, string[]>;
+  /**
+   * Buff ids that the closure of the trees reached (lib/tree-closure.ts): the incremental reading
+   * adds the new trees of these buffs when a game update gives them other trees. Absent in older
+   * snapshots (then the incremental reading is not used).
+   */
+  reachedBuffs?: number[];
 }
 
 /** Key of the game texts of a language in pack "texts-<lang>". */

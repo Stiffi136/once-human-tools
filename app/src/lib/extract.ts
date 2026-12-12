@@ -30,7 +30,7 @@ import { Zstd } from "./zstd";
 import { bindictBlob } from "./marshal";
 import { decode, type Value } from "./bindict";
 import { readModule, REFERENCE_MODULES, resolveOpcodes } from "./pymodule";
-import { collectIconNames, locateIcons, RES_ARCHIVE, unpackIcons } from "./icons";
+import { collectIconNames, locateIcons, RES_ARCHIVE, unpackIcons, type IconLocation } from "./icons";
 
 /** Later archives override earlier ones (patch overlays). */
 export const ARCHIVES = ["script.npk", "Documents/script.npk", "Documents/patch.npk"];
@@ -73,6 +73,35 @@ export interface ExtractMeta {
   iconBytes: number;
   seconds: number;
   extractedAt: string;
+  /** "full": every wanted entry was unpacked; "incremental": only what differs from the snapshot. */
+  mode?: "full" | "incremental";
+  /** Tables in the game files (wanted entries without texts and modules); `tables` counts the stored ones. */
+  gameTables?: number;
+  /** Incremental reading: what came from the snapshot and what was unpacked (extract-incremental.ts). */
+  incremental?: IncrementalStats;
+  /** A full reading although the site has a snapshot: why ("asked", "exe", "extract-schema" …). */
+  fallback?: string;
+}
+
+/** What an incremental reading did (see extract-incremental.ts). */
+export interface IncrementalStats {
+  /** Id and game version of the snapshot it started from. */
+  snapshot: string;
+  snapshotSvn: number | null;
+  /** Wanted entries of the game files: the same as in the snapshot, changed, new, gone. */
+  same: number;
+  changed: number;
+  added: number;
+  removed: number;
+  /** Items taken from the snapshot, items unpacked from the game files (with the closure of the trees and the texts). */
+  fromSnapshot: number;
+  unpacked: number;
+  /** Logic trees added because changed data reaches them. */
+  closure: number;
+  /** Paths of the changed, new and removed entries (the first 200 of each). */
+  changedPaths: string[];
+  addedPaths: string[];
+  removedPaths: string[];
 }
 
 /**
@@ -101,7 +130,8 @@ export interface DictSource {
 }
 
 export interface Progress {
-  step: "exe" | "tables" | "icons" | "check" | "save";
+  /** "index": the incremental reading compares the indexes with the snapshot (instead of "exe"). */
+  step: "index" | "exe" | "tables" | "icons" | "check" | "save";
   done: number; // 0..1
 }
 
@@ -155,7 +185,8 @@ async function readDicts(exe: InputFile, found: number[]): Promise<Uint8Array[]>
   return dicts;
 }
 
-function wanted(path: string, langs: string[]): string | null {
+/** The cache key of an archive path, or null if the app does not keep it. */
+export function wanted(path: string, langs: string[]): string | null {
   const ref = REF_FILES.get(path);
   if (ref) return "pyref/" + ref;
   if (
@@ -212,18 +243,98 @@ export function resArchives<T>(files: Record<string, T>): [string, T][] {
     .map((k) => [k, files[k]]);
 }
 
+/** Version of the extraction's output: increase it when `extract` makes other items from the same
+ * game files (new key prefix, other blob format). It is part of the fingerprint, so a stored version
+ * is read again by a new app, and a snapshot of another extraction is not used for incremental reading.
+ * 1: the first app; 2: content fingerprint, texts/<lang> of the incremental reading. */
+export const EXTRACT_SCHEMA = 2;
+
+/** The winning entry of a wanted path: later archives override earlier ones. */
+export interface Pick {
+  file: InputFile;
+  entry: NpkEntry;
+  archive: string;
+}
+
+/** Read the indexes of the archives and pick the entry of every wanted cache key. */
+export async function pickEntries(getFile: GetFile, langs: string[] = GAME_LANGS): Promise<Map<string, Pick>> {
+  const pick = new Map<string, Pick>();
+  for (const name of ARCHIVES) {
+    const f = getFile(name);
+    if (!f) continue;
+    const entries = await readIndex((o, l) => readRange(f, o, l), f.size);
+    for (const e of entries) {
+      const key = wanted(e.path, langs);
+      if (key && e.size) pick.set(key, { file: f, entry: e, archive: name });
+    }
+  }
+  return pick;
+}
+
+/** The version file: its raw bytes and the parsed JSON (svn_no, package_type). */
+export async function readVersion(
+  getFile: GetFile,
+): Promise<{ raw: Uint8Array | null; version: { svn_no?: number; package_type?: string } | null }> {
+  const vf = getFile(VERSION_FILE);
+  if (!vf) return { raw: null, version: null };
+  const raw = await readRange(vf, 0, vf.size);
+  try {
+    return { raw, version: JSON.parse(new TextDecoder().decode(await inflate(raw))) };
+  } catch {
+    return { raw, version: null };
+  }
+}
+
+/** A 64-bit hash (two FNV-1a, hex): stable in the browser and in Node, no crypto needed. */
+export function hash64(parts: Iterable<string | Uint8Array>): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ 0x9e3779b9;
+  const enc = new TextEncoder();
+  for (const p of parts) {
+    const bytes = typeof p === "string" ? enc.encode(p + "\n") : p;
+    for (let i = 0; i < bytes.length; i++) {
+      a = Math.imul(a ^ bytes[i], 0x01000193);
+      b = Math.imul(b ^ bytes[i], 0x01000193) ^ (b >>> 13);
+    }
+  }
+  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+}
+
 /**
- * Fingerprint of the input files: changes after every game update. The 500+ resource
- * archives are not listed one by one: count, total size and newest modification time.
+ * Fingerprint of the content of the game files: the extraction schema, the languages, the version
+ * file and, per wanted cache key, the checksum (`crc`) and size of the winning entry of the NPK
+ * index. Files that were only copied or touched keep it; any change of a wanted entry changes it.
+ * The 500+ resource archives are not read for it: count, total size and newest modification time.
  */
-export function fingerprint(getFile: GetFile, res: [string, InputFile][] = []): string {
-  const main = NEEDED_FILES.map((p) => {
-    const f = getFile(p);
-    return f ? `${p}:${f.size}:${f.lastModified ?? ""}` : `${p}:-`;
-  });
+export function contentFingerprintOf(
+  picks: Map<string, Pick>,
+  versionRaw: Uint8Array | null,
+  res: [string, InputFile][] = [],
+  langs: string[] = GAME_LANGS,
+): string {
+  const keys = [...picks.keys()].sort();
+  const h = hash64([
+    `schema ${EXTRACT_SCHEMA}`,
+    `langs ${langs.join(",")}`,
+    versionRaw ?? "no version file",
+    ...keys.map((k) => {
+      const e = picks.get(k)!.entry;
+      return `${k}:${e.crc ?? "?"}:${e.size}`;
+    }),
+  ]);
   const size = res.reduce((s, [, f]) => s + f.size, 0);
   const newest = res.reduce((m, [, f]) => Math.max(m, f.lastModified ?? 0), 0);
-  return [...main, `res:${res.length}:${size}:${newest}`].join("|");
+  return `c${EXTRACT_SCHEMA}:${keys.length}:${h}|res:${res.length}:${size}:${newest}`;
+}
+
+/** The content fingerprint of the given files (reads the NPK indexes, about 10 MB). */
+export async function contentFingerprint(
+  getFile: GetFile,
+  res: [string, InputFile][] = [],
+  langs: string[] = GAME_LANGS,
+): Promise<string> {
+  const [picks, { raw }] = await Promise.all([pickEntries(getFile, langs), readVersion(getFile)]);
+  return contentFingerprintOf(picks, raw, res, langs);
 }
 
 export interface ExtractOptions {
@@ -235,11 +346,22 @@ export interface ExtractOptions {
   onProgress?: (p: Progress) => void;
 }
 
+/** What an extraction gives (full or incremental). */
+export interface ExtractResult {
+  meta: ExtractMeta;
+  items: [string, Uint8Array][];
+  /** PNG bytes by key "icon/<name>"; null if there were no resource archives. */
+  icons: [string, Uint8Array][] | null;
+  /** The source of every entry that was read (tables, modules, texts, icons). */
+  sources: ItemSource[];
+  dicts: DictSource[];
+}
+
 /**
  * Read every Python data module once: finds out now (and not when the data is used) if the opcode
  * mapping is wrong or a module does more than build data. Problems go to `failed`.
  */
-function checkModules(items: [string, Uint8Array][], failed: [string, string][]): void {
+export function checkModules(items: [string, Uint8Array][], failed: [string, string][]): void {
   const refs = new Map(items.filter(([k]) => k.startsWith("pyref/")).map(([k, v]) => [k.slice(6), v]));
   const map = resolveOpcodes(refs);
   if (map.status.problem) failed.push(["opcode-map", map.status.problem]);
@@ -253,73 +375,45 @@ function checkModules(items: [string, Uint8Array][], failed: [string, string][])
   }
 }
 
-export async function extract({
-  getFile,
-  wasm,
-  langs = GAME_LANGS,
-  res = [],
-  onProgress = () => {},
-}: ExtractOptions): Promise<{
-  meta: ExtractMeta;
-  items: [string, Uint8Array][];
-  /** PNG bytes by key "icon/<name>"; null if there were no resource archives. */
-  icons: [string, Uint8Array][] | null;
-  /** The source of every entry that was read (tables, modules, texts, icons). */
-  sources: ItemSource[];
-  dicts: DictSource[];
-}> {
-  const t0 = Date.now();
-  const exe = getFile(EXE);
-  if (!getFile(ARCHIVES[0])) throw new ExtractError("missing-npk", "script.npk not found");
-  if (!exe) throw new ExtractError("missing-exe", "ONCE_HUMAN.exe not found");
+export const sourceOf = (archive: string, e: NpkEntry, keys: string[]): ItemSource => ({
+  archive,
+  path: e.path,
+  crc: e.crc ?? null,
+  size: e.size,
+  zsize: e.zsize,
+  flags: e.flags,
+  keys,
+});
 
-  // version info
-  let version: { svn_no?: number; package_type?: string } | null = null;
-  const vf = getFile(VERSION_FILE);
-  if (vf) {
-    try {
-      version = JSON.parse(new TextDecoder().decode(await inflate(await readRange(vf, 0, vf.size))));
-    } catch {
-      version = null;
-    }
-  }
-
-  // zstd dictionaries from the exe
-  onProgress({ step: "exe", done: 0 });
+/** The zstd decoder with the dictionaries of the executable. */
+export async function zstdWithDicts(
+  exe: InputFile,
+  wasm: BufferSource,
+  onProgress?: (done: number) => void,
+  offsets?: number[],
+): Promise<{ zstd: Zstd; dicts: DictSource[]; bytes: Uint8Array[] }> {
   const zstd = await Zstd.create(wasm);
-  const dictOffsets = await findDictOffsets(exe, (done) => onProgress({ step: "exe", done }));
-  const dictBytes = await readDicts(exe, dictOffsets);
-  for (const d of dictBytes) zstd.addDict(d);
-  const dicts: DictSource[] = dictOffsets.map((offset, i) => ({ offset, id: dictId(dictBytes[i]) }));
+  const dictOffsets = offsets ?? (await findDictOffsets(exe, onProgress));
+  const bytes = await readDicts(exe, dictOffsets);
+  for (const d of bytes) zstd.addDict(d);
+  return { zstd, dicts: dictOffsets.map((offset, i) => ({ offset, id: dictId(bytes[i]) })), bytes };
+}
 
-  // indexes; later archives override earlier ones
-  const pick = new Map<string, { file: InputFile; entry: NpkEntry; archive: string }>();
-  for (const name of ARCHIVES) {
-    const f = getFile(name);
-    if (!f) continue;
-    const entries = await readIndex((o, l) => readRange(f, o, l), f.size);
-    for (const e of entries) {
-      const key = wanted(e.path, langs);
-      if (key && e.size) pick.set(key, { file: f, entry: e, archive: name });
-    }
-  }
-
-  // read, decompress, unwrap; read nearby entries of one archive in one go
-  const jobs = [...pick.entries()].sort((a, b) =>
+/**
+ * Read, decompress and unwrap entries; nearby entries of one archive are read in one go.
+ * A data module that is no bindict becomes "module/<name>".
+ */
+export async function unpackEntries(
+  picks: [string, Pick][],
+  zstd: Zstd,
+  onDone: (done: number) => void = () => {},
+): Promise<{ items: [string, Uint8Array][]; failed: [string, string][]; sources: ItemSource[] }> {
+  const jobs = [...picks].sort((a, b) =>
     a[1].archive === b[1].archive ? a[1].entry.offset - b[1].entry.offset : a[1].archive < b[1].archive ? -1 : 1,
   );
   const items: [string, Uint8Array][] = [];
   const failed: [string, string][] = [];
   const sources: ItemSource[] = [];
-  const sourceOf = (archive: string, e: NpkEntry, keys: string[]): ItemSource => ({
-    archive,
-    path: e.path,
-    crc: e.crc ?? null,
-    size: e.size,
-    zsize: e.zsize,
-    flags: e.flags,
-    keys,
-  });
   let i = 0;
   while (i < jobs.length) {
     const { file, archive, entry: first } = jobs[i][1];
@@ -359,65 +453,135 @@ export async function extract({
       }
     }
     i = j + 1;
-    onProgress({ step: "tables", done: i / jobs.length });
+    onDone(i / jobs.length);
   }
+  return { items, failed, sources };
+}
 
+/** The icon names that the tables reference (weapons, mods, armor, hides, cradle, deviations …). */
+export function wantedIcons(get: (key: string) => Uint8Array | undefined): Set<string> {
+  const table = (key: string) => {
+    const blob = get(key);
+    try {
+      return blob ? (decode(blob) as Record<string, Record<string, Value>>) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  return collectIconNames({
+    blueprints: table("data/gun_blueprint_data"),
+    items: table("data/item_data"),
+    mods: table("data/new_mod_property_data"),
+    armorBlueprints: table("data/equip_blueprint_data"),
+    hideChoices: table("data/forge_choice_material_data"),
+    cradle: table("data/cradle_override_entry_data"),
+    deviations: table("data/deviation_base_data"),
+    deviationConfigs: table("data/deviation_combat_config_data"),
+    calibPrints: table("data/gun_correct_print_data"),
+    itemUse: table("data/item_use_para_data"),
+  });
+}
+
+/** The sources of located icons (.pvr and .pvr.meta entries) with the keys that were made. */
+export function iconSources(
+  found: Map<string, IconLocation>,
+  res: [string, InputFile][],
+  made: Set<string>,
+): ItemSource[] {
+  const out: ItemSource[] = [];
+  for (const [key, loc] of found) {
+    for (const s of [loc.pvr, loc.meta]) {
+      if (s) out.push(sourceOf(res[s.archive][0], s.entry, made.has(key) ? [key] : []));
+    }
+  }
+  return out;
+}
+
+/** The meta data of an extraction result. */
+export function metaOf(
+  items: [string, Uint8Array][],
+  icons: [string, Uint8Array][] | null,
+  o: {
+    fingerprint: string;
+    version: { svn_no?: number; package_type?: string } | null;
+    langs: string[];
+    failed: [string, string][];
+    res: number;
+    iconsWanted: number;
+    t0: number;
+  },
+): ExtractMeta {
+  return {
+    fingerprint: o.fingerprint,
+    svn: o.version?.svn_no ?? null,
+    packageType: o.version?.package_type ?? null,
+    langs: o.langs,
+    tables: items.filter(([k]) => !/^(translate|texts|module|pyref)\//.test(k)).length,
+    translations: items.filter(([k]) => k.startsWith("translate/") || k.startsWith("texts/")).length,
+    modules: items.filter(([k]) => k.startsWith("module/")).length,
+    failed: o.failed,
+    bytes: items.reduce((s, [, b]) => s + b.length, 0),
+    resArchives: o.res,
+    iconsWanted: o.iconsWanted,
+    icons: icons?.length ?? 0,
+    iconBytes: icons?.reduce((s, [, b]) => s + b.length, 0) ?? 0,
+    seconds: (Date.now() - o.t0) / 1000,
+    extractedAt: new Date().toISOString(),
+  };
+}
+
+export async function extract({
+  getFile,
+  wasm,
+  langs = GAME_LANGS,
+  res = [],
+  onProgress = () => {},
+}: ExtractOptions): Promise<ExtractResult> {
+  const t0 = Date.now();
+  const exe = getFile(EXE);
+  if (!getFile(ARCHIVES[0])) throw new ExtractError("missing-npk", "script.npk not found");
+  if (!exe) throw new ExtractError("missing-exe", "ONCE_HUMAN.exe not found");
+
+  const { raw: versionRaw, version } = await readVersion(getFile);
+
+  // zstd dictionaries from the exe
+  onProgress({ step: "exe", done: 0 });
+  const { zstd, dicts } = await zstdWithDicts(exe, wasm, (done) => onProgress({ step: "exe", done }));
+
+  // indexes; later archives override earlier ones
+  const pick = await pickEntries(getFile, langs);
+  const { items, failed, sources } = await unpackEntries([...pick], zstd, (done) =>
+    onProgress({ step: "tables", done }),
+  );
   checkModules(items, failed);
 
   // icons of weapons, mods, armor, hides, cradle overrides and combat deviations
   let icons: [string, Uint8Array][] | null = null;
   let iconsWanted = 0;
   if (res.length) {
-    const get = (key: string) => {
-      const blob = items.find(([k]) => k === key)?.[1];
-      try {
-        return blob ? (decode(blob) as Record<string, Record<string, Value>>) : undefined;
-      } catch {
-        return undefined;
-      }
-    };
-    const wanted = collectIconNames({
-      blueprints: get("data/gun_blueprint_data"),
-      items: get("data/item_data"),
-      mods: get("data/new_mod_property_data"),
-      armorBlueprints: get("data/equip_blueprint_data"),
-      hideChoices: get("data/forge_choice_material_data"),
-      cradle: get("data/cradle_override_entry_data"),
-      deviations: get("data/deviation_base_data"),
-      deviationConfigs: get("data/deviation_combat_config_data"),
-      calibPrints: get("data/gun_correct_print_data"),
-      itemUse: get("data/item_use_para_data"),
-    });
+    const byKey = new Map(items);
+    const wanted = wantedIcons((k) => byKey.get(k));
     iconsWanted = wanted.size;
     onProgress({ step: "icons", done: 0 });
     const lost: [string, string][] = [];
     const found = await locateIcons(res, wanted, (d) => onProgress({ step: "icons", done: d * 0.8 }), lost);
     icons = await unpackIcons(found, zstd, (d) => onProgress({ step: "icons", done: 0.8 + d * 0.2 }), lost);
     failed.push(...lost);
-    const made = new Set(icons.map(([k]) => k));
-    for (const [key, loc] of found) {
-      for (const s of [loc.pvr, loc.meta]) {
-        if (s) sources.push(sourceOf(res[s.archive][0], s.entry, made.has(key) ? [key] : []));
-      }
-    }
+    sources.push(...iconSources(found, res, new Set(icons.map(([k]) => k))));
   }
 
   const meta: ExtractMeta = {
-    fingerprint: fingerprint(getFile, res),
-    svn: version?.svn_no ?? null,
-    packageType: version?.package_type ?? null,
-    langs,
-    tables: items.filter(([k]) => !/^(translate|module|pyref)\//.test(k)).length,
-    translations: items.filter(([k]) => k.startsWith("translate/")).length,
-    modules: items.filter(([k]) => k.startsWith("module/")).length,
-    failed,
-    bytes: items.reduce((s, [, b]) => s + b.length, 0),
-    resArchives: res.length,
-    iconsWanted,
-    icons: icons?.length ?? 0,
-    iconBytes: icons?.reduce((s, [, b]) => s + b.length, 0) ?? 0,
-    seconds: (Date.now() - t0) / 1000,
-    extractedAt: new Date().toISOString(),
+    ...metaOf(items, icons, {
+      fingerprint: contentFingerprintOf(pick, versionRaw, res, langs),
+      version,
+      langs,
+      failed,
+      res: res.length,
+      iconsWanted,
+      t0,
+    }),
+    mode: "full",
+    gameTables: [...pick.keys()].filter((k) => !/^(translate|module|pyref)\//.test(k)).length,
   };
   return { meta, items, icons, sources, dicts };
 }

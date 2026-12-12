@@ -29,7 +29,7 @@ import {
 } from "qwik-speak";
 import { APP_BUILD } from "../../lib/app-build";
 import {
-  fingerprint,
+  contentFingerprint,
   resArchives,
   type Progress as ExtractProgress,
 } from "../../lib/extract";
@@ -66,11 +66,24 @@ import { versionsView, type VersionsView } from "./versions-view";
 const WINDOWS_PATH = String.raw`C:\Program Files (x86)\Steam\steamapps\common\Once Human`;
 const LINUX_PATH = "~/.local/share/Steam/steamapps/common/Once Human";
 
+/** How the last reading went (plain numbers for the status line). */
+interface ReadInfo {
+  mode: "full" | "incremental";
+  seconds: number;
+  changed: number;
+  added: number;
+  removed: number;
+  fromSnapshot: number;
+  unpacked: number;
+  /** A full reading although the site has a snapshot: the reason ("asked", "exe" …), else "". */
+  fallback: string;
+}
+
 type Status =
   | { kind: "loading" }
   | { kind: "empty" }
   | { kind: "current" }
-  | { kind: "done"; tables: number }
+  | { kind: "done"; tables: number; read: ReadInfo }
   | { kind: "rejected" }
   | { kind: "failed-known" }
   | { kind: "switched" }
@@ -98,6 +111,8 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
     const source = useSignal<SourceView | null>(null);
     const storage = useSignal<StorageUse | null>(null);
     const forceNext = useSignal(false); // the next reading ignores the fingerprints (Try again)
+    const fullNext = useSignal(false); // the next reading unpacks everything (not incremental)
+    const incremental = useSignal(false); // the reading in progress is incremental
 
     /** Read the stored versions and decide the data in use again (after reading, switching, deleting). */
     const refresh = $(async () => {
@@ -125,12 +140,14 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
         }
         force = force || forceNext.value;
         forceNext.value = false;
+        const full = fullNext.value;
+        fullNext.value = false;
         // known game files (active or previous version), or an update that failed already
         const stored = await loadVersions();
         const action = updateAction(
           stored.state,
           { active: stored.active, previous: stored.previous },
-          fingerprint((p) => files[p] ?? null, resArchives(files)),
+          await contentFingerprint((p) => files[p] ?? null, resArchives(files)),
           APP_BUILD,
           force,
         );
@@ -141,17 +158,34 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
           return;
         }
         progress.value = { step: "exe", done: 0 };
+        incremental.value = false;
+        const t0 = Date.now();
         try {
           const result = await runExtraction(
             files,
-            (p) => (progress.value = { step: p.step, done: p.done }),
+            (p) => {
+              if (p.step === "index") incremental.value = true;
+              progress.value = { step: p.step, done: p.done };
+            },
             test,
+            full ? "full" : "auto",
           );
           await refresh();
+          const inc = result.meta.incremental;
+          const read: ReadInfo = {
+            mode: result.meta.mode === "incremental" ? "incremental" : "full",
+            seconds: (Date.now() - t0) / 1000,
+            changed: inc ? inc.changed : 0,
+            added: inc ? inc.added : 0,
+            removed: inc ? inc.removed : 0,
+            fromSnapshot: inc ? inc.fromSnapshot : 0,
+            unpacked: inc ? inc.unpacked : 0,
+            fallback: result.meta.fallback ?? "",
+          };
           status.value =
             result.outcome === "rejected"
               ? { kind: "rejected" }
-              : { kind: "done", tables: result.meta.tables };
+              : { kind: "done", tables: result.meta.tables, read };
         } catch (e) {
           const code = e instanceof RunError ? e.code : undefined;
           status.value = code?.startsWith("missing")
@@ -171,8 +205,15 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
       // functions are for the checks of the database layer)
       if (new URLSearchParams(location.search).has("devtest")) {
         const w = window as unknown as Record<string, unknown>;
-        w.__ohRun = (files: GameFiles, test?: TestOptions, force = false) =>
-          run(files, force, test);
+        w.__ohRun = (
+          files: GameFiles,
+          test?: TestOptions,
+          force = false,
+          full = false,
+        ) => {
+          fullNext.value = full;
+          return run(files, force, test);
+        };
         w.__ohStore = store;
       }
       await refresh();
@@ -288,6 +329,15 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
       else await pick();
     });
 
+    /** Read the game folder again, everything, without the snapshot of the site. */
+    const readAll = $(async () => {
+      if (progress.value) return;
+      forceNext.value = true;
+      fullNext.value = true;
+      if (handle.value) await rescan();
+      else await pick();
+    });
+
     const s = status.value;
     const m = meta.value;
     const busy = !!progress.value;
@@ -302,6 +352,16 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
     const translations = m ? m.translations : 0;
     const failedCount = m ? m.failed.length : 0;
     const doneTables = s.kind === "done" ? s.tables : 0;
+    // the last reading: incremental (what came from the site's data) or full (and why)
+    const lastRead = s.kind === "done" ? s.read : null;
+    const readSeconds = lastRead
+      ? fn(lastRead.seconds, { maximumFractionDigits: 1 })
+      : "";
+    const readChanged = lastRead ? fn(lastRead.changed) : "";
+    const readAdded = lastRead ? fn(lastRead.added) : "";
+    const readRemoved = lastRead ? fn(lastRead.removed) : "";
+    const readFromSite = lastRead ? fn(lastRead.fromSnapshot) : "";
+    const readFallback = lastRead ? lastRead.fallback : "";
     const iconCount = m ? fn(m.icons ?? 0) : "";
     const iconsWanted = m ? fn(m.iconsWanted ?? 0) : "";
     const iconMegabytes = m
@@ -333,22 +393,29 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
           ? t("data.siteError@@The game data of this site could not be loaded.")
           : "";
 
-    const STEPS = ["exe", "tables", "icons", "check", "save"] as const;
-    const stepIndex = step ? STEPS.indexOf(step) : -1;
+    // the incremental reading compares the indexes instead of searching the executable
+    const STEPS = incremental.value
+      ? (["index", "tables", "icons", "check", "save"] as const)
+      : (["exe", "tables", "icons", "check", "save"] as const);
+    const stepIndex = step ? (STEPS as readonly string[]).indexOf(step) : -1;
     const stepNumber = stepIndex + 1;
     const stepCount = STEPS.length;
     // one bar for the whole run: each step is an equal part
     const overall = p
       ? Math.round(((stepIndex + Math.min(1, p.done)) / stepCount) * 100)
       : 0;
-    const stepLabel: Record<(typeof STEPS)[number], string> = {
+    const stepLabel: Record<ExtractProgress["step"], string> = {
+      index: t(
+        "data.stepIndex@@Comparing your game files with the data of this site",
+      ),
       exe: t("data.stepExe@@Looking for the dictionary in ONCE_HUMAN.exe"),
       tables: t("data.stepTables@@Unpacking tables"),
       icons: t("data.stepIcons@@Reading weapon and mod icons"),
       check: t("data.stepCheck@@Checking that the calculator can use the data"),
       save: t("data.stepSave@@Saving in the browser"),
     };
-    const stepShort: Record<(typeof STEPS)[number], string> = {
+    const stepShort: Record<ExtractProgress["step"], string> = {
+      index: t("data.shortIndex@@Compare"),
       exe: t("data.shortExe@@Dictionary"),
       tables: t("data.shortTables@@Tables"),
       icons: t("data.shortIcons@@Icons"),
@@ -702,6 +769,13 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
                     { translations: translations, mb: megabytes },
                   )}
                 </dd>
+                {!fromSite && m.mode === "incremental" && (
+                  <dd class="text-muted-foreground text-xs text-pretty">
+                    {t(
+                      "data.tablesIncremental@@Read incrementally: the tables the app uses and the changed ones.",
+                    )}
+                  </dd>
+                )}
               </div>
               <div class="bg-background flex flex-col gap-0.5 px-3 py-2">
                 <dt class="text-muted-foreground text-xs">
@@ -755,8 +829,40 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
             )}
             {!p && (
               <p class="text-muted-foreground text-xs">
-                {s.kind === "done" &&
-                  t("data.done@@Done: {{n}} tables read.", { n: doneTables })}
+                {lastRead?.mode === "incremental" &&
+                  t(
+                    "data.doneIncremental@@Done in {{s}} s. Compared with the data of this site: {{changed}} changed, {{added}} new and {{removed}} removed entries; {{same}} parts were taken from the data of this site.",
+                    {
+                      s: readSeconds,
+                      changed: readChanged,
+                      added: readAdded,
+                      removed: readRemoved,
+                      same: readFromSite,
+                    },
+                  )}
+                {lastRead?.mode === "full" &&
+                  t("data.doneFull@@Done in {{s}} s: {{n}} tables read.", {
+                    s: readSeconds,
+                    n: doneTables,
+                  })}
+                {lastRead?.mode === "full" &&
+                  readFallback &&
+                  readFallback !== "asked" && (
+                    <span class="block">
+                      {readFallback === "exe"
+                        ? t(
+                            "data.fallbackExe@@Read completely: your ONCE_HUMAN.exe differs from the one of the data of this site.",
+                          )
+                        : readFallback === "extract-schema" ||
+                            readFallback === "no-sources"
+                          ? t(
+                              "data.fallbackSchema@@Read completely: the data of this site was made by another version of the app.",
+                            )
+                          : t(
+                              "data.fallbackOther@@Read completely: the data of this site could not be used for a quicker reading.",
+                            )}
+                    </span>
+                  )}
                 {s.kind === "current" &&
                   t("data.current@@The data is up to date.")}
                 {s.kind === "rejected" &&
@@ -812,6 +918,21 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
               >
                 <LuRefreshCw class="size-3.5" />
                 {t("data.rescan@@Read again")}
+              </Button>
+            )}
+            {hasOwn && (
+              <Button
+                size="sm"
+                look="ghost"
+                class="text-muted-foreground h-8 gap-1.5 px-3 text-xs"
+                disabled={busy}
+                onClick$={readAll}
+                title={t(
+                  "data.readAllHint@@Unpacks every table of your game files, without comparing them with the data of this site (slower).",
+                )}
+              >
+                <LuRefreshCw class="size-3.5" />
+                {t("data.readAll@@Read everything again")}
               </Button>
             )}
             {hasOwn && (

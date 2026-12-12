@@ -21,7 +21,7 @@ import {
 } from "../src/lib/icons";
 import {
   extract,
-  fingerprint,
+  contentFingerprintOf,
   NEEDED_FILES,
   resArchives,
   type InputFile,
@@ -448,17 +448,19 @@ describe("resource archives and fingerprint", () => {
   });
 
   it("changes with the resource archives (count, size, newest time)", () => {
-    const get = () => null;
+    const picks = new Map();
     const f = (size: number, t: number): [string, InputFile] => [
       "res_normal_pack_1.npk",
       { size, lastModified: t, slice: () => new Blob() },
     ];
-    const base = fingerprint(get, [f(10, 5)]);
-    expect(fingerprint(get, [f(10, 5)])).toBe(base);
-    expect(fingerprint(get, [f(11, 5)])).not.toBe(base);
-    expect(fingerprint(get, [f(10, 6)])).not.toBe(base);
-    expect(fingerprint(get, [f(10, 5), f(1, 1)])).not.toBe(base);
-    expect(fingerprint(get)).not.toBe(base);
+    const fp = (res?: [string, InputFile][]) =>
+      contentFingerprintOf(picks, null, res);
+    const base = fp([f(10, 5)]);
+    expect(fp([f(10, 5)])).toBe(base);
+    expect(fp([f(11, 5)])).not.toBe(base);
+    expect(fp([f(10, 6)])).not.toBe(base);
+    expect(fp([f(10, 5), f(1, 1)])).not.toBe(base);
+    expect(fp()).not.toBe(base);
   });
 });
 

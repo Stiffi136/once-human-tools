@@ -16,6 +16,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { decode, isCompactKey, type Value } from "../../src/lib/bindict";
+import {
+  closeTrees,
+  decodeForScan,
+  scanValue,
+  treesOfBuffs,
+} from "../../src/lib/tree-closure";
 import { readModule, resolveOpcodes } from "../../src/lib/pymodule";
 import {
   mergeTexts,
@@ -36,13 +42,6 @@ const SRC_DIR = path.resolve(__dirname, "../../src");
 /** Prefixes that are kept completely (small, read by name at run time). */
 export const FULL_PREFIXES = ["module/", "pyref/", "behavior/"];
 
-/** Tables that list all buffs or items: their numbers are no reason to keep a tree. */
-const CATALOGS = new Set([
-  "data/item_data",
-  "buff/buff_data",
-  "data/buff_level_data",
-]);
-
 export interface Selection {
   /** Kept cache keys (without the translation tables, which become `texts`). */
   keys: Set<string>;
@@ -52,6 +51,8 @@ export interface Selection {
   traced: number;
   /** Texts per language before the selection. */
   allTexts: Record<string, number>;
+  /** Buff ids that the closure reached (the incremental reading continues from them). */
+  reachedBuffs: number[];
 }
 
 /** getTable, keys and translators on a set of blobs, like data.ts (for the trace and the checks). */
@@ -187,38 +188,6 @@ export function sourceKeys(dir = SRC_DIR): Set<string> {
   return out;
 }
 
-/** Integers and strings anywhere in a value (also in map keys such as "(123, 1)"). */
-function scan(v: Value, ints: Set<number>, strs: Set<string>): void {
-  if (typeof v === "number") {
-    if (Number.isInteger(v)) ints.add(v);
-  } else if (typeof v === "string") {
-    strs.add(v);
-    if (/^\d+$/.test(v)) ints.add(Number(v));
-  } else if (Array.isArray(v)) {
-    for (const x of v) scan(x, ints, strs);
-  } else if (v && typeof v === "object") {
-    for (const k in v) {
-      scan(v[k], ints, strs);
-      for (const m of k.match(/\d{5,}/g) ?? []) ints.add(Number(m));
-    }
-  }
-}
-
-function decodeAny(
-  key: string,
-  blob: Uint8Array,
-  names: Record<number, string> | null,
-): Value | null {
-  try {
-    if (key.startsWith("module/"))
-      return names ? (readModule(blob, names) as Value) : null;
-    if (key.startsWith("pyref/")) return null;
-    return decode(blob, { compact: isCompactKey(key) });
-  } catch {
-    return null; // known undecodable tables: nothing to scan
-  }
-}
-
 export async function selectKeys(
   items: [string, Uint8Array][],
   langs: string[],
@@ -234,66 +203,30 @@ export async function selectKeys(
   for (const k of blobs.keys())
     if (FULL_PREFIXES.some((p) => k.startsWith(p))) keep(k);
 
-  // trees: the closure over buff ids
-  const buffData = decode(blobs.get("buff/buff_data")!) as Record<
-    string,
-    Record<string, Value>
-  >;
-  const treesOf = new Map<number, string[]>();
-  for (const rk in buffData) {
-    const m = /^\((\d+), \d+\)$/.exec(rk);
-    if (!m) continue;
-    const list = treesOf.get(Number(m[1])) ?? [];
-    for (const n of (buffData[rk]?.logic_tree_data as string[] | undefined) ??
-      [])
-      if (!list.includes(n)) list.push(n);
-    treesOf.set(Number(m[1]), list);
-  }
-  const queue: string[] = [...keys].filter((k) => k.startsWith("tree/"));
-  const seenIds = new Set<number>();
-  const addBuff = (id: number) => {
-    if (seenIds.has(id)) return;
-    seenIds.add(id);
-    // a buff id and its level variants: buff 589720000 level 5 -> 58972000500 (buff-effects.ts)
-    const ids = [id];
-    for (let l = 1; l <= 20; l++) ids.push((id + l) * 100);
-    for (const x of ids)
-      for (const n of treesOf.get(x) ?? []) queue.push("tree/" + n);
-  };
+  // trees: the closure over buff ids (lib/tree-closure.ts, also used by the incremental reading)
   const refs = new Map(
     [...blobs]
       .filter(([k]) => k.startsWith("pyref/"))
       .map(([k, v]) => [k.slice(6), v] as [string, Uint8Array]),
   );
   const names = resolveOpcodes(refs).names;
-  for (const k of [...keys]) {
-    if (k.startsWith("tree/") || CATALOGS.has(k)) continue;
-    const ints = new Set<number>();
-    const v = decodeAny(k, blobs.get(k)!, names);
-    if (v !== null) scan(v, ints, new Set());
-    ints.forEach(addBuff);
-  }
-  const done = new Set<string>();
-  while (queue.length) {
-    const k = queue.pop()!;
-    if (done.has(k) || !blobs.has(k)) continue;
-    done.add(k);
-    keys.add(k);
-    const ints = new Set<number>();
-    const strs = new Set<string>();
-    const v = decodeAny(k, blobs.get(k)!, names);
-    if (v !== null) scan(v, ints, strs);
-    ints.forEach(addBuff);
-    for (const s of strs) if (blobs.has("tree/" + s)) queue.push("tree/" + s);
-  }
+  const closure = await closeTrees({
+    seeds: [...keys],
+    trees: treesOfBuffs(
+      decode(blobs.get("buff/buff_data")!) as Record<string, Record<string, Value>>,
+    ),
+    has: (k) => blobs.has(k),
+    read: (k) => decodeForScan(k, blobs.get(k)!, names),
+  });
+  closure.trees.forEach((k) => keys.add(k));
 
   // game texts: every string of the kept data, and what the trace looked up
   const strings = new Set<string>();
   for (const k of keys) {
-    const v = decodeAny(k, blobs.get(k)!, names);
+    const v = decodeForScan(k, blobs.get(k)!, names);
     if (v === null) continue;
     const s = new Set<string>();
-    scan(v, new Set(), s);
+    scanValue(v, new Set(), s);
     for (const x of s) {
       strings.add(x);
       const i = x.indexOf("_$S@");
@@ -318,5 +251,11 @@ export async function selectKeys(
     }
     texts[lang] = out;
   }
-  return { keys, texts, traced: read.size, allTexts };
+  return {
+    keys,
+    texts,
+    traced: read.size,
+    allTexts,
+    reachedBuffs: [...closure.buffs].sort((x, y) => x - y),
+  };
 }

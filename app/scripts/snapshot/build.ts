@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import {
+  EXTRACT_SCHEMA,
   extract,
   GAME_LANGS,
   VERSION_FILE,
@@ -225,6 +226,7 @@ export async function buildSnapshot({
         ],
       )
       .sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)),
+    reachedBuffs: sel.reachedBuffs,
     derived: Object.fromEntries(
       Object.keys(sel.texts).map((lang) => [
         textsKey(lang),
@@ -248,6 +250,7 @@ export async function buildSnapshot({
     utf8(
       JSON.stringify([
         SNAPSHOT_SCHEMA,
+        EXTRACT_SCHEMA,
         packs.map((p) => p.sha256),
         indexFile.info.sha256,
         sourcesFile.info.sha256,
@@ -262,6 +265,7 @@ export async function buildSnapshot({
   const manifest: SnapshotManifest = {
     format: SNAPSHOT_FORMAT,
     schema: SNAPSHOT_SCHEMA,
+    extractSchema: EXTRACT_SCHEMA,
     id,
     createdAt: unchanged && old ? old.createdAt : new Date().toISOString(),
     game: {

@@ -27,6 +27,8 @@ export function runExtraction(
   files: Record<string, File>,
   onProgress: (p: Progress) => void,
   test?: TestOptions,
+  /** "full": read everything, without the snapshot of the site. */
+  mode: "auto" | "full" = "auto",
 ): Promise<ExtractionResult> {
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL("./extract.worker.ts", import.meta.url), { type: "module" });
@@ -51,6 +53,7 @@ export function runExtraction(
       files,
       wasmUrl: new URL(`${import.meta.env.BASE_URL}zstd.wasm`, location.href).href,
       test,
+      mode,
     };
     w.postMessage(req);
   });

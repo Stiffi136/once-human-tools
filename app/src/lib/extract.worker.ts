@@ -1,10 +1,14 @@
 /// <reference lib="webworker" />
 /**
  * Extraction worker: gets the needed File objects, extracts, validates the result and saves it
- * to IndexedDB (a new version next to the active one, see store.ts).
+ * to IndexedDB (a new version next to the active one, see store.ts). With a usable snapshot of
+ * the site it reads incrementally (extract-incremental.ts): only what differs from the snapshot is
+ * unpacked; anything unexpected falls back to the full extraction.
  */
 import { APP_BUILD } from "./app-build";
-import { extract, ExtractError, resArchives, type Progress } from "./extract";
+import { extract, ExtractError, resArchives, type ExtractResult, type Progress } from "./extract";
+import { extractIncremental } from "./extract-incremental";
+import { loadSnapshotState, siteSnapshot } from "./snapshot";
 import { loadMeta, saveExtract } from "./store";
 import { validateExtract } from "./validate";
 import type { ValidationReport } from "./versions";
@@ -21,6 +25,8 @@ export interface WorkerRequest {
   files: Record<string, File>;
   wasmUrl: string;
   test?: TestOptions;
+  /** "full": unpack everything (the user asked for it); "auto": incremental when a snapshot fits. */
+  mode?: "auto" | "full";
 }
 
 export type SaveResult = "activated" | "rejected";
@@ -39,15 +45,35 @@ export type WorkerMessage =
 const post = (m: WorkerMessage) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
 
 self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
-  const { files, wasmUrl, test } = ev.data;
+  const { files, wasmUrl, test, mode = "auto" } = ev.data;
   try {
     const wasm = await (await fetch(wasmUrl)).arrayBuffer();
-    const { meta, items, icons } = await extract({
-      getFile: (p) => files[p] ?? null,
+    const options = {
+      getFile: (p: string) => files[p] ?? null,
       res: resArchives(files),
       wasm,
-      onProgress: (p) => post({ type: "progress", ...p }),
-    });
+      onProgress: (p: Progress) => post({ type: "progress", ...p }),
+    };
+    let done: ExtractResult | null = null;
+    let fallback = mode === "full" ? "asked" : "";
+    if (mode === "auto") {
+      const state = await loadSnapshotState();
+      if (state.state === "ok") {
+        try {
+          const r = await extractIncremental({ ...options, snapshot: siteSnapshot(state.manifest) });
+          if (r.ok) done = r.result;
+          else fallback = r.reason;
+        } catch (e) {
+          if (e instanceof ExtractError) throw e;
+          fallback = `error: ${String((e as Error)?.message || e)}`; // an unknown case: read everything
+        }
+      }
+    }
+    if (!done) {
+      done = await extract(options);
+      if (fallback) done.meta.fallback = fallback;
+    }
+    const { meta, items, icons } = done;
     for (const key of test?.corrupt ?? []) {
       const i = items.findIndex(([k]) => k === key);
       if (i >= 0) items[i] = [key, items[i][1].slice(0, 100)];
@@ -66,7 +92,8 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         iconsWanted: meta.iconsWanted,
         icons: meta.icons,
         resArchives: meta.resArchives,
-        baselineTables: (await loadMeta())?.tables,
+        baselineTables: await loadMeta().then((m) => m?.gameTables ?? m?.tables),
+        gameTables: meta.gameTables,
       });
     } catch (e) {
       // a validation that crashes means the data is not what the app expects
