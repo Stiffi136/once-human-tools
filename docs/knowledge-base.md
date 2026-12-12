@@ -284,6 +284,29 @@ Name: the name of the unit in the game ("Ice Cube"); the item that creates it is
 |---|---|---|---|
 | `value` | number | — | value (number, text or game text) |
 
+### 4.3 Colours
+
+Each text colour has one meaning. The tokens are in `app/src/global.css`, the classes in
+`app/src/components/common/semantic-colors.ts`.
+
+| Colour | Token | Meaning | Where |
+|---|---|---|---|
+| Turquoise | `data-ref` | a value read from the game data | `<V>`, `<Stat>`, `<StatTable>`, list cells, the numbers of a game text |
+| Light pink | `game-highlight` | words that the game text marks with a colour | `<Quote>`, game texts on entity pages and in the calculator |
+| Rose | `game-highlight-warn` | a limit or warning in a game text (the game's reds) | as above |
+| Warm grey | `game-highlight-note` | a side note in a game text (the game's sand colour) | as above |
+| Gold, underlined | – | a keyword of the game with its explanation | as above |
+| Orange | `primary` | links, heading bars, controls | everywhere |
+
+Rules:
+
+- Turquoise means only "value from the game data". Do not use it for emphasis; write `**bold**`.
+- A highlight of a game text is never turquoise and never orange: the game's colour codes
+  (`#c2bfba4`, `#cd1356a`, `#cc4aa80` …) map to the three `game-highlight` tones
+  (`toneOfColor` in `app/src/lib/rich-text.ts`). A number that the game marks stays turquoise:
+  it is a value of the game data.
+- A new component that shows a value from the game data uses `DATA_REF_CLASS`.
+
 ## 5. Templates
 
 Entity text, `app/src/content/kb/weapon/<slug>.en.mdx`:

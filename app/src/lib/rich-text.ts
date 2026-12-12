@@ -12,7 +12,10 @@
  *    an explanation in the game. "{param}" is filled by the game; the keyword is found by its
  *    name here. The tag name is translated ("KEYWORD", "STICHWORT", "SCHLÜSSELWORT" …)
  *  - "#7#+5%#7#", "#12#…#12#": number highlight between two equal marks
- *  - "#c2bfba4…#n": colour (always 6 hex digits, no alpha) (2bfba4 turquoise, d1356a red)
+ *  - "#c2bfba4…#n": colour (always 6 hex digits, no alpha): 2bfba4 turquoise (numbers and
+ *    highlighted words), d1356a red (limits, warnings), c4aa80 sand (side notes), a few others.
+ *    A coloured number is a "num" segment; coloured words are a "style" segment with a tone
+ *    (see toneOfColor). The app shows the tones with its own colours, not the game's.
  *  - "[Reverb]" (EN/DE text) or "【残响】": a term the trait defines itself (a status name)
  *  - "#t(武器)", "#p(ui/…)": tags with arguments, dropped; "{1}": value placeholder, filled
  *    from desc_value before parsing (see fillPlaceholders)
@@ -29,8 +32,17 @@ export type RichSegment =
   | { kind: "kw"; text: string; id: number | null }
   /** Own term of the text, written as "[Reverb]". */
   | { kind: "term"; text: string }
-  /** Other highlight (item quality, element type, colour). */
-  | { kind: "style"; text: string };
+  /**
+   * Other highlight. With `tone`: words that the game colours ("#cRRGGBB"); without: a style
+   * of the game's fonts (item quality, element type), shown as plain emphasis.
+   */
+  | { kind: "style"; text: string; tone?: RichTone };
+
+/**
+ * What a colour of the game text means: "highlight" = marked words (turquoise and every other
+ * colour), "warn" = a limit or warning (reds), "note" = a side note (sand, pale warm colours).
+ */
+export type RichTone = "highlight" | "warn" | "note";
 
 /** One paragraph (= one bullet in the game). */
 export type RichParagraph = RichSegment[];
@@ -41,6 +53,24 @@ export interface ParseOptions {
 }
 
 const TURQUOISE = "2bfba4";
+
+/**
+ * The tone of a game colour ("d1356a"), by its hue: reds are warnings, pale warm colours are
+ * side notes, all others (turquoise, green, yellow, violet …) are highlights.
+ */
+export function toneOfColor(hex: string): RichTone {
+  const n = parseInt(hex, 16);
+  const [r, g, b] = [n >> 16, (n >> 8) & 255, n & 255];
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  if (!d) return "highlight";
+  const h =
+    60 *
+    (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4);
+  if (h >= 320 || h < 15) return "warn";
+  if (h >= 15 && h < 60 && d / max < 0.4) return "note";
+  return "highlight";
+}
 
 /** Fill "{1}" … with the display values of the game data ("?" if a value is missing). */
 export function fillPlaceholders(template: string, values: string[]): string {
@@ -83,8 +113,14 @@ function kindOf(s: State, text: string): RichSegment["kind"] {
   if (s.k === 4) return "num";
   if (s.k === 5) return "kw";
   if (s.k) return "style";
-  if (s.color) return s.color.toLowerCase().startsWith(TURQUOISE) ? "num" : "style";
+  // turquoise is the game's number colour, but it also marks words ("a large ice cube")
+  if (s.color) return s.color.toLowerCase() === TURQUOISE && /\d/.test(text) ? "num" : "style";
   return "text";
+}
+
+/** The tone of a "style" piece: only a colour code gives one. */
+function toneOf(s: State): RichTone | undefined {
+  return !s.kw && !s.mark && !s.k && s.color ? toneOfColor(s.color) : undefined;
 }
 
 /** Split a plain text into text and "[term]" segments. */
@@ -110,7 +146,7 @@ const SINGLE = new Set([..."lnreEpbBsSzFgiQODR"]);
  */
 export function parseRichText(raw: string, opts: ParseOptions = {}): RichParagraph[] {
   const paragraphs: RichParagraph[] = [];
-  let cur: { kind: RichSegment["kind"]; text: string }[] = [];
+  let cur: { kind: RichSegment["kind"]; text: string; tone?: RichTone }[] = [];
   const state: State = { k: 0, kw: false, color: "", mark: 0 };
   let buf = "";
 
@@ -118,7 +154,10 @@ export function parseRichText(raw: string, opts: ParseOptions = {}): RichParagra
     if (!buf) return;
     const text = plain(buf);
     buf = "";
-    if (text) cur.push({ kind: kindOf(state, text), text });
+    if (!text) return;
+    const kind = kindOf(state, text);
+    const tone = kind === "style" ? toneOf(state) : undefined;
+    cur.push(tone ? { kind, text, tone } : { kind, text });
   };
   const endParagraph = () => {
     flush();
@@ -132,7 +171,8 @@ export function parseRichText(raw: string, opts: ParseOptions = {}): RichParagra
         if (lead) segs.push({ kind: "text", text: lead });
         segs.push({ kind: "kw", text, id: opts.keywordId?.(text) ?? null });
         if (trail) segs.push({ kind: "text", text: trail });
-      } else segs.push({ kind: c.kind, text: c.text } as RichSegment);
+      } else if (c.kind === "style" && c.tone) segs.push({ kind: "style", text: c.text, tone: c.tone });
+      else segs.push({ kind: c.kind, text: c.text } as RichSegment);
     }
     cur = [];
     state.mark = 0; // a number mark does not go over a line break
@@ -140,7 +180,13 @@ export function parseRichText(raw: string, opts: ParseOptions = {}): RichParagra
     const merged: RichSegment[] = [];
     for (const s of segs) {
       const p = merged[merged.length - 1];
-      if (p && p.kind === s.kind && (s.kind !== "kw" || (p as { id: number | null }).id === (s as { id: number | null }).id) && s.kind !== "term") {
+      if (
+        p &&
+        p.kind === s.kind &&
+        (s.kind !== "kw" || (p as { id: number | null }).id === (s as { id: number | null }).id) &&
+        (s.kind !== "style" || (p as { tone?: RichTone }).tone === s.tone) &&
+        s.kind !== "term"
+      ) {
         p.text += s.text;
       } else merged.push({ ...s });
     }

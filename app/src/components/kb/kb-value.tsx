@@ -5,7 +5,7 @@ import { isKbFormat, parseRef } from "../../lib/kb/format";
 import type { KbSource } from "../../lib/kb/types";
 import type { KbValueView } from "../../lib/kb/resolve";
 import { gameLang } from "../../speak-config";
-import { NUM_CLASS } from "../calculator/game-text";
+import { DATA_REF_CLASS } from "../common/semantic-colors";
 import { kbResolver } from "./kb-client";
 import { kbLabels } from "./labels";
 import { KbPlaceholder, kbStateTitles, type KbState } from "./kb-states";
@@ -116,7 +116,7 @@ export const V = component$<ValueProps>((props) => {
     .join(" · ");
   return (
     <span
-      class={cn(NUM_CLASS, "cursor-help")}
+      class={cn(DATA_REF_CLASS, "cursor-help")}
       title={title}
       data-kb-value={`${props.of}:${props.field}`}
     >
@@ -150,7 +150,7 @@ export const Stat = component$<ValueProps & { label?: string }>((props) => {
       </span>
       <span class="text-base leading-snug">
         {v.state === "ok" ? (
-          <span class={NUM_CLASS} title={sourceText(v.source)}>
+          <span class={DATA_REF_CLASS} title={sourceText(v.source)}>
             {L.shown(v)}
           </span>
         ) : (

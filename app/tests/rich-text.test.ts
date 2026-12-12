@@ -11,12 +11,13 @@ import {
   fillPlaceholders,
   parseRichText,
   richPlain,
+  toneOfColor,
   type RichParagraph,
 } from "../src/lib/rich-text";
 import { loadWeapons, type Weapon } from "../src/lib/weapons";
 import { getTable, haveGameData, languageTranslator } from "./game-tables";
 
-/** Compact form for the expectations: "text", "{num}", "<kw:id>", "[term]" (as is), "~style~". */
+/** Compact form for the expectations: "text", "{num}", "<kw:id>", "[term]" (as is), "~style~", "~tone:coloured words~". */
 const show = (p: RichParagraph): string =>
   p
     .map((s) =>
@@ -25,7 +26,7 @@ const show = (p: RichParagraph): string =>
         : s.kind === "kw"
           ? `<${s.text}:${s.id}>`
           : s.kind === "style"
-            ? `~${s.text}~`
+            ? `~${s.tone ? s.tone + ":" : ""}${s.text}~`
             : s.text,
     )
     .join("");
@@ -132,7 +133,18 @@ describe("parseRichText: synthetic cases", () => {
     );
     expect(
       show(parseRichText("below #c2bfba4{1}#n now, #cd1356a-5#n bad")[0]),
-    ).toBe("below {{1}} now, ~-5~ bad");
+    ).toBe("below {{1}} now, ~warn:-5~ bad");
+    // a turquoise number is a value, turquoise words are a highlight
+    expect(
+      show(parseRichText("#c2bfba4+25%#n for #c2bfba4all allies#n")[0]),
+    ).toBe("{+25%} for ~highlight:all allies~");
+    expect(
+      show(
+        parseRichText(
+          "Core.#cc4aa80 Can be disassembled.#n #cd1356aOnly in the abyss.#n",
+        )[0],
+      ),
+    ).toBe("Core.~note: Can be disassembled.~ ~warn:Only in the abyss.~");
     expect(
       show(parseRichText("Quality #[k=b57]Perfect#l mod #[k=b8]Core#l")[0]),
     ).toBe("Quality ~Perfect~ mod ~Core~");
@@ -193,6 +205,24 @@ describe("parseRichText: synthetic cases", () => {
   });
 });
 
+describe("tones of the game colours", () => {
+  it("reds warn, pale warm colours are notes, the rest highlights", () => {
+    expect(toneOfColor("2bfba4")).toBe("highlight");
+    expect(toneOfColor("d1356a")).toBe("warn");
+    expect(toneOfColor("b5325e")).toBe("warn");
+    expect(toneOfColor("c4aa80")).toBe("note");
+    for (const c of [
+      "4ad197",
+      "b7a2f5",
+      "f1d886",
+      "f2a64c",
+      "9fdcff",
+      "ffffff",
+    ])
+      expect(toneOfColor(c)).toBe("highlight");
+  });
+});
+
 describe("colour codes have exactly six hex digits", () => {
   const EN =
     "Use to create #c2bfba4a large ice cube#n at the target location or #c2bfba4attach#n to other ice cubes.";
@@ -202,14 +232,14 @@ describe("colour codes have exactly six hex digits", () => {
   it("Sticky Ice Crystal (EN): keeps a, ttach is not cut", () => {
     const [p] = parseRichText(EN);
     expect(show(p)).toBe(
-      "Use to create {a large ice cube} at the target location or {attach} to other ice cubes.",
+      "Use to create ~highlight:a large ice cube~ at the target location or ~highlight:attach~ to other ice cubes.",
     );
   });
 
   it("Sticky Ice Crystal (DE): keeps e and b", () => {
     const [p] = parseRichText(DE);
     expect(show(p)).toBe(
-      "Verwenden, um {einen großen Eiswürfel} am Zielort zu erzeugen oder an anderen Eiswürfeln zu {befestigen}.",
+      "Verwenden, um ~highlight:einen großen Eiswürfel~ am Zielort zu erzeugen oder an anderen Eiswürfeln zu ~highlight:befestigen~.",
     );
   });
 

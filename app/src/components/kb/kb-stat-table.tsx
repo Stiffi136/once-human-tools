@@ -11,7 +11,7 @@ import { parseRef } from "../../lib/kb/format";
 import type { KbStatView, KbTableView } from "../../lib/kb/resolve";
 import type { KbKind, KbSource } from "../../lib/kb/types";
 import { gameLang } from "../../speak-config";
-import { NUM_CLASS } from "../calculator/game-text";
+import { DATA_REF_CLASS } from "../common/semantic-colors";
 import { kbResolver } from "./kb-client";
 import { kbLabels, type KbLabels } from "./labels";
 import { KbPlaceholder, kbStateTitles } from "./kb-states";
@@ -44,7 +44,7 @@ export const StatListView = (props: {
               <span class="text-muted-foreground/70 ml-1.5 text-xs">{vs}</span>
             )}
           </dt>
-          <dd class={cn("text-right", NUM_CLASS)} data-kb-field={f}>
+          <dd class={cn("text-right", DATA_REF_CLASS)} data-kb-field={f}>
             {props.L.shown(s)}
           </dd>
         </div>
@@ -80,7 +80,7 @@ export const StatTableView = (props: {
               {props.L.variant(props.kind, props.table.rows, row.value)}
             </td>
             {row.cells.map((c, i) => (
-              <td key={i} class={cn("px-3 py-1.5 text-right", NUM_CLASS)}>
+              <td key={i} class={cn("px-3 py-1.5 text-right", DATA_REF_CLASS)}>
                 {props.L.shown(c)}
               </td>
             ))}
