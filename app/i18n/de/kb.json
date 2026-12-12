@@ -43,6 +43,7 @@
       "comboRates": "Leichte Kombo",
       "control": "Kontrollfähigkeit",
       "coreLevel": "Stufe des Kerneffekts",
+      "createdBy": "Erzeugt von",
       "critDmg": "Krit. SDN",
       "critRate": "Krit. Rate",
       "deviationSkill": "Automatischer Angriff",
@@ -57,14 +58,17 @@
       "frame": "Variante",
       "heavyRate": "Schwerer Angriff",
       "hp": "LP",
+      "hpPsiFactor": "LP je Psi-Intensität",
       "init": "Startwert",
       "item": "Gegenstandsnummer",
       "key": "Schlüssel",
       "kind": "Art",
       "leaves": "Eingaben (Blätter)",
       "levels": "Stufen",
+      "lifetime": "Lebensdauer",
       "magazine": "Magazin",
       "max": "Maximum",
+      "maxCount": "Höchstzahl gleichzeitig",
       "maxLevel": "Höchste Stufe",
       "maxStacks": "Max. Stapel",
       "min": "Minimum",
@@ -129,6 +133,7 @@
       "mod": "Waffen- und Rüstungsmods: Kerneffekte und Unterattribute.",
       "param": "Globale Parameter des Spiels.",
       "set": "Rüstungssets und ihre Boni.",
+      "unit": "Einheiten und Objekte, die Gegenstände erzeugen: LP, Lebensdauer, Höchstzahl.",
       "weapon": "Schuss- und Nahkampfwaffen: Schaden nach Stufe und Stern, Eigenschaften."
     },
     "kind": {
@@ -145,6 +150,7 @@
       "mod": "Mod",
       "param": "Parameter",
       "set": "Rüstungsset",
+      "unit": "Erzeugte Einheit",
       "weapon": "Waffe"
     },
     "kinds": {
@@ -161,6 +167,7 @@
       "mod": "Mods",
       "param": "Globale Parameter",
       "set": "Rüstungssets",
+      "unit": "Erzeugte Einheiten",
       "weapon": "Waffen"
     },
     "list": {

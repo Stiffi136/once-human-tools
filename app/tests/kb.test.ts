@@ -120,6 +120,66 @@ describe("kb check (no game data)", () => {
     ]);
   });
 
+  it("reports magic numbers and internal identifiers in the text", () => {
+    const bad = file(
+      "a",
+      "en",
+      `---
+title: Cube 700011
+summary: S
+entity: weapon:1
+---
+
+The cube (unit 700011) has HP.
+
+The buff \`buff_599002500\` changes final_dam_add_rate.
+
+\`\`\`
+crit_rate = 1183
+\`\`\`
+
+It deals 1,183 or 1.183 damage.
+
+<EntityLink of="attr:crit_rate">crit_rate</EntityLink>
+
+<Callout kind="note">A 12345 and a [link](/kb/articles/a_b-c/).</Callout>
+`,
+    );
+    const hits = checkStructure([bad])
+      .filter((p) => /identifier|magic number/.test(p.message))
+      .map((p) => [p.line, p.message.split(" ")[0]]);
+    expect(hits).toEqual([
+      [2, '"700011"'],
+      [7, '"700011"'],
+      [9, '"buff_599002500"'],
+      [9, '"final_dam_add_rate"'],
+      [12, '"crit_rate"'],
+      [15, '"1,183"'],
+      [17, '"crit_rate"'],
+      [19, '"12345"'],
+    ]);
+  });
+
+  it("allows digits in attributes, sources, small numbers and links", () => {
+    const ok = file(
+      "a",
+      "en",
+      `${head}
+At tier 5 and star 6 the value is <V of="weapon:13910401" field="attack" tier={5} />. It is 1 to 5 times, 2.5 ×, ×1.25, 99 % or 1,5 s.
+
+[damage formula](/kb/articles/damage-formula/) and <EntityLink of="buff:599002500" icon={false}>Increase Attack</EntityLink>.
+
+<Callout kind="note" title="Final DMG">The tier 4 value.</Callout>
+
+<Sources of="weapon:13910401 buff:599002500">tables buff_level_data and char_property_data, tree buff_599002500</Sources>
+`,
+    );
+    const hits = checkStructure([ok]).filter((p) =>
+      /identifier|magic number/.test(p.message),
+    );
+    expect(formatProblems(hits)).toBe("");
+  });
+
   it("checks the frontmatter of entity pages", () => {
     const msgs = checkStructure([
       file("c", "en", "---\ntitle: T\nentity: mod:1\n---\n"),
@@ -184,6 +244,17 @@ describe.skipIf(!haveGameData)("kb with the game data", () => {
   it("the texts of the repository resolve in English and German (kb:check)", async () => {
     const problems = await checkData(scanContent(), nodeSource);
     expect(formatProblems(problems)).toBe("");
+  });
+
+  it("Ice Cube: the unit of the Sticky Ice Crystal with HP factor, life time and limit", async () => {
+    const cube = { kind: "unit" as const, id: "700011" };
+    const v = async (f: string) => (await r.value(cube, f, {}, "en")).text;
+    expect(await v("hpPsiFactor")).toBe("2.5");
+    expect(await v("lifetime")).toBe("20 s");
+    expect(await v("maxCount")).toBe("10");
+    expect(await v("createdBy")).toBe("Sticky Ice Crystal");
+    const e = (await r.entity(cube, "de"))!;
+    expect(e.name).toBe("Eiswürfel");
   });
 
   it("Kukri: tiers, star 1, melee values and the trait", async () => {

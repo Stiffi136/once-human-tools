@@ -12,7 +12,7 @@ This guide is for AI agents that write or change KB texts or the KB code. Follow
 - MUST: quote the game's own text with `<Quote>` when a statement depends on it. MUST NOT copy or
   translate a game text by hand.
 - MUST: refer to entities by stable ids (`weapon:13910401`), never by name. Names come from the data
-  (`<EntityLink>`).
+  (`<EntityLink>`). The id goes only into an attribute (`of`), never into the text.
 - MUST: write every text twice, `<slug>.en.mdx` and `<slug>.de.mdx`, with the same placeholders (same
   components, same `of`, `field`, `text`, `table`, `row`, `column`, `tkey`, variants and `format`; the
   order and the prose may differ). `entity` and `related` in the frontmatter MUST be the same.
@@ -25,6 +25,14 @@ This guide is for AI agents that write or change KB texts or the KB code. Follow
   describes only game data and game mechanics. An uncertainty about the game stays in
   `<Callout kind="assumption">`, worded without the calculator ("Whether one swing is enough depends on
   the HP of the cube"). `kb:check` fails on such words in the running text.
+- MUST NOT: write raw ids, internal identifiers or magic numbers into the running text. This covers
+  numbers with 4 digits or more ("700011", "1,183"), snake_case names (`buff_599002500`,
+  `final_dam_add_rate`, `crit_rate`), names of tables and modules (`char_property_data`,
+  `formula_data/damage_formula`) and functions (`get_expect_rate`), also in inline code, code blocks, titles,
+  summaries and the fallback text of `<EntityLink>`. Refer to an entity with `<EntityLink of="…">` and its
+  game name ("Crit Rate", not `crit_rate`); write a value as a placeholder (`<V of="unit:700011"
+  field="hpPsiFactor" />`). The only place for tables, rows and ids as text is `<Sources>` (and the
+  attributes of the components). `kb:check` fails on 4-digit numbers and snake_case names in the text.
 - MUST NOT: speculate without marking it. MUST NOT invent mechanics, ids, keys or translations.
 - MUST NOT: copy game data (tables, JSON, translated texts, icons) into the repository or the build.
   `gamefiles/` stays local.
@@ -74,7 +82,7 @@ Frontmatter (YAML):
 ## 4. Syntax reference
 
 References: `<kind>:<id>`. Kinds: `weapon`, `mod`, `armor`, `set`, `calibration`, `buff`, `food`, `hide`,
-`deviation`, `item`, `attr`, `formula`, `param`. Numbers in attributes use braces: `tier={5}`.
+`deviation`, `item`, `unit`, `attr`, `formula`, `param`. Numbers in attributes use braces: `tier={5}`.
 
 | Component | Attributes | Shows |
 |---|---|---|
@@ -237,6 +245,18 @@ Texts: `skill` (level), `control`, `battle` (level), `ultimate` (level).
 
 Texts: `desc`, `source`.
 
+#### `unit`
+
+A unit or object that an item creates (an ice cube, a bait, a light). Id: `combat_prototype_data` key.
+Name: the name of the unit in the game ("Ice Cube"); the item that creates it is in `createdBy` and `related`.
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `hpPsiFactor` | number | — | HP per point of the Psi Intensity of the owner (HP = factor × Psi Intensity); `—` if the HP follow another rule |
+| `lifetime` | s | — | life time of one unit |
+| `maxCount` | number | — | the most units that exist at once (`—`: no limit) |
+| `createdBy` | text | — | name of the item that creates it |
+
 #### `attr`
 
 | Field | Format | Variants | Value |
@@ -336,7 +356,7 @@ related: [formula:damage, attr:crit_rate]
 
 | Attribute | Maximum |
 |---|---|
-| <EntityLink of="attr:crit_rate" icon={false}>crit_rate</EntityLink> | <V of="attr:crit_rate" field="max" /> |
+| <EntityLink of="attr:crit_rate" icon={false}>Crit Rate</EntityLink> | <V of="attr:crit_rate" field="max" /> |
 
 <Sources of="formula:damage attr:crit_rate" />
 ```
@@ -358,7 +378,8 @@ All commands run in `app/` and need `gamefiles/json` (README, "Python tools").
 
 Ids: `weapon` = blueprint (`gun_blueprint_data`), `mod` = mod code (`new_mod_property_data`), `armor` =
 item of the first tier, `set` = `suit_data` key, `buff` = buff id (`buff_level_data`), `item` = `item_data`
-key, `food` and `calibration` = item number, `hide` = item number, `deviation` =
+key, `unit` = `combat_prototype_data` key of a unit that a throw item creates (`behavior_player_throw_*`),
+`food` and `calibration` = item number, `hide` = item number, `deviation` =
 `deviation_combat_config_data` key, `attr` = `char_property_data` key (`crit_rate`), `formula` = `damage`,
 `param` = key of `global_params_data`.
 
@@ -367,6 +388,7 @@ key, `food` and `calibration` = item number, `hide` = item number, `deviation` =
 | Situation | What to do |
 |---|---|
 | `kb:check` "id not in the game data" | Check the id with `kb:find`. If the game removed it, remove the placeholder or the page, and say so in the commit message. MUST NOT keep a value from memory. |
+| `kb:check` "internal identifier" or "magic number" | An id, a snake_case name or a number with 4 digits or more stands in the text. Replace it with `<EntityLink of="…">Name</EntityLink>` (find the name with `kb:find`) or a placeholder. A unit, object or item that the data shows only by its number needs an entity: use a kind (`unit`, `item`) or add one (section 8). Put tables and ids only into `<Sources>`. |
 | `kb:check` "has no field / text / table" | Use a field of section 4.2. If the value exists in the data but not in the registry, add the field (section 8); do not hard-code the value. |
 | `kb:check` "no value in the game data" | The entity has no value for the field (a melee weapon has no magazine). Remove the placeholder or use another field. |
 | `kb:check` "placeholder … missing or different" | Make the EN and DE files use the same placeholders. |
@@ -399,6 +421,10 @@ A new kind:
    kind to a group in `KB_GROUPS` (`components/kb/kb-home.tsx`).
 4. `npm run i18n.extract`, then the German texts in `app/i18n/de/kb.json`.
 5. Update the tables of this guide (section 4.2), run `npx vitest run tests/kb.test.ts` and the build.
+
+A kind that needs data the cache did not hold yet (the `unit` kind reads the logic trees
+`behavior_player_throw_*`) also needs it in `wanted()` of `app/src/lib/extract.ts`. Visitors read their game
+data once more to get it; until then the kind is empty. The loader MUST cope with a missing table.
 
 A new field: add it to `fields` of the kind (with a label in `labels.ts` if the name is new) and to
 section 4.2. A field returns a number (formatted by `format`), a text, `{ game: <game text> }`, or

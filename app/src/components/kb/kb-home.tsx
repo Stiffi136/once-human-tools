@@ -13,7 +13,7 @@ import { kbDocPath, kbHome, kbListPath } from "./paths";
 export const KB_GROUPS: { id: string; kinds: KbKind[] }[] = [
   { id: "equipment", kinds: ["weapon", "armor", "set", "mod", "calibration"] },
   { id: "effects", kinds: ["buff", "food", "hide", "deviation"] },
-  { id: "other", kinds: ["item"] },
+  { id: "other", kinds: ["item", "unit"] },
   { id: "rules", kinds: ["attr", "formula", "param"] },
 ];
 
@@ -47,6 +47,7 @@ export const KbHome = component$(() => {
           "set",
           "buff",
           "item",
+          "unit",
           "attr",
           "param",
         ]);

@@ -43,6 +43,7 @@
       "comboRates": "Light combo",
       "control": "Control skill",
       "coreLevel": "Core effect level",
+      "createdBy": "Created by",
       "critDmg": "Crit DMG",
       "critRate": "Crit rate",
       "deviationSkill": "Automatic attack",
@@ -57,14 +58,17 @@
       "frame": "Variant",
       "heavyRate": "Heavy attack",
       "hp": "HP",
+      "hpPsiFactor": "HP per Psi Intensity",
       "init": "Start value",
       "item": "Item number",
       "key": "Key",
       "kind": "Kind",
       "leaves": "Inputs (leaves)",
       "levels": "Levels",
+      "lifetime": "Life time",
       "magazine": "Magazine",
       "max": "Maximum",
+      "maxCount": "Max. at once",
       "maxLevel": "Highest level",
       "maxStacks": "Max. stacks",
       "min": "Minimum",
@@ -129,6 +133,7 @@
       "mod": "Weapon and armor mods: core effects and sub-attributes.",
       "param": "Global parameters of the game.",
       "set": "Armor sets and their bonuses.",
+      "unit": "Units and objects that items create: HP, life time, limit.",
       "weapon": "Guns and melee weapons: damage by tier and star, traits."
     },
     "kind": {
@@ -145,6 +150,7 @@
       "mod": "Mod",
       "param": "Parameter",
       "set": "Armor set",
+      "unit": "Created unit",
       "weapon": "Weapon"
     },
     "kinds": {
@@ -161,6 +167,7 @@
       "mod": "Mods",
       "param": "Global parameters",
       "set": "Armor sets",
+      "unit": "Created units",
       "weapon": "Weapons"
     },
     "list": {

@@ -13,7 +13,7 @@ related:
   ]
 ---
 
-Die Spieldaten enthalten die Schadensformel als Graph: das Python-Modul `formula_data/damage_formula`, Version <V of="formula:damage" field="version" />. Es hat <V of="formula:damage" field="leaves" /> Eingaben (<V of="formula:damage" field="attackerLeaves" /> des Angreifers, <V of="formula:damage" field="targetLeaves" /> des Ziels), <V of="formula:damage" field="exprs" /> Ausdrücke und <V of="formula:damage" field="targets" /> benannte Ergebnisse. Der Schaden eines Treffers ist das Ergebnis `final_attack`.
+Die Spieldaten enthalten die Schadensformel als Graph: das Formelmodul des Schadens, Version <V of="formula:damage" field="version" />. Es hat <V of="formula:damage" field="leaves" /> Eingaben (<V of="formula:damage" field="attackerLeaves" /> des Angreifers, <V of="formula:damage" field="targetLeaves" /> des Ziels), <V of="formula:damage" field="exprs" /> Ausdrücke und <V of="formula:damage" field="targets" /> benannte Ergebnisse. Der Schaden eines Treffers ist das Endergebnis dieses Graphen.
 
 ## Die Töpfe
 
@@ -31,38 +31,30 @@ Schaden = Angriff
         × (1 + Verwundbarkeit − Schadensreduktion) × Resistenzen
 ```
 
-Innerhalb eines Topfes addieren sich die Boni; die Töpfe multiplizieren sich. Krit-Schaden und Schwachstellenschaden sind ein Topf: Ein Krit auf eine Schwachstelle addiert beide. Das Spiel legt diesen Graphen in der Formeltabelle `formula_data/damage_formula` ab.
+Innerhalb eines Topfes addieren sich die Boni; die Töpfe multiplizieren sich. Krit-Schaden und Schwachstellenschaden sind ein Topf: Ein Krit auf eine Schwachstelle addiert beide.
 
+{/* prettier-ignore */}
 <Callout kind="note" title="Finaler Schaden">
-  Der finale Schaden ist das Attribut `final_dam_add_rate`. Das Spiel nennt es{" "}
-  <Quote
-    table="char_property_data"
-    row="final_dam_add_rate"
-    column="attr_chs_name"
-    inline
-  />
-  . Es ist ein eigener Faktor: Ein Bonus auf den finalen Schaden bringt mehr als
-  ein gleich großer Bonus auf den Waffenschaden, wenn du schon viel
-  Waffenschaden hast.
+Der finale Schaden ist das Attribut <EntityLink of="attr:final_dam_add_rate" icon={false}>Letzter-Treffer-Bonus</EntityLink> der Spieldaten. Es ist ein eigener Faktor: Ein Bonus auf den finalen Schaden bringt mehr als ein gleich großer Bonus auf den Waffenschaden, wenn du schon viel Waffenschaden hast.
 </Callout>
 
 ## Grenzen der Attribute
 
-Jedes Attribut hat in den Spieldaten ein Minimum und ein Maximum (`char_property_data`). Die Formel begrenzt die Summen darauf:
+Jedes Attribut hat in den Spieldaten ein Minimum und ein Maximum. Die Formel begrenzt die Summen darauf:
 
-| Attribut                                                                                                        | Minimum                                                     | Maximum                                                     |
-| --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
-| <EntityLink of="attr:crit_rate" icon={false}>crit_rate</EntityLink>                                             | <V of="attr:crit_rate" field="min" />                       | <V of="attr:crit_rate" field="max" />                       |
-| <EntityLink of="attr:crit_dam_rate" icon={false}>crit_dam_rate</EntityLink>                                     | <V of="attr:crit_dam_rate" field="min" />                   | <V of="attr:crit_dam_rate" field="max" />                   |
-| <EntityLink of="attr:weak_dam_rate" icon={false}>weak_dam_rate</EntityLink>                                     | <V of="attr:weak_dam_rate" field="min" />                   | <V of="attr:weak_dam_rate" field="max" />                   |
-| <EntityLink of="attr:attack_type_dam_add_rate_remote" icon={false}>attack_type_dam_add_rate_remote</EntityLink> | <V of="attr:attack_type_dam_add_rate_remote" field="min" /> | <V of="attr:attack_type_dam_add_rate_remote" field="max" /> |
-| <EntityLink of="attr:final_dam_add_rate" icon={false}>final_dam_add_rate</EntityLink>                           | <V of="attr:final_dam_add_rate" field="min" />              | <V of="attr:final_dam_add_rate" field="max" />              |
-| <EntityLink of="attr:hurt_deepen_rate" icon={false}>hurt_deepen_rate</EntityLink>                               | <V of="attr:hurt_deepen_rate" field="min" />                | <V of="attr:hurt_deepen_rate" field="max" />                |
+| Attribut                                                                                         | Minimum                                                     | Maximum                                                     |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------------------- |
+| <EntityLink of="attr:crit_rate" icon={false}>Krit. Rate</EntityLink>                             | <V of="attr:crit_rate" field="min" />                       | <V of="attr:crit_rate" field="max" />                       |
+| <EntityLink of="attr:crit_dam_rate" icon={false}>Krit. SDN</EntityLink>                          | <V of="attr:crit_dam_rate" field="min" />                   | <V of="attr:crit_dam_rate" field="max" />                   |
+| <EntityLink of="attr:weak_dam_rate" icon={false}>Schwachstellen-SDN</EntityLink>                 | <V of="attr:weak_dam_rate" field="min" />                   | <V of="attr:weak_dam_rate" field="max" />                   |
+| <EntityLink of="attr:attack_type_dam_add_rate_remote" icon={false}>Waffen-SDN-Bonus</EntityLink> | <V of="attr:attack_type_dam_add_rate_remote" field="min" /> | <V of="attr:attack_type_dam_add_rate_remote" field="max" /> |
+| <EntityLink of="attr:final_dam_add_rate" icon={false}>Letzter-Treffer-Bonus</EntityLink>         | <V of="attr:final_dam_add_rate" field="min" />              | <V of="attr:final_dam_add_rate" field="max" />              |
+| <EntityLink of="attr:hurt_deepen_rate" icon={false}>Verwundbarkeit</EntityLink>                  | <V of="attr:hurt_deepen_rate" field="min" />                | <V of="attr:hurt_deepen_rate" field="max" />                |
 
 <Callout kind="assumption">
-  Das Spiel korrigiert die Krit-Chance mit einer Pseudo-Zufallsfunktion
-  (`get_expect_rate`). Ihr Code steht nicht in den Datentabellen, daher ist
-  unbekannt, wie stark sie die tatsächliche Krit-Chance verschiebt.
+  Das Spiel korrigiert die Krit-Chance mit einer Pseudo-Zufallsfunktion. Ihr
+  Code steht nicht in den Datentabellen, daher ist unbekannt, wie stark sie die
+  tatsächliche Krit-Chance verschiebt.
 </Callout>
 
 <Sources of="formula:damage attr:crit_rate attr:crit_dam_rate attr:final_dam_add_rate" />

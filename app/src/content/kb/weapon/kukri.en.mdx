@@ -3,7 +3,8 @@ title: Kukri
 summary: The Kukri's trait Wilderness Hunter, and how players trigger it with their own ice cubes.
 entity: weapon:13910401
 tags: [melee, kill effects]
-related: [buff:590002400, buff:599002500, item:30152190, mod:2400746]
+related:
+  [buff:590002400, buff:599002500, item:30152190, unit:700011, mod:2400746]
 ---
 
 ## Wilderness Hunter
@@ -18,11 +19,9 @@ A kill with the Kukri casts the buff <EntityLink of="buff:599002500" icon={false
 
 The buff has at most <V of="buff:599002500" field="maxStacks" /> stack. A new kill starts the time again.
 
+{/* prettier-ignore */}
 <Callout kind="note" title="Attack or Final DMG?">
-  The text says Attack. The logic tree of the buff (`buff_599002500`) changes
-  `final_dam_add_rate` and `crit_rate`. `final_dam_add_rate` is the Final DMG of
-  the [damage formula](/kb/articles/damage-formula/): its own multiplier, not
-  Attack. Source: the logic tree of the buff.
+The text says Attack. The logic tree of the buff changes the attributes <EntityLink of="attr:final_dam_add_rate" icon={false}>Last-hit Bonus</EntityLink> and <EntityLink of="attr:crit_rate" icon={false}>Crit Rate</EntityLink>. The first one is the Final DMG of the [damage formula](/kb/articles/damage-formula/): its own multiplier, not Attack. Source: the logic tree of the buff.
 </Callout>
 
 ## Kills without an enemy: ice cubes
@@ -31,14 +30,15 @@ The kill does not need an enemy. Players place their own ice cubes with the <Ent
 
 <Quote of="item:30152190" text="desc" />
 
+The item creates the unit <EntityLink of="unit:700011">Ice Cube</EntityLink>. A cube stays for <V of="unit:700011" field="lifetime" />, and at most <V of="unit:700011" field="maxCount" /> cubes stand at once.
+
 The kill check of the trait accepts this kill: the tree only leaves out vehicles. Other kill effects start too, for example the shoe mod <EntityLink of="mod:2400746">Ferocious Charge</EntityLink>.
 
 A kill phase costs time: you put the gun away, draw the Kukri (<V of="weapon:13910401" field="equipTime" />), swing, and switch back (put the Kukri away: <V of="weapon:13910401" field="unequipTime" />).
 
+{/* prettier-ignore */}
 <Callout kind="assumption">
-  Whether one swing is enough depends on the HP of the cube. They are a fixed
-  multiple of your Psi Intensity (unit 700011). The game data does not show how
-  long placing a cube takes.
+Whether one swing is enough depends on the HP of the cube. The cube has <V of="unit:700011" field="hpPsiFactor" /> × your Psi Intensity as HP. The game data does not show how long placing a cube takes.
 </Callout>
 
 ## Damage
@@ -47,4 +47,4 @@ A kill phase costs time: you put the gun away, draw the Kukri (<V of="weapon:139
 
 A heavy attack deals <V of="weapon:13910401" field="heavyRate" /> of the Attack; the light combo: <V of="weapon:13910401" field="comboRates" />.
 
-<Sources of="weapon:13910401 buff:590002400 buff:599002500 item:30152190" />
+<Sources of="weapon:13910401 buff:590002400 buff:599002500 item:30152190 unit:700011" />

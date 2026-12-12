@@ -48,6 +48,12 @@ export interface KbElement {
   line: number;
 }
 
+/** A piece of text that readers see: running text, inline code, a code block, title, summary. */
+export interface KbText {
+  line: number;
+  text: string;
+}
+
 export interface KbFile {
   /** Path from the app folder: "src/content/kb/weapon/kukri.en.mdx". */
   file: string;
@@ -60,6 +66,12 @@ export interface KbFile {
   elements: KbElement[];
   /** The MDX text without the frontmatter, code blocks and inline code (for the prose checks). */
   prose: string;
+  /**
+   * All text that a reader sees (text, inline code, code blocks, links, title and summary), without the
+   * attributes of components and without the children of `<Sources>`. For the checks of numbers and
+   * internal identifiers.
+   */
+  texts: KbText[];
   /** A parse error of the MDX (the file does not compile). */
   error: string | null;
 }
@@ -72,6 +84,8 @@ interface Node {
   children?: Node[];
   position?: { start: { line: number } };
 }
+
+const TEXT_NODES = ["text", "inlineCode", "code"];
 
 function attrValue(v: unknown): string {
   if (typeof v === "string") return v;
@@ -94,6 +108,7 @@ export function scanText(text: string): {
   frontmatter: Record<string, unknown>;
   elements: KbElement[];
   prose: string;
+  texts: KbText[];
   error: string | null;
 } {
   let frontmatter: Record<string, unknown> = {};
@@ -108,6 +123,7 @@ export function scanText(text: string): {
         frontmatter,
         elements: [],
         prose: "",
+        texts: [],
         error: `frontmatter: ${(e as Error).message}`,
       };
     }
@@ -115,11 +131,27 @@ export function scanText(text: string): {
     offset = fm[0].split("\n").length - 1;
   }
   const elements: KbElement[] = [];
+  const texts: KbText[] = [];
+  for (const key of ["title", "summary"]) {
+    const v = frontmatter[key];
+    if (typeof v !== "string") continue;
+    const at = text.split("\n").findIndex((l) => l.startsWith(`${key}:`));
+    texts.push({ line: at < 0 ? 1 : at + 1, text: v });
+  }
   try {
     const tree = createProcessor({ format: "mdx" }).parse(
       body,
     ) as unknown as Node;
     const walk = (n: Node) => {
+      if (TEXT_NODES.includes(n.type) && typeof n.value === "string")
+        texts.push({
+          // a fenced code block: its text starts below the fence line
+          line:
+            (n.position?.start.line ?? 0) +
+            offset +
+            (n.type === "code" ? 1 : 0),
+          text: n.value,
+        });
       if (
         (n.type === "mdxJsxFlowElement" || n.type === "mdxJsxTextElement") &&
         n.name
@@ -134,6 +166,7 @@ export function scanText(text: string): {
           line: (n.position?.start.line ?? 0) + offset,
         });
       }
+      if (n.name === "Sources") return; // the sources may name tables and ids
       for (const c of n.children ?? []) walk(c);
     };
     walk(tree);
@@ -142,10 +175,11 @@ export function scanText(text: string): {
       frontmatter,
       elements,
       prose: proseOf(text),
+      texts,
       error: (e as Error).message,
     };
   }
-  return { frontmatter, elements, prose: proseOf(text), error: null };
+  return { frontmatter, elements, prose: proseOf(text), texts, error: null };
 }
 
 /** All MDX files of the knowledge base. */

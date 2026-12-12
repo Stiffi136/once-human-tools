@@ -19,6 +19,7 @@ export const KB_KINDS = [
   "hide",
   "deviation",
   "item",
+  "unit",
   "attr",
   "formula",
   "param",

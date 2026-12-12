@@ -15,6 +15,7 @@ import { loadFood, type FoodItem } from "../food";
 import type { Hide } from "../hides";
 import { coreLevelOf, loadMods, modDetails, type Mod, type ModData } from "../mods";
 import { ARMOR_SLOTS } from "../armor";
+import { loadSummonedUnits, THROW_TREE_PREFIX, type SummonedUnit } from "../units";
 import {
   loadMeleeWeapons,
   loadWeapons,
@@ -738,6 +739,49 @@ const itemKind: KbKindDef<KbItem> = {
   sources: (i) => [{ table: "item_data", row: i.id }],
 };
 
+// ---------------------------------------------------------------- units
+
+const unitKind: KbKindDef<SummonedUnit> = {
+  kind: "unit",
+  load: async (ctx) => loadSummonedUnits(ctx.getTable, await ctx.keys(THROW_TREE_PREFIX)),
+  id: (u) => u.id,
+  name: (u) => u.name,
+  type: (u) => game(u.itemName),
+  icons: (u) => (u.icon ? [u.icon] : []),
+  iconStyle: "plain",
+  fields: {
+    hpPsiFactor: {
+      format: "number",
+      get: (u) => u.hpPsiFactor,
+      source: (u) => ({ table: "combat_inherit_property_data", row: u.unitNo, column: "max_hp" }),
+    },
+    lifetime: {
+      format: "s",
+      get: (u) => (u.lifetime > 0 ? u.lifetime : null),
+      source: (u) => ({ table: `tree/${u.tree}`, column: "summon_data.duration" }),
+    },
+    maxCount: {
+      format: "number",
+      get: (u) => u.maxCount,
+      source: (u) => ({ table: `tree/${u.tree}`, column: "summon_data.max_summon" }),
+    },
+    createdBy: {
+      format: "text",
+      get: (u) => game(u.itemName),
+      source: (u) => ({ table: "item_data", row: u.itemId, column: "name" }),
+    },
+  },
+  main: ["createdBy", "hpPsiFactor", "lifetime", "maxCount"],
+  list: ["createdBy", "lifetime"],
+  related: (u) => [{ kind: "item", id: u.itemId }],
+  sources: (u) => [
+    { table: "combat_prototype_data", row: u.id },
+    { table: "combat_inherit_property_data", row: u.unitNo },
+    { table: "item_behavior_data", row: u.itemId },
+    { table: `tree/${u.tree}` },
+  ],
+};
+
 // ---------------------------------------------------------------- game rules
 
 export interface KbAttr {
@@ -854,6 +898,7 @@ export const KB_REGISTRY: Record<KbKind, AnyKindDef> = {
   hide: hideKind,
   deviation: deviationKind,
   item: itemKind,
+  unit: unitKind,
   attr: attrKind,
   formula: formulaKind,
   param: paramKind,

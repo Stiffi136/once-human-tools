@@ -3,7 +3,8 @@ title: Kukri
 summary: Die Eigenschaft Jäger der Wildnis des Kukri und wie Spieler sie mit eigenen Eiswürfeln auslösen.
 entity: weapon:13910401
 tags: [Nahkampf, Kill-Effekte]
-related: [buff:590002400, buff:599002500, item:30152190, mod:2400746]
+related:
+  [buff:590002400, buff:599002500, item:30152190, unit:700011, mod:2400746]
 ---
 
 ## Jäger der Wildnis
@@ -18,11 +19,9 @@ Ein Kill mit dem Kukri gibt dir den Buff <EntityLink of="buff:599002500" icon={f
 
 Der Buff hat höchstens <V of="buff:599002500" field="maxStacks" /> Stapel. Ein neuer Kill startet die Zeit neu.
 
+{/* prettier-ignore */}
 <Callout kind="note" title="Angriff oder Finaler Schaden?">
-  Der Text nennt den Angriff. Der Logikbaum des Buffs (`buff_599002500`) ändert
-  aber `final_dam_add_rate` und `crit_rate`. `final_dam_add_rate` ist der finale
-  Schaden der [Schadensformel](/kb/articles/damage-formula/): ein eigener
-  Faktor, nicht der Angriff. Quelle: der Logikbaum des Buffs.
+Der Text nennt den Angriff. Der Logikbaum des Buffs ändert aber die Attribute <EntityLink of="attr:final_dam_add_rate" icon={false}>Letzter-Treffer-Bonus</EntityLink> und <EntityLink of="attr:crit_rate" icon={false}>Krit. Rate</EntityLink>. Das erste ist der finale Schaden der [Schadensformel](/kb/articles/damage-formula/): ein eigener Faktor, nicht der Angriff. Quelle: der Logikbaum des Buffs.
 </Callout>
 
 ## Kills ohne Gegner: Eiswürfel
@@ -31,14 +30,15 @@ Der Kill braucht keinen Gegner. Spieler setzen mit dem <EntityLink of="item:3015
 
 <Quote of="item:30152190" text="desc" />
 
+Der Gegenstand erzeugt die Einheit <EntityLink of="unit:700011">Eiswürfel</EntityLink>. Ein Würfel bleibt <V of="unit:700011" field="lifetime" /> stehen, und höchstens <V of="unit:700011" field="maxCount" /> Würfel stehen gleichzeitig.
+
 Die Kill-Prüfung der Eigenschaft akzeptiert diesen Kill: Der Baum schließt nur Fahrzeuge aus. Auch andere Kill-Effekte starten, zum Beispiel der Schuh-Mod <EntityLink of="mod:2400746">Wilder Ansturm</EntityLink>.
 
 Eine Kill-Phase kostet Zeit: Du steckst die Waffe weg, ziehst den Kukri (<V of="weapon:13910401" field="equipTime" />), schlägst zu und wechselst zurück (Kukri wegstecken: <V of="weapon:13910401" field="unequipTime" />).
 
+{/* prettier-ignore */}
 <Callout kind="assumption">
-  Ob ein Schlag reicht, hängt von den LP des Würfels ab. Sie sind ein festes
-  Vielfaches deiner Psi-Intensität (Einheit 700011). Die Spieldaten zeigen
-  nicht, wie lange das Setzen eines Würfels dauert.
+Ob ein Schlag reicht, hängt von den LP des Würfels ab. Der Würfel hat <V of="unit:700011" field="hpPsiFactor" /> × deine Psi-Intensität als LP. Die Spieldaten zeigen nicht, wie lange das Setzen eines Würfels dauert.
 </Callout>
 
 ## Schaden
@@ -47,4 +47,4 @@ Eine Kill-Phase kostet Zeit: Du steckst die Waffe weg, ziehst den Kukri (<V of="
 
 Ein schwerer Angriff macht <V of="weapon:13910401" field="heavyRate" /> des Angriffs, die leichte Kombo: <V of="weapon:13910401" field="comboRates" />.
 
-<Sources of="weapon:13910401 buff:590002400 buff:599002500 item:30152190" />
+<Sources of="weapon:13910401 buff:590002400 buff:599002500 item:30152190 unit:700011" />

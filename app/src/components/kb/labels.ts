@@ -38,6 +38,7 @@ export function kbLabels(): KbLabels {
     hide: t("kb.kinds.hide@@Hides"),
     deviation: t("kb.kinds.deviation@@Combat deviations"),
     item: t("kb.kinds.item@@Items"),
+    unit: t("kb.kinds.unit@@Created units"),
     attr: t("kb.kinds.attr@@Attributes"),
     formula: t("kb.kinds.formula@@Formulas"),
     param: t("kb.kinds.param@@Global parameters"),
@@ -54,6 +55,7 @@ export function kbLabels(): KbLabels {
     hide: t("kb.kind.hide@@Hide"),
     deviation: t("kb.kind.deviation@@Deviation"),
     item: t("kb.kind.item@@Item"),
+    unit: t("kb.kind.unit@@Created unit"),
     attr: t("kb.kind.attr@@Attribute"),
     formula: t("kb.kind.formula@@Formula"),
     param: t("kb.kind.param@@Parameter"),
@@ -78,6 +80,9 @@ export function kbLabels(): KbLabels {
     hide: t("kb.info.hide@@Hides in armor parts and their effects."),
     deviation: t("kb.info.deviation@@Combat deviations and their skills."),
     item: t("kb.info.item@@All items with a name and a description."),
+    unit: t(
+      "kb.info.unit@@Units and objects that items create: HP, life time, limit.",
+    ),
     attr: t("kb.info.attr@@Character attributes and their limits."),
     formula: t("kb.info.formula@@The formulas of the game data."),
     param: t("kb.info.param@@Global parameters of the game."),
@@ -151,6 +156,10 @@ export function kbLabels(): KbLabels {
     exprs: t("kb.field.exprs@@Expressions"),
     targets: t("kb.field.targets@@Named results"),
     value: t("kb.field.value@@Value"),
+    hpPsiFactor: t("kb.field.hpPsiFactor@@HP per Psi Intensity"),
+    lifetime: t("kb.field.lifetime@@Life time"),
+    maxCount: t("kb.field.maxCount@@Max. at once"),
+    createdBy: t("kb.field.createdBy@@Created by"),
     "deviation.skill": t("kb.field.deviationSkill@@Automatic attack"),
   };
   const texts: Record<string, string> = {

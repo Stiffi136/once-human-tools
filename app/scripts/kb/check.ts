@@ -4,6 +4,9 @@
  *  - frontmatter: title; entity pages: `entity` of the folder's kind; refs in `related`
  *  - EN and DE use the same placeholders (component and key attributes)
  *  - the running text does not mention the calculator, its simulation or the repository docs
+ *  - the running text has no magic numbers (4 digits or more) and no internal identifiers
+ *    (snake_case such as `buff_599002500`, `final_dam_add_rate`): use <V>, <EntityLink> or a name.
+ *    Component attributes and the children of <Sources> are exempt.
  *  - components and attributes are known; with the game data (gamefiles/json): every id, field,
  *    text and quote resolves, in English and in German
  */
@@ -24,6 +27,26 @@ export interface KbProblem {
 /** Words of the running text that point to the calculator or to repository docs. */
 const STANDALONE =
   /\b(calculators?|rechner\w*|simulat\w*|research notes|recherche-notizen|forschungsnotizen)\b|docs\/research/i;
+
+/**
+ * Magic numbers and internal identifiers in the text that a reader sees:
+ *  - a number with 4 digits or more, or with a thousands separator ("1183", "1,183", "1.183")
+ *  - a snake_case identifier ("buff_599002500", "final_dam_add_rate", "formula_data/damage_formula")
+ */
+const MAGIC_NUMBER =
+  /(?<![\w.,])(?:\d{4,}|[1-9]\d{0,2}(?:[,.]\d{3})+)(?![\w]|[,.]\d)/;
+const IDENTIFIER = /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/;
+
+/** The first magic number or identifier in a text, with the rule it breaks. */
+export function magicIn(text: string): string | null {
+  const id = IDENTIFIER.exec(text);
+  if (id)
+    return `"${id[0]}" is an internal identifier. Use an <EntityLink> with a name, or a placeholder; name sources only in <Sources>`;
+  const n = MAGIC_NUMBER.exec(text);
+  if (n)
+    return `"${n[0]}" is a magic number (4 digits or more). Use a placeholder (<V>, <Stat>) or an <EntityLink> with a name`;
+  return null;
+}
 
 const LANGS = ["en", "de"];
 const VARIANTS = ["tier", "star", "level"] as const;
@@ -97,6 +120,11 @@ export function checkStructure(files: KbFile[]): KbProblem[] {
       if (!parseRef(r))
         err(f, 1, `frontmatter: related "${r}" is not "<kind>:<id>"`);
     for (const e of f.elements) checkElement(f, e, out);
+    for (const t of f.texts)
+      t.text.split("\n").forEach((text, i) => {
+        const m = magicIn(text);
+        if (m) err(f, t.line + i, m);
+      });
     f.prose.split("\n").forEach((text, i) => {
       const m = STANDALONE.exec(text);
       if (m)

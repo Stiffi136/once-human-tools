@@ -9,6 +9,7 @@
  *   "tree/<name>"         game_common/data/logic_tree/buff_*.pyc (buff behaviour graphs) and
  *                         behavior_sco_me*.pyc (behaviour trees of the deviations, see deviations.ts)
  *                         and behavior_player_me*.pyc (logic trees of the player's deviation skills)
+ *                         and behavior_player_throw_*.pyc (the units that thrown items create, units.ts)
  *   "data/unit_data/base_npc_data"  game_common/data/unit_data/base_npc_data.pyc (units: the combat
  *                         unit of a deviation)
  *   "behavior/player/<name>"  game_common/data/behavior/player/me*.pyc (the player's skills with a
@@ -145,6 +146,14 @@ function wanted(path: string, langs: string[]): string | null {
   if (
     (path.startsWith("game_common/data/logic_tree/behavior_sco_me") ||
       path.startsWith("game_common/data/logic_tree/behavior_player_me")) &&
+    path.endsWith(".pyc") &&
+    path.split("/").length === 4
+  ) {
+    return "tree/" + path.slice(28, -4);
+  }
+  // the logic trees of the items that the player throws (behavior_player_throw_*: the units they create)
+  if (
+    path.startsWith("game_common/data/logic_tree/behavior_player_throw_") &&
     path.endsWith(".pyc") &&
     path.split("/").length === 4
   ) {
