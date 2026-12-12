@@ -1,0 +1,43 @@
+---
+title: Kukri
+summary: The Kukri's trait Wilderness Hunter, and how players trigger it with their own ice cubes.
+entity: weapon:13910401
+tags: [melee, kill effects]
+related: [buff:590002400, buff:599002500, item:30152190, mod:2400746]
+---
+
+## Wilderness Hunter
+
+The Kukri is a melee weapon with the trait <EntityLink of="buff:590002400">Wilderness Hunter</EntityLink>. The game describes it like this:
+
+<Quote of="weapon:13910401" text="trait" />
+
+A kill with the Kukri casts the buff <EntityLink of="buff:599002500" icon={false}>Increase Attack and Crit Rate</EntityLink> on you. It lasts <V of="buff:599002500" field="duration" /> and gives <V of="buff:599002500" field="value1" format="pct100" /> and <V of="buff:599002500" field="value2" format="pct100" />:
+
+<Quote of="buff:599002500" text="desc" />
+
+The buff has at most <V of="buff:599002500" field="maxStacks" /> stack. A new kill starts the time again.
+
+<Callout kind="note" title="Attack or Final DMG?">
+The text says Attack. The logic tree of the buff (`buff_599002500`) changes `final_dam_add_rate` and `crit_rate`. `final_dam_add_rate` is the Final DMG of the [damage formula](/kb/articles/damage-formula/): its own multiplier, not Attack. Source: research notes, "Melee kill trigger".
+</Callout>
+
+## Kills without an enemy: ice cubes
+
+The kill does not need an enemy. Players place their own ice cubes with the <EntityLink of="item:30152190">Sticky Ice Crystal</EntityLink> and break them with the Kukri. The kill check of the trait accepts this kill: the tree only leaves out vehicles. Other kill effects start too, for example the shoe mod <EntityLink of="mod:2400746">Ferocious Charge</EntityLink>.
+
+A kill phase costs time: you put the gun away, draw the Kukri (<V of="weapon:13910401" field="equipTime" />), swing, and switch back (put the Kukri away: <V of="weapon:13910401" field="unequipTime" />).
+
+<Callout kind="assumption">
+How many swings a cube needs depends on its HP, which grows with your Psi Intensity. The calculator assumes that the cube is placed in advance and in reach, and that placing it costs no time.
+</Callout>
+
+In the calculator, the melee tab has the switch "Trigger the kill effects (e.g. ice cubes)": the simulation then plans these kills.
+
+## Damage
+
+<StatTable of="weapon:13910401" fields="attack, critRate, critDmg" star={6} />
+
+A heavy attack deals <V of="weapon:13910401" field="heavyRate" /> of the Attack; the light combo: <V of="weapon:13910401" field="comboRates" />.
+
+<Sources of="weapon:13910401 buff:590002400 buff:599002500 item:30152190" />

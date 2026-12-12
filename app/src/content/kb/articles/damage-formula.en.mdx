@@ -1,0 +1,49 @@
+---
+title: Damage formula
+summary: How the game computes the damage of a hit, with the version of the formula and the limits of the attributes from the game data.
+tags: [mechanics, damage]
+related: [formula:damage, attr:crit_rate, attr:crit_dam_rate, attr:weak_dam_rate, attr:final_dam_add_rate, attr:hurt_deepen_rate]
+---
+
+The game data has the damage formula as a graph: the Python module `formula_data/damage_formula`, version <V of="formula:damage" field="version" />. It has <V of="formula:damage" field="leaves" /> inputs (<V of="formula:damage" field="attackerLeaves" /> of the attacker, <V of="formula:damage" field="targetLeaves" /> of the target), <V of="formula:damage" field="exprs" /> expressions and <V of="formula:damage" field="targets" /> named results. The damage of a hit is the result `final_attack`.
+
+## The buckets
+
+Simplified, a hit of a gun deals:
+
+```
+damage = Attack
+       × (1 + Weapon DMG)                       or Status DMG for a status keyword
+       × (1 + keyword DMG)                      Shrapnel, Bounce …
+       × (1 + [crit] × Crit DMG + [weakspot] × Weakspot DMG)
+       × (1 + Elemental DMG)
+       × (1 + DMG vs the target)                enemy class, species, status, body part
+       × falloff
+       × (1 + Final DMG)
+       × (1 + Vulnerability − DMG reduction) × resistances
+```
+
+Inside a bucket the bonuses add up; the buckets multiply. Crit DMG and Weakspot DMG are one bucket: a crit on a weakspot adds both. The calculator uses the same graph (see the research notes, "Damage formula (game data)").
+
+<Callout kind="note" title="Final DMG">
+Final DMG is the attribute `final_dam_add_rate`. The game calls it <Quote table="char_property_data" row="final_dam_add_rate" column="attr_chs_name" inline />. It is its own multiplier, so a Final DMG bonus is worth more than a Weapon DMG bonus of the same size when you already have a lot of Weapon DMG.
+</Callout>
+
+## Limits of the attributes
+
+Each attribute has a minimum and a maximum in the game data (`char_property_data`). The formula clamps the sums to these limits:
+
+| Attribute | Minimum | Maximum |
+|---|---|---|
+| <EntityLink of="attr:crit_rate" icon={false}>crit_rate</EntityLink> | <V of="attr:crit_rate" field="min" /> | <V of="attr:crit_rate" field="max" /> |
+| <EntityLink of="attr:crit_dam_rate" icon={false}>crit_dam_rate</EntityLink> | <V of="attr:crit_dam_rate" field="min" /> | <V of="attr:crit_dam_rate" field="max" /> |
+| <EntityLink of="attr:weak_dam_rate" icon={false}>weak_dam_rate</EntityLink> | <V of="attr:weak_dam_rate" field="min" /> | <V of="attr:weak_dam_rate" field="max" /> |
+| <EntityLink of="attr:attack_type_dam_add_rate_remote" icon={false}>attack_type_dam_add_rate_remote</EntityLink> | <V of="attr:attack_type_dam_add_rate_remote" field="min" /> | <V of="attr:attack_type_dam_add_rate_remote" field="max" /> |
+| <EntityLink of="attr:final_dam_add_rate" icon={false}>final_dam_add_rate</EntityLink> | <V of="attr:final_dam_add_rate" field="min" /> | <V of="attr:final_dam_add_rate" field="max" /> |
+| <EntityLink of="attr:hurt_deepen_rate" icon={false}>hurt_deepen_rate</EntityLink> | <V of="attr:hurt_deepen_rate" field="min" /> | <V of="attr:hurt_deepen_rate" field="max" /> |
+
+<Callout kind="assumption">
+The game corrects the crit chance with a pseudo-random function (`get_expect_rate`). Its code is not in the data tables; the calculator uses the chance itself.
+</Callout>
+
+<Sources of="formula:damage attr:crit_rate attr:crit_dam_rate attr:final_dam_add_rate" />

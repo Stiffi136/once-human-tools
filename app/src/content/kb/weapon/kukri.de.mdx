@@ -1,0 +1,43 @@
+---
+title: Kukri
+summary: Die Eigenschaft Jäger der Wildnis des Kukri und wie Spieler sie mit eigenen Eiswürfeln auslösen.
+entity: weapon:13910401
+tags: [Nahkampf, Kill-Effekte]
+related: [buff:590002400, buff:599002500, item:30152190, mod:2400746]
+---
+
+## Jäger der Wildnis
+
+Der Kukri ist eine Nahkampfwaffe mit der Eigenschaft <EntityLink of="buff:590002400">Jäger der Wildnis</EntityLink>. Das Spiel beschreibt sie so:
+
+<Quote of="weapon:13910401" text="trait" />
+
+Ein Kill mit dem Kukri gibt dir den Buff <EntityLink of="buff:599002500" icon={false}>Erhöht Angriff und Krit. Rate</EntityLink>. Er hält <V of="buff:599002500" field="duration" /> und gibt <V of="buff:599002500" field="value1" format="pct100" /> und <V of="buff:599002500" field="value2" format="pct100" />:
+
+<Quote of="buff:599002500" text="desc" />
+
+Der Buff hat höchstens <V of="buff:599002500" field="maxStacks" /> Stapel. Ein neuer Kill startet die Zeit neu.
+
+<Callout kind="note" title="Angriff oder Finaler Schaden?">
+Der Text nennt den Angriff. Der Logikbaum des Buffs (`buff_599002500`) ändert aber `final_dam_add_rate` und `crit_rate`. `final_dam_add_rate` ist der finale Schaden der [Schadensformel](/kb/articles/damage-formula/): ein eigener Faktor, nicht der Angriff. Quelle: Recherche-Notizen, „Melee kill trigger“.
+</Callout>
+
+## Kills ohne Gegner: Eiswürfel
+
+Der Kill braucht keinen Gegner. Spieler setzen mit dem <EntityLink of="item:30152190">Klebrigen Eiskristall</EntityLink> eigene Eiswürfel und zerschlagen sie mit dem Kukri. Die Kill-Prüfung der Eigenschaft akzeptiert diesen Kill: Der Baum schließt nur Fahrzeuge aus. Auch andere Kill-Effekte starten, zum Beispiel der Schuh-Mod <EntityLink of="mod:2400746">Wilder Ansturm</EntityLink>.
+
+Eine Kill-Phase kostet Zeit: Du steckst die Waffe weg, ziehst den Kukri (<V of="weapon:13910401" field="equipTime" />), schlägst zu und wechselst zurück (Kukri wegstecken: <V of="weapon:13910401" field="unequipTime" />).
+
+<Callout kind="assumption">
+Wie viele Schläge ein Würfel braucht, hängt von seinen LP ab; sie steigen mit deiner Psi-Intensität. Der Rechner nimmt an, dass der Würfel vorher und in Reichweite steht und dass das Setzen keine Zeit kostet.
+</Callout>
+
+Im Rechner hat der Nahkampf-Tab den Schalter „Kill-Effekt auslösen (z. B. Eiswürfel)“: Die Simulation plant dann diese Kills.
+
+## Schaden
+
+<StatTable of="weapon:13910401" fields="attack, critRate, critDmg" star={6} />
+
+Ein schwerer Angriff macht <V of="weapon:13910401" field="heavyRate" /> des Angriffs, die leichte Kombo: <V of="weapon:13910401" field="comboRates" />.
+
+<Sources of="weapon:13910401 buff:590002400 buff:599002500 item:30152190" />
