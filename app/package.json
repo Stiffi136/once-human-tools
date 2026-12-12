@@ -22,6 +22,8 @@
     "i18n.extract": "qwik-speak-extract --supportedLangs=en,de --assetsPath=i18n && prettier --write i18n",
     "kb:check": "jiti scripts/kb/check-cli.ts",
     "kb:find": "jiti scripts/kb/find-cli.ts",
+    "snapshot:build": "jiti scripts/snapshot/build-cli.ts",
+    "snapshot:update": "jiti scripts/snapshot/update-cli.ts",
     "qwik": "qwik"
   },
   "devDependencies": {

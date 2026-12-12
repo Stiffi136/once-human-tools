@@ -25,6 +25,22 @@ jobs:
       SITE_ORIGIN: https://${{ github.repository_owner }}.github.io
     steps:
       - uses: actions/checkout@v5
+      # the game data snapshot lives on the orphan branch data-snapshot (never on main); the build
+      # copies it from ../snapshot into the site (docs/data-snapshot.md). Without it: no fallback data.
+      - name: Look for the data snapshot
+        id: snapshot
+        working-directory: .
+        run: |
+          if git ls-remote --exit-code --heads origin data-snapshot > /dev/null; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No branch data-snapshot: the site is built without a snapshot."
+          fi
+      - uses: actions/checkout@v5
+        if: steps.snapshot.outputs.found == 'true'
+        with:
+          ref: data-snapshot
+          path: snapshot
       - uses: actions/setup-node@v5
         with:
           node-version: 24

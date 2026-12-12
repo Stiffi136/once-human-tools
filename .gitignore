@@ -1,5 +1,7 @@
-# local game files and generated data (never commit game data)
+# local game files and generated data (never commit game data to main)
 /gamefiles
+# worktree of the branch data-snapshot (the game data snapshot, docs/data-snapshot.md)
+/snapshot/
 **/_testgame/
 
 # Python

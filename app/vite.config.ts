@@ -2,18 +2,65 @@
  * Base Vite config. The static build (adapters/static/vite.config.ts) extends it.
  *
  * BASE_PATH: path of the site, e.g. "/once-human-tools/" for GitHub Pages (default "/").
+ * SNAPSHOT_DIR: folder of the data snapshot (default "../snapshot", the worktree of the branch
+ * data-snapshot); without one the site has no built-in game data (docs/data-snapshot.md).
  */
-import { defineConfig, type UserConfig } from "vite";
+import fs from "node:fs";
+import path from "node:path";
+import { defineConfig, type Plugin, type UserConfig } from "vite";
 import { qwikVite } from "@builder.io/qwik/optimizer";
 import { qwikCity } from "@builder.io/qwik-city/vite";
 import { qwikSpeakInline } from "qwik-speak/inline";
 import tsconfigPaths from "vite-tsconfig-paths";
 import tailwindcss from "@tailwindcss/vite";
+import { snapshotFiles } from "./scripts/snapshot/site-files";
 function basePath(): string {
   let b = process.env.BASE_PATH ?? "/";
   if (!b.startsWith("/")) b = "/" + b;
   if (!b.endsWith("/")) b += "/";
   return b;
+}
+
+/**
+ * The data snapshot as static files under <base>snapshot/ (client build and dev server). The app
+ * learns from __OH_SNAPSHOT__ whether the build has one ("" : no request for the manifest).
+ */
+function dataSnapshot(): Plugin {
+  const dir = path.resolve(process.env.SNAPSHOT_DIR ?? path.join(__dirname, "../snapshot"));
+  const snap = snapshotFiles(dir);
+  let outDir = "";
+  let ssr = false;
+  return {
+    name: "oh-data-snapshot",
+    config: () => ({ define: { __OH_SNAPSHOT__: JSON.stringify(snap?.id ?? "") } }),
+    configResolved(c) {
+      outDir = path.resolve(c.root, c.build.outDir);
+      ssr = !!c.build.ssr;
+    },
+    configureServer(server) {
+      if (!snap) return;
+      const base = basePath() + "snapshot/";
+      server.middlewares.use((req, res, next) => {
+        const url = (req.url ?? "").split("?")[0];
+        const file = url.startsWith(base) ? url.slice(base.length) : "";
+        if (!snap.files.includes(file)) return next();
+        res.setHeader("Content-Type", file.endsWith(".json") ? "application/json" : "application/octet-stream");
+        res.end(fs.readFileSync(path.join(dir, file)));
+      });
+    },
+    writeBundle() {
+      if (ssr) return;
+      if (!snap) {
+        console.log(`[snapshot] none in ${dir}: the site has no built-in game data`);
+        return;
+      }
+      const to = path.join(outDir, "snapshot");
+      fs.rmSync(to, { recursive: true, force: true });
+      fs.mkdirSync(to, { recursive: true });
+      for (const f of snap.files) fs.copyFileSync(path.join(dir, f), path.join(to, f));
+      console.log(`[snapshot] ${snap.id} (schema ${String(snap.schema)}) from ${dir} -> ${to}`);
+    },
+  };
 }
 
 export default defineConfig((): UserConfig => {
@@ -38,6 +85,7 @@ export default defineConfig((): UserConfig => {
       }),
       tsconfigPaths({ root: "." }),
       tailwindcss(),
+      dataSnapshot(),
     ],
     worker: {
       format: "es",
