@@ -22,6 +22,7 @@
  *
  * Anything unexpected gives a fallback reason instead of a result; the worker then extracts fully.
  */
+import { sha256Hex } from "./sha256";
 import { decode, type Value } from "./bindict";
 import {
   checkModules,
@@ -66,12 +67,7 @@ export type FallbackReason =
 
 export type IncrementalOutcome = { ok: true; result: ExtractResult } | { ok: false; reason: FallbackReason; detail: string };
 
-async function sha256(bytes: Uint8Array): Promise<string | null> {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) return null;
-  const d = new Uint8Array(await subtle.digest("SHA-256", bytes as BufferSource));
-  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+const sha256 = sha256Hex;
 
 const fromSource = (archives: string[], e: SourceEntry): ItemSource => ({
   archive: archives[e[0]],

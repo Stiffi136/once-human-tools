@@ -665,10 +665,19 @@ export interface SavedBuild {
 export type IdSource = () => string;
 
 /** A random id (not a secret: it only has to be unique in the lists). */
-export const newId: IdSource = () =>
-  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+export const newId: IdSource = () => {
+  const c = globalThis.crypto;
+  if (typeof c?.randomUUID === "function") return c.randomUUID(); // secure contexts only
+  if (typeof c?.getRandomValues === "function") {
+    // getRandomValues also works without a secure context
+    const b = c.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+};
 
 /** An id from the source that no entry of the list has. */
 function freshId(id: IdSource, list: { id: string }[]): string {

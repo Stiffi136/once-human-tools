@@ -8,6 +8,7 @@
  * Icons: the icon index on the first icon, then one file per icon; the page shows them by URL
  * (`iconUrls`), so only the icons on the screen are loaded.
  */
+import { sha256Hex } from "./sha256";
 import type { StoredMeta } from "./store";
 import {
   checkManifest,
@@ -41,12 +42,7 @@ export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
 
 const ICON_READS = 8; // icon files read at the same time
 
-async function sha256(bytes: Uint8Array): Promise<string | null> {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) return null; // not a secure context: only the sizes are checked
-  const d = new Uint8Array(await subtle.digest("SHA-256", bytes as BufferSource));
-  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+const sha256 = sha256Hex;
 
 /** Read, check and unpack a file; a damaged file throws. */
 async function readChecked(read: ReadFile, f: SnapshotFile): Promise<Uint8Array> {

@@ -3,7 +3,7 @@
  * the snapshot generator can take the icons without the 15 GB of resource archives
  * (docs/data-snapshot.md, "Icons from the browser"). The data page of the dev server writes it
  * (icon-export.ts); `npm run snapshot:build` reads it (scripts/snapshot/icon-pack.ts).
- * Pure: runs in the browser and in Node (needs `crypto.subtle` and `DecompressionStream`).
+ * Pure: runs in the browser and in Node (needs `DecompressionStream`).
  *
  * Content of the tar (not compressed: PNG is compressed already):
  *
@@ -11,6 +11,7 @@
  *                        file, size, SHA-256 and the NPK entries (.pvr, .pvr.meta) it was made of
  *   icons/<name>.png     the PNG bytes, the same as in IndexedDB
  */
+import { sha256Hex } from "./sha256";
 import type { ExtractMeta, ItemSource } from "./extract";
 import { crc32, encodePng, type Image } from "./icons";
 import { tarParts, untar } from "./tar";
@@ -62,12 +63,7 @@ export class IconPackError extends Error {}
 
 export const iconPackName = (svn: number | null): string => `oh-icons-${svn ?? "unknown"}.tar`;
 
-async function sha256(bytes: Uint8Array): Promise<string> {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) throw new IconPackError("no crypto.subtle (not a secure context)");
-  const d = new Uint8Array(await subtle.digest("SHA-256", bytes as BufferSource));
-  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+const sha256 = sha256Hex;
 
 const isIconKey = (k: string) => k.startsWith("icon/");
 const ref = (s: ItemSource): IconEntryRef => ({
