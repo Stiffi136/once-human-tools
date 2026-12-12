@@ -327,6 +327,14 @@ export function getBlobs(keys: string[]): Promise<(Uint8Array | undefined)[]> {
   });
 }
 
+/** Blobs of one slot (not only the active one): the diff of the data page reads two versions. */
+export function getBlobsIn(slot: SlotId, keys: string[]): Promise<(Uint8Array | undefined)[]> {
+  return withDb(async (db) => {
+    const st = db.transaction(SLOT_STORES[slot].blobs).objectStore(SLOT_STORES[slot].blobs);
+    return Promise.all(keys.map((k) => req<Uint8Array | undefined>(st.get(k))));
+  });
+}
+
 /** Delete everything: both versions, the failed update and the folder handle. */
 export function clearAll(): Promise<void> {
   return withDb(async (db) => {

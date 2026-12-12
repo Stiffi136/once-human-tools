@@ -6,6 +6,7 @@ import type {
 import { inlineTranslate } from "qwik-speak";
 import { config } from "../../../speak-config";
 import { DataPanel } from "../../../components/data-panel/data-panel";
+import { DiffPanel } from "../../../components/data-panel/diff-panel";
 import { TableBrowser } from "../../../components/table-browser/table-browser";
 import type { StoredMeta } from "../../../lib/store";
 
@@ -16,6 +17,7 @@ export default component$(() => {
     <>
       <h1 class="sr-only">{t("data.heading@@Game data")}</h1>
       <DataPanel meta={meta} />
+      {meta.value && <DiffPanel meta={meta} />}
       {meta.value && <TableBrowser meta={meta} />}
     </>
   );

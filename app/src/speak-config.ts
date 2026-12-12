@@ -19,6 +19,7 @@ export const config: SpeakConfig = {
     "food",
     "datastatus",
     "kb",
+    "diff",
   ],
   // translations with dynamic keys
   runtimeAssets: [],
