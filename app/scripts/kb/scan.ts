@@ -58,6 +58,8 @@ export interface KbFile {
   valid: boolean;
   frontmatter: Record<string, unknown>;
   elements: KbElement[];
+  /** The MDX text without the frontmatter, code blocks and inline code (for the prose checks). */
+  prose: string;
   /** A parse error of the MDX (the file does not compile). */
   error: string | null;
 }
@@ -78,10 +80,20 @@ function attrValue(v: unknown): string {
   return v === null || v === undefined ? "true" : String(v);
 }
 
+/** The running text of an MDX file: code blocks and inline code are blanked, the line numbers stay. */
+function proseOf(text: string): string {
+  const blank = (m: string) => m.replace(/[^\n]/g, " ");
+  return text
+    .replace(/^---\r?\n[\s\S]*?\r?\n---/, blank)
+    .replace(/^(```|~~~)[\s\S]*?^\1/gm, blank)
+    .replace(/`[^`\n]*`/g, blank);
+}
+
 /** Parse one MDX text. */
 export function scanText(text: string): {
   frontmatter: Record<string, unknown>;
   elements: KbElement[];
+  prose: string;
   error: string | null;
 } {
   let frontmatter: Record<string, unknown> = {};
@@ -95,6 +107,7 @@ export function scanText(text: string): {
       return {
         frontmatter,
         elements: [],
+        prose: "",
         error: `frontmatter: ${(e as Error).message}`,
       };
     }
@@ -125,9 +138,14 @@ export function scanText(text: string): {
     };
     walk(tree);
   } catch (e) {
-    return { frontmatter, elements, error: (e as Error).message };
+    return {
+      frontmatter,
+      elements,
+      prose: proseOf(text),
+      error: (e as Error).message,
+    };
   }
-  return { frontmatter, elements, error: null };
+  return { frontmatter, elements, prose: proseOf(text), error: null };
 }
 
 /** All MDX files of the knowledge base. */

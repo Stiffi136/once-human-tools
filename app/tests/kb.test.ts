@@ -104,6 +104,22 @@ describe("kb check (no game data)", () => {
     expect(msgs.some((m) => m.includes('of="x:1" is not'))).toBe(true);
   });
 
+  it("reports mentions of the calculator or repository docs in the text", () => {
+    const bad = file(
+      "a",
+      "en",
+      `${head}The calculator assumes this.\n\nIn \`the calculator\` code it is fine.\n\nSee the research notes.\n\nDer Rechner rechnet.\n`,
+    );
+    const lines = checkStructure([bad])
+      .filter((p) => p.message.includes("stands alone"))
+      .map((p) => [p.level, p.line]);
+    expect(lines).toEqual([
+      ["error", 6],
+      ["error", 10],
+      ["error", 12],
+    ]);
+  });
+
   it("checks the frontmatter of entity pages", () => {
     const msgs = checkStructure([
       file("c", "en", "---\ntitle: T\nentity: mod:1\n---\n"),

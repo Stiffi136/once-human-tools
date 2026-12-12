@@ -19,7 +19,10 @@ Ein Kill mit dem Kukri gibt dir den Buff <EntityLink of="buff:599002500" icon={f
 Der Buff hat höchstens <V of="buff:599002500" field="maxStacks" /> Stapel. Ein neuer Kill startet die Zeit neu.
 
 <Callout kind="note" title="Angriff oder Finaler Schaden?">
-Der Text nennt den Angriff. Der Logikbaum des Buffs (`buff_599002500`) ändert aber `final_dam_add_rate` und `crit_rate`. `final_dam_add_rate` ist der finale Schaden der [Schadensformel](/kb/articles/damage-formula/): ein eigener Faktor, nicht der Angriff. Quelle: Recherche-Notizen, „Melee kill trigger“.
+  Der Text nennt den Angriff. Der Logikbaum des Buffs (`buff_599002500`) ändert
+  aber `final_dam_add_rate` und `crit_rate`. `final_dam_add_rate` ist der finale
+  Schaden der [Schadensformel](/kb/articles/damage-formula/): ein eigener
+  Faktor, nicht der Angriff. Quelle: der Logikbaum des Buffs.
 </Callout>
 
 ## Kills ohne Gegner: Eiswürfel
@@ -33,10 +36,10 @@ Die Kill-Prüfung der Eigenschaft akzeptiert diesen Kill: Der Baum schließt nur
 Eine Kill-Phase kostet Zeit: Du steckst die Waffe weg, ziehst den Kukri (<V of="weapon:13910401" field="equipTime" />), schlägst zu und wechselst zurück (Kukri wegstecken: <V of="weapon:13910401" field="unequipTime" />).
 
 <Callout kind="assumption">
-Wie viele Schläge ein Würfel braucht, hängt von seinen LP ab; sie steigen mit deiner Psi-Intensität. Der Rechner nimmt an, dass der Würfel vorher und in Reichweite steht und dass das Setzen keine Zeit kostet.
+  Ob ein Schlag reicht, hängt von den LP des Würfels ab. Sie sind ein festes
+  Vielfaches deiner Psi-Intensität (Einheit 700011). Die Spieldaten zeigen
+  nicht, wie lange das Setzen eines Würfels dauert.
 </Callout>
-
-Im Rechner hat der Nahkampf-Tab den Schalter „Kill-Effekt auslösen (z. B. Eiswürfel)“: Die Simulation plant dann diese Kills.
 
 ## Schaden
 

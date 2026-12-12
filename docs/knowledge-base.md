@@ -19,7 +19,12 @@ This guide is for AI agents that write or change KB texts or the KB code. Follow
 - MUST: run `npm run kb:check` and `npx vitest run tests/kb.test.ts` in `app/` before a commit. Both
   MUST be green.
 - MUST: mark every statement that the game data does not prove with `<Callout kind="assumption">`. Name
-  the source of other statements (game text, table, research notes in `docs/research.md`).
+  the source of other statements as game data only (game text, table and row, id, logic tree of a buff).
+- MUST NOT: refer to the damage calculator, its assumptions, its model or its simulation, and MUST NOT
+  name repository docs (`docs/research.md`, "research notes") as a source. The KB stands alone: it
+  describes only game data and game mechanics. An uncertainty about the game stays in
+  `<Callout kind="assumption">`, worded without the calculator ("Whether one swing is enough depends on
+  the HP of the cube"). `kb:check` fails on such words in the running text.
 - MUST NOT: speculate without marking it. MUST NOT invent mechanics, ids, keys or translations.
 - MUST NOT: copy game data (tables, JSON, translated texts, icons) into the repository or the build.
   `gamefiles/` stays local.
@@ -37,7 +42,7 @@ This guide is for AI agents that write or change KB texts or the KB code. Follow
    section 6.
 2. Write the values only as placeholders (section 4). Check the default variant (tier, star, level) of
    each value; set it when the text needs another one.
-3. Back statements with quotes (`<Quote>`) or sources (`<Sources>`, research notes). Mark assumptions.
+3. Back statements with quotes (`<Quote>`) or sources (`<Sources>`). Mark assumptions about the game.
 4. Write the English and the German file with identical placeholders (templates: section 5).
 5. Run in `app/`: `npm run kb:check`, `npx vitest run tests/kb.test.ts`. Fix every error (section 7).
    For new components or routes also run `npx tsc --noEmit -p .`, `npx eslint "src/**/*.ts*"`,
@@ -349,7 +354,7 @@ All commands run in `app/` and need `gamefiles/json` (README, "Python tools").
 | more results | `npm run kb:find -- ice --limit 30` |
 | game texts with a word and the table cells that use them (for `<Quote table row column>`) | `npm run kb:find -- "Last-hit" --cells` |
 | a table row by hand | `python3 -c "import json;print(json.load(open('../gamefiles/json/game_common/data/item_data.json'))['30152190'])"` |
-| research notes on a mechanic (ids, trees) | `grep -n "Wilderness Hunter" ../docs/research.md` |
+| research notes on a mechanic (ids, trees; to find ids only, never cite them in the KB) | `grep -n "Wilderness Hunter" ../docs/research.md` |
 
 Ids: `weapon` = blueprint (`gun_blueprint_data`), `mod` = mod code (`new_mod_property_data`), `armor` =
 item of the first tier, `set` = `suit_data` key, `buff` = buff id (`buff_level_data`), `item` = `item_data`
@@ -366,7 +371,7 @@ key, `food` and `calibration` = item number, `hide` = item number, `deviation` =
 | `kb:check` "no value in the game data" | The entity has no value for the field (a melee weapon has no magazine). Remove the placeholder or use another field. |
 | `kb:check` "placeholder … missing or different" | Make the EN and DE files use the same placeholders. |
 | `kb:check` "has no German translation" | The game has no German text for this quote. Quote another cell, or keep the quote and add a `<Callout kind="note">`. |
-| a fact that is not in the data (animation times, server logic) | Write it only with a source (research notes, test in the game) and inside `<Callout kind="assumption">`. |
+| a fact that is not in the data (animation times, server logic) | Write it only with a source (a test in the game) and without a reference to the calculator and inside `<Callout kind="assumption">`. |
 | no `gamefiles/json` | `kb:check` runs only the structure checks. Say in the report that the data checks did not run. MUST NOT guess ids. |
 
 ## 8. Code: how the KB works

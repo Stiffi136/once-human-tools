@@ -3,6 +3,7 @@
  *  - files: name "<slug>.<lang>.mdx", a known kind folder, EN and DE in pairs, the MDX compiles
  *  - frontmatter: title; entity pages: `entity` of the folder's kind; refs in `related`
  *  - EN and DE use the same placeholders (component and key attributes)
+ *  - the running text does not mention the calculator, its simulation or the repository docs
  *  - components and attributes are known; with the game data (gamefiles/json): every id, field,
  *    text and quote resolves, in English and in German
  */
@@ -19,6 +20,10 @@ export interface KbProblem {
   level: "error" | "warning";
   message: string;
 }
+
+/** Words of the running text that point to the calculator or to repository docs. */
+const STANDALONE =
+  /\b(calculators?|rechner\w*|simulat\w*|research notes|recherche-notizen|forschungsnotizen)\b|docs\/research/i;
 
 const LANGS = ["en", "de"];
 const VARIANTS = ["tier", "star", "level"] as const;
@@ -92,6 +97,15 @@ export function checkStructure(files: KbFile[]): KbProblem[] {
       if (!parseRef(r))
         err(f, 1, `frontmatter: related "${r}" is not "<kind>:<id>"`);
     for (const e of f.elements) checkElement(f, e, out);
+    f.prose.split("\n").forEach((text, i) => {
+      const m = STANDALONE.exec(text);
+      if (m)
+        err(
+          f,
+          i + 1,
+          `"${m[0]}": the KB stands alone. MUST NOT refer to the calculator, its assumptions or simulation, or to repository docs (research notes)`,
+        );
+    });
   }
   // pairs and the same placeholders
   for (const [key, list] of bySlug) {
