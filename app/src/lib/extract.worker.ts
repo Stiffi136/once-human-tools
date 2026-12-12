@@ -3,13 +3,16 @@
  * Extraction worker: gets the needed File objects, extracts, validates the result and saves it
  * to IndexedDB (a new version next to the active one, see store.ts). With a usable snapshot of
  * the site it reads incrementally (extract-incremental.ts): only what differs from the snapshot is
- * unpacked; anything unexpected falls back to the full extraction.
+ * unpacked; anything unexpected falls back to the full extraction. Icons whose entries did not
+ * change since the active own version are taken from it, not decoded again (icon-cache.ts).
  */
 import { APP_BUILD } from "./app-build";
-import { extract, ExtractError, resArchives, type ExtractResult, type Progress } from "./extract";
+import { extract, ExtractError, EXTRACT_SCHEMA, resArchives, type ExtractResult, type Progress } from "./extract";
 import { extractIncremental } from "./extract-incremental";
+import type { IconCache } from "./icon-cache";
+import { RES_ARCHIVE } from "./icons";
 import { loadSnapshotState, siteSnapshot } from "./snapshot";
-import { loadMeta, saveExtract } from "./store";
+import { getIconSources, getIcons, loadMeta, saveExtract } from "./store";
 import { validateExtract } from "./validate";
 import type { ValidationReport } from "./versions";
 
@@ -48,10 +51,18 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const { files, wasmUrl, test, mode = "auto" } = ev.data;
   try {
     const wasm = await (await fetch(wasmUrl)).arrayBuffer();
+    const res = resArchives(files);
+    // the icons of the active own version, unless everything is to be read again
+    const iconCaches: IconCache[] = [];
+    if (mode === "auto" && res.length) {
+      const own = await getIconSources().catch(() => undefined);
+      if (own?.extractSchema === EXTRACT_SCHEMA) iconCaches.push({ sources: own.sources, get: getIcons });
+    }
     const options = {
       getFile: (p: string) => files[p] ?? null,
-      res: resArchives(files),
+      res,
       wasm,
+      iconCaches,
       onProgress: (p: Progress) => post({ type: "progress", ...p }),
     };
     let done: ExtractResult | null = null;
@@ -73,7 +84,7 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       done = await extract(options);
       if (fallback) done.meta.fallback = fallback;
     }
-    const { meta, items, icons } = done;
+    const { meta, items, icons, sources } = done;
     for (const key of test?.corrupt ?? []) {
       const i = items.findIndex(([k]) => k === key);
       if (i >= 0) items[i] = [key, items[i][1].slice(0, 100)];
@@ -106,7 +117,11 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       };
     }
     post({ type: "progress", step: "save", done: 0 });
-    const saved = await saveExtract(meta, items, icons, { report, appBuild: APP_BUILD });
+    const saved = await saveExtract(meta, items, icons, {
+      report,
+      appBuild: APP_BUILD,
+      iconSources: { extractSchema: EXTRACT_SCHEMA, sources: sources.filter((s) => RES_ARCHIVE.test(s.archive)) },
+    });
     post({ type: "done", meta, outcome: saved.outcome === "rejected" ? "rejected" : "activated", report });
   } catch (e) {
     post({ type: "error", code: e instanceof ExtractError ? e.code : undefined, message: String((e as Error)?.message || e) });

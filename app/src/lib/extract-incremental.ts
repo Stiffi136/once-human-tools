@@ -17,7 +17,8 @@
  *    the search) are unpacked when the snapshot does not have them.
  * 5. Texts: no change at all: the snapshot's merged texts ("texts/<lang>"); else the translation
  *    tables are unpacked (the snapshot has only the texts it uses).
- * 6. Icons: the located icons whose entries are the same come from the snapshot, the rest is unpacked.
+ * 6. Icons: the located icons whose entries are the same as before come from the own data or the
+ *    snapshot (icon-cache.ts: path, crc and size of the .pvr and .pvr.meta entries); the rest is decoded.
  *
  * Anything unexpected gives a fallback reason instead of a result; the worker then extracts fully.
  */
@@ -30,12 +31,11 @@ import {
   EXTRACT_SCHEMA,
   ARCHIVES,
   GAME_LANGS,
-  iconSources,
   metaOf,
   pickEntries,
+  readIcons,
   readVersion,
   unpackEntries,
-  wantedIcons,
   zstdWithDicts,
   type ExtractOptions,
   type ExtractResult,
@@ -43,7 +43,7 @@ import {
   type ItemSource,
   type Pick,
 } from "./extract";
-import { locateIcons, unpackIcons, type IconLocation } from "./icons";
+import type { IconCache } from "./icon-cache";
 import { resolveOpcodes } from "./pymodule";
 import type { SnapshotData } from "./snapshot";
 import { textsKey, type SourceEntry } from "./snapshot-format";
@@ -88,6 +88,7 @@ export async function extractIncremental({
   wasm,
   langs = GAME_LANGS,
   res = [],
+  iconCaches = [],
   onProgress = () => {},
   snapshot,
 }: ExtractOptions & { snapshot: SnapshotData }): Promise<IncrementalOutcome> {
@@ -222,34 +223,21 @@ export async function extractIncremental({
   checkModules(items, failed);
   onProgress({ step: "tables", done: 1 });
 
-  // 6. icons: unchanged ones from the snapshot
+  // 6. icons: the ones with the same entries as before come from the own data or the snapshot
   let icons: [string, Uint8Array][] | null = null;
   let iconsWanted = 0;
+  let iconStats = {};
   if (res.length) {
-    const want = wantedIcons((k) => result.get(k));
-    iconsWanted = want.size;
-    onProgress({ step: "icons", done: 0 });
-    const lost: [string, string][] = [];
-    const found = await locateIcons(res, want, (d) => onProgress({ step: "icons", done: d * 0.8 }), lost);
-    const bySource = new Map<string, SourceEntry>();
-    for (const e of sources.entries) bySource.set(`${sources.archives[e[0]]}|${e[1]}`, e);
-    const unchangedEntry = (archive: string, p: { entry: { path: string; crc?: number; size: number } } | undefined) => {
-      if (!p) return true;
-      const e = bySource.get(`${archive}|${p.entry.path}`);
-      return !!e && e[2] !== null && e[2] === p.entry.crc && e[3] === p.entry.size;
+    const snapshotCache: IconCache = {
+      sources: sources.entries.filter((e) => e[6].some((k) => k.startsWith("icon/"))).map((e) => fromSource(sources.archives, e)),
+      get: (keys) => snapshot.getIcons(keys),
     };
-    const fromSnap: string[] = [];
-    const rest = new Map<string, IconLocation>();
-    for (const [key, loc] of found) {
-      const same = index.has(key) && unchangedEntry(res[loc.pvr.archive][0], loc.pvr) && unchangedEntry(res[loc.pvr.archive][0], loc.meta);
-      if (same) fromSnap.push(key);
-      else rest.set(key, loc);
-    }
-    const snapIcons = await snapshot.getIcons(fromSnap);
-    const made = await unpackIcons(rest, zstd, (d) => onProgress({ step: "icons", done: 0.8 + d * 0.2 }), lost);
-    icons = [...fromSnap.map((k, i) => [k, snapIcons[i]!.slice()] as [string, Uint8Array]).filter(([, b]) => !!b), ...made];
-    failed.push(...lost);
-    itemSources.push(...iconSources(found, res, new Set(icons.map(([k]) => k))));
+    const r = await readIcons(result, res, zstd, [...iconCaches, snapshotCache], (done) => onProgress({ step: "icons", done }));
+    icons = r.icons;
+    iconsWanted = r.wanted;
+    iconStats = { iconsReused: r.reused, iconsDecoded: r.decoded };
+    failed.push(...r.failed);
+    itemSources.push(...r.sources);
   }
 
   const list = (xs: string[]) => xs.slice(0, LIST_MAX);
@@ -277,6 +265,7 @@ export async function extractIncremental({
       iconsWanted,
       t0,
     }),
+    ...iconStats,
     mode: "incremental" as const,
     gameTables: [...picks.keys()].filter((k) => !/^(translate|module|pyref)\//.test(k)).length,
     incremental: stats,

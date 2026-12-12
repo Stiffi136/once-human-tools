@@ -30,6 +30,7 @@ import { Zstd } from "./zstd";
 import { bindictBlob } from "./marshal";
 import { decode, type Value } from "./bindict";
 import { readModule, REFERENCE_MODULES, resolveOpcodes } from "./pymodule";
+import { reuseIcons, type IconCache } from "./icon-cache";
 import { collectIconNames, locateIcons, RES_ARCHIVE, unpackIcons, type IconLocation } from "./icons";
 
 /** Later archives override earlier ones (patch overlays). */
@@ -71,6 +72,9 @@ export interface ExtractMeta {
   iconsWanted: number;
   icons: number;
   iconBytes: number;
+  /** Icons taken from a cache (the same .pvr entries as before: no decoding) and icons decoded. */
+  iconsReused?: number;
+  iconsDecoded?: number;
   seconds: number;
   extractedAt: string;
   /** "full": every wanted entry was unpacked; "incremental": only what differs from the snapshot. */
@@ -246,8 +250,9 @@ export function resArchives<T>(files: Record<string, T>): [string, T][] {
 /** Version of the extraction's output: increase it when `extract` makes other items from the same
  * game files (new key prefix, other blob format). It is part of the fingerprint, so a stored version
  * is read again by a new app, and a snapshot of another extraction is not used for incremental reading.
- * 1: the first app; 2: content fingerprint, texts/<lang> of the incremental reading. */
-export const EXTRACT_SCHEMA = 2;
+ * 1: the first app; 2: content fingerprint, texts/<lang> of the incremental reading; 3: the icon
+ * sources are stored with the icons (icon pack, icons not decoded again). */
+export const EXTRACT_SCHEMA = 3;
 
 /** The winning entry of a wanted path: later archives override earlier ones. */
 export interface Pick {
@@ -343,6 +348,8 @@ export interface ExtractOptions {
   langs?: string[];
   /** Resource archives with the icons (see `resArchives`); none: no icons. */
   res?: [string, InputFile][];
+  /** Icons made before (own data, snapshot): an icon with the same entries is not decoded again. */
+  iconCaches?: IconCache[];
   onProgress?: (p: Progress) => void;
 }
 
@@ -530,11 +537,48 @@ export function metaOf(
   };
 }
 
+/**
+ * Locate, reuse and decode the icons that the tables reference (weapons, mods, armor, hides,
+ * cradle overrides, combat deviations …). Progress: 0..0.8 reading the indexes, then decoding.
+ */
+export async function readIcons(
+  items: Map<string, Uint8Array> | ((key: string) => Uint8Array | undefined),
+  res: [string, InputFile][],
+  zstd: Zstd,
+  caches: IconCache[],
+  onProgress: (done: number) => void,
+): Promise<{
+  icons: [string, Uint8Array][];
+  wanted: number;
+  reused: number;
+  decoded: number;
+  failed: [string, string][];
+  sources: ItemSource[];
+}> {
+  const get = typeof items === "function" ? items : (k: string) => items.get(k);
+  const want = wantedIcons(get);
+  onProgress(0);
+  const failed: [string, string][] = [];
+  const found = await locateIcons(res, want, (d) => onProgress(d * 0.8), failed);
+  const { reused, rest } = await reuseIcons(found, caches);
+  const made = await unpackIcons(rest, zstd, (d) => onProgress(0.8 + d * 0.2), failed);
+  const icons = [...reused, ...made];
+  return {
+    icons,
+    wanted: want.size,
+    reused: reused.length,
+    decoded: made.length,
+    failed,
+    sources: iconSources(found, res, new Set(icons.map(([k]) => k))),
+  };
+}
+
 export async function extract({
   getFile,
   wasm,
   langs = GAME_LANGS,
   res = [],
+  iconCaches = [],
   onProgress = () => {},
 }: ExtractOptions): Promise<ExtractResult> {
   const t0 = Date.now();
@@ -558,16 +602,14 @@ export async function extract({
   // icons of weapons, mods, armor, hides, cradle overrides and combat deviations
   let icons: [string, Uint8Array][] | null = null;
   let iconsWanted = 0;
+  let iconStats = {};
   if (res.length) {
-    const byKey = new Map(items);
-    const wanted = wantedIcons((k) => byKey.get(k));
-    iconsWanted = wanted.size;
-    onProgress({ step: "icons", done: 0 });
-    const lost: [string, string][] = [];
-    const found = await locateIcons(res, wanted, (d) => onProgress({ step: "icons", done: d * 0.8 }), lost);
-    icons = await unpackIcons(found, zstd, (d) => onProgress({ step: "icons", done: 0.8 + d * 0.2 }), lost);
-    failed.push(...lost);
-    sources.push(...iconSources(found, res, new Set(icons.map(([k]) => k))));
+    const r = await readIcons(new Map(items), res, zstd, iconCaches, (done) => onProgress({ step: "icons", done }));
+    icons = r.icons;
+    iconsWanted = r.wanted;
+    iconStats = { iconsReused: r.reused, iconsDecoded: r.decoded };
+    failed.push(...r.failed);
+    sources.push(...r.sources);
   }
 
   const meta: ExtractMeta = {
@@ -580,6 +622,7 @@ export async function extract({
       iconsWanted,
       t0,
     }),
+    ...iconStats,
     mode: "full",
     gameTables: [...pick.keys()].filter((k) => !/^(translate|module|pyref)\//.test(k)).length,
   };

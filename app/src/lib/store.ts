@@ -8,11 +8,14 @@
  *   slot "b": stores "blobs_b" and "icons_b", meta in kv "meta_b"
  *   kv "slots": which slot is active and which is the previous one (VersionState)
  *
+ * The icons store of a slot also holds the record "sources" (StoredIconSources): the NPK entries the
+ * icons were made from (the icon pack and the reuse of unchanged icons need them).
+ *
  * Reading (getBlob, getBlobs, getIcons, loadMeta) always uses the active slot. The upgrade from
  * database version 2 only adds the stores of slot "b" and the pointer: the data of version 2 stays
  * where it is and becomes the active version.
  */
-import type { ExtractMeta } from "./extract";
+import type { ExtractMeta, ItemSource } from "./extract";
 import {
   afterActivate,
   afterDropPrevious,
@@ -46,6 +49,17 @@ const SLOT_STORES: Record<SlotId, { blobs: string; icons: string; meta: string }
   b: { blobs: "blobs_b", icons: "icons_b", meta: "meta_b" },
 };
 const STATE_KEY = "slots";
+/** Key of the icon sources in the icons store of a slot (no "icon/" prefix: not an icon). */
+const ICON_SOURCES = "sources";
+
+/** The entries of the resource archives that the stored icons were made from. */
+export interface StoredIconSources {
+  /** EXTRACT_SCHEMA of the app that made the icons: another one does not reuse them. */
+  extractSchema: number;
+  sources: ItemSource[];
+}
+
+const isIconKey = (k: IDBValidKey) => String(k).startsWith("icon/");
 const ALL_STORES = ["blobs", "kv", "icons", "blobs_b", "icons_b"];
 
 function openOnce(): Promise<IDBDatabase> {
@@ -186,6 +200,8 @@ export interface SaveOptions {
   report?: ValidationReport;
   /** Build of the app, kept with a rejected update so that a newer app tries again. */
   appBuild?: string;
+  /** The entries the icons were made from (stored with them; ignored when `icons` is null). */
+  iconSources?: StoredIconSources;
 }
 
 /**
@@ -200,7 +216,7 @@ export function saveExtract(
   meta: ExtractMeta,
   items: [string, Uint8Array][],
   icons: [string, Uint8Array][] | null = null,
-  { report, appBuild = "" }: SaveOptions = {},
+  { report, appBuild = "", iconSources }: SaveOptions = {},
 ): Promise<SaveOutcome> {
   return withDb(async (db) => {
     const state = await readState(db);
@@ -234,14 +250,19 @@ export function saveExtract(
       tx.objectStore("kv").put(beforeWrite(state), STATE_KEY);
       await done(tx);
     }
-    // icons of the active version, when this extraction had no resource archives
-    let kept: [string, Uint8Array][] = [];
+    // icons of the active version (with their sources), when this extraction had no resource archives
+    let kept: [string, unknown][] = [];
+    let keptCount = 0;
     let keptBytes = 0;
     if (!icons && state.active) {
       const st = db.transaction(SLOT_STORES[state.active].icons).objectStore(SLOT_STORES[state.active].icons);
       const [keys, values] = await Promise.all([req(st.getAllKeys()), req(st.getAll())]);
-      kept = keys.map((k, i) => [String(k), values[i] as Uint8Array]);
-      keptBytes = kept.reduce((s, [, v]) => s + v.length, 0);
+      kept = keys.map((k, i) => [String(k), values[i]]);
+      for (const [k, v] of kept) {
+        if (!isIconKey(k)) continue;
+        keptCount++;
+        keptBytes += (v as Uint8Array).length;
+      }
     }
     // an active version with critical problems is no fallback: it is deleted, not kept
     const activeMeta = state.active
@@ -259,10 +280,13 @@ export function saveExtract(
     const bs = tx.objectStore(names.blobs);
     for (const [k, v] of items) bs.put(v, k);
     const is = tx.objectStore(names.icons);
-    for (const [k, v] of icons ?? kept) is.put(v, k);
+    if (icons) {
+      for (const [k, v] of icons) is.put(v, k);
+      if (iconSources) is.put(iconSources, ICON_SOURCES);
+    } else for (const [k, v] of kept) is.put(v, k);
     const stored: StoredMeta = {
       ...meta,
-      icons: icons ? icons.length : kept.length,
+      icons: icons ? icons.length : keptCount,
       iconBytes: icons ? meta.iconBytes : keptBytes,
       keys: items.map(([k]) => k),
       slot,
@@ -311,6 +335,28 @@ export function getIcons(keys: string[]): Promise<(Uint8Array | undefined)[]> {
     if (!active) return keys.map(() => undefined);
     const st = db.transaction(SLOT_STORES[active].icons).objectStore(SLOT_STORES[active].icons);
     return Promise.all(keys.map((k) => req<Uint8Array | undefined>(st.get(k))));
+  });
+}
+
+/** The icon sources of the active version; undefined for icons of an older app (or none). */
+export function getIconSources(): Promise<StoredIconSources | undefined> {
+  return withDb(async (db) => {
+    const { active } = await readState(db);
+    if (!active) return undefined;
+    const st = db.transaction(SLOT_STORES[active].icons).objectStore(SLOT_STORES[active].icons);
+    const v = await req<StoredIconSources | undefined>(st.get(ICON_SOURCES));
+    return v && Array.isArray(v.sources) ? v : undefined;
+  });
+}
+
+/** All icons of the active version (PNG bytes by key "icon/<name>"), for the icon pack. */
+export function allIcons(): Promise<[string, Uint8Array][]> {
+  return withDb(async (db) => {
+    const { active } = await readState(db);
+    if (!active) return [];
+    const st = db.transaction(SLOT_STORES[active].icons).objectStore(SLOT_STORES[active].icons);
+    const [keys, values] = await Promise.all([req(st.getAllKeys()), req(st.getAll())]);
+    return keys.flatMap((k, i): [string, Uint8Array][] => (isIconKey(k) ? [[String(k), values[i] as Uint8Array]] : []));
   });
 }
 
