@@ -4,7 +4,7 @@
  */
 import { KbResolver } from "../../lib/kb/resolve";
 import type { KbDataSource } from "../../lib/kb/source";
-import { indexedDbSource } from "../../lib/kb/source-idb";
+import { indexedDbSource } from "../../lib/kb/source-app";
 
 export const KB_SOURCE: KbDataSource = indexedDbSource;
 
