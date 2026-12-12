@@ -2,6 +2,7 @@
   "kb": {
     "banner": {
       "data": "Werte aus deinen Spieldaten: Version {{svn}}, eingelesen am {{date}}.",
+      "dataSite": "Werte aus den Spieldaten dieser Seite: Version {{svn}} vom {{date}}. Lies deine eigenen Spieldaten auf der Datenseite ein, um neuere Werte zu bekommen.",
       "load": "Spieldaten laden",
       "noData": "Die Werte und Spieltexte stammen aus deinen eigenen Spieldaten. Ohne sie siehst du Text und Aufbau; Werte stehen als —."
     },

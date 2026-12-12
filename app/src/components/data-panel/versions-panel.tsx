@@ -28,11 +28,13 @@ export const VersionsPanel = component$<{
   view: VersionsView;
   storage: StorageUse | null;
   busy: boolean;
+  /** The app uses this data (false: the snapshot of the site is in use). */
+  inUse: boolean;
   /** Reading again is possible (a folder handle exists or the folder can be chosen again). */
   onSwitch$: PropFunction<() => void>;
   onDrop$: PropFunction<() => void>;
   onRetry$: PropFunction<() => void>;
-}>(({ view, storage, busy, onSwitch$, onDrop$, onRetry$ }) => {
+}>(({ view, storage, busy, inUse, onSwitch$, onDrop$, onRetry$ }) => {
   const t = inlineTranslate();
   const fd = useFormatDate();
   const fn = useFormatNumber();
@@ -261,7 +263,9 @@ export const VersionsPanel = component$<{
         <div class="flex flex-col gap-2">
           <div class="bg-border grid grid-cols-2 gap-px overflow-hidden rounded-md border">
             {card(
-              t("data.activeVersion@@Active version (in use)"),
+              inUse
+                ? t("data.activeVersion@@Active version (in use)")
+                : t("data.activeVersionIdle@@Active version (not in use)"),
               active,
               "active",
             )}

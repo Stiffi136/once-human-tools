@@ -260,6 +260,7 @@
       "weakspotDmg": "weakspot DMG"
     },
     "loading": "Loading the weapons …",
+    "loadingSnapshot": "Loading the game data of this site …",
     "loadout": {
       "changeMelee": "Change melee weapon",
       "cubeCheck": "An ice cube has 2.5 × Psi Intensity = {{cubeHp}} HP (Psi Intensity {{psi}}). One hit breaks it only if it deals at least that much: light hit {{lightHit}}, heavy hit {{heavyHit}} (no crit).",
@@ -454,6 +455,7 @@
       "unavailable": "The simulation needs the keyword data, which could not be read: these are the averages without special mechanics.",
       "weakspotRate": "Weakspot hits"
     },
+    "snapshotIncompatible": "The game data built into this site was made for another version of the app and cannot be used.",
     "split": "Share",
     "star": "Stars",
     "state": {

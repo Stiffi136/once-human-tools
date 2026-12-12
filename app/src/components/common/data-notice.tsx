@@ -3,16 +3,22 @@ import { Link } from "@builder.io/qwik-city";
 import { cn } from "@qwik-ui/utils";
 import { LuAlertTriangle } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatDate, useSpeakLocale } from "qwik-speak";
+import type { SourceNotice } from "../../lib/source-choice";
 import type { NoticeKind } from "../../lib/versions";
 import { routePath } from "../../speak-config";
 import { buttonVariants } from "../ui";
 
-/** The data version in use and why a notice is shown (see versions.ts noticeOf). */
+/**
+ * The data version in use and why a notice is shown (see versions.ts noticeOf and
+ * source-choice.ts: own data or the site's snapshot).
+ */
 export interface DataNoticeInfo {
-  kind: NoticeKind;
-  /** Game version and reading date of the active data version. */
+  kind: NoticeKind | SourceNotice;
+  /** Game version and reading date of the data version in use. */
   svn: number | null;
   date: string;
+  /** Game version of the other source (the own data or the snapshot), for the source notices. */
+  otherSvn?: number | null;
 }
 
 /**
@@ -23,7 +29,7 @@ export interface DataNoticeInfo {
  * kind "unreadable": loaders failed (`parts`); "unusable": the data has no weapons (`detail`).
  */
 export const DataNotice = component$<{
-  kind: NoticeKind | "unreadable" | "unusable";
+  kind: NoticeKind | SourceNotice | "unreadable" | "unusable";
   notice: DataNoticeInfo | null;
   parts?: string[];
   detail?: string;
@@ -34,6 +40,7 @@ export const DataNotice = component$<{
   const dataPath = routePath(locale.lang, "/data/");
 
   const svn = notice?.svn ?? "?";
+  const otherSvn = notice?.otherSvn ?? "?";
   const date = notice ? fd(notice.date, { dateStyle: "medium" }) : "";
   const partNames: Record<string, string> = {
     mods: t("datastatus.partMods@@mods"),
@@ -81,6 +88,30 @@ export const DataNotice = component$<{
             {t(
               "datastatus.older@@The calculator uses an older data version ({{svn}} from {{date}}), not the newest one.",
               { svn: svn, date: date },
+            )}
+          </p>
+        )}
+        {kind === "snapshot-newer" && (
+          <p>
+            {t(
+              "datastatus.snapshotNewer@@The game data built into this site (version {{svn}}) is newer than your game data (version {{own}}). The calculator uses the data of the site.",
+              { svn: svn, own: otherSvn },
+            )}
+          </p>
+        )}
+        {kind === "own-older-chosen" && (
+          <p>
+            {t(
+              "datastatus.ownOlderChosen@@The calculator uses your game data (version {{svn}}), as you chose. The game data built into this site (version {{site}}) is newer.",
+              { svn: svn, site: otherSvn },
+            )}
+          </p>
+        )}
+        {kind === "snapshot-older-chosen" && (
+          <p>
+            {t(
+              "datastatus.snapshotOlderChosen@@The calculator uses the game data built into this site (version {{svn}}), as you chose. Your game data (version {{own}}) is newer.",
+              { svn: svn, own: otherSvn },
             )}
           </p>
         )}

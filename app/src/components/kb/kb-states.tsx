@@ -132,15 +132,29 @@ export const KbDataBanner = component$(() => {
     );
   const svn = i.svn ?? "?";
   const date = i.date ? fd(i.date, { dateStyle: "medium" }) : "";
+  // the snapshot of the site or the visitor's own data (lib/data-source.ts)
+  const fromSite = i.origin === "snapshot";
   return (
-    <p class="text-muted-foreground text-xs" data-kb-banner="data">
-      {t(
-        "kb.banner.data@@Values from your game data: version {{svn}}, read on {{date}}.",
-        {
-          svn: svn,
-          date: date,
-        },
-      )}
+    <p
+      class="text-muted-foreground text-xs"
+      data-kb-banner="data"
+      data-origin={i.origin}
+    >
+      {fromSite
+        ? t(
+            "kb.banner.dataSite@@Values from the game data of this site: version {{svn}} from {{date}}. Read your own game data on the data page to get newer values.",
+            {
+              svn: svn,
+              date: date,
+            },
+          )
+        : t(
+            "kb.banner.data@@Values from your game data: version {{svn}}, read on {{date}}.",
+            {
+              svn: svn,
+              date: date,
+            },
+          )}
     </p>
   );
 });

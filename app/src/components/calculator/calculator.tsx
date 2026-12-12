@@ -67,7 +67,7 @@ import {
   weaponIcons,
 } from "../../lib/data";
 import { loadKeywords } from "../../lib/keywords";
-import { loadVersions } from "../../lib/store";
+import { activeData } from "../../lib/data-source";
 import { noticeOf } from "../../lib/versions";
 import type { WeaponIconNames } from "../../lib/icons";
 import { coreLevelOf, loadMods } from "../../lib/mods";
@@ -265,6 +265,9 @@ export const Calculator = component$(() => {
 
   const state = useSignal<"loading" | "no-data" | "ready" | "error">("loading");
   const error = useSignal("");
+  // the game data of the site is loaded (no own data); the site's data cannot be used
+  const loadingSnapshot = useSignal(false);
+  const snapshotIncompatible = useSignal(false);
   const weapons = useSignal<NoSerialize<WeaponData>>();
   const melees = useSignal<NoSerialize<MeleeData>>();
   const icons = useSignal<Record<string, WeaponIconNames>>({});
@@ -359,25 +362,37 @@ export const Calculator = component$(() => {
     remember("builds", JSON.stringify(saved.list));
     remember("inventory", JSON.stringify(inventory.list));
     restored.value = true;
-    const versions = await loadVersions();
-    const meta = versions.active;
+    // the visitor's own data or the snapshot of the site (see lib/data-source.ts)
+    const data = await activeData();
+    const meta = data.meta;
     if (!meta) {
+      snapshotIncompatible.value = data.snapshot.state === "incompatible";
       state.value = "no-data";
       return;
     }
+    loadingSnapshot.value = data.origin === "snapshot";
     // the calculation worker reads the game data itself (once per version and language)
-    initCalc(`${meta.fingerprint}|${meta.extractedAt}`, gameLang(locale.lang));
+    initCalc(data.stamp, gameLang(locale.lang));
     if (new URLSearchParams(location.search).has("devtest"))
       (
         window as unknown as { __ohCalcFail?: (m: string) => void }
       ).__ohCalcFail = calcFailNext;
     calcReady.value = true;
-    const notice = noticeOf(versions.state, meta, versions.previous);
+    // the source of the data (own data or the site's), else the versions of the own data
+    const notice =
+      data.notice ??
+      (data.origin === "own" && data.own
+        ? (noticeOf(data.own.state, meta, data.own.previous)?.kind ?? null)
+        : null);
     if (notice)
       dataNotice.value = {
-        kind: notice.kind,
+        kind: notice,
         svn: meta.svn,
         date: meta.extractedAt,
+        otherSvn:
+          (data.origin === "own"
+            ? data.snapshotMeta?.svn
+            : data.own?.active?.svn) ?? null,
       };
     // Tables that exist but cannot be decoded (a game update changed the format) are reported:
     // the loaders skip such a table, so the calculator would show less without saying why.
@@ -978,7 +993,15 @@ export const Calculator = component$(() => {
   if (state.value === "loading") {
     return (
       <div class="flex flex-col gap-4" aria-busy="true">
-        <span class="sr-only">{t("calc.loading@@Loading the weapons …")}</span>
+        {loadingSnapshot.value ? (
+          <p class="text-muted-foreground text-sm">
+            {t("calc.loadingSnapshot@@Loading the game data of this site …")}
+          </p>
+        ) : (
+          <span class="sr-only">
+            {t("calc.loading@@Loading the weapons …")}
+          </span>
+        )}
         <Skeleton class="h-12 w-full rounded-lg" />
         <div class="grid grid-cols-[minmax(0,1fr)_21rem] gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
           <div class="flex flex-col gap-4">
@@ -1015,6 +1038,13 @@ export const Calculator = component$(() => {
               "calc.noDataNote@@It takes a few seconds. Nothing is uploaded: the data stays in your browser.",
             )}
           </p>
+          {snapshotIncompatible.value && (
+            <p class="text-muted-foreground text-xs">
+              {t(
+                "calc.snapshotIncompatible@@The game data built into this site was made for another version of the app and cannot be used.",
+              )}
+            </p>
+          )}
         </EmptyState>
       </div>
     );

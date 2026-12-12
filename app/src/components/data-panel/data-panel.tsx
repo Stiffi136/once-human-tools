@@ -10,11 +10,14 @@ import {
 import { Link } from "@builder.io/qwik-city";
 import { cn } from "@qwik-ui/utils";
 import {
+  LuArrowLeftRight,
   LuArrowRight,
   LuCheck,
   LuChevronRight,
   LuFolderOpen,
   LuFolderSearch,
+  LuHardDrive,
+  LuPackage,
   LuRefreshCw,
   LuTrash2,
 } from "@qwikest/icons/lucide";
@@ -31,6 +34,9 @@ import {
   type Progress as ExtractProgress,
 } from "../../lib/extract";
 import type { TestOptions } from "../../lib/extract.worker";
+import { resetDataCache } from "../../lib/data";
+import { activeData, chooseOrigin } from "../../lib/data-source";
+import type { DataOrigin } from "../../lib/source-choice";
 import {
   filesFromHandle,
   filesFromInput,
@@ -53,6 +59,7 @@ import { Section } from "../common/section";
 import { Alert, Button, Progress, Skeleton, buttonVariants } from "../ui";
 import * as store from "../../lib/store";
 import { clearAll, loadVersions, type StoredMeta } from "../../lib/store";
+import { sourceView, type SourceView } from "./source-view";
 import { VersionsPanel, type StorageUse } from "./versions-panel";
 import { versionsView, type VersionsView } from "./versions-view";
 
@@ -67,6 +74,7 @@ type Status =
   | { kind: "rejected" }
   | { kind: "failed-known" }
   | { kind: "switched" }
+  | { kind: "source-switched" }
   | { kind: "cleared" }
   | { kind: "ask-rescan" }
   | { kind: "missing-files" }
@@ -87,14 +95,17 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
     const handle = useSignal<NoSerialize<FileSystemDirectoryHandle>>();
     const inputRef = useSignal<HTMLInputElement>();
     const versions = useSignal<VersionsView | null>(null);
+    const source = useSignal<SourceView | null>(null);
     const storage = useSignal<StorageUse | null>(null);
     const forceNext = useSignal(false); // the next reading ignores the fingerprints (Try again)
 
-    /** Read the stored versions again (after reading, switching, deleting). */
+    /** Read the stored versions and decide the data in use again (after reading, switching, deleting). */
     const refresh = $(async () => {
-      const v = await loadVersions();
-      meta.value = v.active ?? null;
-      versions.value = versionsView(v);
+      resetDataCache();
+      const a = await activeData();
+      meta.value = a.meta ?? null;
+      source.value = sourceView(a);
+      versions.value = a.own?.active ? versionsView(a.own) : null;
       try {
         const e = await navigator.storage?.estimate?.();
         storage.value =
@@ -165,13 +176,14 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
         w.__ohStore = store;
       }
       await refresh();
-      status.value = meta.value ? { kind: "current" } : { kind: "empty" };
+      const hasOwn = !!source.value?.hasOwn;
+      status.value = hasOwn ? { kind: "current" } : { kind: "empty" };
       const saved = await savedHandle().catch(() => null);
       if (!saved) return;
       handle.value = noSerialize(saved.handle);
       if (saved.state === "granted")
         await run(await filesFromHandle(saved.handle)); // check for a game update
-      else if (meta.value) status.value = { kind: "ask-rescan" };
+      else if (hasOwn) status.value = { kind: "ask-rescan" };
     });
 
     const pick = $(async () => {
@@ -217,10 +229,17 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
       )
         return;
       await clearAll();
-      meta.value = null;
-      versions.value = null;
       handle.value = undefined;
+      await refresh(); // the snapshot of the site, if there is one
       status.value = { kind: "cleared" };
+    });
+
+    /** Use the own data or the snapshot of the site (against the rule "the newer one"). */
+    const pickSource = $(async (use: DataOrigin) => {
+      if (progress.value) return;
+      await chooseOrigin(use);
+      await refresh();
+      status.value = { kind: "source-switched" };
     });
 
     const switchVersion = $(async () => {
@@ -289,6 +308,30 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
       ? fn((m.iconBytes ?? 0) / 1e6, { maximumFractionDigits: 1 })
       : "";
     const seconds = m ? fn(m.seconds, { maximumFractionDigits: 1 }) : "";
+    // the source of the data in use (own data or the snapshot of the site)
+    const src = source.value;
+    const fromSite = src?.origin === "snapshot";
+    const hasOwn = !!src?.hasOwn;
+    const siteReady = src?.snapshot === "ok";
+    const sourceNotice = src ? src.notice : null;
+    const siteSvn = src?.snapshotSvn ?? "?";
+    const siteDate = src?.snapshotDate
+      ? fd(src.snapshotDate, { dateStyle: "medium" })
+      : "";
+    const siteMegabytes = src
+      ? fn(src.snapshotBytes / 1e6, { maximumFractionDigits: 1 })
+      : "";
+    const ownSvn = src?.ownSvn ?? "?";
+    const usedSvn = m ? (m.svn ?? "?") : "?";
+    const usedDate = m ? fd(m.extractedAt, { dateStyle: "medium" }) : "";
+    const siteProblem =
+      src?.snapshot === "incompatible"
+        ? t(
+            "data.siteIncompatible@@The game data built into this site was made for another version of the app and is not used.",
+          )
+        : src?.snapshot === "error"
+          ? t("data.siteError@@The game data of this site could not be loaded.")
+          : "";
 
     const STEPS = ["exe", "tables", "icons", "check", "save"] as const;
     const stepIndex = step ? STEPS.indexOf(step) : -1;
@@ -323,19 +366,23 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
           ? { tone: "error", text: t("data.pillError@@Not read") }
           : s.kind === "ask-rescan"
             ? { tone: "busy", text: t("data.pillCheck@@Update check needed") }
-            : m && versions.value?.notice
-              ? {
-                  tone: "warn",
-                  text:
-                    versions.value.notice === "failed-update"
-                      ? t("data.pillFallback@@Fallback version")
-                      : versions.value.notice === "older-selected"
-                        ? t("data.pillOlder@@Older version")
-                        : t("data.pillBroken@@Incomplete data"),
-                }
-              : m
-                ? { tone: "ok", text: t("data.pillOk@@Data ready") }
-                : { tone: "idle", text: t("data.pillNone@@No data") };
+            : m && sourceNotice && sourceNotice !== "snapshot-newer"
+              ? { tone: "warn", text: t("data.pillOlder@@Older version") }
+              : m && fromSite
+                ? { tone: "ok", text: t("data.pillSite@@Data of this site") }
+                : m && versions.value?.notice
+                  ? {
+                      tone: "warn",
+                      text:
+                        versions.value.notice === "failed-update"
+                          ? t("data.pillFallback@@Fallback version")
+                          : versions.value.notice === "older-selected"
+                            ? t("data.pillOlder@@Older version")
+                            : t("data.pillBroken@@Incomplete data"),
+                    }
+                  : m
+                    ? { tone: "ok", text: t("data.pillOk@@Data ready") }
+                    : { tone: "idle", text: t("data.pillNone@@No data") };
 
     const folderHelp = (
       <div class="text-muted-foreground flex flex-col gap-2 text-sm">
@@ -439,6 +486,9 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
               <LuFolderOpen class="size-4" />
               {t("data.pick@@Choose game folder")}
             </Button>
+            {siteProblem && (
+              <p class="text-muted-foreground text-xs">{siteProblem}</p>
+            )}
           </EmptyState>
         )}
 
@@ -510,6 +560,107 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
           </div>
         )}
 
+        {/* the source of the data in use: own data or the snapshot of the site */}
+        {m && src && (
+          <div
+            class="bg-background flex flex-col gap-2 rounded-md border px-4 py-3"
+            data-source={fromSite ? "snapshot" : "own"}
+          >
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span
+                class={cn(
+                  "flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium",
+                  fromSite
+                    ? "bg-sky-500/10 text-sky-300"
+                    : "bg-emerald-500/10 text-emerald-300",
+                )}
+              >
+                {fromSite ? (
+                  <LuPackage class="size-3.5" />
+                ) : (
+                  <LuHardDrive class="size-3.5" />
+                )}
+                {fromSite
+                  ? t("data.sourceSite@@Game data of this site")
+                  : t("data.sourceOwn@@Your game data")}
+              </span>
+              <span class="text-sm tabular-nums">
+                {t("data.sourceLine@@In use: version {{svn}} from {{date}}", {
+                  svn: usedSvn,
+                  date: usedDate,
+                })}
+              </span>
+              {hasOwn && siteReady && (
+                <Button
+                  size="sm"
+                  look="outline"
+                  class="ml-auto h-7 gap-1.5 px-2.5 text-xs"
+                  disabled={busy}
+                  onClick$={() => pickSource(fromSite ? "own" : "snapshot")}
+                >
+                  <LuArrowLeftRight class="size-3.5" />
+                  {fromSite
+                    ? t("data.useOwn@@Use my game data ({{svn}})", {
+                        svn: ownSvn,
+                      })
+                    : t("data.useSite@@Use the data of this site ({{svn}})", {
+                        svn: siteSvn,
+                      })}
+                </Button>
+              )}
+            </div>
+            <p
+              class={cn(
+                "text-xs text-pretty",
+                sourceNotice ? "text-amber-200" : "text-muted-foreground",
+              )}
+            >
+              {fromSite &&
+                !hasOwn &&
+                t(
+                  "data.siteExplain@@This site comes with the game data of version {{svn}} ({{date}}, {{mb}} MB): the calculator and the knowledge base work without your game folder. After a game update, read your own game data to get the newest values; the app then uses the newer version.",
+                  { svn: siteSvn, date: siteDate, mb: siteMegabytes },
+                )}
+              {sourceNotice === "snapshot-newer" &&
+                t(
+                  "data.siteNewer@@The game data of this site (version {{svn}}) is newer than your game data (version {{own}}), so the app uses it. You can switch to your data.",
+                  { svn: siteSvn, own: ownSvn },
+                )}
+              {sourceNotice === "own-older-chosen" &&
+                t(
+                  "data.ownOlderChosen@@You chose your game data (version {{own}}). The game data of this site (version {{svn}}) is newer.",
+                  { svn: siteSvn, own: ownSvn },
+                )}
+              {sourceNotice === "snapshot-older-chosen" &&
+                t(
+                  "data.siteOlderChosen@@You chose the game data of this site (version {{svn}}). Your game data (version {{own}}) is newer.",
+                  { svn: siteSvn, own: ownSvn },
+                )}
+              {!fromSite &&
+                siteReady &&
+                !sourceNotice &&
+                t(
+                  "data.siteAlso@@This site also comes with game data (version {{svn}}, {{date}}). Your data is the same version or newer, so the app uses yours.",
+                  { svn: siteSvn, date: siteDate },
+                )}
+              {siteProblem && <span class="block">{siteProblem}</span>}
+            </p>
+            {fromSite && !hasOwn && (
+              <div>
+                <Button
+                  size="sm"
+                  class="h-8 gap-1.5 px-3 text-xs"
+                  disabled={busy}
+                  onClick$={pick}
+                >
+                  <LuFolderOpen class="size-3.5" />
+                  {t("data.pickOwn@@Read my own game data")}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
         {m && (
           <>
             <dl class="bg-border grid grid-cols-4 gap-px overflow-hidden rounded-md border">
@@ -526,7 +677,7 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
               </div>
               <div class="bg-background flex flex-col gap-0.5 px-3 py-2">
                 <dt class="text-muted-foreground text-xs">
-                  {t("data.readAt@@Read")}
+                  {fromSite ? t("data.madeAt@@Made") : t("data.readAt@@Read")}
                 </dt>
                 <dd class="text-sm font-medium">
                   {fd(m.extractedAt, {
@@ -534,9 +685,11 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
                     timeStyle: "short",
                   })}
                 </dd>
-                <dd class="text-muted-foreground text-xs tabular-nums">
-                  {t("data.duration@@in {{s}} s", { s: seconds })}
-                </dd>
+                {!fromSite && (
+                  <dd class="text-muted-foreground text-xs tabular-nums">
+                    {t("data.duration@@in {{s}} s", { s: seconds })}
+                  </dd>
+                )}
               </div>
               <div class="bg-background flex flex-col gap-0.5 px-3 py-2">
                 <dt class="text-muted-foreground text-xs">
@@ -570,20 +723,25 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
                   </>
                 ) : (
                   <dd class="text-xs text-pretty text-amber-300">
-                    {(m.resArchives ?? 0) > 0
-                      ? t("data.iconsNone@@None of the icons was found.")
-                      : t(
-                          "data.iconsNoRes@@None: the folder has no resource archives (res_normal_pack_N.npk), so the app shows no pictures.",
-                        )}
+                    {fromSite
+                      ? t(
+                          "data.iconsSiteNone@@None: the game data of this site has no icons, so the app shows no pictures.",
+                        )
+                      : (m.resArchives ?? 0) > 0
+                        ? t("data.iconsNone@@None of the icons was found.")
+                        : t(
+                            "data.iconsNoRes@@None: the folder has no resource archives (res_normal_pack_N.npk), so the app shows no pictures.",
+                          )}
                   </dd>
                 )}
               </div>
             </dl>
-            {versions.value && (
+            {versions.value && hasOwn && (
               <VersionsPanel
                 view={versions.value}
                 storage={storage.value}
                 busy={busy}
+                inUse={!fromSite}
                 onSwitch$={switchVersion}
                 onDrop$={dropPrevious}
                 onRetry$={retry}
@@ -613,6 +771,14 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
                   t(
                     "data.switched@@Switched. The calculator now uses this version.",
                   )}
+                {s.kind === "source-switched" &&
+                  t(
+                    "data.sourceSwitched@@Switched. The calculator and the knowledge base now use this data.",
+                  )}
+                {s.kind === "cleared" &&
+                  t(
+                    "data.clearedSite@@Your game data was deleted from this browser. The app now uses the game data of this site.",
+                  )}
                 {s.kind === "ask-rescan" &&
                   t(
                     "data.askRescan@@Click “Read again” to check for a game update.",
@@ -624,16 +790,18 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
 
         {m && (
           <div class="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              look="outline"
-              class="h-8 gap-1.5 px-3 text-xs"
-              disabled={busy}
-              onClick$={pick}
-            >
-              <LuFolderOpen class="size-3.5" />
-              {t("data.pickOther@@Choose another folder")}
-            </Button>
+            {hasOwn && (
+              <Button
+                size="sm"
+                look="outline"
+                class="h-8 gap-1.5 px-3 text-xs"
+                disabled={busy}
+                onClick$={pick}
+              >
+                <LuFolderOpen class="size-3.5" />
+                {t("data.pickOther@@Choose another folder")}
+              </Button>
+            )}
             {handle.value && (
               <Button
                 size="sm"
@@ -646,16 +814,18 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
                 {t("data.rescan@@Read again")}
               </Button>
             )}
-            <Button
-              size="sm"
-              look="ghost"
-              class="text-muted-foreground h-8 gap-1.5 px-3 text-xs"
-              disabled={busy}
-              onClick$={clear}
-            >
-              <LuTrash2 class="size-3.5" />
-              {t("data.clear@@Delete data")}
-            </Button>
+            {hasOwn && (
+              <Button
+                size="sm"
+                look="ghost"
+                class="text-muted-foreground h-8 gap-1.5 px-3 text-xs"
+                disabled={busy}
+                onClick$={clear}
+              >
+                <LuTrash2 class="size-3.5" />
+                {t("data.clear@@Delete data")}
+              </Button>
+            )}
             <Link
               href={calcPath}
               class={cn(
