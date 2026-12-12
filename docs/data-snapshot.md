@@ -90,7 +90,7 @@ Sizes of game version 2464723 (no icons: no resource archives here), compressed 
 | buff | 1 | 0.5 / 1.1 |
 | behavior, module, client | 103, 25, 4 | 0.3 / 1.0 |
 | index, sources | | 0.4 / 2.1 |
-| total | 5,371 of 16,155 | 15.3 / 46.5 |
+| total | 5,363 of 16,155 keys, and 2 text packs | 15.3 / 46.5 |
 
 The full extraction is 163 MB in IndexedDB.
 
