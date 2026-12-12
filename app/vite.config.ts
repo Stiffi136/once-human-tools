@@ -79,6 +79,29 @@ function dataSnapshot(): Plugin {
   };
 }
 
+/**
+ * Modules named `*.dev.ts` / `*.dev.tsx` exist only in the dev server (tools such as the export of
+ * the icon pack). A build gets a stub instead: every `export const` of the module becomes an empty
+ * component, so the real module and its lazy segments are not in the bundle. Render such a
+ * component only behind `import.meta.env.DEV`.
+ */
+function devOnly(): Plugin {
+  let build = false;
+  return {
+    name: "oh-dev-only",
+    enforce: "pre",
+    configResolved(c) {
+      build = c.command === "build";
+    },
+    load(id) {
+      const file = id.split("?")[0];
+      if (!build || !/\.dev\.tsx?$/.test(file)) return null;
+      const names = [...fs.readFileSync(file, "utf8").matchAll(/^export const (\w+)/gm)].map((m) => m[1]);
+      return names.map((n) => `export const ${n} = () => null;`).join("\n") + "\n";
+    },
+  };
+}
+
 export default defineConfig((): UserConfig => {
   return {
     base: basePath(),
@@ -102,6 +125,7 @@ export default defineConfig((): UserConfig => {
       tsconfigPaths({ root: "." }),
       tailwindcss(),
       dataSnapshot(),
+      devOnly(),
     ],
     worker: {
       format: "es",

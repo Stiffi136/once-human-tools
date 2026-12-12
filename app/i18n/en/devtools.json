@@ -1,0 +1,13 @@
+{
+  "devtools": {
+    "advanced": "Advanced (dev server only)",
+    "iconPackBusy": "Exporting …",
+    "iconPackContent": "{{n}} icons, {{mb}} MB, game version {{svn}}",
+    "iconPackDone": "Saved {{file}}: {{n}} icons, {{mb}} MB. Put it into gamefiles/ and run “npm run snapshot:update”.",
+    "iconPackExport": "Export icon pack",
+    "iconPackHint": "Exports the icons of your own game data with their archive entries as one file. Put it into gamefiles/ and run “npm run snapshot:update”: the data of the site then has the icons, without copying the resource archives.",
+    "iconPackLeft": "{{n}} icons without archive entries were left out.",
+    "iconPackNoIcons": "No own game data with icons: read a game folder with its resource archives first.",
+    "iconPackNoSources": "The icons were stored by an older version of the app, without their archive entries: use “Read everything again”."
+  }
+}

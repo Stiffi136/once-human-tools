@@ -7,6 +7,7 @@ import { inlineTranslate } from "qwik-speak";
 import { config } from "../../../speak-config";
 import { DataPanel } from "../../../components/data-panel/data-panel";
 import { DiffPanel } from "../../../components/data-panel/diff-panel";
+import { IconExportPanel } from "../../../components/data-panel/icon-export-panel.dev";
 import { TableBrowser } from "../../../components/table-browser/table-browser";
 import type { StoredMeta } from "../../../lib/store";
 
@@ -19,6 +20,8 @@ export default component$(() => {
       <DataPanel meta={meta} />
       {meta.value && <DiffPanel meta={meta} />}
       {meta.value && <TableBrowser meta={meta} />}
+      {/* dev server only: the export of the icon pack (a build has an empty stub, vite.config.ts devOnly) */}
+      {import.meta.env.DEV && <IconExportPanel meta={meta} />}
     </>
   );
 });
