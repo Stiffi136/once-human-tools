@@ -1,8 +1,10 @@
 /**
- * Read access to the cached game data (table browser, later the calculator).
+ * Read access to the game data in use (calculator, its worker, knowledge base, table browser):
+ * the visitor's own data in IndexedDB or the snapshot of the site, see data-source.ts.
  */
-import { getBlob, getBlobs, getIcons, loadMeta } from "./store";
+import { activeData, resetActiveData } from "./data-source";
 import { decode, isCall, isCompactKey, type Value } from "./bindict";
+import { mergeTexts, textLookup, translationKeys } from "./game-texts";
 import { cleanText } from "./text";
 import { iconKey, modIconNames, weaponIconNames, type WeaponIconNames } from "./icons";
 import { PyModuleError, REFERENCE_MODULES, readModule, resolveOpcodes, type OpcodeMap } from "./pymodule";
@@ -17,8 +19,13 @@ const translators = new Map<string, Promise<Translate | null>>();
 const iconUrls = new Map<string, Promise<string | null>>();
 let iconQueue: { key: string; resolve: (url: string | null) => void }[] = [];
 
-/** Forget decoded data (after a new extraction). */
+const backend = async () => (await activeData()).backend;
+const getBlobs = async (keys: string[]) => (await backend()).getBlobs(keys);
+const getBlob = async (key: string) => (await getBlobs([key]))[0];
+
+/** Forget decoded data and decide again which data is in use (after a new extraction, a switch). */
 export function resetDataCache(): void {
+  resetActiveData();
   tables.clear();
   modules.clear();
   opcodes = null;
@@ -55,9 +62,9 @@ function keepAnswers<T>(map: Map<string, Promise<T>>, key: string, p: Promise<T>
   return p;
 }
 
-/** Cache keys of the active version that start with a prefix (e.g. the deviations' behaviour trees). */
+/** Cache keys of the data in use that start with a prefix (e.g. the deviations' behaviour trees). */
 export async function cacheKeys(prefix: string): Promise<string[]> {
-  const meta = await loadMeta();
+  const meta = await (await backend()).meta();
   return (meta?.keys ?? []).filter((k) => k.startsWith(prefix)).sort();
 }
 
@@ -119,25 +126,16 @@ export function translator(lang: string): Promise<Translate | null> {
   let t = translators.get(lang);
   if (!t) {
     const p: Promise<Translate | null> = (async () => {
-      const meta = await loadMeta();
-      const re = new RegExp(`^translate/translate_data_${lang}(?:_v(\\d+))?$`);
-      const version = (k: string) => Number(re.exec(k)?.[1] ?? 0);
-      const keys = (meta?.keys ?? []).filter((k) => re.test(k)).sort((a, b) => version(a) - version(b));
-      if (!keys.length) return null;
-      const map = new Map<string, string>();
-      for (const blob of await getBlobs(keys)) {
-        if (!blob) continue;
-        const data = decode(blob) as Record<string, string>;
-        for (const k in data) map.set(k, data[k]); // _vN overrides the base file
+      const b = await backend();
+      // the snapshot has the texts of a language in one map
+      if (b.texts) {
+        const map = await b.texts(lang);
+        return map ? textLookup(map) : null;
       }
-      return (text: string) => {
-        const hit = map.get(text);
-        if (hit !== undefined) return hit;
-        const i = text.indexOf("_$S@");
-        if (i < 0) return text;
-        const s = text.slice(0, i);
-        return map.get(s) ?? s;
-      };
+      const keys = translationKeys((await b.meta())?.keys ?? [], lang);
+      if (!keys.length) return null;
+      const blobs = await b.getBlobs(keys);
+      return textLookup(mergeTexts(blobs.filter((x) => !!x).map((x) => decode(x!) as Record<string, string>)));
     })();
     t = keepAnswers(translators, lang, p);
   }
@@ -164,15 +162,15 @@ export function gameText(value: Value, t: Translate | null): string {
   return cleanText(String(localize(value, t)));
 }
 
-/** Read the queued icons in one IndexedDB transaction. */
+/** Read the queued icons in one go (one IndexedDB transaction, or one pack of the snapshot). */
 async function flushIcons(): Promise<void> {
   const queue = iconQueue;
   iconQueue = [];
   let blobs: (Uint8Array | undefined)[] = [];
   try {
-    blobs = await getIcons(queue.map((q) => q.key));
+    blobs = await (await backend()).getIcons(queue.map((q) => q.key));
   } catch {
-    // no IndexedDB (private mode ...): no icons
+    // no IndexedDB (private mode ...) or the snapshot cannot be loaded: no icons
   }
   queue.forEach((q, i) => {
     const png = blobs[i];
@@ -181,11 +179,11 @@ async function flushIcons(): Promise<void> {
 }
 
 /**
- * Object URL (image/png) of a game icon from the cache, or null if it is not stored
+ * Object URL (image/png) of a game icon of the data in use, or null if it is not stored
  * (no resource archives were read, or the game has no such icon). Browser only.
  * `name` is the icon name from the tables, e.g. "icon_source_sniper_m82.png"
  * (directory and extension do not matter). Results are cached; calls in the same tick
- * share one IndexedDB transaction.
+ * share one read.
  */
 export function iconUrl(name: string): Promise<string | null> {
   const key = iconKey(name);

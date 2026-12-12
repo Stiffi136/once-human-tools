@@ -1,12 +1,13 @@
 /**
  * The knowledge base in the browser: one resolver per data version of the data source.
- * KB_SOURCE is the only place that chooses the source (a demo snapshot later replaces it here).
+ * KB_SOURCE is the only place that chooses the source: the game data in use (own data or the
+ * snapshot of the site, see lib/data-source.ts).
  */
 import { KbResolver } from "../../lib/kb/resolve";
 import type { KbDataSource } from "../../lib/kb/source";
-import { indexedDbSource } from "../../lib/kb/source-app";
+import { appDataSource } from "../../lib/kb/source-app";
 
-export const KB_SOURCE: KbDataSource = indexedDbSource;
+export const KB_SOURCE: KbDataSource = appDataSource;
 
 let current: { id: string; resolver: KbResolver } | null = null;
 

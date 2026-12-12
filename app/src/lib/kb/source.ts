@@ -1,7 +1,7 @@
 /**
  * Knowledge base: where the game data comes from. The pages only use this interface, so the
- * source can change: now the visitor's own game data in IndexedDB (source-idb.ts), later a
- * fixed snapshot for a demo; the tests and `npm run kb:check` read gamefiles/json.
+ * source can change: in the browser the game data in use (source-app.ts: the visitor's own data or
+ * the snapshot of the site); the tests and `npm run kb:check` read gamefiles/json.
  */
 import type { Translate } from "../data";
 import type { GetTable } from "../weapons";

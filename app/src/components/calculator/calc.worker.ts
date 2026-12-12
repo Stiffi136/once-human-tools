@@ -16,6 +16,7 @@ import {
   tableByKey,
   translator,
 } from "../../lib/data";
+import { pinStamp } from "../../lib/data-source";
 import { BEHAVIOR_PREFIX } from "../../lib/deviations";
 import {
   CALC_CHANNELS,
@@ -59,7 +60,11 @@ const scheduler = new JobScheduler<CalcPayload, CalcResult>({
 self.onmessage = (ev: MessageEvent<ToWorker<CalcPayload>>) => {
   const m = ev.data;
   if (m.type === "init") {
-    if (m.stamp !== stamp) resetDataCache(); // a new version of the game data
+    if (m.stamp !== stamp) {
+      // a new version of the game data: the same source as the page (own data or the snapshot)
+      pinStamp(m.stamp);
+      resetDataCache();
+    }
     if (m.stamp !== stamp || m.lang !== lang || !game) {
       stamp = m.stamp;
       lang = m.lang;
