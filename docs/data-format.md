@@ -219,15 +219,23 @@ and 16 2-bit indices).
 background, dark grey weapons). Mod icons are white silhouettes with alpha: the UI colours
 them (`GameIcon` with `tint`).
 
-**In the app.** `app/src/lib/icons.ts` collects the names from the tables (281 names for
-the current game), reads the archive indexes (a few at a time, only entries in the icon
-folders with a wanted name), unpacks and decodes the icons, and encodes PNG (own encoder,
-no canvas needed). The PNG bytes go into the IndexedDB store `icons` under `icon/<name
-without extension>`, e.g. `icon/icon_source_sniper_m82`. All icons together are about
-4 MB. A new extraction replaces the stored icons; without resource archives in the
-chosen folder the old icons stay. The fingerprint of the input files contains the number,
-total size and newest modification time of the resource archives (not every archive one by
-one).
+**In the app.** `app/src/lib/icons.ts` collects the names from the tables (973 names for
+game version 2464723; 965 of them exist, in 48 of the `res_normal_pack_N.npk` archives), reads the
+archive indexes (a few at a time, only entries in the icon folders with a wanted name), unpacks
+and decodes the icons, and encodes PNG (own encoder, no canvas needed). The PNG bytes go into the
+IndexedDB store `icons` under `icon/<name without extension>`, e.g. `icon/icon_source_sniper_m82`;
+the record `sources` of the same store holds the `.pvr` and `.pvr.meta` entries (archive, path,
+`crc`, size) each icon was made from. All icons together are about 10–12 MB. A new extraction
+replaces the stored icons; without resource archives in the chosen folder the old icons (and their
+sources) stay. An icon whose `.pvr` and `.pvr.meta` entries have the same path, `crc` and size as
+before is not decoded again (`icon-cache.ts`: from the active own version or the snapshot). The
+fingerprint of the input files contains the number, total size and newest modification time of
+the resource archives (not every archive one by one).
+
+**Icon pack.** The data page of the dev server exports the stored icons with their entries as
+`oh-icons-<svn>.tar` (`icon-pack.ts`: an uncompressed tar with `manifest.json` and
+`icons/<name>.png`); the snapshot generator takes it instead of the resource archives
+([data snapshot](data-snapshot.md), section 10).
 
 ## 7. Python modules
 

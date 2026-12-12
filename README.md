@@ -46,11 +46,19 @@ npm run kb:check       # check the knowledge base texts (with gamefiles/json: ag
 npm run kb:find -- Kukri   # ids, fields and quote keys for knowledge base texts
 npm run snapshot:build     # game data snapshot from gamefiles/ into ../snapshot ($SNAPSHOT_DIR)
 npm run snapshot:update    # the same, committed on the branch data-snapshot (--push only when told)
+                           # icons: gamefiles/oh-icons-<svn>.tar from the data page of the dev server
 ```
 
 The build copies the snapshot from `$SNAPSHOT_DIR` (default `../snapshot`) to
 `dist/<base>/snapshot/`; without one the site has no built-in data. A build in another worktree
-sets `SNAPSHOT_DIR` to the snapshot worktree. See [data snapshot](docs/data-snapshot.md).
+sets `SNAPSHOT_DIR` to the snapshot worktree. The icons of the snapshot come from an icon pack: read
+the game folder on the data page of the dev server, "Export icon pack" (section "Advanced", only in
+the dev server), put the file into `gamefiles/`, run `npm run snapshot:update`. See
+[data snapshot](docs/data-snapshot.md), section 10.
+
+Modules named `*.dev.ts(x)` exist only in the dev server (`devOnly` in `vite.config.ts`): a build
+gets an empty stub instead, so their code is not in the bundle. Render them only behind
+`import.meta.env.DEV`.
 
 Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 [qwik-speak](https://github.com/robisim74/qwik-speak) for i18n, Tailwind CSS v4 and the
@@ -120,6 +128,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `folder.ts` | folder access (File System Access API or `webkitdirectory`) |
 | `data.ts` | `table(name)`, `translator(lang)`, `localize()`, `iconUrl(name)` for the UI, from the data in use (own data or snapshot) |
 | `icons.ts` | weapon and mod icons from the resource archives (PVR/DXT5 to PNG) |
+| `icon-cache.ts`, `icon-pack.ts`, `icon-export.ts`, `tar.ts` | unchanged icons are not decoded again (NPK `crc`); the icon pack for the snapshot (export only in the dev server) |
 | `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets, switch times; melee weapons |
 | `damage.ts` | damage model: hits, keyword damage, averages, burst and sustained DPS |
 | `target.ts` | the target: enemy classes, species, statuses, presets, which bonuses count |

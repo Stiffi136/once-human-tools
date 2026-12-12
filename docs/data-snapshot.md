@@ -20,13 +20,16 @@ Follow it exactly.
   when the app needs data that the snapshot does not hold yet (a new table, a new key prefix, a loader
   that reads more). Then build and commit the snapshot again. An app never reads a snapshot of another
   schema (section 6).
-- MUST: run `npx vitest run tests/snapshot.test.ts tests/incremental.test.ts` after changes to the
-  extraction, the loaders, the key selection or the format. They check that the snapshot and the
-  incremental reading give the same values as the full extraction.
+- MUST: run `npx vitest run tests/snapshot.test.ts tests/incremental.test.ts tests/icon-pack.test.ts`
+  after changes to the extraction, the loaders, the key selection, the icons or the format. They
+  check that the snapshot and the incremental reading give the same values as the full extraction.
 - MUST: increase `EXTRACT_SCHEMA` (`app/src/lib/extract.ts`) when `extract` makes other items from the
   same game files. It is part of the content fingerprint (stored own data is read again) and of the
   manifest (an older snapshot is not used for the incremental reading); build the snapshot again.
 - The build MUST work without a snapshot (then the site has no fallback, as before).
+- MUST: take the icons from the resource archives or from an icon pack of the data page
+  (section 10). MUST NOT make icon files by hand or copy PNGs from elsewhere. The icon pack MUST be
+  of the same game version as the other game files (the generator stops otherwise).
 
 ## 2. Overview
 
@@ -42,8 +45,9 @@ Follow it exactly.
 | choice | `app/src/lib/source-choice.ts` (pure), `app/src/lib/data-source.ts` | own data or snapshot; the backend of `data.ts` |
 | UI | `components/data-panel/` (`source-view.ts`), `components/common/data-notice.tsx`, `calculator.tsx` | source, version, date, switch, notices |
 | incremental reading | `app/src/lib/extract-incremental.ts`, `app/src/lib/tree-closure.ts` | own game files: only what differs from the snapshot is unpacked (section 8) |
+| icons | `app/src/lib/icon-cache.ts`, `icon-pack.ts`, `tar.ts`, `icon-export.ts`, `components/data-panel/icon-export-panel.dev.tsx`, `app/scripts/snapshot/icon-pack.ts` | unchanged icons are not decoded again; the icon pack: export (dev server), checks, import by the generator (section 10) |
 | diff | `app/src/lib/data-diff.ts`, `blob-source.ts`, `diff.worker.ts`, `run-diff.ts`, `components/data-panel/diff-panel.tsx` | the changes between two data versions on the data page (section 9) |
-| tests | `app/tests/snapshot.test.ts`, `app/tests/incremental.test.ts` (fixtures: `game-fixtures.ts`) | rule, schema, files, generator, roundtrip, simulation, icons; incremental = full, fallbacks, fingerprint, diff |
+| tests | `app/tests/snapshot.test.ts`, `app/tests/incremental.test.ts`, `app/tests/icon-pack.test.ts` (fixtures: `game-fixtures.ts`, `npk-fixtures.ts`) | rule, schema, files, generator, roundtrip, simulation, icons; incremental = full, fallbacks, fingerprint, diff; icon pack, lazy icons, icon reuse |
 | deploy | `.github/workflows/deploy.yml` | checks out `data-snapshot` to `snapshot/` before the build |
 
 The blobs of the snapshot are the same bytes as in IndexedDB (bindict blobs, `.pyc` of the modules,
@@ -61,10 +65,13 @@ The snapshot folder (the root of the branch `data-snapshot`):
 | `index-<hash>.json.gz` | per pack: `[key, offset, length, hash]`; `hash` = first 16 hex digits of the SHA-256 of the blob |
 | `sources-<hash>.json.gz` | the source entries with their NPK checksums, the dictionaries, the reached buffs (section 8) |
 | `<pack>-<hash>.bin.gz` | the blobs of a pack, one after the other (gzip) |
+| `icons-<hash>.json.gz` | the icon index: per icon key `[key, hash, bytes]` (`hash` = first 16 hex digits of the SHA-256 of the PNG); in the manifest as `icons` with `count`, `files`, `bytes`, `from` (`archives` or `pack`) and `pack` (file name) |
+| `icons/<hash>.png` | one file per icon, PNG, not gzipped (PNG is compressed); equal icons share one file |
 | `README.md` | a short note (not copied into the site) |
 
 Packs by key prefix (`packOf`): `data` (also `data/unit_data/…`), `client`, `buff`, `tree`, `behavior`,
-`module` (`module/` and `pyref/`), `texts-en`, `texts-de`, `icon`. A pack `texts-<lang>` holds one JSON
+`module` (`module/` and `pyref/`), `texts-en`, `texts-de`. Icons are no pack (schema 2): one file per
+icon, so that a page loads only the icons it shows (section 6). A pack `texts-<lang>` holds one JSON
 object `{text key: text}`: the merged translation tables (`translate_data_<lang>` and `_vN`), reduced
 to the texts that the kept data uses. The file names carry the hash, so the files never change; the
 same game files and the same app give the same files and the same `id` (`createdAt` stays).
@@ -81,11 +88,18 @@ What is kept (`select.ts`), only what the app reads:
    `buff_level_data`); this covers what the simulation reaches at run time;
 5. texts: every string of the kept data and every text the trace looked up.
 
+`game.fingerprint` of the manifest is the content fingerprint of the game files (section 8) without
+the part of the resource archives, plus `|icons:<count>:<hash>` of the icon entries (path, `crc`,
+size of every `.pvr` and `.pvr.meta`). `counts.resArchives` is the number of archives the icons come
+from. So a snapshot made from an icon pack and one made from the resource archives have the same
+fingerprint, counts and `id`; the snapshot is not bound to the archives that were at hand.
+`sources-*.json.gz` lists no resource archive under `files`: the icon entries name their archives.
+
 The generator validates the full extraction with `validate.ts` (critical problems: no snapshot), then
 reads the written snapshot back with `SnapshotData` and compares: every blob, icon and text, the game
 context of the calculator and every KB page in both languages. A difference stops it.
 
-Sizes of game version 2464723 (no icons: no resource archives here), compressed / unpacked:
+Sizes of game version 2464723 (no icons yet), compressed / unpacked:
 
 | Pack | Keys | MB |
 |---|---|---|
@@ -98,14 +112,17 @@ Sizes of game version 2464723 (no icons: no resource archives here), compressed 
 | index, sources | | 0.4 / 2.1 |
 | total | 5,363 of 16,155 keys, and 2 text packs | 15.3 / 46.5 |
 
-The full extraction is 163 MB in IndexedDB.
+The full extraction is 163 MB in IndexedDB. The icons add about 965 files of 3–40 KB (median
+16 KB), about 10–12 MB (estimate from the 250 icons of `gamefiles/oh-icons.tar`: 3.9 MB).
 
 ## 4. Workflow: a new game version
 
 1. Copy the game files to `gamefiles/` (README, "Python tools"): `script.npk`, `Documents/script.npk`,
-   `Documents/patch.npk`, `ONCE_HUMAN.exe`, `package__npk__version__bin`, and for the icons the
-   resource archives `res_normal_pack_N.npk` / `res_global-normal_pack_N.npk` (optional: without them
-   the snapshot has no icons; that is no error). Or pass the game folder: `--game <folder>`.
+   `Documents/patch.npk`, `ONCE_HUMAN.exe`, `package__npk__version__bin`, and for the icons an icon
+   pack `oh-icons-<svn>.tar` of the same game version (section 10) or the resource archives
+   `res_normal_pack_N.npk` / `res_global-normal_pack_N.npk` (15.8 GB for the 48 archives with icons;
+   they win over a pack). Without both the snapshot has no icons; that is no error. Or pass the
+   game folder: `--game <folder>`.
 2. In `app/`: `npm run snapshot:update`. It makes the worktree `snapshot/` of the branch
    `data-snapshot` when it is missing, builds the snapshot into it, prints the sizes, and commits
    "Snapshot: game version <svn> <package type>" (a rebuild of the same version: "… (rebuilt for app
@@ -125,10 +142,12 @@ The full extraction is 163 MB in IndexedDB.
 - A build in another worktree (a preview of `HEAD`) MUST set `SNAPSHOT_DIR` to the snapshot worktree,
   for example `SNAPSHOT_DIR=/workspace/projekte/once-human-tools/repo/snapshot`; its own `../snapshot`
   does not exist.
-- The client build copies `manifest.json` and the files it lists to `dist/<base>/snapshot/`, and sets
+- The client build copies `manifest.json` and the files it lists (with the icon files of the icon
+  index, `site-files.ts`) to `dist/<base>/snapshot/`, and sets
   `__OH_SNAPSHOT__` to the id ("" without a snapshot: the app does not ask for a manifest). A missing
   folder, a broken manifest or a missing file: a line in the log, a site without a snapshot.
-- The dev server serves the same files at `<base>snapshot/`.
+- The dev server serves the same files at `<base>snapshot/` (PNG as `image/png`); it reads the file
+  list again when `manifest.json` changes, so a new snapshot needs no restart.
 - CI: `deploy.yml` looks for the branch (`git ls-remote`) and checks it out to `snapshot/`.
 
 ## 6. Runtime
@@ -142,6 +161,14 @@ The full extraction is 163 MB in IndexedDB.
   cache keeps them, and the browser does not store 15 MB twice. Typical loads: the data page only
   the manifest and the index; the calculator (English) `data`, `buff`, `tree`, `module`, `behavior`,
   `client`, `texts-en` (about 13 MB), not `texts-de` and not the icons until an icon is shown.
+- Icons: the first icon loads the icon index (about 30 KB); `iconUrl` (data.ts) then gives the URL of
+  the icon file (`SnapshotData.iconUrls`), and the `<img>` loads it. `GameIcon` asks only when it
+  becomes visible, so a page loads only the icons it shows (the start page of the calculator: none;
+  the weapon list: one request per shown icon, in parallel, 3–40 KB each, cached by name).
+  `getIcons` (bytes, checked: size and hash) is for the incremental reading and the tests. Why one
+  file per icon and not packs per folder: a list shows icons from several folders, and a folder
+  pack (the weapon pictures alone are several MB) would load far more than a list of 50 icons
+  needs; with HTTP/2 the many small requests are cheap.
 - The choice (`chooseSource`): without own data the snapshot; without a usable snapshot the own data;
   with both the newer game version (`svn` of `package__npk__version__bin`, else the reading time);
   the same version: the own data. The visitor can choose the other one on the data page; the choice is
@@ -166,6 +193,15 @@ the browser's reader (blobs, texts of weapons in both languages, meta data), the
 simulated with both (the same result without the time fields), the same files from a second run, and
 the icons with a resource archive made from `gamefiles/oh-icons.tar`. The build without a snapshot:
 `SNAPSHOT_DIR=/nonexistent BASE_PATH=/once-human-tools/ npm run build`.
+
+`app/tests/icon-pack.test.ts` (about 60 s; with `gamefiles/oh-icons.tar`): tar and PNG checks, the
+icon pack (make, read, damaged, other game version), the icon cache, and with the game files:
+export -> import gives the same bytes; the generator gives the same snapshot (`id`, files,
+fingerprint, counts) from a pack (with other deflate bytes, as the browser makes them) as from the
+resource archive; a pack of another game version or a damaged one stops it; resource archives win;
+missing icons are only reported; the icons of the snapshot load one by one (index, then only the
+asked files; URLs without a read); a full game folder reads such a snapshot incrementally without
+decoding an icon; a changed icon is decoded again, the others come from the own data.
 
 `app/tests/incremental.test.ts` (about 90 s): incremental = full for the same files, an older state
 (snapshot of `script.npk` only) and a newer one, and a changed patch archive (`game-fixtures.ts`:
@@ -198,8 +234,11 @@ of "Dictionary"):
 5. Texts: no change at all: the snapshot's merged texts (`texts/<lang>`); else all translation
    tables of the languages are unpacked (the snapshot has only the texts it uses, they cannot be
    merged with a changed file).
-6. Icons (with resource archives): the located icons whose `.pvr` and `.pvr.meta` entries are the
-   same come from the snapshot, the rest is unpacked.
+6. Icons (with resource archives): the located icons whose `.pvr` and `.pvr.meta` entries have the
+   same path, `crc` and size as before are not decoded again (`icon-cache.ts`): first the active
+   own version (its stored icon sources, IndexedDB), then the snapshot (its sources, its icon
+   files); the rest is decoded (PVR -> PNG, the expensive part). The same reuse runs in a full
+   reading that the app chose (a fallback), not after "Read everything again".
 7. Validation as before (`validateExtract`); `gameTables` (the tables of the game files) replaces
    the stored count for the check against the active version.
 
@@ -228,14 +267,18 @@ read again once.
 **Times** (browser, local game files from a local server, Chromium; the snapshot already in the HTTP
 cache): full reading 5.2–5.4 s; incremental, no change 1.7–1.9 s; incremental with 2 changed and
 1 new entry 2.7–2.9 s (the translation tables are unpacked and validated); the check "current"
-0.16 s.
+0.16 s. With the 250 icons of the synthetic resource archive (production build): incremental, icons
+from the snapshot 2.05 s, from the own data 1.94 s, without resource archives 1.72 s; "Read
+everything again" (every icon decoded) 6.7 s. In the dev server the first reading with a snapshot
+without icons (250 icons decoded) took 3.56 s, the next one (icons from the own data) 2.03 s. In Node
+the 250 icons take about 1.3 s to decode, so 965 icons take about 5–6 s; their reuse about 0.3 s.
 
 Stumbling blocks: a game update almost always changes a translation file, so the texts are
 unpacked in nearly every real update; a new table that the app starts to read is no reason to keep
 it in an incremental reading (the app does not know it yet): increase `SNAPSHOT_SCHEMA` and build
 the snapshot again; the `crc` algorithm is unknown (only index values are compared); a new
-executable moves the dictionaries (fallback); the 500+ resource archives stay the main cost of the
-icons.
+executable moves the dictionaries (fallback); reading the indexes of the 500+ resource archives
+stays a cost of the icons (decoding is skipped for unchanged icons).
 
 ## 9. Diff on the data page
 
@@ -256,3 +299,53 @@ the same game version: the snapshot first). "Compare" runs `computeDiff` in `dif
 - UI: overview table (click: filter), search, area and change filters, 50 entities per page,
   details per entity. Values are turquoise (`DATA_REF_CLASS`) with the source as a tooltip, the old
   one struck through; the status badges keep their own colours. Texts: assets `diff` and `data`.
+
+## 10. Icons from the browser (icon pack)
+
+The 48 resource archives with icons are 15.8 GB. Instead of copying them, the person reads the game
+folder in the browser once, and the data page of the **dev server** exports the icons as one file
+of about 10–12 MB. The generator takes that file. Prerequisite: the dev server (`npm run dev`, mode
+`ssr`); the production build and GitHub Pages have no export (section "Advanced" and its code are
+only in the dev server: `icon-export-panel.dev.tsx`, a stub in a build, see `devOnly` in
+`vite.config.ts`).
+
+Workflow for an agent (the steps in the browser are the person's):
+
+1. The person opens the data page of the dev server and reads the game folder with its resource
+   archives ("Read my own game data"; Chrome or Edge: the folder picker). The section "Icons" shows
+   "965 of 973" or so. Icons stored by an older app have no archive entries: then "Read everything
+   again" first.
+2. In "Advanced (dev server only)": "Export icon pack". The browser saves `oh-icons-<svn>.tar`.
+3. Put the file into `gamefiles/` next to `script.npk` (the same game version). On a host with
+   SELinux give it the label of the other game files:
+   `sudo chcon --reference=script.npk gamefiles/oh-icons-<svn>.tar`.
+4. In `app/`: `npm run snapshot:update` (section 4). The log says
+   `icons from oh-icons-<svn>.tar: N of M wanted icons`, then the wanted icons that the pack lacks
+   (the game lacks 8 of them: a report, no error), and the size row `icons`.
+
+The pack (`icon-pack.ts`): an uncompressed tar (PNG is compressed already; `tar.ts`, no library)
+with `manifest.json` first: `format` `once-human-tools/icon-pack`, `version`, `createdAt`, `app`
+(build, `EXTRACT_SCHEMA`), `game` (svn, package type, content fingerprint of the own data),
+`counts`, `archives`, and per icon `key`, `file` (`icons/<name>.png`), `bytes`, `sha256`, `pvr` and
+`meta` (archive, path, `crc`, size, zsize, flags of the NPK index entries). The stored own data keeps
+these entries for this (IndexedDB, record `sources` of the icons store).
+
+What the generator checks (`scripts/snapshot/icon-pack.ts`), and stops with a clear message:
+the game version of the pack = the one of `package__npk__version__bin` (several packs: the one of
+this version; none: "no icon pack of game version …"); the same `EXTRACT_SCHEMA`; every file: present,
+size, SHA-256, a valid PNG (signature, chunk CRCs, IHDR, IEND, inflated size, row filters).
+Wanted icons (`collectIconNames`) that the pack lacks are listed, icons nobody wants are left out.
+Resource archives in the game folder win; then the pack is not read (a log line). The PNGs are
+decoded and encoded again by Node (`reencodePng`): the browser's deflate gives other bytes for
+the same pixels, and the files must be the same as from the resource archives (test).
+
+The incremental reading of a visitor with the full game folder: the same game version as the
+snapshot ("same": the own data is used), the tables from the snapshot, and the icons whose entries
+are the same come from the snapshot's icon files, without decoding (`tests/icon-pack.test.ts`).
+
+What only the real game folder can check (here only `gamefiles/oh-icons.tar`, 250 of the wanted
+icons cut out of the archives, in one synthetic archive with `crc` = CRC-32 of the stored bytes):
+that the `crc` of the resource archives follows the content as in `script.npk`, so that unchanged
+icons are found after a game update; the times with 965 icons and 519 archive indexes; the size of
+the pack and of the snapshot's icons; that the 8 missing icons are the expected ones.
+
