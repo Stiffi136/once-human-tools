@@ -1,0 +1,241 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { formatNumber, parseRef } from "../src/lib/kb/format";
+import { KbResolver } from "../src/lib/kb/resolve";
+import { KB_REGISTRY } from "../src/lib/kb/registry";
+import { KB_KINDS } from "../src/lib/kb/types";
+import { checkData, checkStructure, formatProblems } from "../scripts/kb/check";
+import { nodeSource } from "../scripts/kb/node-source";
+import {
+  scanContent,
+  scanText,
+  signatures,
+  type KbFile,
+} from "../scripts/kb/scan";
+import { haveGameData } from "./game-tables";
+
+describe("kb format", () => {
+  it("parses references", () => {
+    expect(parseRef("weapon:13910401")).toEqual({
+      kind: "weapon",
+      id: "13910401",
+    });
+    expect(parseRef("attr:crit_rate")).toEqual({
+      kind: "attr",
+      id: "crit_rate",
+    });
+    expect(parseRef("nope:1")).toBeNull();
+    expect(parseRef("weapon:")).toBeNull();
+    expect(parseRef("13910401")).toBeNull();
+  });
+
+  it("formats numbers like the calculator", () => {
+    expect(formatNumber(1183, "number", "en")).toBe("1,183");
+    expect(formatNumber(1183, "number", "de")).toBe("1.183");
+    expect(formatNumber(0.15, "pct", "en")).toBe("15 %");
+    expect(formatNumber(0.075, "pct", "de")).toBe("7,5 %");
+    expect(formatNumber(30, "pct100", "en")).toBe("30 %");
+    expect(formatNumber(0.45, "s", "de")).toBe("0,45 s");
+    expect(formatNumber(1.25, "x", "en")).toBe("×1.25");
+    expect(formatNumber(13910401, "id", "en")).toBe("13910401");
+  });
+});
+
+const file = (name: string, lang: string, text: string): KbFile => ({
+  file: `src/content/kb/weapon/${name}.${lang}.mdx`,
+  kind: "weapon",
+  slug: name,
+  lang,
+  valid: true,
+  ...scanText(text),
+});
+
+describe("kb check (no game data)", () => {
+  const head = "---\ntitle: T\nsummary: S\nentity: weapon:1\n---\n";
+
+  it("reads placeholders with their lines", () => {
+    const s = scanText(
+      `${head}\nText <V of="weapon:1" field="attack" tier={5} />.\n\n<Quote of="buff:2" text="desc" />\n`,
+    );
+    expect(s.error).toBeNull();
+    expect(s.elements.map((e) => [e.name, e.line])).toEqual([
+      ["V", 7],
+      ["Quote", 9],
+    ]);
+    expect(signatures(s)).toEqual([
+      "Quote of=buff:2 text=desc",
+      "V of=weapon:1 field=attack tier=5",
+    ]);
+  });
+
+  it("reports a missing German file and different placeholders", () => {
+    const en = file(
+      "a",
+      "en",
+      `${head}<V of="weapon:1" field="attack" tier={5} />`,
+    );
+    const de = file(
+      "a",
+      "de",
+      `${head}<V of="weapon:1" field="attack" tier={4} />`,
+    );
+    const only = checkStructure([en]);
+    expect(formatProblems(only)).toMatch(/has no German file/);
+    const both = checkStructure([en, de]);
+    expect(
+      both.filter((p) => p.level === "error").map((p) => p.message),
+    ).toEqual([
+      "placeholder of the English file is missing or different here: V of=weapon:1 field=attack tier=5",
+      "placeholder of the German file is missing or different here: V of=weapon:1 field=attack tier=4",
+    ]);
+  });
+
+  it("reports unknown fields, texts, components and formats", () => {
+    const text = `${head}<V of="weapon:1" field="nope" /> <Quote of="weapon:1" text="nope" /> <Foo /> <V of="weapon:1" field="attack" format="big" /> <V of="x:1" field="a" />`;
+    const msgs = checkStructure([
+      file("b", "en", text),
+      file("b", "de", text),
+    ]).map((p) => p.message);
+    expect(msgs.some((m) => m.includes('has no field "nope"'))).toBe(true);
+    expect(msgs.some((m) => m.includes('has no text "nope"'))).toBe(true);
+    expect(msgs.some((m) => m.includes("<Foo>: unknown component"))).toBe(true);
+    expect(msgs.some((m) => m.includes('unknown format "big"'))).toBe(true);
+    expect(msgs.some((m) => m.includes('of="x:1" is not'))).toBe(true);
+  });
+
+  it("checks the frontmatter of entity pages", () => {
+    const msgs = checkStructure([
+      file("c", "en", "---\ntitle: T\nentity: mod:1\n---\n"),
+      file("c", "de", "---\ntitle: T\nentity: mod:1\n---\n"),
+    ]).map((p) => p.message);
+    expect(
+      msgs.some((m) =>
+        m.includes('entity kind "mod" is not the folder "weapon"'),
+      ),
+    ).toBe(true);
+  });
+
+  it("the texts of the repository pass the checks without game data", () => {
+    const files = scanContent();
+    expect(files.length).toBeGreaterThanOrEqual(6);
+    const errors = checkStructure(files).filter((p) => p.level === "error");
+    expect(formatProblems(errors)).toBe("");
+  });
+
+  it("the guide lists every field, text and table of the registry", () => {
+    const guide = fs.readFileSync(
+      path.resolve(__dirname, "../../docs/knowledge-base.md"),
+      "utf8",
+    );
+    for (const k of KB_KINDS) {
+      const start = guide.indexOf(`#### \`${k}\``);
+      expect(start, k).toBeGreaterThan(0);
+      const end = guide.indexOf("####", start + 5);
+      const part = guide.slice(start, end < 0 ? undefined : end);
+      const d = KB_REGISTRY[k];
+      for (const f of Object.keys(d.fields))
+        expect(part, `${k}.${f}`).toContain(`| \`${f}\` |`);
+      for (const t of Object.keys(d.texts ?? {}))
+        expect(part, `${k} text ${t}`).toContain(`\`${t}\``);
+      for (const t of Object.keys(d.tables ?? {}))
+        expect(part, `${k} table ${t}`).toContain(`\`${t}\``);
+    }
+  });
+
+  it("every kind has fields, a main list and sources", () => {
+    for (const k of KB_KINDS) {
+      const d = KB_REGISTRY[k];
+      expect(d.kind).toBe(k);
+      for (const f of d.main) expect(d.fields[f], `${k}.${f}`).toBeDefined();
+      for (const f of d.list ?? [])
+        expect(d.fields[f], `${k}.${f}`).toBeDefined();
+      for (const t of Object.values(d.tables ?? {}))
+        for (const c of t.columns)
+          expect(d.fields[c], `${k}.${c}`).toBeDefined();
+    }
+  });
+});
+
+describe.skipIf(!haveGameData)("kb with the game data", () => {
+  const r = new KbResolver(nodeSource);
+
+  it("every kind loads records", async () => {
+    for (const k of KB_KINDS)
+      expect((await r.recordsOf(k)).size, k).toBeGreaterThan(0);
+  });
+
+  it("the texts of the repository resolve in English and German (kb:check)", async () => {
+    const problems = await checkData(scanContent(), nodeSource);
+    expect(formatProblems(problems)).toBe("");
+  });
+
+  it("Kukri: tiers, star 1, melee values and the trait", async () => {
+    const kukri = { kind: "weapon" as const, id: "13910401" };
+    expect(await r.value(kukri, "attack", {}, "en")).toMatchObject({
+      state: "ok",
+      text: "1,183",
+      variant: { tier: 5, star: 1 },
+    });
+    const e = (await r.entity(kukri, "en"))!;
+    expect(e.name).toBe("Kukri");
+    expect(
+      e.tables.find((t) => t.id === "tiers")!.data.map((x) => x.cells[0]?.text),
+    ).toEqual(["202", "311", "498", "778", "1,183"]);
+    expect((await r.value(kukri, "heavyRate", {}, "en")).state).toBe("ok");
+    expect((await r.value(kukri, "magazine", {}, "en")).state).toBe(
+      "missing-value",
+    ); // a melee weapon
+    const trait = await r.text(kukri, "trait", {}, "de");
+    expect(trait.state).toBe("ok");
+    expect(e.related.map((x) => `${x.kind}:${x.id}`)).toContain(
+      "buff:590002400",
+    );
+    expect(
+      (await r.summary({ kind: "buff", id: "590002400" }, "en"))!.name,
+    ).toBe("Wilderness Hunter");
+  });
+
+  it("buffs, mods, attributes and the formula", async () => {
+    expect(
+      await r.value({ kind: "buff", id: "599002500" }, "duration", {}, "de"),
+    ).toMatchObject({ text: "10 s" });
+    expect(
+      await r.value(
+        { kind: "buff", id: "589414000" },
+        "value1",
+        { level: 5 },
+        "en",
+        "pct100",
+      ),
+    ).toMatchObject({ text: "20 %" });
+    const core = await r.text(
+      { kind: "mod", id: "2400746" },
+      "core",
+      { level: 17 },
+      "en",
+    );
+    expect(core.state === "ok" && core.plain).toMatch(/10 meters/);
+    expect(
+      await r.value({ kind: "attr", id: "crit_dam_rate" }, "max", {}, "en"),
+    ).toMatchObject({ text: "500 %" });
+    expect(
+      await r.value({ kind: "formula", id: "damage" }, "version", {}, "en"),
+    ).toMatchObject({ state: "ok" });
+    expect(
+      (await r.value({ kind: "weapon", id: "1" }, "attack", {}, "en")).state,
+    ).toBe("missing-entity");
+    expect(
+      (await r.value({ kind: "weapon", id: "13910401" }, "nope", {}, "en"))
+        .state,
+    ).toBe("unknown-field");
+  });
+
+  it("lists are sorted by name and have the list columns", async () => {
+    const l = await r.list("weapon", "en");
+    expect(l.rows.length).toBeGreaterThan(50);
+    expect(l.columns).toEqual(KB_REGISTRY.weapon.list);
+    const names = l.rows.map((x) => x.name);
+    expect([...names].sort((a, b) => a.localeCompare(b, "en"))).toEqual(names);
+  });
+});
