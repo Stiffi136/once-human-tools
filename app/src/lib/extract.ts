@@ -75,6 +75,31 @@ export interface ExtractMeta {
   extractedAt: string;
 }
 
+/**
+ * Where an extracted item came from: the winning entry of the archives (a later archive overrides
+ * an earlier one) and the cache keys made from it. The snapshot keeps these, so that a later
+ * reading can tell changed entries from the index alone (see docs/data-snapshot.md).
+ */
+export interface ItemSource {
+  /** Archive, relative to the game folder ("script.npk", "Documents/patch.npk", "res_normal_pack_3.npk"). */
+  archive: string;
+  /** Entry path in the archive ("/" separators). */
+  path: string;
+  /** NPK index: checksum and size of the unpacked data, size of the stored bytes, compression. */
+  crc: number | null;
+  size: number;
+  zsize: number;
+  flags: number;
+  /** Cache keys made from the entry; empty when it failed or gave nothing. */
+  keys: string[];
+}
+
+/** The zstd dictionaries in the executable: offset and dictionary id. */
+export interface DictSource {
+  offset: number;
+  id: number;
+}
+
 export interface Progress {
   step: "exe" | "tables" | "icons" | "check" | "save";
   done: number; // 0..1
@@ -99,8 +124,8 @@ async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(ds).arrayBuffer());
 }
 
-/** All raw zstd dictionaries embedded in the game executable. */
-export async function findDicts(exe: InputFile, onProgress?: (done: number) => void): Promise<Uint8Array[]> {
+/** Offsets of the raw zstd dictionaries embedded in the game executable. */
+export async function findDictOffsets(exe: InputFile, onProgress?: (done: number) => void): Promise<number[]> {
   const found: number[] = [];
   for (let off = 0; off < exe.size; off += CHUNK) {
     const buf = await readRange(exe, off, CHUNK + 3);
@@ -111,6 +136,18 @@ export async function findDicts(exe: InputFile, onProgress?: (done: number) => v
     }
     onProgress?.(Math.min(1, (off + CHUNK) / exe.size));
   }
+  return found.filter((pos) => pos + DICT_SIZE <= exe.size);
+}
+
+/** Dictionary id of a raw zstd dictionary (after the magic). */
+export const dictId = (d: Uint8Array): number => new DataView(d.buffer, d.byteOffset, 8).getUint32(4, true);
+
+/** All raw zstd dictionaries embedded in the game executable. */
+export async function findDicts(exe: InputFile, onProgress?: (done: number) => void): Promise<Uint8Array[]> {
+  return readDicts(exe, await findDictOffsets(exe, onProgress));
+}
+
+async function readDicts(exe: InputFile, found: number[]): Promise<Uint8Array[]> {
   const dicts: Uint8Array[] = [];
   for (const pos of found) {
     if (pos + DICT_SIZE <= exe.size) dicts.push(await readRange(exe, pos, DICT_SIZE));
@@ -227,6 +264,9 @@ export async function extract({
   items: [string, Uint8Array][];
   /** PNG bytes by key "icon/<name>"; null if there were no resource archives. */
   icons: [string, Uint8Array][] | null;
+  /** The source of every entry that was read (tables, modules, texts, icons). */
+  sources: ItemSource[];
+  dicts: DictSource[];
 }> {
   const t0 = Date.now();
   const exe = getFile(EXE);
@@ -247,7 +287,10 @@ export async function extract({
   // zstd dictionaries from the exe
   onProgress({ step: "exe", done: 0 });
   const zstd = await Zstd.create(wasm);
-  for (const d of await findDicts(exe, (done) => onProgress({ step: "exe", done }))) zstd.addDict(d);
+  const dictOffsets = await findDictOffsets(exe, (done) => onProgress({ step: "exe", done }));
+  const dictBytes = await readDicts(exe, dictOffsets);
+  for (const d of dictBytes) zstd.addDict(d);
+  const dicts: DictSource[] = dictOffsets.map((offset, i) => ({ offset, id: dictId(dictBytes[i]) }));
 
   // indexes; later archives override earlier ones
   const pick = new Map<string, { file: InputFile; entry: NpkEntry; archive: string }>();
@@ -267,6 +310,16 @@ export async function extract({
   );
   const items: [string, Uint8Array][] = [];
   const failed: [string, string][] = [];
+  const sources: ItemSource[] = [];
+  const sourceOf = (archive: string, e: NpkEntry, keys: string[]): ItemSource => ({
+    archive,
+    path: e.path,
+    crc: e.crc ?? null,
+    size: e.size,
+    zsize: e.zsize,
+    flags: e.flags,
+    keys,
+  });
   let i = 0;
   while (i < jobs.length) {
     const { file, archive, entry: first } = jobs[i][1];
@@ -282,17 +335,25 @@ export async function extract({
     }
     const buf = await readRange(file, first.offset, end - first.offset);
     for (let k = i; k <= j; k++) {
-      const [key, { entry: e }] = jobs[k];
+      const [key, { entry: e, archive: from }] = jobs[k];
+      const src = sourceOf(from, e, []);
+      sources.push(src);
       try {
         const raw = buf.subarray(e.offset - first.offset, e.offset - first.offset + e.zsize);
         const pyc = e.flags === 0 ? raw : zstd.decompress(raw, e.size);
         if (key.startsWith("module/") || key.startsWith("pyref/")) {
           items.push([key, pyc.slice()]);
+          src.keys.push(key);
           continue;
         }
         const blob = bindictBlob(pyc);
-        if (blob) items.push([key, blob.slice()]);
-        else if (key.startsWith("data/") && !key.endsWith("/__init__")) items.push(["module/" + key.slice(5), pyc.slice()]);
+        if (blob) {
+          items.push([key, blob.slice()]);
+          src.keys.push(key);
+        } else if (key.startsWith("data/") && !key.endsWith("/__init__")) {
+          items.push(["module/" + key.slice(5), pyc.slice()]);
+          src.keys.push("module/" + key.slice(5));
+        }
       } catch (err) {
         failed.push([key, String((err as Error).message || err)]);
       }
@@ -333,6 +394,12 @@ export async function extract({
     const found = await locateIcons(res, wanted, (d) => onProgress({ step: "icons", done: d * 0.8 }), lost);
     icons = await unpackIcons(found, zstd, (d) => onProgress({ step: "icons", done: 0.8 + d * 0.2 }), lost);
     failed.push(...lost);
+    const made = new Set(icons.map(([k]) => k));
+    for (const [key, loc] of found) {
+      for (const s of [loc.pvr, loc.meta]) {
+        if (s) sources.push(sourceOf(res[s.archive][0], s.entry, made.has(key) ? [key] : []));
+      }
+    }
   }
 
   const meta: ExtractMeta = {
@@ -352,5 +419,5 @@ export async function extract({
     seconds: (Date.now() - t0) / 1000,
     extractedAt: new Date().toISOString(),
   };
-  return { meta, items, icons };
+  return { meta, items, icons, sources, dicts };
 }

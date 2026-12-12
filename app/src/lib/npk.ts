@@ -8,6 +8,14 @@ export interface NpkEntry {
   zsize: number;
   size: number;
   flags: number; // 0 = stored, 3 = zstd, 10 = zstd with dictionary
+  /**
+   * Checksum of the unpacked data (not a plain CRC32): the same content has the same value in
+   * every archive, other content another one (see docs/data-format.md). Optional: tests build
+   * entries without it.
+   */
+  crc?: number;
+  /** Checksum of the stored (compressed) bytes; changes with the compression. */
+  zcrc?: number;
 }
 
 export type ReadRange = (offset: number, length: number) => Promise<Uint8Array>;
@@ -46,6 +54,8 @@ export async function readIndex(
       zsize: v.getUint32(o + 8, true),
       size: v.getUint32(o + 12, true),
       flags: v.getUint32(o + 24, true) & 0xffff,
+      zcrc: v.getUint32(o + 16, true),
+      crc: v.getUint32(o + 20, true),
     });
   }
   return entries;
