@@ -389,7 +389,8 @@ export function crop(img: Image, r: { x: number; y: number; w: number; h: number
 // ---- PNG ----
 
 let crcTable: Uint32Array | null = null;
-function crc32(parts: Uint8Array[]): number {
+/** CRC-32 of PNG chunks (and zip, gzip): the same as zlib's crc32. */
+export function crc32(parts: Uint8Array[]): number {
   if (!crcTable) {
     crcTable = new Uint32Array(256);
     for (let n = 0; n < 256; n++) {
