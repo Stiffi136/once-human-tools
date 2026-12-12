@@ -173,7 +173,7 @@ describe("manifest schema and packs", () => {
     expect(packOf("module/global_params_data")).toBe("module");
     expect(packOf("pyref/string")).toBe("module");
     expect(packOf("texts/de")).toBe("texts-de");
-    expect(packOf("icon/icon_x")).toBe("icon");
+    expect(() => packOf("icon/icon_x")).toThrow(); // icons are single files (iconFile)
     expect(() => packOf("translate/translate_data_en")).toThrow();
   });
 });
@@ -227,7 +227,11 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
     expect(m.schema).toBe(SNAPSHOT_SCHEMA);
     expect(m.game.svn).toBe(built.meta.svn);
     expect(m.game.svn).toBeGreaterThan(0);
-    expect(m.game.fingerprint).toBe(built.meta.fingerprint);
+    // the content of the game files; the icons by their entries instead of the resource archives
+    expect(m.game.fingerprint.split("|")[0]).toBe(
+      built.meta.fingerprint.split("|")[0],
+    );
+    expect(m.game.fingerprint).toMatch(/\|icons:0:[0-9a-f]{16}$/);
     expect(Number.isNaN(Date.parse(m.createdAt))).toBe(false);
     expect(m.langs).toEqual(["en", "de"]);
     let total = 0;

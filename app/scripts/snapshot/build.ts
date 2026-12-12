@@ -4,7 +4,8 @@
  * critical problems stop it), keeps what the app reads (select.ts), and writes the packs, the
  * index, the sources and the manifest (format: src/lib/snapshot-format.ts). Then it reads the
  * written snapshot back with the browser's reader (snapshot.ts) and compares it with the
- * extraction (verify.ts). See docs/data-snapshot.md.
+ * extraction (verify.ts). The icons come from the resource archives of the game folder or, without
+ * them, from an icon pack of the browser (icon-pack.ts). See docs/data-snapshot.md.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -14,20 +15,29 @@ import {
   EXTRACT_SCHEMA,
   extract,
   GAME_LANGS,
+  hash64,
   VERSION_FILE,
   EXE,
+  wantedIcons,
   type ExtractMeta,
+  type ItemSource,
 } from "../../src/lib/extract";
+import { sourceSignatures } from "../../src/lib/icon-cache";
+import { IconPackError } from "../../src/lib/icon-pack";
+import { RES_ARCHIVE } from "../../src/lib/icons";
 import { validateExtract } from "../../src/lib/validate";
 import type { ValidationReport } from "../../src/lib/versions";
 import {
   HASH_DIGITS,
+  iconFile,
   packOf,
   SNAPSHOT_FORMAT,
   SNAPSHOT_MANIFEST,
   SNAPSHOT_SCHEMA,
   textsKey,
   type SnapshotFile,
+  type SnapshotIconIndex,
+  type SnapshotIcons,
   type SnapshotIndex,
   type SnapshotManifest,
   type SnapshotPack,
@@ -35,6 +45,7 @@ import {
   type SourceEntry,
 } from "../../src/lib/snapshot-format";
 import { gameFolder, readBytes } from "./files";
+import { findIconPacks, IconPackMismatch, takeIconPack } from "./icon-pack";
 import { selectKeys } from "./select";
 import { verifySnapshot } from "./verify";
 
@@ -47,6 +58,9 @@ const WASM = path.join(APP_DIR, "public/zstd.wasm");
 /** Files that the generator writes (all others in the folder, such as .git, stay). */
 const GENERATED =
   /^(manifest\.json|README\.md|[a-z]+(?:-[a-z]+)?-[0-9a-f]{16}\.(?:bin|json)\.gz)$/;
+/** The icon files in the folder icons/. */
+const ICONS_DIR = "icons";
+const GENERATED_ICON = /^[0-9a-f]{16}\.png$/;
 
 export class SnapshotBuildError extends Error {}
 
@@ -115,15 +129,61 @@ export async function buildSnapshot({
   if (!game.files["script.npk"] || !game.files[EXE]) {
     throw new SnapshotBuildError(`${gameDir}: script.npk or ${EXE} not found`);
   }
-  const { meta, items, icons, sources, dicts } = await extract({
+  const extracted = await extract({
     getFile: game.getFile,
     res: game.res,
     wasm: fs.readFileSync(WASM),
     langs,
   });
+  const { items, dicts } = extracted;
+  let { meta, icons, sources } = extracted;
   lap("extract");
   log(
     `extracted ${items.length} items, ${icons?.length ?? 0} icons (${game.res.length} resource archives) in ${seconds.extract} s`,
+  );
+
+  // 1b. without resource archives: the icons of an icon pack of the browser
+  const packFiles = findIconPacks(gameDir);
+  let iconFrom: SnapshotIcons["from"] = "archives";
+  let packName: string | undefined;
+  if (game.res.length && packFiles.length) {
+    log(
+      `resource archives found: the icon pack ${packFiles.map((f) => path.basename(f)).join(", ")} is not used`,
+    );
+  } else if (packFiles.length) {
+    const blobsByKey = new Map(items);
+    const wanted = wantedIcons((k) => blobsByKey.get(k));
+    let p;
+    try {
+      p = await takeIconPack(packFiles, meta.svn, wanted, log);
+    } catch (e) {
+      if (e instanceof IconPackMismatch || e instanceof IconPackError)
+        throw new SnapshotBuildError(`icon pack: ${e.message}`);
+      throw e;
+    }
+    icons = p.icons;
+    sources = [...sources, ...p.sources];
+    iconFrom = "pack";
+    packName = path.basename(p.file);
+    meta = {
+      ...meta,
+      iconsWanted: wanted.size,
+      icons: icons.length,
+      iconBytes: icons.reduce((s, [, b]) => s + b.length, 0),
+      resArchives: p.pack.manifest.archives.length,
+    };
+    log(
+      `icons from ${packName}: ${icons.length} of ${wanted.size} wanted icons (${p.unused} other icons of the pack left out)`,
+    );
+    if (p.missing.length)
+      log(
+        `${p.missing.length} wanted icons are not in the pack (the game lacks them, or the pack is older): ${p.missing.slice(0, 20).join(", ")}${p.missing.length > 20 ? " …" : ""}`,
+      );
+  }
+  lap("icons");
+  // icon entries that gave no icon are no source of the snapshot
+  sources = sources.filter(
+    (s) => !(RES_ARCHIVE.test(s.archive) && !s.keys.length),
   );
 
   // 2. validation: a snapshot that the calculator cannot use is not written
@@ -165,7 +225,6 @@ export async function buildSnapshot({
   for (const k of sel.keys) put(k, blobs.get(k)!);
   for (const lang of Object.keys(sel.texts))
     put(textsKey(lang), utf8(JSON.stringify(sel.texts[lang])));
-  for (const [k, b] of icons ?? []) put(k, b);
 
   const written = new Map<string, Uint8Array>();
   const index: SnapshotIndex = { packs: {} };
@@ -192,10 +251,38 @@ export async function buildSnapshot({
   const indexFile = packFile("index", utf8(JSON.stringify(index)), "json");
   written.set(indexFile.info.file, indexFile.bytes);
 
+  // 4b. icons: one file per icon (PNG, no gzip), named by the content hash; the icon index
+  let iconsInfo: SnapshotIcons | undefined;
+  if (icons?.length) {
+    const iconIndex: SnapshotIconIndex = { icons: [] };
+    const files = new Map<string, Uint8Array>();
+    for (const [k, b] of [...icons].sort(byKey)) {
+      const hash = contentHash(b);
+      const old = files.get(hash);
+      if (old && Buffer.compare(Buffer.from(old), Buffer.from(b)) !== 0)
+        throw new SnapshotBuildError(`two icons with the content hash ${hash}`);
+      files.set(hash, b);
+      iconIndex.icons.push([k, hash, b.length]);
+    }
+    for (const [hash, b] of files) written.set(iconFile(hash), b);
+    const f = packFile("icons", utf8(JSON.stringify(iconIndex)), "json");
+    written.set(f.info.file, f.bytes);
+    iconsInfo = {
+      index: f.info,
+      count: iconIndex.icons.length,
+      files: files.size,
+      bytes: [...files.values()].reduce((s, b) => s + b.length, 0),
+      from: iconFrom,
+      ...(packName ? { pack: packName } : {}),
+    };
+  }
+
   // 5. sources: NPK checksums and the keys made from each entry (phase 2: incremental reading, diff)
   const archives = [...new Set(sources.map((s) => s.archive))].sort();
   const files: SnapshotSources["files"] = {};
+  // the resource archives are not listed: the icon entries name theirs (the same with an icon pack)
   for (const [rel, f] of Object.entries(game.files)) {
+    if (RES_ARCHIVE.test(rel)) continue;
     const small = rel === VERSION_FILE;
     files[rel] = {
       size: f.size,
@@ -254,6 +341,7 @@ export async function buildSnapshot({
         packs.map((p) => p.sha256),
         indexFile.info.sha256,
         sourcesFile.info.sha256,
+        iconsInfo?.index.sha256 ?? null,
       ]),
     ),
   ).slice(0, 16);
@@ -271,7 +359,7 @@ export async function buildSnapshot({
     game: {
       svn: meta.svn,
       packageType: meta.packageType,
-      fingerprint: meta.fingerprint,
+      fingerprint: snapshotFingerprint(meta.fingerprint, sources),
     },
     langs: Object.keys(sel.texts),
     counts: {
@@ -282,7 +370,7 @@ export async function buildSnapshot({
       ),
       icons: icons?.length ?? 0,
       iconsWanted: meta.iconsWanted,
-      resArchives: meta.resArchives,
+      resArchives: iconArchives(sources).length,
     },
     extracted: {
       tables: meta.tables,
@@ -299,17 +387,26 @@ export async function buildSnapshot({
     index: indexFile.info,
     sources: sourcesFile.info,
     packs,
+    ...(iconsInfo ? { icons: iconsInfo } : {}),
     bytes: [...written.values()].reduce((s, b) => s + b.length, 0),
     rawBytes:
       packs.reduce((s, p) => s + p.rawBytes, 0) +
       indexFile.info.rawBytes +
-      sourcesFile.info.rawBytes,
+      sourcesFile.info.rawBytes +
+      (iconsInfo ? iconsInfo.index.rawBytes + iconsInfo.bytes : 0),
   };
 
   // 7. write: the old generated files go, other files (.git) stay
   fs.mkdirSync(outDir, { recursive: true });
   for (const f of fs.readdirSync(outDir))
     if (GENERATED.test(f)) fs.rmSync(path.join(outDir, f));
+  const iconDir = path.join(outDir, ICONS_DIR);
+  if (fs.existsSync(iconDir)) {
+    for (const f of fs.readdirSync(iconDir))
+      if (GENERATED_ICON.test(f)) fs.rmSync(path.join(iconDir, f));
+    if (!fs.readdirSync(iconDir).length) fs.rmdirSync(iconDir);
+  }
+  if (iconsInfo) fs.mkdirSync(iconDir, { recursive: true });
   for (const [f, b] of written) fs.writeFileSync(path.join(outDir, f), b);
   fs.writeFileSync(
     path.join(outDir, SNAPSHOT_MANIFEST),
@@ -339,6 +436,32 @@ export async function buildSnapshot({
   return { manifest, meta, report, unchanged, seconds };
 }
 
+/** The resource archives that the icons come from (sorted). */
+export function iconArchives(sources: ItemSource[]): string[] {
+  const names = sources
+    .filter((s) => s.keys.some((k) => k.startsWith("icon/")))
+    .map((s) => s.archive);
+  return [...new Set(names)].sort((a, b) =>
+    a.localeCompare(b, "en", { numeric: true }),
+  );
+}
+
+/**
+ * The fingerprint of the snapshot: the content fingerprint of the game files (extract.ts) without
+ * the part of the resource archives (their number, size and date), and instead the icons by their
+ * entries (path, crc, size). So the icons of an icon pack and of the resource archives give the
+ * same fingerprint, and it is not bound to the archives that were at hand.
+ */
+export function snapshotFingerprint(
+  fingerprint: string,
+  sources: ItemSource[],
+): string {
+  const sigs = [...sourceSignatures(sources)]
+    .map(([k, s]) => `${k}=${s}`)
+    .sort();
+  return `${fingerprint.replace(/\|res:.*$/, "")}|icons:${sigs.length}:${hash64(sigs)}`;
+}
+
 export function readManifest(dir: string): SnapshotManifest | null {
   try {
     return JSON.parse(
@@ -359,6 +482,11 @@ export function sizeReport(m: SnapshotManifest): string {
     ),
     `${"index".padEnd(10)} ${"".padStart(11)} ${mb(m.index.bytes)} (${mb(m.index.rawBytes)} unpacked)`,
     `${"sources".padEnd(10)} ${"".padStart(11)} ${mb(m.sources.bytes)} (${mb(m.sources.rawBytes)} unpacked)`,
+    ...(m.icons
+      ? [
+          `${"icons".padEnd(10)} ${String(m.icons.count).padStart(6)} keys ${mb(m.icons.bytes + m.icons.index.bytes)} (${m.icons.files} files, from ${m.icons.pack ?? "the resource archives"})`,
+        ]
+      : []),
     `${"total".padEnd(10)} ${"".padStart(11)} ${mb(m.bytes)} (${mb(m.rawBytes)} unpacked)`,
   ];
   return rows.join("\n");

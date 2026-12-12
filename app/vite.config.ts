@@ -40,11 +40,24 @@ function dataSnapshot(): Plugin {
     configureServer(server) {
       if (!snap) return;
       const base = basePath() + "snapshot/";
+      // the file list follows the manifest: a new snapshot needs no restart of the dev server
+      let files = new Set(snap.files);
+      let stamp = "";
+      const current = () => {
+        const s = fs.statSync(path.join(dir, "manifest.json"), { throwIfNoEntry: false });
+        const now = s ? `${s.mtimeMs}:${s.size}` : "";
+        if (now !== stamp) {
+          stamp = now;
+          files = new Set(snapshotFiles(dir)?.files ?? []);
+        }
+        return files;
+      };
       server.middlewares.use((req, res, next) => {
         const url = (req.url ?? "").split("?")[0];
         const file = url.startsWith(base) ? url.slice(base.length) : "";
-        if (!snap.files.includes(file)) return next();
-        res.setHeader("Content-Type", file.endsWith(".json") ? "application/json" : "application/octet-stream");
+        if (!file || !current().has(file)) return next();
+        const type = file.endsWith(".json") ? "application/json" : file.endsWith(".png") ? "image/png" : "application/octet-stream";
+        res.setHeader("Content-Type", type);
         res.end(fs.readFileSync(path.join(dir, file)));
       });
     },
@@ -57,7 +70,10 @@ function dataSnapshot(): Plugin {
       const to = path.join(outDir, "snapshot");
       fs.rmSync(to, { recursive: true, force: true });
       fs.mkdirSync(to, { recursive: true });
-      for (const f of snap.files) fs.copyFileSync(path.join(dir, f), path.join(to, f));
+      for (const f of snap.files) {
+        fs.mkdirSync(path.dirname(path.join(to, f)), { recursive: true });
+        fs.copyFileSync(path.join(dir, f), path.join(to, f));
+      }
       console.log(`[snapshot] ${snap.id} (schema ${String(snap.schema)}) from ${dir} -> ${to}`);
     },
   };

@@ -170,13 +170,22 @@ export function gameText(value: Value, t: Translate | null): string {
   return cleanText(String(localize(value, t)));
 }
 
-/** Read the queued icons in one go (one IndexedDB transaction, or one pack of the snapshot). */
+/**
+ * Read the queued icons in one go: one IndexedDB transaction; the snapshot gives the URLs of its
+ * icon files (one file per icon, the browser loads only the shown ones and caches them).
+ */
 async function flushIcons(): Promise<void> {
   const queue = iconQueue;
   iconQueue = [];
   let blobs: (Uint8Array | undefined)[] = [];
   try {
-    blobs = await (await backend()).getIcons(queue.map((q) => q.key));
+    const b = await backend();
+    const urls = b.iconUrls ? await b.iconUrls(queue.map((q) => q.key)) : null;
+    if (urls) {
+      queue.forEach((q, i) => q.resolve(urls[i] ?? null));
+      return;
+    }
+    blobs = await b.getIcons(queue.map((q) => q.key));
   } catch {
     // no IndexedDB (private mode ...) or the snapshot cannot be loaded: no icons
   }
@@ -187,7 +196,8 @@ async function flushIcons(): Promise<void> {
 }
 
 /**
- * Object URL (image/png) of a game icon of the data in use, or null if it is not stored
+ * URL of a game icon of the data in use (an object URL of the PNG in IndexedDB, or the URL of the
+ * snapshot's icon file), or null if it is not stored
  * (no resource archives were read, or the game has no such icon). Browser only.
  * `name` is the icon name from the tables, e.g. "icon_source_sniper_m82.png"
  * (directory and extension do not matter). Results are cached; calls in the same tick

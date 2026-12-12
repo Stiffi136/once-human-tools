@@ -1,10 +1,11 @@
 /**
  * The files of a data snapshot folder that go into the site (vite.config.ts copies them to
- * <base>snapshot/). Only the manifest and the files it lists; nothing else of the folder (.git,
- * README.md). Node only.
+ * <base>snapshot/). Only the manifest and the files it lists (with the icon files of its icon
+ * index); nothing else of the folder (.git, README.md). Node only.
  */
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 
 /** The files of the data snapshot in `dir` (manifest first), or null without a usable one. */
 export function snapshotFiles(
@@ -19,6 +20,7 @@ export function snapshotFiles(
     index?: { file: string };
     sources?: { file: string };
     packs?: { file: string }[];
+    icons?: { index: { file: string } };
   };
   try {
     m = JSON.parse(fs.readFileSync(manifest, "utf8"));
@@ -45,10 +47,28 @@ export function snapshotFiles(
     ...(m.sources ? [m.sources.file] : []),
     ...m.packs.map((p) => p.file),
   ];
+  if (m.icons) {
+    files.push(m.icons.index.file);
+    try {
+      const index = JSON.parse(
+        zlib
+          .gunzipSync(fs.readFileSync(path.join(dir, m.icons.index.file)))
+          .toString("utf8"),
+      ) as { icons: [string, string, number][] };
+      // the same as iconFile() of snapshot-format.ts (no import: vite.config.ts loads this file)
+      for (const hash of new Set(index.icons.map((e) => e[1])))
+        files.push(`icons/${hash}.png`);
+    } catch {
+      console.warn(
+        `[snapshot] ${dir}: the icon index cannot be read: the site has no snapshot`,
+      );
+      return null;
+    }
+  }
   const missing = files.filter((f) => !fs.existsSync(path.join(dir, f)));
   if (missing.length) {
     console.warn(
-      `[snapshot] ${dir}: files missing (${missing.join(", ")}): the site has no snapshot`,
+      `[snapshot] ${dir}: files missing (${missing.slice(0, 10).join(", ")}${missing.length > 10 ? " …" : ""}): the site has no snapshot`,
     );
     return null;
   }

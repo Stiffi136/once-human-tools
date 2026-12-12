@@ -10,6 +10,8 @@
  *   sources-<hash>.json.gz    SnapshotSources: the source entries of the game files (NPK checksums)
  *                             and the keys made from them (for incremental reading and a diff later)
  *   <pack>-<hash>.bin.gz      the blobs of a pack, one after the other (gzip)
+ *   icons-<hash>.json.gz      SnapshotIconIndex: per icon key the content hash and size
+ *   icons/<hash>.png          one file per icon (PNG, not gzipped), loaded only when it is shown
  *
  * The blobs are the same bytes as in IndexedDB (bindict blobs, .pyc bytes of the Python modules,
  * PNG icons), so the loaders read them with the same code. Only the game texts differ: a pack
@@ -26,7 +28,7 @@ export const SNAPSHOT_FORMAT = "once-human-tools/data-snapshot";
  * Increase it when the pack layout changes, or when the app needs data that an older snapshot
  * does not have (a new table, a new key prefix), and build the snapshot again.
  */
-export const SNAPSHOT_SCHEMA = 1;
+export const SNAPSHOT_SCHEMA = 2;
 
 export const SNAPSHOT_MANIFEST = "manifest.json";
 
@@ -86,13 +88,39 @@ export interface SnapshotManifest {
   /** Summary of the validation of the full extraction (no critical problems, or no snapshot). */
   validation: { warnings: string[]; counts: Record<string, number> };
   index: SnapshotFile;
-  /** Where the content came from (not read by the app yet; see docs/data-snapshot.md, phase 2). */
+  /** Where the content came from: the NPK entries (incremental reading, diff). */
   sources: SnapshotFile;
   packs: SnapshotPack[];
+  /** The icons (absent: the snapshot has none): one file per icon, see SnapshotIconIndex. */
+  icons?: SnapshotIcons;
   /** Sum of the files (compressed) and of their content. */
   bytes: number;
   rawBytes: number;
 }
+
+export interface SnapshotIcons {
+  /** The icon index (icons-<hash>.json.gz). */
+  index: SnapshotFile;
+  /** Number of icons, number of files (equal icons share one), bytes of the files. */
+  count: number;
+  files: number;
+  bytes: number;
+  /** Made from the resource archives or taken from an icon pack of the browser (icon-pack.ts). */
+  from: "archives" | "pack";
+  /** File name of the icon pack. */
+  pack?: string;
+}
+
+/**
+ * Content of the icon index: per icon key the content hash (the file icons/<hash>.png, the first
+ * 16 hex digits of the SHA-256 of the PNG) and its size, sorted by key.
+ */
+export interface SnapshotIconIndex {
+  icons: [string, string, number][];
+}
+
+/** The file of an icon in the snapshot folder. */
+export const iconFile = (hash: string): string => `icons/${hash}.png`;
 
 /**
  * Content of the index file: per pack the blobs as [key, offset, length, hash] (offsets after
@@ -139,7 +167,7 @@ export interface SnapshotSources {
 /** Key of the game texts of a language in pack "texts-<lang>". */
 export const textsKey = (lang: string): string => `texts/${lang}`;
 
-/** The pack of a cache key: by its prefix; small prefixes share the pack "module". */
+/** The pack of a cache key: by its prefix; small prefixes share the pack "module". Icons are no pack (iconFile). */
 export function packOf(key: string): string {
   const prefix = key.slice(0, key.indexOf("/"));
   switch (prefix) {
@@ -148,7 +176,6 @@ export function packOf(key: string): string {
     case "buff":
     case "tree":
     case "behavior":
-    case "icon":
       return prefix;
     case "module":
     case "pyref":

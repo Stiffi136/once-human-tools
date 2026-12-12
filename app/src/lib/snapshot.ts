@@ -5,13 +5,18 @@
  * Loading is lazy: the manifest first (small), the index when a key is needed, and a pack only
  * when one of its blobs is read. The files carry a hash in their name and never change, so the
  * HTTP cache of the browser keeps them; the decoded packs stay in memory for the page's life.
+ * Icons: the icon index on the first icon, then one file per icon; the page shows them by URL
+ * (`iconUrls`), so only the icons on the screen are loaded.
  */
 import type { StoredMeta } from "./store";
 import {
   checkManifest,
+  HASH_DIGITS,
+  iconFile,
   SNAPSHOT_MANIFEST,
   textsKey,
   type SnapshotFile,
+  type SnapshotIconIndex,
   type SnapshotIndex,
   type SnapshotManifest,
   type SnapshotSources,
@@ -33,6 +38,8 @@ export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
   const ds = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"));
   return new Uint8Array(await new Response(ds).arrayBuffer());
 }
+
+const ICON_READS = 8; // icon files read at the same time
 
 async function sha256(bytes: Uint8Array): Promise<string | null> {
   const subtle = globalThis.crypto?.subtle;
@@ -78,10 +85,13 @@ export class SnapshotData {
   private packs = new Map<string, Promise<Uint8Array>>();
   private texts_ = new Map<string, Promise<Map<string, string> | null>>();
   private sourcesP: Promise<SnapshotSources> | null = null;
+  private iconIndexP: Promise<Map<string, { hash: string; bytes: number }>> | null = null;
 
   constructor(
     readonly manifest: SnapshotManifest,
     private readonly read: ReadFile,
+    /** The URL of a file of the snapshot (the site); absent: icons only as bytes (Node). */
+    private readonly urlOf?: (file: string) => string,
   ) {}
 
   index(): Promise<Map<string, Entry>> {
@@ -127,10 +137,49 @@ export class SnapshotData {
     return entries.map((e) => (e ? packs.get(e.pack)!.subarray(e.off, e.off + e.len) : undefined));
   }
 
-  /** PNG bytes of icons by key "icon/<name>". */
-  getIcons(keys: string[]): Promise<(Uint8Array | undefined)[]> {
-    if (!this.manifest.packs.some((p) => p.name === "icon")) return Promise.resolve(keys.map(() => undefined));
-    return this.getBlobs(keys);
+  /** The icon index: content hash and size per icon key (empty without icons). */
+  iconIndex(): Promise<Map<string, { hash: string; bytes: number }>> {
+    return retrying(
+      () => this.iconIndexP,
+      (p) => (this.iconIndexP = p),
+      async () => {
+        const f = this.manifest.icons;
+        if (!f) return new Map();
+        const data = JSON.parse(new TextDecoder().decode(await readChecked(this.read, f.index))) as SnapshotIconIndex;
+        return new Map(data.icons.map(([key, hash, bytes]) => [key, { hash, bytes }]));
+      },
+    );
+  }
+
+  /** PNG bytes of icons by key "icon/<name>" (one file each, checked); undefined for icons it does not have. */
+  async getIcons(keys: string[]): Promise<(Uint8Array | undefined)[]> {
+    const index = await this.iconIndex();
+    const out: (Uint8Array | undefined)[] = keys.map(() => undefined);
+    let next = 0;
+    const worker = async () => {
+      for (let i = next++; i < keys.length; i = next++) {
+        const e = index.get(keys[i]);
+        if (!e) continue;
+        const png = await this.read(iconFile(e.hash));
+        if (png.length !== e.bytes) throw new Error(`snapshot icon ${keys[i]}: ${png.length} bytes, ${e.bytes} expected`);
+        const hash = await sha256(png);
+        if (hash && hash.slice(0, HASH_DIGITS) !== e.hash) throw new Error(`snapshot icon ${keys[i]}: wrong checksum`);
+        out[i] = png;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(ICON_READS, keys.length) }, worker));
+    return out;
+  }
+
+  /** URLs of the icon files (the browser loads and caches them); null when the snapshot has no URLs. */
+  async iconUrls(keys: string[]): Promise<(string | undefined)[] | null> {
+    const urlOf = this.urlOf;
+    if (!urlOf) return null;
+    const index = await this.iconIndex();
+    return keys.map((k) => {
+      const e = index.get(k);
+      return e ? urlOf(iconFile(e.hash)) : undefined;
+    });
   }
 
   /** The game texts of a language; null when the snapshot has none. */
@@ -168,7 +217,6 @@ export class SnapshotData {
 
 /** A stored version's meta data made from a manifest (`keys`: from the index). */
 export function snapshotMeta(m: SnapshotManifest, keys: string[]): StoredMeta {
-  const icons = m.packs.find((p) => p.name === "icon");
   return {
     fingerprint: m.game.fingerprint,
     svn: m.game.svn,
@@ -178,11 +226,11 @@ export function snapshotMeta(m: SnapshotManifest, keys: string[]): StoredMeta {
     translations: Object.keys(m.counts.texts).length,
     modules: m.counts.modules,
     failed: [],
-    bytes: m.rawBytes - (icons?.rawBytes ?? 0),
+    bytes: m.rawBytes - (m.icons?.bytes ?? 0),
     resArchives: m.counts.resArchives,
     iconsWanted: m.counts.iconsWanted,
     icons: m.counts.icons,
-    iconBytes: icons?.rawBytes ?? 0,
+    iconBytes: m.icons?.bytes ?? 0,
     seconds: 0,
     extractedAt: m.createdAt,
     keys,
@@ -240,6 +288,6 @@ async function fetchFile(file: string): Promise<Uint8Array> {
 
 /** The content of the site's snapshot (one object per manifest id). */
 export function siteSnapshot(manifest: SnapshotManifest): SnapshotData {
-  if (data?.manifest.id !== manifest.id) data = new SnapshotData(manifest, fetchFile);
+  if (data?.manifest.id !== manifest.id) data = new SnapshotData(manifest, fetchFile, snapshotUrl);
   return data;
 }

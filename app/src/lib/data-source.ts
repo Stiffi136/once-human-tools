@@ -20,6 +20,8 @@ export interface DataBackend {
   meta(): Promise<StoredMeta | undefined>;
   getBlobs(keys: string[]): Promise<(Uint8Array | undefined)[]>;
   getIcons(keys: string[]): Promise<(Uint8Array | undefined)[]>;
+  /** URLs of icon files (the snapshot: the browser loads and caches each one); absent: use getIcons. */
+  iconUrls?(keys: string[]): Promise<(string | undefined)[] | null>;
   /** The game texts of a language as one map (the snapshot); absent: read the translation tables. */
   texts?(lang: string): Promise<Map<string, string> | null>;
 }
@@ -97,6 +99,7 @@ async function decide(): Promise<ActiveData> {
         meta: async () => snapMeta,
         getBlobs: (k) => snap.getBlobs(k),
         getIcons: (k) => snap.getIcons(k),
+        iconUrls: (k) => snap.iconUrls(k),
         texts: (lang) => snap.texts(lang),
       },
     };
