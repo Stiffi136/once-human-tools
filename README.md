@@ -103,8 +103,9 @@ name, and two builds can be compared (the result shows the difference to build B
 target (training dummy, normal, elite, leader, boss; species; status; DMG reduction and
 resistances) decides which bonuses count (see [research notes](docs/research.md#target)). The combat
 scenario below it (your HP and shield, the time in the air, the height above the target, the hits from
-behind; one value each) decides every effect that depends on one of them, in the result, the simulation, the
-comparison and the optimizer: effects for low and for full HP never count together, and such an effect
+behind, the distance to the target; one value each) decides every effect that depends on one of them, in the result, the simulation, the
+comparison and the optimizer (the distance also decides the falloff; empty: the full-damage range of
+the guns): effects for low and for full HP never count together, and such an effect
 needs no uptime of its own (Fortune's Favor caps the Weakspot DMG at 0 %; see
 [research notes](docs/research.md#combat-scenario)).
 The result is a combat simulation: a fight shot by shot (default 60 s) that
@@ -117,7 +118,8 @@ inventory stay in the browser (`localStorage`); they can be exported to a JSON f
 imported from one. "Optimize" (build optimizer, phase 1) finds the best mods and armor parts for the
 weapon of the build: burst (the first magazine, with or without preparation) or sustained DPS, with or
 without the cradle, only simulated effects or also the assumptions, the best items (with limits) or
-only the inventory, pins and a set rule, always in the combat scenario of the build and with at most one piece of Key Gear (as the game); it rates thousands of builds with the simulation in up to six
+only the inventory, pins and a set rule, in a combat scenario of its own (at first the build's, changed in the dialog
+without changing the build; a result keeps it and takes it along) and with at most one piece of Key Gear (as the game); it rates thousands of builds with the simulation in up to six
 workers and shows the best five with the difference to the build, the changes per slot and why they
 win (take over, compare as B, save; see [research notes](docs/research.md#build-optimizer)).
 
@@ -142,7 +144,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets, switch times; melee weapons |
 | `damage.ts` | damage model: hits, keyword damage, averages, burst and sustained DPS |
 | `target.ts` | the target: enemy classes, species, statuses, presets, which bonuses count |
-| `scenario.ts` | the combat scenario of a build (player HP and shield, time in the air, height, hits from behind): which effects it decides and with which share or stacks |
+| `scenario.ts` | the combat scenario of a build (player HP and shield, time in the air, height, hits from behind, distance to the target): which effects it decides and with which share or stacks; the automatic distance |
 | `sim-tree.ts`, `simulation.ts` | combat simulation: logic tree interpreter, a fight shot by shot (with weapon switches, deviation skills and the search for the best plan and timing), Monte Carlo runs; step by step with progress |
 | `calc-jobs.ts` | requests of the calculation worker: running numbers, stale answers, checkpoints, priorities (pure functions) |
 | `idle-save.ts` | writes to `localStorage` after a short pause, in an idle moment |

@@ -1928,13 +1928,15 @@ DPS, with Crumbly Bread 3,416, with the drink too 3,689.
 
 ## Combat scenario
 
-Code: `app/src/lib/scenario.ts` (the scenario, its rules per condition), `app/src/lib/buff-effects.ts`
-(the conditions of the trees: HP thresholds of the player and the target, HP scaling, airborne,
-height; `effectValue` with the scenario; the caps `BuffEffect.limits`), `app/src/lib/damage.ts`
-(`capsOf`, `cappedInput`), `app/src/lib/sim-tree.ts` (HP checks with the scenario's HP),
-`app/src/components/calculator/sim-calc.ts` (mode "scenario"), `scenario-panel.tsx` (UI, in the
-calculator after the target), the optimizer dialog (the scenario at the top, a link to edit it);
-tests in `app/tests/scenario.test.ts`.
+Code: `app/src/lib/scenario.ts` (the scenario, its rules per condition, the automatic distance),
+`app/src/lib/buff-effects.ts` (the conditions of the trees: HP thresholds of the player and the
+target, HP scaling, airborne, height, distance, enemies nearby; `effectValue` with the scenario; the
+caps `BuffEffect.limits`), `app/src/lib/damage.ts` (`capsOf`, `cappedInput`, the falloff),
+`app/src/lib/sim-tree.ts` (HP checks with the scenario's HP, distance checks with its distance),
+`app/src/components/calculator/build-calc.ts` (`buildAutoDistance`, `resolveDistance`),
+`app/src/components/calculator/sim-calc.ts` (mode "scenario"), `scenario-panel.tsx` (UI: the
+section in the calculator after the target, and `ScenarioEditor`, the inputs that the optimizer
+dialog shares); tests in `app/tests/scenario.test.ts` and `app/tests/scenario-distance.test.ts`.
 
 The scenario of a build (`BuildData.scenario`, strings as typed) holds one value per quantity that
 effects depend on and that the fight itself does not have. The calculator, the simulation, the
@@ -1948,13 +1950,15 @@ comparison and the build optimizer use the same values, so two effects for contr
 | Height above the target (m) | 0 | the Downstar sub-attributes (below) |
 | Hits from behind (%) | 0 | `attacker_hit_angle_checker` (the Mirror sub-attributes) |
 | Shield (% of max HP) | 0 | the player's shield: `attr_percent_comp_checker` sum_field / field / temp_field to max_hp (a threshold in %), `attr_value_checker` and `field_value_checker` on a shield attribute (an absolute value: any shield is above the small thresholds of the data, 0 and 1,000), and levels per share of the shield (`NodeChangeAttr` whose `extra_level` is floor(sum_field / (max_hp × p %)): Crescent, a level per 4 %, full at 40 %) |
+| Distance to the target (m) | empty: automatic, the full-damage range of the guns | the falloff of the guns, `NodeDistanceDamage` (Wild, Distant Strike), `NodeGetAoiEntity` of enemy units with a count check (Secluded Strike, Head-on Conflict), `NodeCompareVector` of a hit's attacker and victim in a tree that runs (Precision Load); see "Distance to the target" |
 
 The defaults are the character that the simulation assumed before (full HP, on the ground, the same
-height, hits from the front, no shield). Older builds get them.
+height, hits from the front, no shield, no falloff). Older builds get them.
 
 **Rule per effect** (`scenarioRule`): the share of every condition of the scenario (a threshold: 1 or
 0; airborne, behind: the share; height: min(height, cap) / cap; HP scaling: the steps reached / the
-cap), multiplied. "Decided": every other condition is neutral (the weapon type). Then the effect is
+cap; distance: the value at the distance / the value at `max_distance`; enemies nearby: 1 or 0),
+multiplied. "Decided": every other condition is neutral (the weapon type). Then the effect is
 **determined by the scenario** (mode `scenario`): it counts with the share, the user's uptime does not
 count, and the row shows "Scenario: on / off / 40 %" instead of the uptime control (stacks stay). An
 effect with other conditions too (a kill, a trigger with a duration) stays an assumption with
@@ -2042,15 +2046,17 @@ one buff for all mods of its suffix).
 | dream zone, survival values, scene, weather, day / night, team, Deviant Power, deviation summoned | 28, 13, 6, 3, 4, 8, 7, 8 | assumption (no optimizable mod or part) |
 | reload state, throw (`enter_state` 18 / 68), shooting, dying | 10, 2, 3, 4 | assumption |
 | moving, crouching, rolling, swimming, aiming (scope), sprinting, dash | 6, 3, 6, 10, 3, 5, 1 | assumption (hides, traits, deviations; no mod) |
-| enemies nearby (`NodeGetAoiEntity`) | 7 (Head-on Conflict, Secluded Strike, Heavy Duty Set, Snow Panther Set, Fire Rune Boots, Burning Wrath, R500 - Hammerhead Shark) | assumption |
-| distance (`NodeDistanceDamage`) | 6 (Distant Strike, Wild sub-attributes) | as before: the value at `max_distance` with an uptime |
+| enemies nearby (`NodeGetAoiEntity`) | 7 (2 / 2 / 1 / 0 / 1 / 0 / 0 / 1 / 0) | enemy units (`camp_type` 8) with a check of the count (Secluded Strike: none within 7 m, Head-on Conflict: one within 7 m): scenario, distance; the count as stacks (Heavy Duty Set, per enemy within 10 m, defensive: `NodeSetBuffStack`, the stacks stay an assumption); any unit (`camp_type` 99: Burning Wrath "enemies with Burn within 20 m", Fire Rune Boots, Snow Panther Set's sentries, R500 - Hammerhead Shark's chain around the target): an assumption as before |
+| distance (`NodeDistanceDamage`) | 5 mod buffs (Distant Strike core 589317000; Wild 582401000, 582402000, 582404000, 582405000) | scenario: distance |
+| distance of damage taken (`NodeDistanceDamageReduce`) | 1 (Wild 582403000, "non-player DMG taken from beyond 15 m −12 %") | text only (defensive) |
+| distance of two positions (`NodeCompareVector`) | 4 (Precision Load 589330000 "a weakspot beyond 50 m"; Ferocious Charge 589414000 "a kill within 10 m"; the deviation trait Distant Strike 384010500 "a hit beyond 15 m": Deviant Power; Blast 110800001 compares its own blackboard positions) | a hit's attacker and victim: the scenario's distance in the simulation; a kill: the distance of the kill (below); others: not run |
+| falloff (`dis_dam_rate`, `dis_damage_value1/2` of every gun) | every gun | scenario: distance |
 
 Decisions: the scenario has the quantities that optimizable items (mods, armor parts) depend on and
 that one number decides: the player's HP and shield (Crescent; Elemental Havoc, Slow and Steady, Rush Hour, Lunar, the
 盈律 sub-attributes, Bastille and Treacherous Tides Set), the time in the air (Aero), the height
-(Downstar), the hits from behind (Mirror). Enemies nearby (a count with "none" and "at least one"), the distance (the semantics of
-`NodeDistanceDamage` with a negative `increase` is not clear: Wild) and the target's HP stay
-assumptions. **The target's HP** gets no value: the effects in the game texts are a pet's traits
+(Downstar), the hits from behind (Mirror), the distance to the target (the falloff, Wild, Distant
+Strike, Secluded Strike). More enemies than the target and the target's HP stay assumptions. **The target's HP** gets no value: the effects in the game texts are a pet's traits
 (`live_stock_trait_data`: "after attacking a target with HP above 80 % / below 50 %"), enemy affixes
 (`combat_affix_data`: "the lower the enemy's HP …"), the mark of the deviation Lethal Rabbit
 (`deviation_skills_data`, its own skill), Overclock: Power Surge (entry 9903, no item of the
@@ -2086,6 +2092,74 @@ Other rules of the data that the optimizer keeps: one mod and one armor part per
 exists for one slot only (`main_entry_no` of the 102 core effects: never in two slots), so a core
 buff (`multi_buff_limit` 1) cannot count twice; deviation traits one per group, food one per
 `unique_tag` and kind, a cradle override once (all as in the calculator; they are not optimized).
+
+### Distance to the target
+
+One value for the fight, in m (`Scenario.distance`, `ScenarioState.distance`). It replaces the
+field "Distance" of the bonuses (the falloff only): one quantity, one control. Everything that
+depends on the distance to the target uses it:
+
+- **Falloff** of every gun (`falloffFactor`: 1 up to `fullRange`, linear to `minFactor` at
+  `minRange`; the calibration's range rate scales both).
+- **`NodeDistanceDamage`** (Wild, Distant Strike): `value` + `increase` per whole `interval` m
+  beyond `distance`, while the threshold `op` of `distance` holds, up to `max_distance` (beyond it
+  the value at `max_distance`). The effect's value stays the one at `max_distance` (as before); the
+  rule gives the share `f(d) / f(max_distance)` (`distanceShare`), decided by the scenario. Wild
+  (level 5): a static +12 % Weapon DMG (+30 % Crit DMG) and −0.8 % (−2 %) per metre beyond 5 m
+  (`op` 2, greater), at most −8 % (−20 %) from 15 m: +12 % at 5 m, +8 % at 10 m, +4 % from 15 m.
+  This reads the negative `increase` as the data says (the text "+4 % … per metre closer" describes
+  the same numbers from the other side). Distant Strike: from 20 m (`op` 0) +20 % Weakspot DMG and
+  +1 % per metre, +40 % from 40 m. Whole steps: an assumption (the game's rounding is not known).
+- **Enemies within n m** (`NodeGetAoiEntity` of enemy units, `camp_type` 8): the target is the enemy
+  of the fight, so the count is 1 at a distance of at most n m, else 0. A check of the count in a
+  `NodeBuffIfTask` (`NodeCompareInt` on `entity_count`; the "False" branch negates it) is decided:
+  Secluded Strike ("no enemy within 7 m": on beyond 7 m), Head-on Conflict ("an enemy within 7 m",
+  defensive). Other enemies than the target are not in the scenario: a crowd around a sniper is an
+  assumption the user cannot set (a limit). AOI nodes of any unit (`camp_type` 99, usually with a
+  filter) stay assumptions.
+- **`NodeCompareVector` of a hit** (Precision Load: "a weakspot hit on a target beyond 50 m refills
+  40 % of the magazine"): the interpreter knows the positions of the player, the target and the
+  object of a kill (`NodeGetTargetPos`, the hit position `hit_pos` of a hit = the victim's); the
+  player–target distance is the scenario's (`RuntimeHost.distance`), so the analysis no longer marks
+  such a check as unsupported. Precision Load itself does not run in the fight yet: the simulation
+  runs a mod's tree only when it has an effect of the damage model (an ammo refill has none; a limit
+  of the simulation, as before). Test: the tree with the scenario's distance (60 m: a refill, 30 m:
+  none).
+
+**Kills keep their own distance** (decision). Ferocious Charge ("kill a target within 10 m") compares
+the killer and the victim of its `NodeKillEvent`. The kills of the simulation are the melee kill
+cycle (the ice cube of Sticky Ice Crystal at the player's feet, `KILL_DISTANCE` 2 m); the target
+does not die in the fight. So the victim of a kill is never the target at the scenario's distance:
+the kill check uses the distance of the kill, and without the melee kill switch Ferocious Charge
+stays an assumption (a kill of another enemy, at a distance the scenario does not know).
+
+**The automatic distance** (default, the field is empty): the farthest distance at which every gun
+of the build deals full damage, the shortest `fullRange` of the main weapon and the secondary
+weapon in use, after their calibration (`autoDistance`, `buildAutoDistance`; 7 m without a gun,
+`FALLBACK_DISTANCE`). Why: before, an empty distance meant "no falloff", so at this distance no
+build changes its falloff; and the distance effects get a distance that fits the weapon (KAM -
+Pioneer 24 m, M82A1 55 m, shotguns 7 m). The calculator shows it as the field's placeholder and in
+the line below ("Automatic: 24 m …"). Resolved once per build (`resolveDistance` in
+`evaluateBuild`, `simOfBuild`, `OptEngine.create`; the panels get it from the calculator), so the
+secondary weapon's plan uses the same distance as the main weapon's. A fixed default (for example
+10 m) would have changed the falloff of every shotgun and the Wild numbers of every rifle build.
+
+**Older builds:** `bonuses.distance` (the falloff field) becomes the scenario's distance when the
+scenario has none (`restoreScenarioState(raw, legacyDistance)`); empty stays empty (automatic). Their
+falloff does not change. Numbers (KAM - Pioneer, T5 ★1, 30 % weakspot hits, 60 s; test "the
+automatic distance keeps the numbers …"):
+
+| Build | before (calculator / optimizer, assumptions off) | after (both; automatic 24 m) | why |
+|---|---|---|---|
+| no mods | 1,660 / 1,660 | 1,660 | no falloff at 24 m |
+| Wild top (2400684) | 1,788 / 1,945 | 1,788 | before: the −8 % an assumption at 100 % uptime in the calculator, 0 in the optimizer (as at 5 m) |
+| Distant Strike | 2,087 / 1,894 | 2,010 | before: +40 % at 100 % uptime (as at 40 m) with no falloff; now 24 m: +24 % |
+| Secluded Strike | 2,162 / 1,894 | 2,162 | on beyond 7 m (before: an assumption at 100 %) |
+| no mods, falloff distance 40 m | 1,230 / 1,230 | 1,230 | the old distance is the scenario's |
+
+At a set distance the calculator and the optimizer give the same number in both modes of the
+assumptions (5 / 10 / 15 / 25 / 40 m: Wild 1,945 / 1,866 / 1,788 / 1,759 / 1,324). A build that wants
+an old number of Distant Strike sets 40 m (then with the falloff of 40 m).
 
 ### Assumptions before and after
 
@@ -2165,13 +2239,27 @@ bonuses: whole sets, 4 + 2, 3 + 3, 4 + 1 + 1, no set, …). Everything else stay
 weapons (main, secondary, melee), calibrations, cradle, deviation, food, target, manual bonuses, the
 combat scenario and the simulation settings.
 
-**Combat scenario** (see "Combat scenario"): every rating uses the scenario of the build (player HP,
-time in the air, height, hits from behind). An effect that the scenario decides counts with its share
+**Combat scenario** (see "Combat scenario"): every rating uses the scenario of the search (player HP
+and shield, time in the air, height, hits from behind, distance; at first the build's). An effect that the scenario decides counts with its share
 whatever the switch "Count assumptions" says (it is no assumption); an assumption with a condition of
 the scenario counts with uptime × share. So a result can only use effects that the scenario allows: at
 100 % HP no low-HP effect counts, at 0 m no Downstar extra, at 0 % in the air no Aero extra (hard
-rules, not a penalty). The dialog shows the scenario at the top with a link to its section in the
-calculator. Caps of effects (Fortune's Favor: Weakspot DMG ≤ 0) count at every level (the average
+rules, not a penalty).
+
+The dialog has the scenario at the top as inputs (`ScenarioEditor`, the same component as the
+calculator's section; a copy of the build's scenario when the dialog opens). Decision: a change in
+the dialog counts only for the next search (option b), not for the build (option a). Why: the
+point is to compare scenarios ("which mods at 30 % HP, which at full HP; at 10 m or at 40 m")
+without changing the build each time, and a result must say which scenario it was rated with. So:
+
+- a badge "differs from the build", "Use in the build" (copies the dialog's scenario into the build)
+  and "Back to the build's";
+- the results show the scenario of their search ("Scenario of this search: HP … · 25 m to the
+  target", "(automatic)", "not the build's scenario: taking a result over takes this scenario
+  along"); "Current build" is rated with the same scenario;
+- "Take over", "Compare as B" and "Save as build" take the result with the scenario of its search
+  (`OptEngine.cleanBuild` keeps the scenario as typed: an automatic distance stays automatic);
+- "The build was changed since this search" also compares the dialog's scenario. Caps of effects (Fortune's Favor: Weakspot DMG ≤ 0) count at every level (the average
 model through `slotCaps`, the simulation through `staticLimits`). Before the cap the optimizer rated
 Fortune's Favor with its crit bonuses and the full weakspot damage (KAM - Pioneer, helmet slot free:
 2,024 DPS at 30 % and 2,641 at 100 % weakspot hits; now 1,760 at both).
@@ -2311,13 +2399,14 @@ workers use about 400 MB each in Chrome (6 workers: about 2.5 GB more).
 - 2- and 3-piece moves are limited to the 8 best sets of the starts; a set that is weak as a whole but
   strong as 2 pieces next to another can be missed.
 - The result is as good as the simulation: effects it cannot decide stay assumptions.
-- The scenario is not optimized: the optimizer finds the best build for the scenario of the build (to
-  compare scenarios, run it once per scenario). The distance is no value of the scenario yet: the Wild sub-attributes
-  are a static +12 % Weapon DMG (+30 % Crit DMG) and an assumption of −8 % (−20 %) "at 15 m"
-  (`NodeDistanceDamage` with a negative `increase`); with "Count assumptions" off the minus falls out,
-  so the optimizer rates Wild as at 5 m or closer (an older behaviour; seen in the browser check:
-  14,725 DPS in the calculator, 15,953 in the optimizer for the same build). Shields, enemies nearby and the distance are not in the
-  scenario yet: their effects stay assumptions.
+- The scenario is not optimized: the optimizer finds the best build for the scenario of the search
+  (to compare scenarios, change it in the dialog and search again). Before the distance was a value
+  of the scenario, the Wild sub-attributes had a static +12 % Weapon DMG (+30 % Crit DMG) and an
+  assumption of −8 % (−20 %) "at 15 m": with "Count assumptions" off the minus fell out, so the
+  optimizer rated Wild as at 5 m or closer (browser check: 14,725 DPS in the calculator, 15,953 in the
+  optimizer for the same build; KAM - Pioneer with a Wild top: 1,788 / 1,945). Now both use the
+  scenario's distance (1,788 / 1,788 at the automatic 24 m). More enemies than the target stay an
+  assumption.
 
 ## Next steps
 
