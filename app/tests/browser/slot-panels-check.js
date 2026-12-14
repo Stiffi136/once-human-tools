@@ -9,7 +9,8 @@
  * shows a card for every equipped override. The check clicks overrides on and off and compares
  * every card with a fresh page that has only this override; it also checks the list (stages,
  * "E" marks, counter, tooltip, limit of 8, other scenario list), the switch "Use cradle" and
- * "Unequip all".
+ * "Unequip all". With the switch off the cards have no simulation info (no Simulated/Assumption
+ * line, no sliders), so that step compares the cards without these parts of the effect rows.
  *
  * The combat deviation has one card: the check chooses a deviation with a trait, another one, and
  * the first one again, and compares the card with a fresh page each time; it clicks the Skill Rating
@@ -106,6 +107,24 @@ async function slotPanelsCheck(step = "all") {
         x.getAttribute("aria-label"),
       ),
     };
+  };
+  /** Like signatureOf, but without the simulation info of the effect rows (Simulated/Assumption/Uptime, sliders). */
+  const coreSignatureOf = (b) => {
+    const hidden = [...b.querySelectorAll("li > :not(label)")];
+    const old = hidden.map((x) => x.style.display);
+    hidden.forEach((x) => (x.style.display = "none"));
+    try {
+      const sig = signatureOf(b);
+      // the sliders are hidden too: keep only the controls outside of the hidden parts
+      sig.controls = [...b.querySelectorAll("input,select")]
+        .filter((x) => !hidden.some((h) => h.contains(x)))
+        .map((x) =>
+          x.type === "checkbox" ? `${x.type}:${x.checked}` : `${x.type}:${x.value}`,
+        );
+      return sig;
+    } finally {
+      hidden.forEach((x, i) => (x.style.display = old[i]));
+    }
   };
   const diff = (a, b) => {
     if (!a || !b) return "no panel";
@@ -647,6 +666,8 @@ async function slotPanelsCheck(step = "all") {
   /** Expected cards from fresh pages: each has only one override, so its card cannot be stale. */
   const cradleTruth = async (stored) => {
     const out = {};
+    const core = {};
+    Object.defineProperty(out, "core", { value: core }); // not enumerable
     const frame = document.createElement("iframe");
     frame.style.cssText =
       "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
@@ -670,8 +691,9 @@ async function slotPanelsCheck(step = "all") {
             cradleCards(doc).length === 1,
           `cradle card ${id} in the fresh page`,
         );
-        await sleep(400);
+        await sleep(1500); // the simulation of the fresh page must have run
         out[id] = signatureOf(cradleCards(doc)[0]);
+        core[id] = coreSignatureOf(cradleCards(doc)[0]);
       }
     } finally {
       frame.remove();
@@ -680,14 +702,17 @@ async function slotPanelsCheck(step = "all") {
     return out;
   };
   /** Compares the cards on screen with the fresh pages; "" if all match. */
-  const cardsDiff = (expected, ids) => {
+  const cardsDiff = (expected, ids, core = false) => {
     const cards = cradleCards(document);
     const bad = [];
     const shown = cards.map((c) => c.dataset.cradleCard);
     if (JSON.stringify(shown) !== JSON.stringify(ids))
       bad.push(`cards [${shown}], equipped [${ids}]`);
     for (const c of cards) {
-      const d = diff(signatureOf(c), expected[c.dataset.cradleCard]);
+      const id = c.dataset.cradleCard;
+      const d = core
+        ? diff(coreSignatureOf(c), expected.core[id])
+        : diff(signatureOf(c), expected[id]);
       if (d) bad.push(`card ${c.dataset.cradleCard}: ${d}`);
     }
     return bad.slice(0, 3).join(" | ");
@@ -913,8 +938,8 @@ async function slotPanelsCheck(step = "all") {
             .className,
         ) &&
         !marksDiff(ids) &&
-        !cardsDiff(expected, ids),
-      `on: ${offState.on}; note: ${!!sec.querySelector("[data-cradle-off]")}; ${marksDiff(ids)} ${cardsDiff(expected, ids)}`,
+        !cardsDiff(expected, ids, true),
+      `on: ${offState.on}; note: ${!!sec.querySelector("[data-cradle-off]")}; ${marksDiff(ids)} ${cardsDiff(expected, ids, true)}`,
     );
     sec.querySelector("input[data-cradle-switch]").click();
     await sleep(500);

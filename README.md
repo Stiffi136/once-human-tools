@@ -273,7 +273,8 @@ panels with different items, switches back and forth and compares every panel wi
 that has only this slot filled. In the cradle it clicks overrides on and off and compares the
 card of every equipped override with a fresh page; it also checks the list (stages and rows of
 the game, "E" marks, counter, tooltip, limit of 8, another scenario list), the switch "Use
-cradle" and "Unequip all" (step "cradle" runs this alone). For the combat deviation it chooses
+cradle" (switched off, the cards have no simulation info, so they are compared without the
+Simulated/Assumption lines and sliders) and "Unequip all" (step "cradle" runs this alone). For the combat deviation it chooses
 deviations and a trait and compares the card with a fresh page, clicks the Skill Rating, sets the
 level, checks the cards of the battle skill and the ultimate (labels, numbers, casts in the
 result, Activity Rating, timing, use switch), the switch "Use deviation", the result row of its own hits and "Remove" (step
