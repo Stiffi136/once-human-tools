@@ -1393,7 +1393,8 @@ kinds; the rule is the same everywhere (`sim-calc.ts` `classify`, `EffectMode`; 
   check that accepts the kill of an ice cube is simulated, see "Melee kill trigger"), `enter_state_checker` (every
   state but the weapon switch at the start), `state_checker` with `in_state` (airborne,
   rolling, aiming, …) and `attr_value_checker` / `attr_percent_comp_checker` (stamina, sanity,
-  the target's HP; an HP check of the player runs with the HP of the combat scenario) are
+  the target's HP; an HP check of the player runs with the HP of the combat scenario; a stamina
+  check is decided by the scenario's stamina, never simulated) are
   assumptions (`analyzeBuff` → `TreeSupport.assumed`); so are all
   conditional effects of a root that does not run (an unsupported node, a keyword branch, a
   `NodeRelateAttrChange` that grows with an attribute). The static input of the simulation
@@ -1524,7 +1525,7 @@ Back to the setting before takes about 75 ms (the worker's cache).
   (aiming, airborne) except one weapon switch at the start, the player's HP of the combat
   scenario (fixed), full stamina / sanity, no shield, no diseases. Effects behind these are
   assumptions with the user's uptime (airborne, height and hits from behind: the share of the
-  scenario, see "Combat scenario").
+  scenario; stamina and shield: decided by the scenario, see "Combat scenario").
 - Without a secondary or melee weapon the weapon switch at the start is the only one: Weapon
   Symphony stays at its end value (+4 % / +10 %) after 6 s. With them the simulation switches
   weapons as the plan says (see "Weapon swap").
@@ -1928,20 +1929,23 @@ DPS, with Crumbly Bread 3,416, with the drink too 3,689.
 
 ## Combat scenario
 
-Code: `app/src/lib/scenario.ts` (the scenario, its rules per condition, the automatic distance),
-`app/src/lib/buff-effects.ts` (the conditions of the trees: HP thresholds of the player and the
-target, HP scaling, airborne, height, distance, enemies nearby; `effectValue` with the scenario; the
-caps `BuffEffect.limits`), `app/src/lib/damage.ts` (`capsOf`, `cappedInput`, the falloff),
-`app/src/lib/sim-tree.ts` (HP checks with the scenario's HP, distance checks with its distance),
-`app/src/components/calculator/build-calc.ts` (`buildAutoDistance`, `resolveDistance`),
-`app/src/components/calculator/sim-calc.ts` (mode "scenario"), `scenario-panel.tsx` (UI: the
-section in the calculator after the target, and `ScenarioEditor`, the inputs that the optimizer
-dialog shares); tests in `app/tests/scenario.test.ts` and `app/tests/scenario-distance.test.ts`.
+Code: `app/src/lib/scenario.ts` (the scenario, its rules per condition, the automatic distance,
+`maxStaminaOf`), `app/src/lib/buff-effects.ts` (the conditions of the trees: HP thresholds of the
+player and the target, HP scaling, stamina thresholds and levels, airborne, height, distance,
+enemies nearby; `effectValue` with the scenario; the caps `BuffEffect.limits`),
+`app/src/lib/damage.ts` (`capsOf`, `cappedInput`, the falloff), `app/src/lib/sim-tree.ts` (HP
+checks with the scenario's HP, distance checks with its distance),
+`app/src/components/calculator/build-calc.ts` (`buildAutoDistance`, `buildMaxStamina`,
+`resolveScenario`), `app/src/components/calculator/sim-calc.ts` (mode "scenario"),
+`scenario-panel.tsx` (UI: the section in the calculator after the target, and `ScenarioEditor`, the
+inputs that the optimizer dialog shares); tests in `app/tests/scenario.test.ts`,
+`app/tests/scenario-distance.test.ts` and `app/tests/scenario-stamina.test.ts`.
 
 The scenario of a build (`BuildData.scenario`, strings as typed) holds one value per quantity that
 effects depend on and that the fight itself does not have. The calculator, the simulation, the
 comparison and the build optimizer use the same values, so two effects for contradicting states
-(Lunar "the lower your HP …" and Slow and Steady "HP above 90 %") never count together.
+(Lunar "the lower your HP …" and Slow and Steady "HP above 90 %", or the Falcon Set "Stamina over
+90" and a Jungle Wolf mask "Stamina below 60") never count together.
 
 | Value | Default | Decides |
 |---|---|---|
@@ -1951,9 +1955,11 @@ comparison and the build optimizer use the same values, so two effects for contr
 | Hits from behind (%) | 0 | `attacker_hit_angle_checker` (the Mirror sub-attributes) |
 | Shield (% of max HP) | 0 | the player's shield: `attr_percent_comp_checker` sum_field / field / temp_field to max_hp (a threshold in %), `attr_value_checker` and `field_value_checker` on a shield attribute (an absolute value: any shield is above the small thresholds of the data, 0 and 1,000), and levels per share of the shield (`NodeChangeAttr` whose `extra_level` is floor(sum_field / (max_hp × p %)): Crescent, a level per 4 %, full at 40 %) |
 | Distance to the target (m) | empty: automatic, the full-damage range of the guns | the falloff of the guns, `NodeDistanceDamage` (Wild, Distant Strike), `NodeGetAoiEntity` of enemy units with a count check (Secluded Strike, Head-on Conflict), `NodeCompareVector` of a hit's attacker and victim in a tree that runs (Precision Load); see "Distance to the target" |
+| Stamina (% of the max) | 100 | the player's stamina: `attr_value_checker` sp (points: stamina / 100 × max stamina), `attr_percent_comp_checker` sp / max_sp (a threshold in %), levels per share of lost stamina (`NodeChangeAttr` whose `extra_level` falls with sp / max_sp: Power of Striving); see "Stamina" |
+| Max stamina (points) | empty: automatic, 100 + the Max Stamina of the hides, food and deviation traits | the absolute stamina thresholds ("at least 120"); see "Stamina" |
 
-The defaults are the character that the simulation assumed before (full HP, on the ground, the same
-height, hits from the front, no shield, no falloff). Older builds get them.
+The defaults are the character that the simulation assumed before (full HP and stamina, on the
+ground, the same height, hits from the front, no shield, no falloff). Older builds get them.
 
 **Rule per effect** (`scenarioRule`): the share of every condition of the scenario (a threshold: 1 or
 0; airborne, behind: the share; height: min(height, cap) / cap; HP scaling: the steps reached / the
@@ -1981,7 +1987,7 @@ condition `targetShield` and stays an assumption.
 In the list "Effects in the simulation" a buff whose conditional effects the scenario decides is
 "Set by the scenario" (instead of "Average").
 
-**Limits** (documented in the UI): the player's HP and shield are fixed. The simulation follows no healing, no HP
+**Limits** (documented in the UI): the player's HP, shield and stamina are fixed. The simulation follows no healing, no HP
 costs (e.g. Blood Frenzy, HP loss of effects) and no damage taken: an effect that changes the HP does
 not change the scenario. "When HP changes" events (`NodeAttrChangeTask` on hp: Against All Odds,
 Savior Set) stay assumptions. Airborne is a share of time, not phases of the fight: the static values
@@ -2042,7 +2048,9 @@ one buff for all mods of its suffix).
 | shield of the player (`field_value_checker`, sum_field, field, temp_field) | 23 (8 / 2 / 0 / 2 / 4 / 1 / 5 / 0 / 1): Crescent and Crescent Deviant Energy sub-attributes, Ardent Shield, Enduring Shield, Rejuvenating, Savior Set, Shield Protection, Advantage Barrier, Deviant Energy Defense, Starry Bubble Tea, Shield Charge … (damage effects: only Crescent; the others are defensive) | scenario: shield |
 | shield of the target | 1 (Shield Breaker) | stays an assumption |
 | combat state (`fight_status_checker`) | 20 (mostly hides) | assumption (could be "always in combat") |
-| stamina, sanity, temperature, food / water, carry weight | 15, 12, 17, 11, 6 | assumption |
+| stamina: a state (threshold in points or %, levels per stamina lost, a share of the stamina) | 16 (1 / 1 / 0 / 13 / 0 / 0 / 0 / 1 / 0): Power of Striving, Falcon Set, 12 hides, the hide set Impacter, Wrench | scenario: stamina (see "Stamina"); Impacter and Wrench: text only |
+| stamina: an event (sprinting, rolling / vaulting, a sidestep, a dash) | 14 (0 / 1 / 1 / 6 / 2 / 1 / 2 / 1 / 0) | assumption (see "Stamina") |
+| sanity, temperature, food / water, carry weight | 12, 17, 11, 6 | assumption |
 | dream zone, survival values, scene, weather, day / night, team, Deviant Power, deviation summoned | 28, 13, 6, 3, 4, 8, 7, 8 | assumption (no optimizable mod or part) |
 | reload state, throw (`enter_state` 18 / 68), shooting, dying | 10, 2, 3, 4 | assumption |
 | moving, crouching, rolling, swimming, aiming (scope), sprinting, dash | 6, 3, 6, 10, 3, 5, 1 | assumption (hides, traits, deviations; no mod) |
@@ -2054,7 +2062,7 @@ one buff for all mods of its suffix).
 | buff of a weapon trait (`buff_checker` on the `buff_id` of a weapon's `fixed_skill_code`) | 15 (0 / 0 / 1 / 0 / 0 / 0 / 0 / 6 / 8): Glide Pants (the two bow traits); 8 keyword trees (13 trait buffs: their branches for one weapon); 6 weapon traits (their own buffs) | the weapon in hand (below); in the damage model: 1 effect (Glide Pants, Fire Rate) |
 
 Decisions: the scenario has the quantities that optimizable items (mods, armor parts) depend on and
-that one number decides: the player's HP and shield (Crescent; Elemental Havoc, Slow and Steady, Rush Hour, Lunar, the
+that one number decides: the player's HP, shield and stamina (Crescent; Power of Striving, the Falcon Set; Elemental Havoc, Slow and Steady, Rush Hour, Lunar, the
 盈律 sub-attributes, Bastille and Treacherous Tides Set), the time in the air (Aero), the height
 (Downstar), the hits from behind (Mirror), the distance to the target (the falloff, Wild, Distant
 Strike, Secluded Strike). More enemies than the target and the target's HP stay assumptions. **The target's HP** gets no value: the effects in the game texts are a pet's traits
@@ -2161,6 +2169,104 @@ automatic distance keeps the numbers …"):
 At a set distance the calculator and the optimizer give the same number in both modes of the
 assumptions (5 / 10 / 15 / 25 / 40 m: Wild 1,945 / 1,866 / 1,788 / 1,759 / 1,324). A build that wants
 an old number of Distant Strike sets 40 m (then with the falloff of 40 m).
+
+### Stamina
+
+**Census** (svn 2464723; every root buff of the calculator's items with the buffs that its trees
+cast: 216 mod buffs, 63 set buffs, 41 part effects, 340 hide and hide set buffs, 78 cradle
+overrides, 112 food buffs, 99 deviation traits, 35 calibrations, 88 weapon trait buffs). The
+stamina attributes are `sp` and `max_sp` (`char_property_data`: init 100, max 300). Conditions only
+(effects that change the stamina, its costs or its recovery are no conditions: Recover Mark and
+Melee Momentum restore stamina, the Falcon and Blast Sets after a kill, Valley Cowhide below 30,
+several hides "Max Stamina +20").
+
+(a) **A state: the stamina value** (16 buffs; 9 in the damage model, marked ✓):
+
+| Kind | Buffs | Examples (game text) |
+|---|---|---|
+| threshold in points (`attr_value_checker` sp) | 12: Falcon Set ✓, 11 hides (7 ✓) | Falcon Set (3) "When Stamina is over 90 %, increase Crit Rate by 5 % and Crit DMG by 20 %" (the data: sp ≥ 90 points); Mountain Cowhide mask "Weapon DMG +8 % when Stamina is at least 120"; Wasteland Wolf Skin mask "Weakspot DMG +6 % when Stamina exceeds 90"; Jungle Wolf Skin mask "Weapon DMG +6 % when Stamina is below 60"; Starfall Cowhide mask "… at 120 or higher. The effect doubles while airborne"; Mountain Wool mask "Status DMG +6 % when Stamina exceeds 90"; Beach Crocodile Skin shoes "Roll Speed +20 % when Stamina exceeds 80" (text only) |
+| threshold in % (`attr_percent_comp_checker` sp / max_sp) | 1 hide (text only) | Machine Core (30341103) "below 50 % of the max: Stamina Recovery +10 %; otherwise Stamina consumption −10 %" |
+| scaling with the stamina | 3: Power of Striving ✓, Impacter (hide set), Wrench (trait) | Power of Striving "Weapon and Status DMG +10 %. Stamina loss grants an additional DMG boost, up to +20 %" (`extra_level` = floor(10 − sp / max_sp × 10): +2 % per 10 % lost); Impacter "Impact attacks consume all Stamina, DMG +1 % per Stamina point" and the Wrench's blunt DMG × sp / max_sp: not in the damage model |
+
+(b) **An event: stamina is used** (14 buffs; 1 in the damage model): sprinting (`sprint_checker`:
+Deer Hide, Lunar Deer Hide and Highland Deer Hide "DMG Reduction +3 / +4 / +5 % while sprinting", the
+deviation trait 300017), rolling and vaulting (state 11: the Stormweaver Set (4) explosion,
+Lucky Rabbit Fur "Status DMG Reduction +10 % while rolling", Dreamy Rabbit Fur "DMG Reduction +8 %
+while vaulting", Propeller "Movement Speed +15 % for 3 s after rolling",
+cradle 4007 and 9013, Ice Tea, the deviation trait 700006), the sidestep of Glide Pants
+(`skill_checker` 304: Fire Rate +300 % with a bow ✓) and the "dash" event of Warning Sign (a
+custom event of the melee weapon, not a dodge). `sp_exhausted_checker` and `NodeAttrChangeTask` on
+sp occur in no item; the `on_attr_changed::sp` events of Power of Striving and Impacter only
+recompute their value (the check "sp ≥ 0" always holds: no condition).
+
+**Mapping.** (a) One value for the fight, as the player's HP: the stamina in % of the max.
+A threshold in % compares it; a threshold in points (12 of the 13 thresholds are in points)
+compares stamina / 100 × max stamina; a level per share of lost stamina
+(`staminaLostStep`: the `extra_level` chain evaluated at 0, 50 and 100 % stamina, linear, 0 at
+full stamina) gives the stacks, floor((100 − stamina) / 10) for Power of Striving (5 levels at
+50 %: +10 %). The conditions `stamina` (op, value, abs) and `staminaLost` (value: % per level) are
+decided by the scenario (mode `scenario`, the uptime does not count) and never simulated
+(`NOT_IN_FIGHT`: the fight has no stamina; the interpreter keeps its full bar for other checks).
+Thresholds for full and for low stamina exclude each other at every value.
+
+The **max stamina** decides the points: 100 (base) plus the Max Stamina bonuses without a condition
+of the hides in the build's parts, of its food (when on) and of its deviation's traits (when on);
+a value below 1 is a share of the base (value_type 2: Stardust Mushroom Soup +30 %), a larger
+one points (`buildMaxStamina`, `maxStaminaOf`). A bonus with a condition (Dreamfused hides in the
+Dream Zone, Sealskin with a fishing rod, Lunar Wolf Skin below 30 % HP) does not count: the field
+"Max stamina" overrides the automatic value (empty: automatic, as the distance). Resolved once per
+build (`resolveScenario` in `evaluateBuild`, `simOfBuild`, `OptEngine.create`); the optimizer sets
+it again for each genome (`buildOf`): in the inventory mode the hides follow the parts (test
+"inventory mode: each genome gets the max stamina of its own hides"). Results keep the field as
+typed. Falcon Set: its text says "over 90 %", the data checks 90 points; the calculator follows the
+data (the same at a max of 100).
+
+(b) **Events stay assumptions** (decision). A scenario value "sidesteps / sprints per minute" or a
+share of the time would decide 1 effect of the damage model (Glide Pants with a bow, already an
+assumption with its uptime, see "Buffs of weapon traits"); the other 13 are damage reduction,
+movement, recovery or a melee weapon's own move. A control for one effect is not worth it, and the
+fixed stamina of the scenario says nothing about the events (stamina regenerates; full stamina does
+not mean "never sprints"). So, unlike "after a jump" (off at 0 % in the air), no stamina value turns
+an event off. As with the shield: effects that change the stamina (restore, costs) do not change
+the scenario's value.
+
+**Default 100 %** (full stamina): the character that the simulation assumed before
+(`CHARACTER_PERCENT` sp 100) and the state of 7 of the 9 stamina buffs of the damage model (the
+thresholds "over 90", "at least 100 / 120"; the other two: Power of Striving and the Jungle Wolf
+mask). The automatic max stamina keeps the "at least
+120" hides on in builds whose hides give 20 or more Max Stamina. Builds before / after (KAM -
+Pioneer, T5 ★1, 30 % weakspot hits, 60 s; test "older builds …" in `scenario-stamina.test.ts`):
+
+| Build | before | after | why |
+|---|---|---|---|
+| no mods | 1,660 | 1,660 | |
+| Power of Striving (shoes) | 2,430 | 2,073 | the extra counted at all 10 levels (an assumption at 100 %); full stamina: 0 levels (2,430 at 0 %) |
+| Falcon Set (6) | 1,731 | 1,731 | over 90 at full stamina |
+| Wasteland Wolf Skin mask (> 90) | 1,686 | 1,686 | |
+| Jungle Wolf Skin mask (< 60) | 1,760 | 1,660 | counted at 100 % uptime before (a contradiction with the "over 90" effects); off at full stamina |
+| Mountain Cowhide mask (≥ 120) alone | 1,793 | 1,660 | max stamina 100: 120 points cannot be reached |
+| Mountain Cowhide mask and shoes, Wasteland Wolf Skin top | 1,793 | 1,793 | automatic max stamina 135 |
+
+A build that wants an old number sets the scenario (stamina 0 % for Power of Striving, below 60 %
+for the Jungle Wolf mask, a max stamina for the "at least 120" hides).
+
+**Assumptions before and after** (every mod at level 17, armor part, whole set, cradle override and
+hide in a plain part of its slot alone on KAM - Pioneer, T5 ★1, 30 % weakspot hits, 10 s; the modes
+of the result, the code before and after this change):
+
+| | assumptions before | after | to "scenario" |
+|---|---|---|---|
+| weapon mods | 56 | 56 | 0 |
+| armor mods | 394 | 366 | 28 (Power of Striving: 2 effects of 14 mods) |
+| armor parts | 5 | 5 | 0 |
+| set bonuses | 52 | 50 | 2 (Falcon Set) |
+| cradle | 30 | 30 | 0 |
+| hides | 38 | 31 | 7 (the stamina thresholds of the masks; the Dreamfused Cowhide's Dream Zone part stays an assumption × share) |
+| total | 575 | 538 | 37 |
+
+The numbers differ from the table "Assumptions before and after" above (1,610 → 739): that one was
+counted at the version of the combat scenario; the effects of later changes (weapon trait buffs,
+armor bonuses that ran twice) and the hides (not in that table) change the base.
 
 ### Buffs of weapon traits
 
@@ -2291,12 +2397,13 @@ bonuses: whole sets, 4 + 2, 3 + 3, 4 + 1 + 1, no set, …). Everything else stay
 weapons (main, secondary, melee), calibrations, cradle, deviation, food, target, manual bonuses, the
 combat scenario and the simulation settings.
 
-**Combat scenario** (see "Combat scenario"): every rating uses the scenario of the search (player HP
-and shield, time in the air, height, hits from behind, distance; at first the build's). An effect that the scenario decides counts with its share
+**Combat scenario** (see "Combat scenario"): every rating uses the scenario of the search (player HP,
+shield and stamina, time in the air, height, hits from behind, distance; at first the build's). An effect that the scenario decides counts with its share
 whatever the switch "Count assumptions" says (it is no assumption); an assumption with a condition of
 the scenario counts with uptime × share. So a result can only use effects that the scenario allows: at
-100 % HP no low-HP effect counts, at 0 m no Downstar extra, at 0 % in the air no Aero extra (hard
-rules, not a penalty).
+100 % HP no low-HP effect counts, at full stamina no Power of Striving extra and no "below 60"
+hide, at 0 m no Downstar extra, at 0 % in the air no Aero extra (hard rules, not a penalty). An
+automatic max stamina is the genome's own (its hides; see "Stamina").
 
 The dialog has the scenario at the top as inputs (`ScenarioEditor`, the same component as the
 calculator's section; a copy of the build's scenario when the dialog opens). Decision: a change in
