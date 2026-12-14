@@ -101,7 +101,10 @@ before the fight and in a kill cycle of the plan; the result shows the kills and
 kill buffs (see [research notes](docs/research.md#melee-kill-trigger)). A build can be saved under a
 name, and two builds can be compared (the result shows the difference to build B). The
 target (training dummy, normal, elite, leader, boss; species; status; DMG reduction and
-resistances) decides which bonuses count (see [research notes](docs/research.md#target)). The combat
+resistances) decides which bonuses count and which checks of an enemy class hold (see [research notes](docs/research.md#target)).
+An effect behind a check of a buff that no build can have (an event buff such as "Overclock: Power
+Surge", a gun accessory) is text only, with a note (see
+[research notes](docs/research.md#checks-of-other-buffs-the-class-and-the-hp-of-the-target)). The combat
 scenario below it (your HP, shield and stamina, the time in the air, the height above the target, the hits from
 behind, the distance to the target; one value each) decides every effect that depends on one of them, in the result, the simulation, the
 comparison and the optimizer (the distance also decides the falloff; empty: the full-damage range of
@@ -146,6 +149,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `damage.ts` | damage model: hits, keyword damage, averages, burst and sustained DPS |
 | `target.ts` | the target: enemy classes, species, statuses, presets, which bonuses count |
 | `scenario.ts` | the combat scenario of a build (player HP, shield and stamina, time in the air, height, hits from behind, distance to the target): which effects it decides and with which share or stacks; the automatic distance and max stamina |
+| `buff-sources.ts` | which buffs a build can have (the items' buffs and what their trees cast; event buffs): a check of another buff that none gives turns its effect off |
 | `sim-tree.ts`, `simulation.ts` | combat simulation: logic tree interpreter, a fight shot by shot (with weapon switches, deviation skills and the search for the best plan and timing), Monte Carlo runs; step by step with progress |
 | `calc-jobs.ts` | requests of the calculation worker: running numbers, stale answers, checkpoints, priorities (pure functions) |
 | `idle-save.ts` | writes to `localStorage` after a short pause, in an idle moment |

@@ -2037,13 +2037,14 @@ one buff for all mods of its suffix).
 | player HP threshold | 48 (10 / 6 / 1 / 22 / 3 / 1 / 3 / 2 / 0) | scenario: player HP |
 | player HP scaling ("the lower your HP") | 9 (6 / 1 / 0 / 2 / 0 …) | scenario: player HP |
 | HP change event | 3 (Against All Odds, Savior Set, MPS5 - Primal Rage) | stays an assumption |
-| target HP | 4 (MPS5 - Primal Rage, keyword trees: Break Bounce in the Bounce tree) | stays an assumption (below) |
+| target HP | 4 (MPS5 - Primal Rage, keyword trees: Break Bounce in the Bounce tree); `NodeBuffIfTask` with `NodeCompareFloat` of hp / max_hp: 10 effects (320000301, Overclock: Power Surge, in the Power Surge tree of 8 traits, 2 calibrations and the Yellow Painted Mask) | stays an assumption, start uptime = the share of the HP range ("below 30 %": 30 %; see "Checks of other buffs") |
 | airborne (states, jump, `on_air_dist_trigger`, `check_avatar_is_ground`) | 46 (4 / 1 / 0 / 26 / 4 / 3 / 8 / 0 / 0) | scenario: time in the air |
 | height (Downstar) | 4 mod buffs (582100000–582103000) | scenario: height |
 | from behind (Mirror) | 4 mod buffs | scenario: hits from behind |
 | weapon switch (state 45) | 18 | simulation |
 | magazine (`cur_clip_left`) | 17 | simulation |
-| enemy class (`unit_prototype_checker`), target status | 16, 12 | target section / simulation |
+| enemy class (`unit_prototype_checker`), target status | 16, 12 | the class of the target section (see "Checks of other buffs"; not set: decided only when every enemy class answers alike, else an assumption); the simulation reads the same class; target status: target section / simulation |
+| buff of another item (`buff_checker` on a buff that no build can have) | 46 effects (25 in the damage model) | off, text only with "event buff" or "not available in the build" (see "Checks of other buffs") |
 | kill | 13 | assumption (melee kill switch: simulation) |
 | shield of the player (`field_value_checker`, sum_field, field, temp_field) | 23 (8 / 2 / 0 / 2 / 4 / 1 / 5 / 0 / 1): Crescent and Crescent Deviant Energy sub-attributes, Ardent Shield, Enduring Shield, Rejuvenating, Savior Set, Shield Protection, Advantage Barrier, Deviant Energy Defense, Starry Bubble Tea, Shield Charge … (damage effects: only Crescent; the others are defensive) | scenario: shield |
 | shield of the target | 1 (Shield Breaker) | stays an assumption |
@@ -2267,6 +2268,89 @@ of the result, the code before and after this change):
 The numbers differ from the table "Assumptions before and after" above (1,610 → 739): that one was
 counted at the version of the combat scenario; the effects of later changes (weapon trait buffs,
 armor bonuses that ran twice) and the hides (not in that table) change the base.
+
+### Checks of other buffs, the class and the HP of the target
+
+**The finding** (Yellow Painted Mask, armor part 21012001, buff 361005000): the calculator showed
+"Vulnerability +50 %" as an assumption at 100 % (ACS12 - Pyroclasm Starter, T5 ★1, 30 % weakspot hits:
+1,768 → 2,754 DPS in the average model, 2,786 in the simulation). The real effect of the mask: a
+kill with weapon DMG (`formula_attack_type` 2, not Bounce or Shrapnel) or with Shock status DMG
+(type 4, element 3) makes an EMP at the killed enemy (`NodeAttackBox`, scale 5, at most 3 targets)
+that casts Power Surge (110300000, 3 s, one hit) on what it hits; melee kills (type 1, also the ice
+cube of the melee kill cycle) do not count. The 50 % come from a branch of the Power Surge tree: when
+the caster has 320000300 ("Overclock: Power Surge", `mod_entry_data` (9903, 6), an entry of the
+anniversary rift pool, `anniv_rift_bd_pool_data`: event mode only), 320000301 is put on the target:
+`hurt_deepen_rate` +0.5 for 3 s against a boss or leader (prototypes 3, 5) below 30 % HP; minions
+below 30 % are executed. Four faults of the evaluator made it count: a `buff_checker` on another buff
+was a plain condition `buff` (neutral for the merge of alternatives), the HP check of the target
+(`NodeBuffIfTask` with `NodeCompareFloat`) was not read, `unit_prototype_checker` was only a label,
+and the default uptime is 100 %.
+
+**Checks of other buffs** (`lib/buff-sources.ts`, `BuffEvaluator.sources`). A check "buff X exists"
+holds only when something gives X. The sources: every buff id in the item tables of the calculator
+(`suit_data`, `forge_choice_material_data` (hides, ids as strings), `cradle_override_entry_data`,
+`item_use_para_data`, `cuisine_common_data`, `deviation_quality_data`, `deviation_combat_skill_data`,
+`deviation_combat_config_data`, `gun_correct_print_data`), the passive skills of the armor and weapon
+blueprints (`fixed_skill_code` → `passive_skill_data`: buff and keyword buff), the mods' entries
+(`loadMods`: core effects and sub-attributes at every level, shiny effects), the keyword buffs, the
+hide set master buff, and the behaviour trees of the deviations (their skills cast buffs; the
+calculator gives their keys, `useSourceTrees`). Closed over the trees: every buff id in the params of
+a node that is no checker (casts, traps, mounts: Frost Vortex 384160201). svn 2464723: about 2,740
+buffs from about 5,900 trees (0.36 s in Node, read once per page or worker; without the deviation
+trees 2,260 from 3,850). `mod_entry_data` is no source table: it also holds the Overclock entries.
+
+An effect behind a check of X (`{ id: "buff", buffs, negate }`; "any of" lists merged; the "False"
+branch of a `NodeBuffCheckerTask` negates its buff check) whose X no source gives is **off and text
+only** (`AttrEffect.unavailable`, bucket "other"): never an assumption, also not in the optimizer.
+The panels list it under "Not in the damage model" with "(event buff)" when X is a buff of
+`mod_entry_data` (18 buffs: the Overclock entries), else "(not available in the build)". Without the
+deviation trees (`useSourceTrees` not called, e.g. a bare evaluator in a test) only event buffs are
+decided. A buff that a build can give stays as before: the simulation runs its tree (the interpreter
+knows which buffs exist), the static values count the effect with its uptime.
+
+Effects that are off now (all items, each buff once): 46, 25 of them in the damage model before:
+
+| Checked buff | Effects (in the model) | Where |
+|---|---|---|
+| 320000300 Overclock: Power Surge (event) | 10 (10) | the Yellow Painted Mask, the Power Surge tree in 7 traits and 2 calibration styles (Vulnerability +50 %) |
+| 320000400 Overclock: Frost Vortex (event) | 11 (11) | the Frost Vortex tree in traits and calibration styles (Frost Vortex DMG) |
+| 320000900 Overclock (event) | 8 (0) | Fast Gunner tree (Attack, text before) |
+| 290000200 Smart AP Ammo (a gun accessory) | 8 (0) | traits (Attack, text before) |
+| 420101100 … 420110100 Whims (`fantasy_data`: the hallucinations of low Sanity, e.g. Magic Mushroom) | 7 (4) | cradle 5012 Chaotic Thoughts "when you have a Whim due to low Sanity" (DMG vs enemy classes); Sanity is no part of a build (a limit: in the game the effect can hold) |
+| 413000200 (`new_bag_life_data`) | 2 (0) | hides, Hunger |
+
+The traits' and calibrations' keyword branches were not counted in their numbers before (no weapon
+changes: Power Surge weapons 1,463 / 1,230 / 1,768 DPS before and after); the mask and Chaotic
+Thoughts were. Assumptions of the items alone on KAM - Pioneer (as in "Stamina"): armor parts 5 → 4
+(the mask), cradle "simulated" 26 → 22 (Chaotic Thoughts, text now), total 538 → 537.
+
+**The class of a unit** (`unit_prototype_checker`: `target_type`, `target_negate`): condition
+`enemyClass` (`classes`, `negate`; `self` when the check is on the player: the holder or a pin to the
+player, prototype 0). The target section decides (`Scenario.targetClass`, from
+`TargetState.enemyClass` through `scenarioOf`): the class fits → on, else off, decided (no uptime).
+Not set (the training dummy, the rule of "Target"): decided only when every enemy class (1, 2, 3, 5)
+gives the same answer ("not a player": on, "a player": off), else an assumption with the uptime as
+before. The simulation reads the same class (`RuntimeHost.targetClass`, also for the `target_type`
+of attack checks on the target; not set: a normal enemy as before). 20 effects of the items have the
+check (4 in the damage model, all "not a player" in weapon traits: decided on now, before an
+assumption at 100 %).
+
+**The target's HP** (NodeBuffIfTask whose `NodeCompareFloat` compares hp / max_hp of a unit with a
+number: `hpCompare`; the "False" branch inverts the operation): `targetHp` when the unit is the
+enemy, `hp` when it is the player (then the scenario's HP decides). The target's HP stays no quantity
+of the scenario (the training dummy does not die; see "Conditions of the effects"): an assumption,
+but its start uptime (`defaultSetting`, `targetHpShare`) is the share of the HP range in which it
+holds, as if the target lost its HP evenly ("below 30 %": 30 %, "above 80 %": 20 %); the optimizer
+uses it for an effect without an own setting too (instead of its 50 %).
+
+**The mask's real effect** (decision): text only. A scenario value "kills with the weapon per
+minute" that sends kill events of type 2 was checked and left out: the EMP casts Power Surge, whose
+damage the calculator computes in the keyword model of a weapon with that keyword, not from a tree
+cast by armor; whether the EMP at the killed enemy reaches the target is another assumption (scale
+5, at most 3 targets, the distance between two enemies); and kills of other enemies would change all
+kill effects (13 buffs, now assumptions with their uptime) in one step. The melee kill cycle (ice
+cubes, type 1) stays as it is and does not fire the mask (`formula_attack_type` 2 or 4).
+Mask after the change: 1,836 DPS (1,857 in the simulation); the rest over 1,768 is the part's stats.
 
 ### Buffs of weapon traits
 
