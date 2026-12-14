@@ -2051,6 +2051,7 @@ one buff for all mods of its suffix).
 | distance of damage taken (`NodeDistanceDamageReduce`) | 1 (Wild 582403000, "non-player DMG taken from beyond 15 m −12 %") | text only (defensive) |
 | distance of two positions (`NodeCompareVector`) | 4 (Precision Load 589330000 "a weakspot beyond 50 m"; Ferocious Charge 589414000 "a kill within 10 m"; the deviation trait Distant Strike 384010500 "a hit beyond 15 m": Deviant Power; Blast 110800001 compares its own blackboard positions) | a hit's attacker and victim: the scenario's distance in the simulation; a kill: the distance of the kill (below); others: not run |
 | falloff (`dis_dam_rate`, `dis_damage_value1/2` of every gun) | every gun | scenario: distance |
+| buff of a weapon trait (`buff_checker` on the `buff_id` of a weapon's `fixed_skill_code`) | 15 (0 / 0 / 1 / 0 / 0 / 0 / 0 / 6 / 8): Glide Pants (the two bow traits); 8 keyword trees (13 trait buffs: their branches for one weapon); 6 weapon traits (their own buffs) | the weapon in hand (below); in the damage model: 1 effect (Glide Pants, Fire Rate) |
 
 Decisions: the scenario has the quantities that optimizable items (mods, armor parts) depend on and
 that one number decides: the player's HP and shield (Crescent; Elemental Havoc, Slow and Steady, Rush Hour, Lunar, the
@@ -2160,6 +2161,57 @@ automatic distance keeps the numbers …"):
 At a set distance the calculator and the optimizer give the same number in both modes of the
 assumptions (5 / 10 / 15 / 25 / 40 m: Wild 1,945 / 1,866 / 1,788 / 1,759 / 1,324). A build that wants
 an old number of Distant Strike sets 40 m (then with the falloff of 40 m).
+
+### Buffs of weapon traits
+
+A `buff_checker` on the buff of a weapon trait (`passive_skill_data[fixed_skill_code].buff_id` of
+`gun_blueprint_attr_data`, guns and melee weapons, every star; `BuffEvaluator.traitBuffs`) holds only
+while a weapon with that trait is in hand: the condition `weaponTrait` (`traits`: the buffs, one is
+enough when the checks are "any of"; `negate`: `exist` false). The rule (`Scenario.traits`, the trait
+buff of the weapon of the plan, `traitBuffsOf`): another weapon → share 0, decided, the effect is off
+(no assumption); a weapon with the trait → neutral (the other conditions decide: an assumption or
+simulated); weapon not known → no rule (an assumption, as before). Only the trait's own buff counts:
+the buffs that trait trees cast are cast by other trees too (keyword buffs, `380070910`, `589614100`),
+so "only from a trait" holds for the root buff only.
+
+Each weapon's plan uses its own trait: the main weapon's static values, and for the secondary weapon
+`LoadoutContext.armorFor` (the armor with the secondary's trait; mods are per plan already). The
+calculator's panels use the main weapon's trait. Food, deviation and cradle have no such check.
+
+**Glide Pants** (armor part 23013201, buff 363004000): after a sidestep (`skill_checker` 304,
+an assumption) +100 % Reload Efficiency and +30 % movement speed; with a bow (the buffs 354702000 of
+Compound Bow - The Burden of Betrayal, WS15703, and 347412000 of Recurve Bow, WS2010741200; condition
+"any of") also buff 363004001: Fire Rate +300 %, bow charge time −80 %, aiming speed +10, 3 s. Before,
+the bow check was "buff active" (an assumption for every weapon). Numbers (T5 ★1, 30 % weakspot hits,
+60 s, sustained; the optimizer with "Count assumptions" on, 50 % uptime without an own setting, only
+the bottoms free; test `weapon-trait.test.ts`):
+
+| Weapon | without the pants | with: before (calculator / optimizer) | with: after | optimizer's best bottoms before → after |
+|---|---|---|---|---|
+| SN700 - Finale | 1,197 | 2,450 / 2,081 | 1,197 / 1,197 (Scenario: off) | Glide Pants (2,081) → Bastille bottoms 23001201 (1,317; 1,437 with the double count below) |
+| Recurve Bow | 506 | 690 / 644 | 690 / 644 (an assumption) | Glide Pants (644), unchanged |
+| Compound Bow - The Burden of Betrayal | 437 | 595 / 556 | 595 / 556 | 23010601 (561), unchanged |
+
+Bows: guns of `weapon_type` 7 like the crossbows (Crude, Recurve and Compound Crossbow; Recurve Bow
+13741201, Compound Bow 13742201), so a weapon type cannot tell them apart; the trait can. With a bow
+the effect stays an assumption: the simulation knows the trait buff, but not the sidestep. No other
+weapon's baseline changes (99 guns without mods, before = after).
+
+**Found on the way: armor bonuses that run counted twice.** The simulation plan made two root
+objects for a set bonus and for the effect of an armor part (one for the list of roots, one for the
+effects), so the closure of the root was not found: an effect whose tree runs was not "simulated"
+but static (an assumption or set by the scenario), and the tree ran in the fight too (nothing muted
+it). Now one object. Example: Bastille Set (1), "HP above …: +10 %", 1,437 → 1,317 DPS on SN700 -
+Finale (+10 % instead of +20 %); ACS12 - Pyroclasm Starter with the Bastille parts of
+`calc-jobs.test.ts` 3,018.7 → 2,803.1 DPS. The measurements of the build optimizer above are from
+before.
+
+**Reload Efficiency** (`weapon_reload_time_reduce`) of armor and mods stays out of the damage model
+(decision): it is not only the Glide Pants (after a sidestep) but also Work of Proficiency (5 %,
+magazine), Agent Set (20 %, counter), Ghost Link Set (15 %, always) and a few traits; a model of it
+(reload time / (1 + x) as the calibration does, `WEAPON_STAT_ATTRS`) changes the numbers of those
+builds and belongs in one change for all of them. A scenario value "sidestep before the reload" for
+one part is not worth its control; the sidestep stays an assumption.
 
 ### Assumptions before and after
 
