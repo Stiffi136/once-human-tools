@@ -62,6 +62,9 @@ export async function loadGameContext(
   deviationTrees: () => Promise<string[]> = async () => [],
 ): Promise<GameContext> {
   const ev = new BuffEvaluator(getTable);
+  // the deviations' behaviour trees give buffs too: with them a check of a buff that nothing gives
+  // turns its effect off (see lib/buff-sources.ts)
+  ev.useSourceTrees(deviationTrees);
   const weapons = await loadWeapons(getTable);
   if (weapons.length === 0) throw new Error("the game data has no weapons");
   const optional = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null);

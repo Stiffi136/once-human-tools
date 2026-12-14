@@ -13,6 +13,7 @@
  * No framework code here.
  */
 import type { AttrEffect, Condition, EffectSetting } from "./buff-effects";
+import { CLASS_PROTOTYPE, type EnemyClass } from "./target";
 import type { Falloff } from "./weapons";
 
 /** The scenario as numbers. */
@@ -39,6 +40,12 @@ export interface Scenario {
    * 120") compare stamina / 100 × maxStamina. Automatic: 100 + the build's Max Stamina bonuses.
    */
   maxStamina: number;
+  /**
+   * The class of the target (unit prototype: 1 normal, 2 elite, 3 boss, 5 leader) from the target
+   * section; missing: not set (the training dummy). Checks of a unit's class (unit_prototype_checker)
+   * compare it.
+   */
+  targetClass?: number;
   /**
    * The buffs of the trait of the weapon in hand (passive_skill_data.buff_id; see traitBuffsOf). A
    * check of a weapon trait's buff holds only with that weapon (Glide Pants: the bow traits).
@@ -174,10 +181,15 @@ export function scenarioOf(
   traits?: number[],
   /** The max stamina for an empty max stamina field (buildMaxStamina; default: the base, 100). */
   autoMaxStamina: number = BASE_MAX_STAMINA,
+  /** The class of the target section ("any" or missing: not set). */
+  targetClass?: EnemyClass | null,
 ): Scenario {
   const autoDist = clamp(Number.isFinite(auto) ? auto : FALLBACK_DISTANCE, 0, MAX_DISTANCE);
   const autoMax = clamp(Number.isFinite(autoMaxStamina) ? autoMaxStamina : BASE_MAX_STAMINA, 1, MAX_MAX_STAMINA);
-  const own = traits ? { traits } : {};
+  const own = {
+    ...(traits ? { traits } : {}),
+    ...(targetClass && targetClass !== "any" ? { targetClass: CLASS_PROTOTYPE[targetClass] } : {}),
+  };
   if (!s) return { ...DEFAULT_SCENARIO, distance: autoDist, maxStamina: autoMax, ...own };
   const n = (x: string | undefined, d: number) => {
     const v = Number.parseFloat(String(x ?? "").replace(",", "."));
@@ -260,7 +272,16 @@ export function compareOp(op: number, a: number, b: number): boolean {
  * with "an enemy above 50 % HP", changes a blackboard value of the Bounce tree, which the
  * calculator cannot read); "targetHp" conditions stay assumptions.
  */
-export type ScenarioAxis = "playerHp" | "airborne" | "height" | "behind" | "shield" | "distance" | "weapon" | "stamina";
+export type ScenarioAxis =
+  | "playerHp"
+  | "airborne"
+  | "height"
+  | "behind"
+  | "shield"
+  | "distance"
+  | "weapon"
+  | "stamina"
+  | "target";
 
 export function scenarioAxis(c: Condition): ScenarioAxis | null {
   switch (c.id) {
@@ -286,6 +307,8 @@ export function scenarioAxis(c: Condition): ScenarioAxis | null {
       return c.value !== undefined ? "distance" : null;
     case "weaponTrait":
       return c.traits?.length ? "weapon" : null;
+    case "enemyClass":
+      return c.classes?.length ? "target" : null;
     case "nearby":
       // enemy units around the player (camp_type 8): the target is one; other units (sentries,
       // any unit with a filter: Snow Panther, Burning Wrath, Fire Rune Boots) stay assumptions
@@ -317,6 +340,11 @@ export function distanceShare(c: Condition, d: number): number {
   if (Math.abs(full) < 1e-12) return 0;
   return clamp(at(d) / full, 0, 1);
 }
+
+/** Unit prototype of a player (unit_const). */
+export const PLAYER_PROTOTYPE = 0;
+/** Unit prototypes of the enemy classes (normal, elite, boss, leader). */
+export const ENEMY_PROTOTYPES = Object.values(CLASS_PROTOTYPE);
 
 /** camp_type of NodeGetAoiEntity for enemy units. */
 export const ENEMY_CAMP = 8;
@@ -395,6 +423,17 @@ export function conditionRule(
     case "distance":
       if (c.id === "nearby") return nearbyRule(c, sc.distance);
       return { share: distanceShare(c, sc.distance), decided: true };
+    case "target": {
+      // the class of a unit: the player (0) or the target of the target section; not set (the
+      // training dummy): decided only when every enemy class gives the same answer ("not a
+      // player"), else an assumption as before
+      const ok = (p: number) => c.classes!.includes(p) !== !!c.negate;
+      if (c.self) return { share: ok(PLAYER_PROTOTYPE) ? 1 : 0, decided: true };
+      if (sc.targetClass !== undefined) return { share: ok(sc.targetClass) ? 1 : 0, decided: true };
+      const all = ENEMY_PROTOTYPES.every(ok);
+      if (all || !ENEMY_PROTOTYPES.some(ok)) return { share: all ? 1 : 0, decided: true };
+      return null;
+    }
     case "weapon": {
       // the buff of a weapon trait: only the weapon with that trait gives it (unknown weapon: null,
       // the check stays an assumption)

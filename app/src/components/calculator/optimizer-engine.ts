@@ -7,6 +7,7 @@
  */
 import {
   defaultSetting,
+  targetHpShare,
   type AttrEffect,
   type EffectSetting,
 } from "../../lib/buff-effects";
@@ -122,8 +123,11 @@ function assumedSetting(
   const d = set ?? defaultSetting(e);
   // off: only what the simulation decides counts (an assumption gets 0; a simulated effect ignores the uptime)
   if (!s.assumptions) return { ...d, uptime: 0 };
-  // on: the user's uptime; without an own setting the optimizer's (never a silent 100 %)
-  return set ? { ...set } : { ...d, uptime: s.assumedUptime };
+  // on: the user's uptime; without an own setting the optimizer's (never a silent 100 %), or the
+  // share of the target's HP for a threshold of it (targetHpShare: "below 30 %" 30 %)
+  return set
+    ? { ...set }
+    : { ...d, uptime: targetHpShare(e) ?? s.assumedUptime };
 }
 
 /** Apply the rules to the settings of a list of effects (in place). */
@@ -707,7 +711,13 @@ export class OptEngine implements OptScorer {
 
   /** The scenario of a build with the weapon in hand (its trait decides checks of weapon trait buffs). */
   private scenarioOf(b: BuildData, w: Weapon = this.w) {
-    return scenarioOf(b.scenario, undefined, traitBuffsOf(w));
+    return scenarioOf(
+      b.scenario,
+      undefined,
+      traitBuffsOf(w),
+      undefined,
+      b.target?.enemyClass,
+    );
   }
 
   private armorOf(b: BuildData, rules: boolean, w: Weapon = this.w) {

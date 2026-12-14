@@ -377,7 +377,13 @@ export async function simPlan(
 ): Promise<SimPlan> {
   const getTable = c.getTable ?? tableByKey;
   // the scenario of this weapon's plan (its trait decides checks of weapon trait buffs)
-  const sc = scenarioOf(b.scenario, undefined, traitBuffsOf(w));
+  const sc = scenarioOf(
+    b.scenario,
+    undefined,
+    traitBuffsOf(w),
+    undefined,
+    b.target?.enemyClass,
+  );
   const switching = !!opts.switching;
   const kills = opts.kills ?? [];
   const prefix = opts.modPrefix ?? MAIN_MODS;
@@ -998,7 +1004,11 @@ export async function simPlan(
     watch,
     ...(staticCaps.length ? { limits: staticCaps } : {}),
     ...(devResult?.skills.length ? { skills: devResult.skills } : {}),
-    scenario: { playerHp: sc.playerHp, distance: sc.distance },
+    scenario: {
+      playerHp: sc.playerHp,
+      distance: sc.distance,
+      ...(sc.targetClass !== undefined ? { targetClass: sc.targetClass } : {}),
+    },
   };
   const boundRoots = candidates
     .filter((x) => x.bound && roots.includes(x.root))
@@ -1634,7 +1644,13 @@ export async function simOfBuild(
     ? await Promise.all(b.mods.map((s) => slotView(mods, s)))
     : [];
   // the main weapon in hand (its trait decides checks of weapon trait buffs)
-  const sc = scenarioOf(b.scenario, undefined, traitBuffsOf(w));
+  const sc = scenarioOf(
+    b.scenario,
+    undefined,
+    traitBuffsOf(w),
+    undefined,
+    b.target?.enemyClass,
+  );
   const armorCtx = g.armor;
   const armor = armorCtx ? computeArmor(armorCtx, b.armor, sc) : null;
   const cradleCtx = g.cradle;
@@ -1660,7 +1676,13 @@ export async function simOfBuild(
           computeArmor(
             armorCtx,
             b.armor,
-            scenarioOf(b.scenario, undefined, traitBuffsOf(wp)),
+            scenarioOf(
+              b.scenario,
+              undefined,
+              traitBuffsOf(wp),
+              undefined,
+              b.target?.enemyClass,
+            ),
           )
       : undefined,
     names: new Map([...g.weaponNames, ...(g.meleeNames ?? new Map())]),

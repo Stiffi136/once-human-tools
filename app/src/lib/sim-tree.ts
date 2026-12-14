@@ -759,6 +759,11 @@ export interface RuntimeHost {
   playerHp?: number;
   /** Distance to the target in m (the combat scenario; missing: not known). */
   distance?: number;
+  /**
+   * Class of the target (unit prototype) from the target section; missing: not set, the
+   * simulation's enemy is normal (ENEMY_PROTOTYPE).
+   */
+  targetClass?: number;
 }
 
 /** One attribute change: flat value and percent of the base (value_type 2, 1.0 = 1 %). */
@@ -893,8 +898,11 @@ export function calculate(op: number, a: number, b: number): number {
   }
 }
 
-/** Does an attack event match the check_args of an attack, kill or hit checker? */
-export function matchAttack(args: Obj, ev: AttackInfo): boolean {
+/**
+ * Does an attack event match the check_args of an attack, kill or hit checker? `targetClass`: the
+ * class (unit prototype) of the target, for a hit on it (the target section; default normal).
+ */
+export function matchAttack(args: Obj, ev: AttackInfo, targetClass: number = ENEMY_PROTOTYPE): boolean {
   const inList = (key: string, v: number) => list(args[key]).some((x) => num(x) === v);
   if (list(args.keyword).length && inList("keyword", ev.keyword) === !!args.keyword_negate) return false;
   const formulas = list(args.formula_attack_type);
@@ -908,7 +916,7 @@ export function matchAttack(args: Obj, ev: AttackInfo): boolean {
   if (args.crit_attack && !ev.crit) return false;
   if (args.weak_attack && !ev.weak) return false;
   const targets = list(args.target_type);
-  if (targets.length && inList("target_type", ev.victimType ?? ENEMY_PROTOTYPE) === !!args.target_negate) return false;
+  if (targets.length && inList("target_type", ev.victimType ?? targetClass) === !!args.target_negate) return false;
   const elements = list(args.element_type);
   if (elements.length && inList("element_type", 0) === !!args.element_negate) return false;
   if (list(args.hit_part).length) return false;
@@ -1365,11 +1373,11 @@ export class TreeRuntime {
     const args = objOf(p.check_args);
     switch (type) {
       case "attack_checker":
-        return ev?.kind === "attack" && ev.attacker === unit && matchAttack(args, ev);
+        return ev?.kind === "attack" && ev.attacker === unit && matchAttack(args, ev, this.host.targetClass);
       case "attacked_checker":
-        return ev?.kind === "attack" && ev.victim === unit && !onObject(ev) && matchAttack(args, ev);
+        return ev?.kind === "attack" && ev.victim === unit && !onObject(ev) && matchAttack(args, ev, this.host.targetClass);
       case "kill_checker":
-        return ev?.kind === "kill" && ev.attacker === unit && matchAttack(args, ev);
+        return ev?.kind === "kill" && ev.attacker === unit && matchAttack(args, ev, this.host.targetClass);
       case "enter_state_checker":
         return (
           ev?.kind === "state" &&
@@ -1401,7 +1409,7 @@ export class TreeRuntime {
       case "bb_data_checker":
         return compare(num(p.op), num(inst.bb.get(String(p.key ?? ""))), num(p.value));
       case "unit_prototype_checker": {
-        const proto = unit === "self" ? 0 : ENEMY_PROTOTYPE;
+        const proto = unit === "self" ? 0 : (this.host.targetClass ?? ENEMY_PROTOTYPE);
         return list(p.target_type).some((x) => num(x) === proto) !== !!p.target_negate;
       }
       case "keyword_event_checker":
@@ -1522,7 +1530,7 @@ export class TreeRuntime {
       case "NodeAttackEventWithCount": {
         if (ev.kind !== "attack" || ev.attacker !== unit) return;
         const args = objOf(p.check_args);
-        if (!matchAttack(args, ev)) return;
+        if (!matchAttack(args, ev, this.host.targetClass)) return;
         if (!this.checkAll(list(p.trigger_checker), 1, ev, t.inst, unit)) return;
         if (n.type === "NodeAttackEventWithCount") {
           const add = ev.weak
@@ -1555,7 +1563,7 @@ export class TreeRuntime {
       case "NodeKillEvent": {
         // the target does not die: only the object of the melee kill cycle
         if (ev.kind !== "kill" || ev.attacker !== unit) return;
-        if (!matchAttack(objOf(p.check_args), ev)) return;
+        if (!matchAttack(objOf(p.check_args), ev, this.host.targetClass)) return;
         if (!this.checkAll(list(p.trigger_checker), 1, ev, t.inst, unit)) return;
         this.trigger(t, "trigger", {
           damage: ev.damage,

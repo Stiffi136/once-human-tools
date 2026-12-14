@@ -31,6 +31,7 @@ import type { Value } from "./bindict";
 import { type BuffEffect, BuffEvaluator, dedupeAlternatives } from "./buff-effects";
 import type { ArmorSlot } from "./armor";
 import { ARMOR_SLOT } from "./mods";
+import { HIDE_SET_MASTER_BUFF } from "./buff-sources";
 import type { GameText, GetTable } from "./weapons";
 
 type Row = Record<string, Value>;
@@ -87,7 +88,7 @@ export interface HideData {
 export const EMPTY_HIDES: HideData = { hides: [], byId: new Map(), sets: [] };
 
 /** Buff that counts the hides of a character and casts the set buffs (logic tree buff_414000000_1). */
-export const HIDE_SET_MASTER_BUFF = 414000000;
+export { HIDE_SET_MASTER_BUFF };
 
 /** A rule of the master buff: `need` hides with the family `tag` cast the buff `buffId`. */
 export interface HideSetRule {

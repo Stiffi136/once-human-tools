@@ -20,6 +20,7 @@
  */
 import type { Value } from "./bindict";
 import { bucketOf, bucketOfBase, isAbsoluteBucket, type Bucket } from "./mods";
+import { loadBuffSources, type BuffSources } from "./buff-sources";
 import { BASE_MAX_STAMINA, MAX_HEIGHT, scenarioSetting, type Scenario } from "./scenario";
 import type { GetTable } from "./weapons";
 
@@ -59,6 +60,14 @@ export interface Condition {
    * the weapons with such a trait give them (`negate`: the buff must be absent).
    */
   traits?: number[];
+  /** "buff": the buffs that the check asks for (one of them is enough; `negate`: absent). */
+  buffs?: number[];
+  /**
+   * "enemyClass": the unit prototypes of unit_prototype_checker (0 player, 1 normal, 2 elite, 3 boss,
+   * 5 leader; `negate`: none of them); `self`: the check is on the player, not on the enemy.
+   */
+  classes?: number[];
+  self?: boolean;
 }
 
 /** The buff of a weapon trait (passive_skill_data.buff_id of a fixed_skill_code) → the blueprints that have it. */
@@ -98,6 +107,11 @@ export interface AttrEffect {
   stackDecay?: { stacks: number; percent: number; every: number };
   /** Internal while evaluating: seconds after the start of the buff (delays, loops). */
   at?: number;
+  /**
+   * The effect needs a buff that no build can have (see buff-sources.ts): an event buff (Overclock)
+   * or a buff of no item. It is text only (bucket "other"), never an assumption.
+   */
+  unavailable?: { buff: number; event: boolean };
 }
 
 /** One step of a course: `at` seconds after the start the value changes by `delta`. */
@@ -161,7 +175,14 @@ const MAX_STAMINA = "max_sp";
  * checks another unit than the holder (its target_id pin: the target of a hit), e.g. Break Bounce
  * "a bullet hits an enemy above 50 % HP".
  */
-function checkerCondition(c: Obj, selfBuff: number, onTarget = false, traits: TraitBuffs | null = null): Condition | null {
+function checkerCondition(
+  c: Obj,
+  selfBuff: number,
+  onTarget = false,
+  traits: TraitBuffs | null = null,
+  /** The unit that the check is on: the player or the enemy (null: not known). */
+  unit: "self" | "enemy" | null = null,
+): Condition | null {
   const type = String(c.type ?? "");
   const p = (c.params ?? {}) as Obj;
   switch (type) {
@@ -214,6 +235,9 @@ function checkerCondition(c: Obj, selfBuff: number, onTarget = false, traits: Tr
       // the buff of a weapon trait exists only with that weapon (Glide Pants: the bow traits)
       if (type === "buff_checker" && traits?.has(num(p.buff_id)))
         return { id: "weaponTrait", traits: [num(p.buff_id)], ...(p.exist === false ? { negate: true } : {}) };
+      // another buff: the build may not be able to have it (see buff-sources.ts)
+      if (type === "buff_checker" && num(p.buff_id))
+        return { id: "buff", buffs: [num(p.buff_id)], ...(p.exist === false ? { negate: true } : {}) };
       return { id: "buff" };
     case "target_buff_tag_checker":
       return { id: "targetStatus" };
@@ -228,6 +252,17 @@ function checkerCondition(c: Obj, selfBuff: number, onTarget = false, traits: Tr
       return { id: onTarget ? "targetShield" : "shield", value: num(p.value), op: num(p.op), abs: true };
     case "attacker_hit_angle_checker":
       return { id: "behind" };
+    case "unit_prototype_checker": {
+      // the class of a unit (unit_const: 0 player, 1 normal, 2 elite, 3 boss, 5 leader)
+      const classes = (Array.isArray(p.target_type) ? (p.target_type as Value[]) : []).map((x) => num(x));
+      if (!classes.length || !unit) return { id: "unit_prototype_checker" };
+      return {
+        id: "enemyClass",
+        classes,
+        ...(p.target_negate ? { negate: true } : {}),
+        ...(unit === "self" ? { self: true } : {}),
+      };
+    }
     case "hold_item_check": {
       // the held weapon: hold_type 1 = gun with hold_sub_type = weapon_type (1 pistol … 8 heavy), 2 = melee
       if (p.check_negate) return { id: "weaponType" };
@@ -246,6 +281,7 @@ function nodeCondition(
   selfBuff: number,
   onTarget = false,
   traits: TraitBuffs | null = null,
+  unit: "self" | "enemy" | null = null,
 ): Condition[] | null {
   switch (type) {
     case "NodeAttackEvent":
@@ -269,14 +305,19 @@ function nodeCondition(
     case "NodeBuffCheckerTask": {
       const of = (key: string, op: string) => {
         const list = ((p[key] as Obj[] | undefined) ?? [])
-          .map((c) => checkerCondition(c, selfBuff, onTarget, traits))
+          .map((c) => checkerCondition(c, selfBuff, onTarget, traits, unit))
           .filter((c): c is Condition => !!c);
-        // "any of" (op 0) checks of weapon trait buffs: one condition with all of them
-        const any = num(p[op], 1) === 0;
-        const trait = list.filter((c) => c.id === "weaponTrait" && !c.negate);
-        if (!any || trait.length < 2) return list;
-        const merged: Condition = { id: "weaponTrait", traits: [...new Set(trait.flatMap((c) => c.traits ?? []))] };
-        return [...list.filter((c) => !trait.includes(c)), merged];
+        // "any of" (op 0) checks of weapon trait buffs or of other buffs: one condition with all of them
+        if (num(p[op], 1) !== 0) return list;
+        let out = list;
+        for (const id of ["weaponTrait", "buff"] as const) {
+          const field = id === "weaponTrait" ? "traits" : "buffs";
+          const group = out.filter((c) => c.id === id && !c.negate && c[field]?.length);
+          if (group.length < 2) continue;
+          const merged: Condition = { id, [field]: [...new Set(group.flatMap((c) => c[field] ?? []))] };
+          out = [...out.filter((c) => !group.includes(c)), merged];
+        }
+        return out;
       };
       return [...of("trigger_checker", "trigger_op"), ...of("condition", "condition_op")];
     }
@@ -308,6 +349,8 @@ export class BuffEvaluator {
   private readErrors = 0;
 
   private traitData: Promise<TraitBuffs> | null = null;
+  private sourceData: Promise<(BuffSources & { complete: boolean }) | null> | null = null;
+  private sourceTrees: (() => Promise<string[]>) | null = null;
 
   constructor(private getTable: GetTable) {}
 
@@ -335,6 +378,31 @@ export class BuffEvaluator {
       return out;
     })();
     return this.traitData;
+  }
+
+  /**
+   * Tree keys that give buffs besides the items' tables (the behaviour trees of the deviations: their
+   * skills cast buffs). With them, a check of a buff that no source gives turns its effect off ("not
+   * available in the build"); without them only event buffs do (the other buffs are not known).
+   */
+  useSourceTrees(keys: () => Promise<string[]>): void {
+    this.sourceTrees = keys;
+    this.sourceData = null;
+  }
+
+  /** The buffs that a build can have (see buff-sources.ts); null when the tables cannot be read. */
+  sources(): Promise<(BuffSources & { complete: boolean }) | null> {
+    this.sourceData ??= (async () => {
+      try {
+        const bd = await this.loadBuffData();
+        const extra = this.sourceTrees ? await this.sourceTrees().catch(() => null) : null;
+        const s = await loadBuffSources(this.getTable, bd, (name) => this.rawTree(name), extra ?? []);
+        return { ...s, complete: extra !== null };
+      } catch {
+        return null;
+      }
+    })();
+    return this.sourceData;
   }
 
   /**
@@ -561,6 +629,26 @@ export class BuffEvaluator {
     if (!tree) return { effects, unresolved: true };
     const levels = await this.loadLevelData();
     const traits = await this.traitBuffs();
+    // checks of other buffs: which buffs a build can have (read only when the tree checks one)
+    const checksBuffs = Object.values(tree.nodes).some((x) => {
+      const q = x.effect_params?.params ?? {};
+      return [...((q.trigger_checker as Obj[] | undefined) ?? []), ...((q.condition as Obj[] | undefined) ?? [])].some(
+        (c) => c.type === "buff_checker" && num((c.params as Obj | undefined)?.buff_id) !== buffId,
+      );
+    });
+    const inherited = parentConds.some((c) => c.id === "buff" && !!c.buffs?.length);
+    const sources = checksBuffs || inherited ? await this.sources() : null;
+    /** The buff of a check that no build can have (null: every check can hold). */
+    const missingBuff = (conds: Condition[]): { buff: number; event: boolean } | null => {
+      if (!sources) return null;
+      for (const c of conds) {
+        if (c.id !== "buff" || c.negate || !c.buffs?.length) continue;
+        if (c.buffs.some((b) => sources.buffs.has(b))) continue;
+        const event = c.buffs.every((b) => sources.event.has(b));
+        if (event || sources.complete) return { buff: c.buffs[0], event };
+      }
+      return null;
+    };
     const bp = (info?.buff_params ?? {}) as Obj;
     const life = num(bp.life_time, -1);
     const duration = life > 0 ? life : 0;
@@ -747,7 +835,11 @@ export class BuffEvaluator {
               every: num(bp.degrade_time) > 0 ? num(bp.degrade_time) : duration,
             }
           : undefined;
+      // a check of a buff that no build can have: the effect is text only, never an assumption
+      const missing = missingBuff(conds);
+      if (missing) bucket = "other";
       effects.push({
+        ...(missing ? { unavailable: missing } : {}),
         attr,
         bucket,
         value: fixed,
@@ -785,7 +877,9 @@ export class BuffEvaluator {
       const opensGate = !!gate && refsBuff(p, gate);
       // a check of another unit than the holder (target_id: the target of a hit)
       const onTarget = !!n.in_data_pin?.target_id && castTarget(n, "target_id") !== target;
-      let own = nodeCondition(type, p, buffId, onTarget, traits);
+      // the unit of a check: its target_id pin, else the holder
+      const unit = n.in_data_pin?.target_id ? castTarget(n, "target_id") : target;
+      let own = nodeCondition(type, p, buffId, onTarget, traits, unit);
       if (opensGate && own) own = own.filter((c) => c.id !== "buff");
       const here = own ? dedupe([...conds, ...own]) : conds;
 
@@ -943,11 +1037,15 @@ export class BuffEvaluator {
       const later = at + delayOf(type, n);
       // a check of the count of "enemies within n m": the branch says whether it holds
       const aoi = type === "NodeBuffIfTask" ? aoiCountCheck(tree.nodes, n) : null;
+      // an HP check of a unit (hp / max_hp compared with a share): the player's or the target's HP
+      const hpCheck = type === "NodeBuffIfTask" ? hpCompare(tree.nodes, n, castTarget, target) : null;
+      // the "False" branch of a check of buffs or of a unit's class: the check does not hold
+      const negatable = type === "NodeBuffCheckerTask" ? (own ?? []).filter((c) => c.id === "buff" || c.id === "enemyClass") : [];
       for (const out in n.event_action ?? {}) {
         // a gate check only opens its "True" branch
         const g = opensGate && out === "False" ? gated : nextGated;
         const s = branchShare?.[out];
-        const branch =
+        let branch =
           aoi && (out === "True" || out === "False")
             ? here.map((c) =>
                 c.id === "nearby" && c.value === aoi.range && c.count === undefined
@@ -955,6 +1053,10 @@ export class BuffEvaluator {
                   : c,
               )
             : here;
+        if (hpCheck && (out === "True" || out === "False"))
+          branch = dedupe([...branch, out === "True" ? hpCheck : { ...hpCheck, op: invertOp(hpCheck.op!) }]);
+        if (out === "False" && negatable.length === 1)
+          branch = branch.map((c) => (c === negatable[0] ? { ...c, negate: !c.negate } : c));
         for (const next of n.event_action![out] ?? [])
           walk(next, branch, g, s === undefined ? share : share * s, s === undefined ? shareNode : id, later);
       }
@@ -1129,7 +1231,46 @@ export const conditionKey = (c: Condition): string =>
   `${c.id}/${c.value ?? ""}${c.op !== undefined ? `/${c.op}` : ""}${c.step !== undefined ? `/s${c.step}` : ""}${c.abs ? "/abs" : ""}${c.enter ? "/enter" : ""}` +
   `${c.from !== undefined ? `/f${c.from}` : ""}${c.interval !== undefined ? `/i${c.interval}` : ""}${c.base !== undefined ? `/b${c.base}` : ""}` +
   `${c.count !== undefined ? `/c${c.count}` : ""}${c.negate ? "/not" : ""}${c.camp !== undefined ? `/u${c.camp}` : ""}` +
-  `${c.traits ? `/t${c.traits.join(",")}` : ""}`;
+  `${c.traits ? `/t${c.traits.join(",")}` : ""}${c.buffs ? `/b${c.buffs.join(",")}` : ""}` +
+  `${c.classes ? `/p${c.classes.join(",")}` : ""}${c.self ? "/self" : ""}`;
+
+/** The opposite comparison (OpType: GE 0, LE 1, GREATER 2, LESS 3, EQUAL 4, NE 5). */
+export function invertOp(op: number): number {
+  return [3, 2, 1, 0, 5, 4][op] ?? op;
+}
+
+/**
+ * A NodeBuffIfTask whose condition compares a unit's HP share with a number (NodeCompareFloat of
+ * hp / max_hp: 320000301 "a boss below 30 % HP"): the player's HP ("hp") or the target's
+ * ("targetHp") in %, with the operation of the "True" branch. Null for other checks.
+ */
+function hpCompare(
+  nodes: Record<string, TreeNode>,
+  n: TreeNode,
+  castTarget: (n: TreeNode, pin?: string) => "self" | "enemy",
+  holder: "self" | "enemy",
+): Condition | null {
+  const node = (l: Value[] | undefined) => (Array.isArray(l) && l.length ? nodes[String(l[0])] : undefined);
+  const cmp = node(n.in_data_pin?.Condition);
+  if (cmp?.effect_params?.type !== "NodeCompareFloat") return null;
+  const div = node(cmp.in_data_pin?.data1);
+  if (div?.effect_params?.type !== "NodeBBFloatCalculation" || num(div.effect_params.params?.operation) !== 3) return null;
+  const a = node(div.in_data_pin?.data1);
+  const b = node(div.in_data_pin?.data2);
+  const attrOf = (x: TreeNode | undefined) =>
+    x?.effect_params?.type === "NodeGetFloatAttr" || x?.effect_params?.type === "NodeGetTargetFloatAttr"
+      ? String(x.effect_params.params?.attr_name ?? "")
+      : "";
+  if (attrOf(a) !== "hp" || !MAX_HP_ATTRS.has(attrOf(b))) return null;
+  let value: number | undefined;
+  const d2 = node(cmp.in_data_pin?.data2)?.effect_params;
+  if (d2?.type === "NodeConstFloat" || d2?.type === "NodeConstInt") value = num(d2.params?.value);
+  else if (typeof cmp.in_data_args?.data2 === "number") value = cmp.in_data_args.data2;
+  if (value === undefined) return null;
+  const unit = a!.effect_params!.type === "NodeGetTargetFloatAttr" && a!.in_data_pin?.target_id ? castTarget(a!, "target_id") : holder;
+  const op = num(cmp.effect_params.params?.operation);
+  return unit === "enemy" ? { id: "targetHp", op, value: value * 100 } : { id: "hp", op, value: value * 100 };
+}
 
 /**
  * A NodeBuffIfTask whose condition compares the entity count of a NodeGetAoiEntity with a number
@@ -1315,7 +1456,27 @@ export interface EffectSetting {
 
 /** Default: on, all stacks, always active. */
 export function defaultSetting(e: AttrEffect): EffectSetting {
-  return { on: true, stacks: e.maxStacks, uptime: 1 };
+  return { on: true, stacks: e.maxStacks, uptime: targetHpShare(e) ?? 1 };
+}
+
+/**
+ * The default uptime of an effect with a threshold of the target's HP: the share of the HP range in
+ * which it holds, as if the target lost its HP evenly ("below 30 %": 0.3, "above 80 %": 0.2; two
+ * thresholds: the overlap). The target's HP is no quantity of the scenario (the training dummy does
+ * not die): an assumption with this start value. Null without such a threshold.
+ */
+export function targetHpShare(e: Pick<AttrEffect, "conditions">): number | null {
+  let lo = 0;
+  let hi = 100;
+  let any = false;
+  for (const c of e.conditions) {
+    if (c.id !== "targetHp" || c.op === undefined || c.value === undefined) continue;
+    any = true;
+    const v = Math.max(0, Math.min(100, c.value));
+    if (c.op === 0 || c.op === 2) lo = Math.max(lo, v);
+    else if (c.op === 1 || c.op === 3) hi = Math.min(hi, v);
+  }
+  return any ? Math.max(0, hi - lo) / 100 : null;
 }
 
 /**

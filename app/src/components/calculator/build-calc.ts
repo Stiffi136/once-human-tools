@@ -544,6 +544,7 @@ export function buildScenario(
     buildAutoDistance(g, b),
     w ? traitBuffsOf(w) : undefined,
     buildMaxStamina(g, b),
+    b.target?.enemyClass,
   );
 }
 
@@ -564,7 +565,13 @@ export async function evaluateBuild(
     ? await Promise.all(b.mods.map((s) => slotView(mods, s)))
     : [];
   // the main weapon in hand (its trait decides checks of weapon trait buffs)
-  const sc = scenarioOf(b.scenario, undefined, traitBuffsOf(w));
+  const sc = scenarioOf(
+    b.scenario,
+    undefined,
+    traitBuffsOf(w),
+    undefined,
+    b.target?.enemyClass,
+  );
   const av = g.armor ? armorView(g.armor, b.armor, sc) : null;
   const armor = av ? armorResult(av, b.armor) : emptyArmorResult();
   const cradle = g.cradle

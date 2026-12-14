@@ -161,7 +161,7 @@ export interface SimInput {
    * checks of the trees (missing: full HP, as in older versions); the distance to the target in m
    * for the distance checks of the trees (Precision Load; missing: such checks do not run).
    */
-  scenario?: { playerHp: number; distance?: number };
+  scenario?: { playerHp: number; distance?: number; targetClass?: number };
 }
 
 /**
@@ -894,6 +894,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
   const host: RuntimeHost = {
     ...(input.scenario ? { playerHp: input.scenario.playerHp } : {}),
     ...(input.scenario?.distance !== undefined ? { distance: input.scenario.distance } : {}),
+    ...(input.scenario?.targetClass !== undefined ? { targetClass: input.scenario.targetClass } : {}),
     now: () => now,
     chance: (stream, p) => streams.chance(stream, p),
     pick: (stream, w) => streams.pick(stream, w),
