@@ -4,6 +4,11 @@
  * progress, and the best builds with the difference to the current build, the changed slots, why
  * they win, and the buttons to take one over, compare it as B or save it.
  * The search is lib/optimizer.ts; the ratings run in the workers of opt-client.ts.
+ *
+ * The combat scenario of a search is the dialog's own (ScenarioEditor, a copy of the build's when
+ * the dialog opens): a change counts only for the next search, so scenarios can be compared
+ * without changing the build. "Use in the build" copies it to the build; a result keeps the
+ * scenario it was rated with, and "Take over" (compare, save) takes it along.
  */
 import {
   $,
@@ -19,10 +24,12 @@ import {
 import { cn } from "@qwik-ui/utils";
 import {
   LuAlertTriangle,
+  LuArrowDownToLine,
   LuCheck,
   LuLoader2,
   LuPin,
   LuPlay,
+  LuRotateCcw,
   LuSave,
   LuScale,
   LuSquare,
@@ -59,8 +66,18 @@ import type { EffectiveValues } from "./build-calc";
 import { fieldClass } from "./effect-controls";
 import type { ModContext } from "./mod-view";
 import { OptPool, poolSize } from "./opt-client";
-import { SCENARIO_SECTION_ID } from "./scenario-panel";
-import { scenarioOf } from "../../lib/scenario";
+import {
+  copyScenario,
+  sameScenario,
+  ScenarioEditor,
+  SCENARIO_SECTION_ID,
+} from "./scenario-panel";
+import {
+  defaultScenarioState,
+  isAutoDistance,
+  scenarioOf,
+  type ScenarioState,
+} from "../../lib/scenario";
 import type { OptDetail, OptSpaceInfo } from "./optimizer-engine";
 
 /** localStorage key of the optimizer's settings. */
@@ -122,12 +139,18 @@ interface RunInfo {
   base: string;
   assumptions: boolean;
   cradle: boolean;
+  /** The scenario of the search (the ratings and the current build), as typed. */
+  scenario: ScenarioState;
+  /** Its distance when the field was empty (the full-damage range of the guns), in m. */
+  autoDistance: number;
 }
 
 export interface OptimizerDialogProps {
   show: Signal<boolean>;
   /** The build on screen (a store). */
   build: BuildData;
+  /** The automatic distance of the build's guns (an empty distance of the scenario), in m. */
+  autoDistance: Signal<number>;
   inventory: { list: InventoryItem[] };
   modCtx: Signal<NoSerialize<ModContext>>;
   armorCtx: Signal<NoSerialize<ArmorContext>>;
@@ -172,6 +195,8 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
   const t = inlineTranslate();
   const fn = useFormatNumber();
   const settings = useStore<OptSettings>(restoreOptSettings(null));
+  // the scenario of the search: a copy of the build's when the dialog opens
+  const scenario = useStore<ScenarioState>(defaultScenarioState());
   const loaded = useSignal(false);
   const status = useSignal<"idle" | "loading" | "running" | "done" | "error">(
     "idle",
@@ -190,6 +215,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
   useTask$(({ track }) => {
     const open = track(() => props.show.value);
     if (typeof window === "undefined") return;
+    if (open) copyScenario(scenario, props.build.scenario);
     if (open && !loaded.value) {
       try {
         Object.assign(
@@ -273,6 +299,10 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
     const s = restoreOptSettings(JSON.parse(JSON.stringify(settings)));
     await save();
     const base = cloneBuild(props.build);
+    // the dialog's scenario: the ratings, the current build and the results use it
+    const runScenario: ScenarioState = { ...scenario };
+    base.scenario = { ...runScenario };
+    const runAuto = props.autoDistance.value;
     error.value = "";
     savedMsg.value = "";
     if (!base.weaponId) {
@@ -524,6 +554,8 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         base: JSON.stringify(base),
         assumptions: s.assumptions,
         cradle: s.cradle,
+        scenario: runScenario,
+        autoDistance: runAuto,
       };
       status.value = "done";
     } catch (e) {
@@ -552,8 +584,9 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
   const elapsed = running ? Math.max(0, now.value - started.value) / 1000 : 0;
   const budget = settings.budget;
   const inf = info.value;
-  const outdated =
-    !!inf && inf.base !== JSON.stringify(cloneBuild(props.build));
+  const current = cloneBuild(props.build);
+  current.scenario = { ...scenario };
+  const outdated = !!inf && inf.base !== JSON.stringify(current);
   const burst = inf?.mode === "burst";
   const scoreText = (x: number) => fn(Math.round(x));
   const pct = (x: number, digits = 1) =>
@@ -628,12 +661,18 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
   const prepOn = settings.prep;
   const cradleOn = settings.cradle;
   const assumptionsOn = settings.assumptions;
-  const sc = scenarioOf(props.build.scenario);
-  const scenarioHp = fn(sc.playerHp, { maximumFractionDigits: 1 });
-  const scenarioAir = fn(sc.airborne * 100, { maximumFractionDigits: 1 });
-  const scenarioHeight = fn(sc.height, { maximumFractionDigits: 1 });
-  const scenarioBehind = fn(sc.behind * 100, { maximumFractionDigits: 1 });
-  const scenarioShield = fn(sc.shield, { maximumFractionDigits: 1 });
+  // the scenario of the dialog against the build's
+  const ownScenario = !sameScenario(scenario, props.build.scenario);
+  // the scenario of the last search, for its results
+  const rsc = inf ? scenarioOf(inf.scenario, inf.autoDistance) : null;
+  const rHp = rsc ? fn(rsc.playerHp, { maximumFractionDigits: 1 }) : "";
+  const rAir = rsc ? fn(rsc.airborne * 100, { maximumFractionDigits: 1 }) : "";
+  const rHeight = rsc ? fn(rsc.height, { maximumFractionDigits: 1 }) : "";
+  const rBehind = rsc ? fn(rsc.behind * 100, { maximumFractionDigits: 1 }) : "";
+  const rShield = rsc ? fn(rsc.shield, { maximumFractionDigits: 1 }) : "";
+  const rDistance = rsc ? fn(rsc.distance, { maximumFractionDigits: 1 }) : "";
+  const rAuto = !!inf && isAutoDistance(inf.scenario);
+  const rOwn = !!inf && !sameScenario(inf.scenario, props.build.scenario);
   const shinyOn = settings.caps.shiny;
 
   return (
@@ -648,48 +687,85 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
     >
       {props.show.value && (
         <div class="flex flex-col gap-4" data-optimizer>
-          {/* ---- the combat scenario: the results use only effects that it allows */}
+          {/* ---- the combat scenario of the search: the results use only effects that it allows */}
           <div
-            class="bg-muted/40 flex items-center gap-3 rounded-md border px-3 py-2 text-xs"
+            class="flex flex-col gap-2 rounded-md border p-3"
             data-opt-scenario
           >
-            <span class="font-semibold">
-              {t("opt.scenario@@Combat scenario")}
-            </span>
-            <span class="text-muted-foreground tabular-nums">
-              {t(
-                "opt.scenarioLine2@@HP {{hp}} % · shield {{shield}} % · in the air {{air}} % · {{height}} m above the target · from behind {{behind}} %",
-                {
-                  hp: scenarioHp,
-                  shield: scenarioShield,
-                  air: scenarioAir,
-                  height: scenarioHeight,
-                  behind: scenarioBehind,
-                },
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-semibold">
+                {t("opt.scenario@@Combat scenario")}
+              </span>
+              <Hint
+                text={t(
+                  "opt.scenarioHint3@@The search counts every effect that depends on your HP, your shield, the time in the air, the height, the hits from behind or the distance with this scenario only: no result mixes effects for low and full HP. A change here counts only for the search, so you can compare scenarios without changing the build; “Use in the build” copies it to the build, and taking a result over takes its scenario along. The rules of the game hold too: one mod and one armor part per slot (a core effect exists for one slot only), at most one piece of Key Gear, your set rule.",
+                )}
+              />
+              {ownScenario && (
+                <span
+                  class="rounded-full bg-sky-400/10 px-2 text-[11px] leading-5 font-medium text-sky-300"
+                  data-opt-scenario-own
+                >
+                  {t("opt.scenarioOwn@@differs from the build")}
+                </span>
               )}
-            </span>
-            <Hint
-              text={t(
-                "opt.scenarioHint2@@The results count every effect that depends on your HP, your shield, the time in the air, the height or the hits from behind with this scenario only: no result mixes effects for low and full HP. The rules of the game hold too: one mod and one armor part per slot (a core effect exists for one slot only), at most one piece of Key Gear, your set rule.",
-              )}
+              <div class="ml-auto flex items-center gap-1.5">
+                {ownScenario && (
+                  <>
+                    <Button
+                      size="sm"
+                      look="ghost"
+                      class="text-muted-foreground h-7 gap-1.5 px-2.5 text-xs"
+                      data-opt-scenario-back
+                      onClick$={() =>
+                        copyScenario(scenario, props.build.scenario)
+                      }
+                    >
+                      <LuRotateCcw class="size-3.5" />
+                      {t("opt.scenarioBack@@Back to the build's")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      look="outline"
+                      class="h-7 gap-1.5 px-2.5 text-xs"
+                      data-opt-scenario-apply
+                      onClick$={() =>
+                        copyScenario(props.build.scenario, scenario)
+                      }
+                    >
+                      <LuArrowDownToLine class="size-3.5" />
+                      {t("opt.scenarioApply@@Use in the build")}
+                    </Button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  class="text-primary px-1 text-xs font-medium hover:underline"
+                  data-opt-scenario-edit
+                  onClick$={() => {
+                    props.show.value = false;
+                    setTimeout(
+                      () =>
+                        document
+                          .getElementById(SCENARIO_SECTION_ID)
+                          ?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "start",
+                          }),
+                      80,
+                    );
+                  }}
+                >
+                  {t("opt.scenarioSection@@Open in the calculator")}
+                </button>
+              </div>
+            </div>
+            <ScenarioEditor
+              scenario={scenario}
+              autoDistance={props.autoDistance}
+              idPrefix="opt-sc"
+              columns={3}
             />
-            <button
-              type="button"
-              class="text-primary ml-auto font-medium hover:underline"
-              data-opt-scenario-edit
-              onClick$={() => {
-                props.show.value = false;
-                setTimeout(
-                  () =>
-                    document
-                      .getElementById(SCENARIO_SECTION_ID)
-                      ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-                  80,
-                );
-              }}
-            >
-              {t("opt.scenarioEdit@@Edit scenario")}
-            </button>
           </div>
           {/* ---- settings */}
           <div class="grid grid-cols-3 gap-4 rounded-md border p-3">
@@ -1179,6 +1255,22 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                     ? t("opt.withAssumptions@@assumptions count")
                     : t("opt.noAssumptions@@only simulated effects")}
                   {!inf.cradle && ` · ${t("opt.noCradle@@without the cradle")}`}
+                </p>
+                <p data-opt-run-scenario>
+                  {t(
+                    "opt.runScenario@@Scenario of this search: HP {{hp}} % · shield {{shield}} % · in the air {{air}} % · {{height}} m above the target · from behind {{behind}} % · {{distance}} m to the target",
+                    {
+                      hp: rHp,
+                      shield: rShield,
+                      air: rAir,
+                      height: rHeight,
+                      behind: rBehind,
+                      distance: rDistance,
+                    },
+                  )}
+                  {rAuto && ` ${t("opt.runScenarioAuto@@(automatic)")}`}
+                  {rOwn &&
+                    ` · ${t("opt.runScenarioOwn@@not the build's scenario: taking a result over takes this scenario along")}`}
                 </p>
                 <p data-opt-stats>
                   {t(
