@@ -282,8 +282,13 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
     const e = await evalOf(PYRO);
     expect(e.numbers.r.averageHit).toBeCloseTo(287.2637040000001, 6);
     expect(e.numbers.r.totalSustainedDps).toBeCloseTo(2790.5672297515457, 6);
-    expect(e.sim!.dps).toBeCloseTo(3018.671247849599, 6);
-    expect(e.sim!.total).toBeCloseTo(181120.27487097593, 4);
+    // before 3,018.67 DPS: the Bastille Set (1) bonus ran in the simulation and counted in the static
+    // values too (the root of a set bonus was two objects: its closure was not found)
+    expect(e.sim!.dps).toBeCloseTo(2803.051873003201, 6);
+    expect(e.sim!.total).toBeCloseTo(168183.11238019206, 4);
+    expect(e.sim!.effectInfo["armor:set:1012:1:0"]).toMatchObject({
+      mode: "simulated",
+    });
     expect(e.sim!.effectInfo["armor:set:1012:3:1"]).toEqual({
       mode: "assumed",
     });

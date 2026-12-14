@@ -459,12 +459,11 @@ export async function simPlan(
         );
         if (i < 0) continue;
         const [buffId, level = 1] = buffs[i];
-        armorEntries.push({
-          source: bonus.source,
-          root: { buffId, level: level || 1 },
-        });
+        // one root object: the modes and the closure of the root are kept by it
+        const root = { buffId, level: level || 1 };
+        armorEntries.push({ source: bonus.source, root });
         candidates.push({
-          root: { buffId, level: level || 1 },
+          root,
           source: "armor",
           name: `${set.name} (${bonus.pieces})`,
           skip: () => bonus.effects.every((x) => !x.setting.on),
@@ -479,12 +478,10 @@ export async function simPlan(
         continue;
       const part = await partSkill(getTable, p.id, skills);
       if (!part) continue;
-      armorEntries.push({
-        source: p.skill.source,
-        root: { buffId: part, level: 1 },
-      });
+      const root = { buffId: part, level: 1 };
+      armorEntries.push({ source: p.skill.source, root });
       candidates.push({
-        root: { buffId: part, level: 1 },
+        root,
         source: "armor",
         name: p.skill.name || p.name,
         skip: () => p.skill!.effects.every((x) => !x.setting.on),
