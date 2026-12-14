@@ -4,7 +4,12 @@
  * its own copy of the game data and rates builds of a search. Messages are handled one after the
  * other; the page splits each list of builds over the workers of the pool.
  */
-import { cacheKeys, resetDataCache, tableByKey, translator } from "../../lib/data";
+import {
+  cacheKeys,
+  resetDataCache,
+  tableByKey,
+  translator,
+} from "../../lib/data";
 import { pinStamp } from "../../lib/data-source";
 import { BEHAVIOR_PREFIX } from "../../lib/deviations";
 import type { GameContext } from "./build-calc";
@@ -12,7 +17,8 @@ import { loadGameContext } from "./calc-engine";
 import { OptEngine } from "./optimizer-engine";
 import type { FromOptWorker, ToOptWorker } from "./opt-client";
 
-const post = (m: FromOptWorker) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
+const post = (m: FromOptWorker) =>
+  (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
 
 let stamp = "";
 let lang = "";
@@ -34,7 +40,9 @@ async function handle(m: ToOptWorker): Promise<void> {
       engine = null;
       game = translator(lang)
         .catch(() => null)
-        .then((tr) => loadGameContext(tableByKey, tr, () => cacheKeys(BEHAVIOR_PREFIX)));
+        .then((tr) =>
+          loadGameContext(tableByKey, tr, () => cacheKeys(BEHAVIOR_PREFIX)),
+        );
       game.catch(() => {});
     }
     return;
@@ -58,8 +66,20 @@ async function handle(m: ToOptWorker): Promise<void> {
     return;
   }
   try {
-    if (m.type === "score") post({ type: "score", run: m.run, seq: m.seq, scores: await e.score(m.genomes, m.level) });
-    else post({ type: "detail", run: m.run, seq: m.seq, detail: await e.detail(m.genome) });
+    if (m.type === "score")
+      post({
+        type: "score",
+        run: m.run,
+        seq: m.seq,
+        scores: await e.score(m.genomes, m.level),
+      });
+    else
+      post({
+        type: "detail",
+        run: m.run,
+        seq: m.seq,
+        detail: await e.detail(m.genome),
+      });
   } catch (err) {
     post({ type: "error", run: m.run, seq: m.seq, error: message(err) });
   }

@@ -8,7 +8,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { loadGameContext } from "../src/components/calculator/calc-engine";
 import type { GameContext } from "../src/components/calculator/build-calc";
 import { OptEngine } from "../src/components/calculator/optimizer-engine";
-import { defaultBuild, type BuildData, type InventoryItem } from "../src/lib/builds";
+import {
+  defaultBuild,
+  type BuildData,
+  type InventoryItem,
+} from "../src/lib/builds";
 import {
   DEFAULT_OPT_SETTINGS,
   enforceSetRule,
@@ -35,10 +39,38 @@ const SPACE: OptSpace = {
     { key: "mod:weapon", kind: "mod", slot: "weapon", size: 5 },
     { key: "mod:helmet", kind: "mod", slot: "helmet", size: 4 },
     { key: "mod:mask", kind: "mod", slot: "mask", size: 4 },
-    { key: "armor:helmet", kind: "armor", slot: "helmet", size: 3, sets: [1, 2, 0], currentSet: 0 },
-    { key: "armor:mask", kind: "armor", slot: "mask", size: 3, sets: [1, 2, 0], currentSet: 0 },
-    { key: "armor:top", kind: "armor", slot: "top", size: 3, sets: [1, 2, 0], currentSet: 0 },
-    { key: "armor:gloves", kind: "armor", slot: "gloves", size: 2, sets: [2, 0], currentSet: 0 },
+    {
+      key: "armor:helmet",
+      kind: "armor",
+      slot: "helmet",
+      size: 3,
+      sets: [1, 2, 0],
+      currentSet: 0,
+    },
+    {
+      key: "armor:mask",
+      kind: "armor",
+      slot: "mask",
+      size: 3,
+      sets: [1, 2, 0],
+      currentSet: 0,
+    },
+    {
+      key: "armor:top",
+      kind: "armor",
+      slot: "top",
+      size: 3,
+      sets: [1, 2, 0],
+      currentSet: 0,
+    },
+    {
+      key: "armor:gloves",
+      kind: "armor",
+      slot: "gloves",
+      size: 2,
+      sets: [2, 0],
+      currentSet: 0,
+    },
   ],
   start: [0, 0, 0, 2, 2, 2, 1],
 };
@@ -65,13 +97,23 @@ const madeScorer = (noise = 0): OptScorer & { calls: number } => {
     async score(list: Genome[], level: string) {
       s.calls += list.length;
       // the coarse levels are a bit off: the final level is the truth
-      return list.map((g) => made(g) * (level === "final" ? 1 : 1 + noise * Math.sin(Number(genomeKey(g).replace(/,/g, "")))));
+      return list.map(
+        (g) =>
+          made(g) *
+          (level === "final"
+            ? 1
+            : 1 + noise * Math.sin(Number(genomeKey(g).replace(/,/g, "")))),
+      );
     },
   };
   return s;
 };
 
-function bruteForce(space: OptSpace, f: (g: Genome) => number, ok: (g: Genome) => boolean = () => true) {
+function bruteForce(
+  space: OptSpace,
+  f: (g: Genome) => number,
+  ok: (g: Genome) => boolean = () => true,
+) {
   let best = -Infinity;
   let arg: Genome = [];
   const walk = (i: number, g: Genome) => {
@@ -113,22 +155,41 @@ describe("search on a made-up space", () => {
 
   it("keeps the set rule", async () => {
     const rule = { set: 1, pieces: 3 };
-    const { best } = bruteForce(SPACE, made, (g) => setPieces(SPACE, g, 1) >= 3);
-    const r = await searchBuilds(SPACE, madeScorer(), { coarse: "sim", setMin: rule });
-    for (const x of r.ranked) expect(setPieces(SPACE, x.genome, 1)).toBeGreaterThanOrEqual(3);
+    const { best } = bruteForce(
+      SPACE,
+      made,
+      (g) => setPieces(SPACE, g, 1) >= 3,
+    );
+    const r = await searchBuilds(SPACE, madeScorer(), {
+      coarse: "sim",
+      setMin: rule,
+    });
+    for (const x of r.ranked)
+      expect(setPieces(SPACE, x.genome, 1)).toBeGreaterThanOrEqual(3);
     expect(r.ranked[0].final).toBeCloseTo(best, 9);
     // four pieces of set 1 do not exist
-    expect(enforceSetRule(SPACE, SPACE.start, { set: 1, pieces: 4 })).toBeNull();
+    expect(
+      enforceSetRule(SPACE, SPACE.start, { set: 1, pieces: 4 }),
+    ).toBeNull();
   });
 
   it("stops at the time limit and still rates what it has", async () => {
     let t = 0;
-    const r = await searchBuilds(SPACE, madeScorer(), { coarse: "sim", now: () => (t += 10), deadline: 50 });
+    const r = await searchBuilds(SPACE, madeScorer(), {
+      coarse: "sim",
+      now: () => (t += 10),
+      deadline: 50,
+    });
     expect(r.ended).toBe("time");
     expect(r.ranked.length).toBeGreaterThan(0);
-    const stopped = await searchBuilds(SPACE, madeScorer(), { coarse: "sim", stop: () => true });
+    const stopped = await searchBuilds(SPACE, madeScorer(), {
+      coarse: "sim",
+      stop: () => true,
+    });
     expect(stopped.ended).toBe("stop");
-    expect(stopped.ranked.map((x) => genomeKey(x.genome))).toContain(genomeKey(SPACE.start));
+    expect(stopped.ranked.map((x) => genomeKey(x.genome))).toContain(
+      genomeKey(SPACE.start),
+    );
   });
 
   it("Spearman's rho", () => {
@@ -148,7 +209,11 @@ describe("search on a made-up space", () => {
     });
     expect(s.mode).toBe("burst");
     expect(s.assumedUptime).toBe(1);
-    expect(s.caps).toEqual({ ...DEFAULT_OPT_SETTINGS.caps, modLevel: 17, shiny: false });
+    expect(s.caps).toEqual({
+      ...DEFAULT_OPT_SETTINGS.caps,
+      modLevel: 17,
+      shiny: false,
+    });
     expect(s.pins).toEqual({ mods: ["helmet"], armor: ["top"] });
     expect(s.setMin).toEqual({ set: 1007, pieces: 6 });
     expect(restoreOptSettings(null)).toEqual(DEFAULT_OPT_SETTINGS);
@@ -166,7 +231,9 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
   const FEROCIOUS_CHARGE = "2400070"; // core effect: after a kill (an assumption)
 
   beforeAll(async () => {
-    g = await loadGameContext(getTable, null, async () => treeKeys("behavior_sco_me"));
+    g = await loadGameContext(getTable, null, async () =>
+      treeKeys("behavior_sco_me"),
+    );
   });
 
   const build = (weapon: string, patch: (b: BuildData) => void = () => {}) => {
@@ -176,27 +243,46 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
     patch(b);
     return b;
   };
-  const settings = (s: Partial<OptSettings>): OptSettings => ({ ...DEFAULT_OPT_SETTINGS, ...s });
+  const settings = (s: Partial<OptSettings>): OptSettings => ({
+    ...DEFAULT_OPT_SETTINGS,
+    ...s,
+  });
   /** Pins on every slot but these. */
   const pinAllBut = (mods: string[], armor: string[]) => ({
     mods: MOD_SLOTS.filter((x) => !mods.includes(x)),
     armor: ARMOR_SLOTS.filter((x) => !armor.includes(x)),
   });
-  const score = async (e: OptEngine, genome?: Genome) => (await e.score([genome ?? e.currentGenome()], "final"))[0];
+  const score = async (e: OptEngine, genome?: Genome) =>
+    (await e.score([genome ?? e.currentGenome()], "final"))[0];
 
   it("keeps the pinned slots", async () => {
     const b = build(PIONEER, (x) => {
-      x.mods.find((m) => m.slot === "helmet")!.code = g.mods!.data.mods.find((m) => m.slot === "helmet")!.code;
-      x.armor.slots[0].id = g.armor!.data.parts.find((p) => p.slot === "helmet")!.id;
+      x.mods.find((m) => m.slot === "helmet")!.code = g.mods!.data.mods.find(
+        (m) => m.slot === "helmet",
+      )!.code;
+      x.armor.slots[0].id = g.armor!.data.parts.find(
+        (p) => p.slot === "helmet",
+      )!.id;
     });
-    const e = await OptEngine.create(g, b, settings({ pins: pinAllBut(["mask"], ["gloves", "helmet"]) }));
-    expect(e.space.genes.filter((x) => x.size > 1).map((x) => x.key)).toEqual(["mod:mask", "armor:helmet", "armor:gloves"]);
+    const e = await OptEngine.create(
+      g,
+      b,
+      settings({ pins: pinAllBut(["mask"], ["gloves", "helmet"]) }),
+    );
+    expect(e.space.genes.filter((x) => x.size > 1).map((x) => x.key)).toEqual([
+      "mod:mask",
+      "armor:helmet",
+      "armor:gloves",
+    ]);
     const r = await searchBuilds(e.space, e, { coarse: "sim", restarts: 1 });
     for (const x of r.ranked) {
       const out = e.cleanBuild(x.genome);
-      for (const m of out.mods) if (m.slot !== "mask") expect(m).toEqual(b.mods.find((y) => y.slot === m.slot));
+      for (const m of out.mods)
+        if (m.slot !== "mask")
+          expect(m).toEqual(b.mods.find((y) => y.slot === m.slot));
       for (const s of out.armor.slots)
-        if (s.slot !== "gloves" && s.slot !== "helmet") expect(s).toEqual(b.armor.slots.find((y) => y.slot === s.slot));
+        if (s.slot !== "gloves" && s.slot !== "helmet")
+          expect(s).toEqual(b.armor.slots.find((y) => y.slot === s.slot));
     }
     // the best mask mod beats the empty mask slot
     expect(r.ranked[0].final).toBeGreaterThan(await score(e));
@@ -204,18 +290,58 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
 
   it("uses only inventory items with their own values", async () => {
     const mask = g.mods!.data.mods.filter((m) => m.slot === "mask").slice(0, 3);
-    const tops = g.armor!.data.parts.filter((p) => p.slot === "top").slice(0, 2);
+    const tops = g
+      .armor!.data.parts.filter((p) => p.slot === "top")
+      .slice(0, 2);
     const inventory: InventoryItem[] = [
-      { id: "a", note: "", kind: "mod", code: mask[0].code, level: 9, shiny: false },
-      { id: "b", note: "", kind: "mod", code: mask[1].code, level: 17, shiny: !!mask[1].shinyCode },
-      { id: "c", note: "", kind: "mod", code: mask[2].code, level: 3, shiny: false },
-      { id: "d", note: "", kind: "armor", partId: tops[0].id, tier: 3, star: 2 },
-      { id: "e", note: "", kind: "armor", partId: tops[1].id, tier: 5, star: 4 },
+      {
+        id: "a",
+        note: "",
+        kind: "mod",
+        code: mask[0].code,
+        level: 9,
+        shiny: false,
+      },
+      {
+        id: "b",
+        note: "",
+        kind: "mod",
+        code: mask[1].code,
+        level: 17,
+        shiny: !!mask[1].shinyCode,
+      },
+      {
+        id: "c",
+        note: "",
+        kind: "mod",
+        code: mask[2].code,
+        level: 3,
+        shiny: false,
+      },
+      {
+        id: "d",
+        note: "",
+        kind: "armor",
+        partId: tops[0].id,
+        tier: 3,
+        star: 2,
+      },
+      {
+        id: "e",
+        note: "",
+        kind: "armor",
+        partId: tops[1].id,
+        tier: 5,
+        star: 4,
+      },
     ];
     // the current build has a mod and a part that are not in the inventory
     const b = build(PIONEER, (x) => {
-      x.mods.find((m) => m.slot === "weapon")!.code = g.mods!.data.mods.find((m) => m.slot === "weapon")!.code;
-      x.armor.slots.find((s) => s.slot === "shoes")!.id = g.armor!.data.parts.find((p) => p.slot === "shoes")!.id;
+      x.mods.find((m) => m.slot === "weapon")!.code = g.mods!.data.mods.find(
+        (m) => m.slot === "weapon",
+      )!.code;
+      x.armor.slots.find((s) => s.slot === "shoes")!.id =
+        g.armor!.data.parts.find((p) => p.slot === "shoes")!.id;
     });
     const e = await OptEngine.create(g, b, settings({ source: "inventory" }));
     const r = await searchBuilds(e.space, e, { coarse: "sim", restarts: 1 });
@@ -224,9 +350,21 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
     for (const x of r.ranked) {
       const out = e.cleanBuild(x.genome);
       for (const m of out.mods)
-        if (m.code) expect(mods.some((i) => i.code === m.code && i.level === m.level && i.shiny === m.shiny)).toBe(true);
+        if (m.code)
+          expect(
+            mods.some(
+              (i) =>
+                i.code === m.code && i.level === m.level && i.shiny === m.shiny,
+            ),
+          ).toBe(true);
       for (const s of out.armor.slots)
-        if (s.id) expect(armor.some((i) => i.partId === s.id && i.tier === s.tier && i.star === s.star)).toBe(true);
+        if (s.id)
+          expect(
+            armor.some(
+              (i) =>
+                i.partId === s.id && i.tier === s.tier && i.star === s.star,
+            ),
+          ).toBe(true);
       // slots without an inventory item are empty: the current items are not used
       expect(out.mods.find((m) => m.slot === "weapon")!.code).toBeNull();
       expect(out.armor.slots.find((s) => s.slot === "shoes")!.id).toBeNull();
@@ -239,27 +377,58 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
       x.cradle.slots = ["5002", "5018", "5008", null, null, null, null, null];
     });
     const empty = build(SHOTGUN);
-    const off = await OptEngine.create(g, withCradle, settings({ cradle: false }));
-    const on = await OptEngine.create(g, withCradle, settings({ cradle: true }));
+    const off = await OptEngine.create(
+      g,
+      withCradle,
+      settings({ cradle: false }),
+    );
+    const on = await OptEngine.create(
+      g,
+      withCradle,
+      settings({ cradle: true }),
+    );
     const none = await OptEngine.create(g, empty, settings({ cradle: true }));
     expect(await score(off)).toBe(await score(none));
     expect(await score(on)).not.toBe(await score(none));
     // the build to take over keeps the user's cradle
-    expect(off.cleanBuild(off.currentGenome()).cradle).toEqual(withCradle.cradle);
+    expect(off.cleanBuild(off.currentGenome()).cradle).toEqual(
+      withCradle.cradle,
+    );
   });
 
   it("the assumptions off: an assumption gives nothing; on: its uptime, never a silent 100 %", async () => {
     const slot = g.mods!.byCode.get(FEROCIOUS_CHARGE)!.slot;
-    const b = build(PIONEER, (x) => (x.mods.find((m) => m.slot === slot)!.code = FEROCIOUS_CHARGE));
+    const b = build(
+      PIONEER,
+      (x) => (x.mods.find((m) => m.slot === slot)!.code = FEROCIOUS_CHARGE),
+    );
     const coreOff = build(PIONEER, (x) => {
       const m = x.mods.find((y) => y.slot === slot)!;
       m.code = FEROCIOUS_CHARGE;
       m.effects["core:0"] = { on: false, stacks: 0, uptime: 1 };
     });
-    const off = await score(await OptEngine.create(g, b, settings({ assumptions: false })));
-    expect(off).toBe(await score(await OptEngine.create(g, coreOff, settings({ assumptions: false }))));
-    const half = await score(await OptEngine.create(g, b, settings({ assumptions: true, assumedUptime: 0.5 })));
-    const full = await score(await OptEngine.create(g, b, settings({ assumptions: true, assumedUptime: 1 })));
+    const off = await score(
+      await OptEngine.create(g, b, settings({ assumptions: false })),
+    );
+    expect(off).toBe(
+      await score(
+        await OptEngine.create(g, coreOff, settings({ assumptions: false })),
+      ),
+    );
+    const half = await score(
+      await OptEngine.create(
+        g,
+        b,
+        settings({ assumptions: true, assumedUptime: 0.5 }),
+      ),
+    );
+    const full = await score(
+      await OptEngine.create(
+        g,
+        b,
+        settings({ assumptions: true, assumedUptime: 1 }),
+      ),
+    );
     expect(half).toBeGreaterThan(off);
     expect(full).toBeGreaterThan(half);
     // the user's own setting wins over the optimizer's uptime
@@ -268,7 +437,15 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
       m.code = FEROCIOUS_CHARGE;
       m.effects["core:0"] = { on: true, stacks: 1, uptime: 1 };
     });
-    expect(await score(await OptEngine.create(g, own, settings({ assumptions: true, assumedUptime: 0.5 })))).toBe(full);
+    expect(
+      await score(
+        await OptEngine.create(
+          g,
+          own,
+          settings({ assumptions: true, assumedUptime: 0.5 }),
+        ),
+      ),
+    ).toBe(full);
     // the details tell the score without the assumptions
     const e = await OptEngine.create(g, b, settings({ assumptions: true }));
     const d = await e.detail(e.currentGenome());
@@ -295,9 +472,19 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
     const b = build(FINALE, (x) => {
       x.loadout.melee = { ...x.loadout.melee, use: true, weaponId: LONG_AXE };
     });
-    const prep = await score(await OptEngine.create(g, b, settings({ mode: "burst", prep: true })));
-    const cold = await score(await OptEngine.create(g, b, settings({ mode: "burst", prep: false })));
-    const plain = await score(await OptEngine.create(g, build(FINALE), settings({ mode: "burst", prep: true })));
+    const prep = await score(
+      await OptEngine.create(g, b, settings({ mode: "burst", prep: true })),
+    );
+    const cold = await score(
+      await OptEngine.create(g, b, settings({ mode: "burst", prep: false })),
+    );
+    const plain = await score(
+      await OptEngine.create(
+        g,
+        build(FINALE),
+        settings({ mode: "burst", prep: true }),
+      ),
+    );
     // the Long Axe before the fight (Fortress Warfare, crit stacks) helps the first magazine
     expect(prep).toBeGreaterThan(cold * 1.01);
     // a cold start is the fight of the main weapon alone
@@ -305,19 +492,44 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
   });
 
   it("finds the brute-force optimum of a small space, deterministically", async () => {
-    const pick = (slot: string, n: number) => g.mods!.data.mods.filter((m) => m.slot === slot).slice(0, n);
+    const pick = (slot: string, n: number) =>
+      g.mods!.data.mods.filter((m) => m.slot === slot).slice(0, n);
     const inventory: InventoryItem[] = [
-      ...pick("mask", 4).map((m, i) => ({ id: `m${i}`, note: "", kind: "mod" as const, code: m.code, level: 17, shiny: false })),
-      ...pick("gloves", 3).map((m, i) => ({ id: `g${i}`, note: "", kind: "mod" as const, code: m.code, level: 17, shiny: false })),
+      ...pick("mask", 4).map((m, i) => ({
+        id: `m${i}`,
+        note: "",
+        kind: "mod" as const,
+        code: m.code,
+        level: 17,
+        shiny: false,
+      })),
+      ...pick("gloves", 3).map((m, i) => ({
+        id: `g${i}`,
+        note: "",
+        kind: "mod" as const,
+        code: m.code,
+        level: 17,
+        shiny: false,
+      })),
       ...["top", "bottoms"].flatMap((slot) =>
-        g.armor!.data.parts
-          .filter((p) => p.slot === slot)
+        g
+          .armor!.data.parts.filter((p) => p.slot === slot)
           .slice(0, 4)
-          .map((p, i) => ({ id: `${slot}${i}`, note: "", kind: "armor" as const, partId: p.id, tier: 5, star: 1 })),
+          .map((p, i) => ({
+            id: `${slot}${i}`,
+            note: "",
+            kind: "armor" as const,
+            partId: p.id,
+            tier: 5,
+            star: 1,
+          })),
       ),
     ];
     const b = build(FINALE);
-    const s = settings({ source: "inventory", pins: pinAllBut(["mask", "gloves"], ["top", "bottoms"]) });
+    const s = settings({
+      source: "inventory",
+      pins: pinAllBut(["mask", "gloves"], ["top", "bottoms"]),
+    });
     const e = await OptEngine.create(g, b, s, inventory);
     expect(e.space.genes.filter((x) => x.size > 1)).toHaveLength(4);
     // every build of the space at the final level
@@ -329,10 +541,20 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
     walk(0, []);
     const v = await e.score(all, "final");
     const best = Math.max(...v);
+    // the search (no complete rating of the small space) and the complete rating
     const rc = await rankCheck(e.space, e, { mode: s.mode });
-    const r1 = await searchBuilds(e.space, e, { coarse: rc.chosen });
-    const r2 = await searchBuilds(e.space, e, { coarse: rc.chosen });
+    const r1 = await searchBuilds(e.space, e, {
+      coarse: rc.chosen,
+      bruteForce: 0,
+    });
+    const r2 = await searchBuilds(e.space, e, {
+      coarse: rc.chosen,
+      bruteForce: 0,
+    });
     expect(r1.ranked[0].final).toBeCloseTo(best, 9);
     expect(r2.ranked).toEqual(r1.ranked);
+    const complete = await searchBuilds(e.space, e);
+    expect(complete.evaluated.final).toBe(192);
+    expect(complete.ranked[0].final).toBeCloseTo(best, 9);
   });
 });

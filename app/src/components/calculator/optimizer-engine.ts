@@ -5,7 +5,11 @@
  * each level, and the details of a result. It runs in the optimizer workers (opt.worker.ts); the
  * tests run it in Node. No Qwik code here.
  */
-import { defaultSetting, type AttrEffect, type EffectSetting } from "../../lib/buff-effects";
+import {
+  defaultSetting,
+  type AttrEffect,
+  type EffectSetting,
+} from "../../lib/buff-effects";
 import {
   cloneBuild,
   MAX_MOD_LEVEL,
@@ -19,15 +23,37 @@ import { activeFormula } from "../../lib/formula";
 import { calibratedWeapon } from "../../lib/calibration";
 import { modDetails, MOD_SLOTS, type ModSlot } from "../../lib/mods";
 import { ARMOR_SLOTS, type ArmorSlot } from "../../lib/armor";
-import type { OptGene, OptLevel, OptScorer, OptSettings, OptSpace, Genome } from "../../lib/optimizer";
-import { type SimSettings, type SourceSplit, type SwapPlan } from "../../lib/simulation";
+import type {
+  OptGene,
+  OptLevel,
+  OptScorer,
+  OptSettings,
+  OptSpace,
+  Genome,
+} from "../../lib/optimizer";
+import {
+  type SimSettings,
+  type SourceSplit,
+  type SwapPlan,
+} from "../../lib/simulation";
 import type { Weapon } from "../../lib/weapons";
 import { computeArmor } from "./armor-view";
-import { computeBuild, traitViewOf, type EffectiveValues, type GameContext, type TraitView } from "./build-calc";
+import {
+  computeBuild,
+  traitViewOf,
+  type EffectiveValues,
+  type GameContext,
+  type TraitView,
+} from "./build-calc";
 import { computeCradle } from "./cradle-view";
 import { allEffects, computeDeviation } from "./deviation-view";
 import { computeFood } from "./food-view";
-import { isModelEffect, slotBonuses, slotView, type SlotView } from "./mod-view";
+import {
+  isModelEffect,
+  slotBonuses,
+  slotView,
+  type SlotView,
+} from "./mod-view";
 import {
   loadoutPlan,
   runPlan,
@@ -73,10 +99,17 @@ export interface OptSpaceInfo extends OptSpace {
  * weapon (the cradle's "for shotguns"; an effect for another weapon counts 0 there).
  */
 const conditional = (e: AttrEffect): boolean =>
-  e.conditions.some((c) => c.id !== "weaponType") || e.duration > 0 || e.perStack !== 0 || !!e.course?.length;
+  e.conditions.some((c) => c.id !== "weaponType") ||
+  e.duration > 0 ||
+  e.perStack !== 0 ||
+  !!e.course?.length;
 
 /** The setting of a conditional effect under the rules of the optimizer (see OptSettings.assumptions). */
-function assumedSetting(e: AttrEffect, set: EffectSetting | undefined, s: OptSettings): EffectSetting {
+function assumedSetting(
+  e: AttrEffect,
+  set: EffectSetting | undefined,
+  s: OptSettings,
+): EffectSetting {
   const d = set ?? defaultSetting(e);
   // off: only what the simulation decides counts (an assumption gets 0; a simulated effect ignores the uptime)
   if (!s.assumptions) return { ...d, uptime: 0 };
@@ -90,7 +123,9 @@ function applyAssumptions(
   settings: Record<string, EffectSetting>,
   s: OptSettings,
 ) {
-  for (const x of effects) if (conditional(x.effect)) settings[x.key] = assumedSetting(x.effect, settings[x.key], s);
+  for (const x of effects)
+    if (conditional(x.effect))
+      settings[x.key] = assumedSetting(x.effect, settings[x.key], s);
 }
 
 const toPlanState = (p: SwapPlan): SwapPlanState => ({
@@ -108,7 +143,8 @@ const toPlanState = (p: SwapPlan): SwapPlanState => ({
 });
 
 /** Seconds of the short simulation (a third of the fight, at least 10 s). */
-export const shortDuration = (duration: number): number => Math.min(duration, Math.max(10, Math.round(duration / 3)));
+export const shortDuration = (duration: number): number =>
+  Math.min(duration, Math.max(10, Math.round(duration / 3)));
 
 /** What a rating of a build gives (the details of a result). */
 export interface OptDetail {
@@ -173,7 +209,8 @@ export class OptEngine implements OptScorer {
     settings: OptSettings,
     inventory: InventoryItem[] = [],
   ): Promise<OptEngine> {
-    if (!g.keywords || !g.mods || !g.armor) throw new Error("the game data has no keywords, mods or armor");
+    if (!g.keywords || !g.mods || !g.armor)
+      throw new Error("the game data has no keywords, mods or armor");
     const e = new OptEngine(g, base, settings);
     e.inventory = inventory;
     await e.setup(inventory);
@@ -190,13 +227,20 @@ export class OptEngine implements OptScorer {
     const calib = g.calibration?.data;
     this.w = calibratedWeapon(w0, calib, b.calib);
     const getTable = g.getTable!;
-    this.tv = await traitViewOf(this.w, g.keywords!, g.traitNames.get(this.w.id) ?? "", getTable);
+    this.tv = await traitViewOf(
+      this.w,
+      g.keywords!,
+      g.traitNames.get(this.w.id) ?? "",
+      getTable,
+    );
     const devCtx = g.deviation;
     this.sim = {
       keywords: g.keywords!,
       mods: g.mods,
       getTable,
-      deviationTraitBuff: devCtx ? (id) => devCtx.data.traitById.get(id)?.buffId ?? 0 : undefined,
+      deviationTraitBuff: devCtx
+        ? (id) => devCtx.data.traitById.get(id)?.buffId ?? 0
+        : undefined,
       program: this.program,
       lean: true,
     };
@@ -205,7 +249,10 @@ export class OptEngine implements OptScorer {
     this.lc = {
       weapons:
         sec0 && calib && b.loadout.secondary.calib?.print
-          ? new Map(g.weapons).set(sec0.id, calibratedWeapon(sec0, calib, b.loadout.secondary.calib))
+          ? new Map(g.weapons).set(
+              sec0.id,
+              calibratedWeapon(sec0, calib, b.loadout.secondary.calib),
+            )
           : g.weapons,
       melee: g.melee ?? new Map(),
       names: new Map([...g.weaponNames, ...(g.meleeNames ?? new Map())]),
@@ -216,23 +263,42 @@ export class OptEngine implements OptScorer {
     const fixed = cloneBuild(b);
     fixed.cradle.on = fixed.cradle.on && s.cradle;
     if (g.cradle && fixed.cradle.on)
-      for (const wt of new Set([this.w.weaponType, sec0?.weaponType ?? this.w.weaponType])) {
+      for (const wt of new Set([
+        this.w.weaponType,
+        sec0?.weaponType ?? this.w.weaponType,
+      ])) {
         const v = computeCradle(g.cradle, fixed.cradle, wt).view;
-        for (const slot of v.slots) if (slot) applyAssumptions(slot.effects, fixed.cradle.effects, s);
+        for (const slot of v.slots)
+          if (slot) applyAssumptions(slot.effects, fixed.cradle.effects, s);
       }
-    if (g.food) applyAssumptions(computeFood(g.food, fixed.food).view.slots.flatMap((x) => x.effects), fixed.food.effects, s);
-    if (devCtx) applyAssumptions(allEffects(computeDeviation(devCtx, fixed.deviation).view), fixed.deviation.effects, s);
+    if (g.food)
+      applyAssumptions(
+        computeFood(g.food, fixed.food).view.slots.flatMap((x) => x.effects),
+        fixed.food.effects,
+        s,
+      );
+    if (devCtx)
+      applyAssumptions(
+        allEffects(computeDeviation(devCtx, fixed.deviation).view),
+        fixed.deviation.effects,
+        s,
+      );
     this.free = fixed;
     this.fixed = fixed;
     this.space = await this.buildSpace(inventory);
     // the plan of the switches and the timings of the deviation skills of the current build: fixed
     // for the levels below "final" (each rating would search them again)
-    const r = await this.simulateBuild(this.buildOf(this.currentGenome(), "final"), "final");
+    const r = await this.simulateBuild(
+      this.buildOf(this.currentGenome(), "final"),
+      "final",
+    );
     const f = cloneBuild(fixed);
-    if (r.plan && f.loadout.plan.mode === "auto") f.loadout.plan = toPlanState(r.plan.plan);
+    if (r.plan && f.loadout.plan.mode === "auto")
+      f.loadout.plan = toPlanState(r.plan.plan);
     if (r.skillPlan)
       r.skillPlan.kinds.forEach((k, i) => {
-        if (f.deviation.skills[k].timing === "auto") f.deviation.skills[k].timing = r.skillPlan!.timings[i];
+        if (f.deviation.skills[k].timing === "auto")
+          f.deviation.skills[k].timing = r.skillPlan!.timings[i];
       });
     this.fixed = f;
   }
@@ -242,7 +308,9 @@ export class OptEngine implements OptScorer {
     return this.space.genes.map(() => -1);
   }
 
-  private viewOf(s: Pick<ModSlotState, "slot" | "code" | "level" | "shiny">): Promise<SlotView | null> {
+  private viewOf(
+    s: Pick<ModSlotState, "slot" | "code" | "level" | "shiny">,
+  ): Promise<SlotView | null> {
     const k = `${s.slot}|${s.code}|${s.level}|${s.shiny}`;
     let v = this.views.get(k);
     if (!v) {
@@ -269,22 +337,41 @@ export class OptEngine implements OptScorer {
       const cur = b.mods.find((m) => m.slot === slot)!;
       let list: OptModOption[];
       const pinned = s.pins.mods.includes(slot);
-      if (pinned) list = [{ code: cur.code, level: cur.level, shiny: cur.shiny }];
+      if (pinned)
+        list = [{ code: cur.code, level: cur.level, shiny: cur.shiny }];
       else if (inv) {
         list = inventory
-          .filter((x): x is Extract<InventoryItem, { kind: "mod" }> => x.kind === "mod")
+          .filter(
+            (x): x is Extract<InventoryItem, { kind: "mod" }> =>
+              x.kind === "mod",
+          )
           .filter((x) => mods.byCode.get(x.code)?.slot === slot)
-          .map((x) => ({ code: x.code, level: x.level, shiny: x.shiny, item: x.id }))
-          .sort((p, q) => q.level - p.level || Number(q.shiny) - Number(p.shiny) || Number(p.code) - Number(q.code));
+          .map((x) => ({
+            code: x.code,
+            level: x.level,
+            shiny: x.shiny,
+            item: x.id,
+          }))
+          .sort(
+            (p, q) =>
+              q.level - p.level ||
+              Number(q.shiny) - Number(p.shiny) ||
+              Number(p.code) - Number(q.code),
+          );
       } else {
         const level = Math.min(s.caps.modLevel, MAX_MOD_LEVEL);
         list = mods.data.mods
           .filter((m) => m.slot === slot)
-          .map((m) => ({ code: m.code, level, shiny: s.caps.shiny && !!m.shinyCode }));
+          .map((m) => ({
+            code: m.code,
+            level,
+            shiny: s.caps.shiny && !!m.shinyCode,
+          }));
       }
       before.push(list.length);
       if (!pinned) list = await this.prefilterMods(slot, list);
-      if (!list.length) list = [{ code: null, level: MAX_MOD_LEVEL, shiny: false }];
+      if (!list.length)
+        list = [{ code: null, level: MAX_MOD_LEVEL, shiny: false }];
       genes.push({ key: `mod:${slot}`, kind: "mod", slot, size: list.length });
       modOpts.push(list);
       // the current item stays a start unless only inventory items may be used
@@ -293,21 +380,48 @@ export class OptEngine implements OptScorer {
     for (const slot of ARMOR_SLOTS) {
       const cur = b.armor.slots.find((x) => x.slot === slot)!;
       let list: OptArmorOption[];
-      const setOf = (id: string | null) => (id ? (armor.partById.get(id)?.suit ?? 0) : 0);
+      const setOf = (id: string | null) =>
+        id ? (armor.partById.get(id)?.suit ?? 0) : 0;
       const pinned = s.pins.armor.includes(slot);
-      if (pinned) list = [{ id: cur.id, tier: cur.tier, star: cur.star, hide: cur.hide, set: setOf(cur.id) }];
+      if (pinned)
+        list = [
+          {
+            id: cur.id,
+            tier: cur.tier,
+            star: cur.star,
+            hide: cur.hide,
+            set: setOf(cur.id),
+          },
+        ];
       else if (inv) {
         list = inventory
-          .filter((x): x is Extract<InventoryItem, { kind: "armor" }> => x.kind === "armor")
+          .filter(
+            (x): x is Extract<InventoryItem, { kind: "armor" }> =>
+              x.kind === "armor",
+          )
           .filter((x) => armor.partById.get(x.partId)?.slot === slot)
-          .map((x) => ({ id: x.partId, tier: x.tier, star: x.star, hide: x.hide ?? null, set: setOf(x.partId), item: x.id }))
-          .sort((p, q) => q.tier - p.tier || q.star - p.star || Number(p.id) - Number(q.id));
+          .map((x) => ({
+            id: x.partId,
+            tier: x.tier,
+            star: x.star,
+            hide: x.hide ?? null,
+            set: setOf(x.partId),
+            item: x.id,
+          }))
+          .sort(
+            (p, q) =>
+              q.tier - p.tier || q.star - p.star || Number(p.id) - Number(q.id),
+          );
       } else {
         list = armor.parts
           .filter((p) => p.slot === slot)
           .map((p) => {
-            const tiers = p.tiers.map((t) => t.tier).filter((t) => t <= s.caps.armorTier);
-            const stars = p.stars.map((t) => t.star).filter((t) => t <= s.caps.armorStar);
+            const tiers = p.tiers
+              .map((t) => t.tier)
+              .filter((t) => t <= s.caps.armorTier);
+            const stars = p.stars
+              .map((t) => t.star)
+              .filter((t) => t <= s.caps.armorStar);
             return {
               id: p.id,
               tier: tiers.length ? Math.max(...tiers) : p.tiers[0].tier,
@@ -320,7 +434,8 @@ export class OptEngine implements OptScorer {
       }
       before.push(list.length);
       if (!pinned) list = this.prefilterArmor(list);
-      if (!list.length) list = [{ id: null, tier: 5, star: 1, hide: null, set: 0 }];
+      if (!list.length)
+        list = [{ id: null, tier: 5, star: 1, hide: null, set: 0 }];
       genes.push({
         key: `armor:${slot}`,
         kind: "armor",
@@ -334,7 +449,16 @@ export class OptEngine implements OptScorer {
         pinned
           ? 0
           : inv
-            ? Math.max(0, list.findIndex((x) => x.id === cur.id && x.tier === cur.tier && x.star === cur.star && x.hide === cur.hide))
+            ? Math.max(
+                0,
+                list.findIndex(
+                  (x) =>
+                    x.id === cur.id &&
+                    x.tier === cur.tier &&
+                    x.star === cur.star &&
+                    x.hide === cur.hide,
+                ),
+              )
             : -1,
       );
     }
@@ -342,7 +466,10 @@ export class OptEngine implements OptScorer {
   }
 
   private indexOfMod(list: OptModOption[], cur: ModSlotState): number {
-    const i = list.findIndex((x) => x.code === cur.code && x.level === cur.level && x.shiny === cur.shiny);
+    const i = list.findIndex(
+      (x) =>
+        x.code === cur.code && x.level === cur.level && x.shiny === cur.shiny,
+    );
     return Math.max(0, i);
   }
 
@@ -355,15 +482,31 @@ export class OptEngine implements OptScorer {
    *    damage: an assumption, see docs/research.md). Everything with a buff stays as it is: its
    *    tree can work through triggers.
    */
-  private async prefilterMods(slot: ModSlot, list: OptModOption[]): Promise<OptModOption[]> {
+  private async prefilterMods(
+    slot: ModSlot,
+    list: OptModOption[],
+  ): Promise<OptModOption[]> {
     const rows = await Promise.all(
       list.map(async (o) => {
-        const v = o.code ? await this.viewOf({ slot, code: o.code, level: o.level, shiny: o.shiny }) : null;
+        const v = o.code
+          ? await this.viewOf({
+              slot,
+              code: o.code,
+              level: o.level,
+              shiny: o.shiny,
+            })
+          : null;
         const mod = o.code ? this.g.mods!.byCode.get(o.code) : undefined;
-        const d = mod ? modDetails(this.g.mods!.data, mod, o.level, o.shiny) : null;
+        const d = mod
+          ? modDetails(this.g.mods!.data, mod, o.level, o.shiny)
+          : null;
         const buffs = d
           ? [d.core, ...d.subs, d.shiny]
-              .map((e, i) => (e?.buffId && !e.attrs.length ? `${i}:${e.buffId}:${e.level}` : ""))
+              .map((e, i) =>
+                e?.buffId && !e.attrs.length
+                  ? `${i}:${e.buffId}:${e.level}`
+                  : "",
+              )
               .filter(Boolean)
           : [];
         const attrs = new Map<string, number>();
@@ -372,8 +515,15 @@ export class OptEngine implements OptScorer {
           for (const x of e.effects) {
             if (isModelEffect(x)) model = true;
             // effects with a condition belong to their buff (in the key); the rest are static values
-            if (!conditional(x)) attrs.set(`${x.attr}|${x.target}`, (attrs.get(`${x.attr}|${x.target}`) ?? 0) + x.value);
-            else buffs.push(`c:${e.key}:${x.attr}:${x.value}:${x.perStack}:${x.maxStacks}:${x.duration}`);
+            if (!conditional(x))
+              attrs.set(
+                `${x.attr}|${x.target}`,
+                (attrs.get(`${x.attr}|${x.target}`) ?? 0) + x.value,
+              );
+            else
+              buffs.push(
+                `c:${e.key}:${x.attr}:${x.value}:${x.perStack}:${x.maxStacks}:${x.duration}`,
+              );
           }
         const inert = !model && !buffs.length;
         return { o, key: buffs.sort().join("|"), attrs, inert };
@@ -393,12 +543,16 @@ export class OptEngine implements OptScorer {
     const dominated = (a: (typeof rows)[number], b: (typeof rows)[number]) => {
       // a is dominated by b: the same buffs, every attribute of a at most b's
       if (a.key !== b.key) return false;
-      for (const [k, v] of a.attrs) if ((b.attrs.get(k) ?? 0) < v - 1e-12) return false;
+      for (const [k, v] of a.attrs)
+        if ((b.attrs.get(k) ?? 0) < v - 1e-12) return false;
       return true;
     };
-    const kept = out.filter((a, i) =>
-      // equal ones: the first stays
-      !out.some((b, j) => j !== i && dominated(a, b) && (!dominated(b, a) || j < i)),
+    const kept = out.filter(
+      (a, i) =>
+        // equal ones: the first stays
+        !out.some(
+          (b, j) => j !== i && dominated(a, b) && (!dominated(b, a) || j < i),
+        ),
     );
     return kept.map((r) => r.o);
   }
@@ -408,19 +562,31 @@ export class OptEngine implements OptScorer {
     const data = this.g.armor!.data;
     const rows = list.map((o) => {
       const p = o.id ? data.partById.get(o.id) : undefined;
-      const tier = p?.tiers.find((t) => t.tier === o.tier) ?? p?.tiers[p.tiers.length - 1];
+      const tier =
+        p?.tiers.find((t) => t.tier === o.tier) ?? p?.tiers[p.tiers.length - 1];
       const star = p?.stars.find((t) => t.star === o.star) ?? p?.stars[0];
       const stats = new Map<string, number>();
-      for (const st of tier?.stats ?? []) stats.set(st.affix, st.value * (star?.ratios[st.affix] ?? 1));
-      return { o, key: `${o.set}|${p?.skill?.code ?? ""}|${o.hide ?? ""}|${o.set ? "" : (o.id ?? "")}`, stats };
+      for (const st of tier?.stats ?? [])
+        stats.set(st.affix, st.value * (star?.ratios[st.affix] ?? 1));
+      return {
+        o,
+        key: `${o.set}|${p?.skill?.code ?? ""}|${o.hide ?? ""}|${o.set ? "" : (o.id ?? "")}`,
+        stats,
+      };
     });
     const dominated = (a: (typeof rows)[number], b: (typeof rows)[number]) => {
       if (a.key !== b.key) return false;
-      for (const [k, v] of a.stats) if ((b.stats.get(k) ?? 0) < v - 1e-9) return false;
+      for (const [k, v] of a.stats)
+        if ((b.stats.get(k) ?? 0) < v - 1e-9) return false;
       return true;
     };
     return rows
-      .filter((a, i) => !rows.some((b, j) => j !== i && dominated(a, b) && (!dominated(b, a) || j < i)))
+      .filter(
+        (a, i) =>
+          !rows.some(
+            (b, j) => j !== i && dominated(a, b) && (!dominated(b, a) || j < i),
+          ),
+      )
       .map((r) => r.o);
   }
 
@@ -432,10 +598,18 @@ export class OptEngine implements OptScorer {
    * switches; else the plan of the current build. Rules applied (cradle, assumptions).
    */
   buildOf(genome: Genome, level: OptLevel, rules = true): BuildData {
-    const src = rules ? (level === "final" ? this.free : this.fixed) : this.base;
+    const src = rules
+      ? level === "final"
+        ? this.free
+        : this.fixed
+      : this.base;
     const b: BuildData = {
       ...src,
-      mods: src.mods.map((m) => ({ ...m, effects: { ...m.effects }, custom: [...m.custom] })),
+      mods: src.mods.map((m) => ({
+        ...m,
+        effects: { ...m.effects },
+        custom: [...m.custom],
+      })),
       armor: {
         slots: src.armor.slots.map((x) => ({ ...x })),
         effects: { ...src.armor.effects },
@@ -448,7 +622,8 @@ export class OptEngine implements OptScorer {
       if (gene.kind === "mod") {
         const o = this.space.mods[i][k];
         const m = b.mods.find((x) => x.slot === gene.slot)!;
-        if (m.code === o.code && m.level === o.level && m.shiny === o.shiny) return;
+        if (m.code === o.code && m.level === o.level && m.shiny === o.shiny)
+          return;
         if (m.code !== o.code) {
           m.effects = {};
           m.custom = [];
@@ -458,7 +633,9 @@ export class OptEngine implements OptScorer {
         m.shiny = o.shiny;
       } else {
         const o = this.space.armor[i - MOD_SLOTS.length][k];
-        const x = b.armor.slots.find((y) => y.slot === gene.slot)! as ArmorSlotState;
+        const x = b.armor.slots.find(
+          (y) => y.slot === gene.slot,
+        )! as ArmorSlotState;
         if (x.id !== o.id) dropKeys(b.armor, `part:${x.slot}`);
         if (x.hide !== o.hide) dropKeys(b.armor, `hide:${x.slot}`);
         x.id = o.id;
@@ -471,13 +648,22 @@ export class OptEngine implements OptScorer {
   }
 
   /** The views of the mods of a build and the rules on their settings (in place). */
-  private async modsOf(b: BuildData, rules: boolean): Promise<(SlotView | null)[]> {
-    const views = await Promise.all(b.mods.map((m) => (m.code ? this.viewOf(m) : Promise.resolve(null))));
+  private async modsOf(
+    b: BuildData,
+    rules: boolean,
+  ): Promise<(SlotView | null)[]> {
+    const views = await Promise.all(
+      b.mods.map((m) => (m.code ? this.viewOf(m) : Promise.resolve(null))),
+    );
     if (rules)
       views.forEach((v, i) => {
         if (v)
           applyAssumptions(
-            v.entries.flatMap((e) => e.effects.filter(isModelEffect).map((x) => ({ key: x.key, effect: x }))),
+            v.entries.flatMap((e) =>
+              e.effects
+                .filter(isModelEffect)
+                .map((x) => ({ key: x.key, effect: x })),
+            ),
             b.mods[i].effects,
             this.settings,
           );
@@ -491,7 +677,10 @@ export class OptEngine implements OptScorer {
     if (!rules) return first;
     const v = first.view;
     const list = [
-      ...v.parts.flatMap((p) => [...(p?.skill?.effects ?? []), ...(p?.hide?.effects ?? [])]),
+      ...v.parts.flatMap((p) => [
+        ...(p?.skill?.effects ?? []),
+        ...(p?.hide?.effects ?? []),
+      ]),
       ...v.sets.flatMap((x) => x.bonuses.flatMap((y) => y.effects)),
       ...v.hideSets.flatMap((x) => x.effects),
     ];
@@ -505,14 +694,31 @@ export class OptEngine implements OptScorer {
     const views = await this.modsOf(b, true);
     const armor = this.armorOf(b, true);
     const cradleCtx = g.cradle;
-    const cradle = cradleCtx ? computeCradle(cradleCtx, b.cradle, this.w.weaponType) : null;
+    const cradle = cradleCtx
+      ? computeCradle(cradleCtx, b.cradle, this.w.weaponType)
+      : null;
     const lc: LoadoutContext = {
       ...this.lc,
-      cradleFor: cradleCtx ? (wt) => computeCradle(cradleCtx, b.cradle, wt) : undefined,
+      cradleFor: cradleCtx
+        ? (wt) => computeCradle(cradleCtx, b.cradle, wt)
+        : undefined,
     };
-    const deviation = g.deviation ? computeDeviation(g.deviation, b.deviation) : null;
+    const deviation = g.deviation
+      ? computeDeviation(g.deviation, b.deviation)
+      : null;
     const food = g.food ? computeFood(g.food, b.food) : null;
-    const plan = await loadoutPlan(this.sim, this.w, b, this.tv, views, armor, cradle, lc, deviation, food);
+    const plan = await loadoutPlan(
+      this.sim,
+      this.w,
+      b,
+      this.tv,
+      views,
+      armor,
+      cradle,
+      lc,
+      deviation,
+      food,
+    );
     return runPlan(plan, this.settingsOf(b, level));
   }
 
@@ -533,7 +739,9 @@ export class OptEngine implements OptScorer {
     const g = this.g;
     const views = await this.modsOf(b, true);
     const armor = this.armorOf(b, true).result;
-    const cradle = g.cradle ? computeCradle(g.cradle, b.cradle, this.w.weaponType) : null;
+    const cradle = g.cradle
+      ? computeCradle(g.cradle, b.cradle, this.w.weaponType)
+      : null;
     const dev = g.deviation ? computeDeviation(g.deviation, b.deviation) : null;
     const food = g.food ? computeFood(g.food, b.food) : null;
     const ws = simSettingsOf(b).weakspotRate;
@@ -552,7 +760,13 @@ export class OptEngine implements OptScorer {
       dev?.result ?? null,
     );
     const r = numbers.r;
-    return { numbers, score: this.settings.mode === "burst" ? r.totalBurstDps * r.magazineTime : r.totalSustainedDps };
+    return {
+      numbers,
+      score:
+        this.settings.mode === "burst"
+          ? r.totalBurstDps * r.magazineTime
+          : r.totalSustainedDps,
+    };
   }
 
   private async scoreOne(genome: Genome, level: OptLevel): Promise<number> {
@@ -574,11 +788,17 @@ export class OptEngine implements OptScorer {
     const r = await this.simulateBuild(b, "final");
     const fast = await this.fastOf(this.buildOf(genome, "final"));
     let assumed = 0;
-    for (const k in r.effectInfo) if (r.effectInfo[k].mode === "assumed") assumed++;
+    for (const k in r.effectInfo)
+      if (r.effectInfo[k].mode === "assumed") assumed++;
     let scoreNoAssumptions: number | null = null;
     if (this.settings.assumptions) {
       // the same options (the prefilter does not depend on the assumptions): the same genome
-      this.off ??= OptEngine.create(this.g, this.base, { ...this.settings, assumptions: false }, this.inventory);
+      this.off ??= OptEngine.create(
+        this.g,
+        this.base,
+        { ...this.settings, assumptions: false },
+        this.inventory,
+      );
       scoreNoAssumptions = (await (await this.off).score([genome], "final"))[0];
     }
     return {
@@ -601,7 +821,8 @@ export class OptEngine implements OptScorer {
 }
 
 function dropKeys(armor: BuildData["armor"], prefix: string) {
-  for (const k of Object.keys(armor.effects)) if (k.startsWith(prefix + ":")) delete armor.effects[k];
+  for (const k of Object.keys(armor.effects))
+    if (k.startsWith(prefix + ":")) delete armor.effects[k];
   delete armor.custom[prefix];
 }
 

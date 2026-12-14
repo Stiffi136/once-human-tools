@@ -277,6 +277,8 @@ export interface SearchOptions {
   passes?: number;
   /** Polish the best build with the final level (default true). */
   polish?: boolean;
+  /** Spaces up to this many builds are rated completely at the final level (default BRUTE_FORCE_LIMIT). */
+  bruteForce?: number;
 }
 
 export interface RankedGenome {
@@ -380,6 +382,19 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
   const start = enforceSetRule(space, [...space.start], rule);
   if (!start) throw new Error("set-rule");
   let pairSets = sets;
+
+  // a small space (pins, a small inventory): every build at the final level, the exact optimum
+  const every = allGenomes(space, opts.bruteForce ?? BRUTE_FORCE_LIMIT);
+  if (every) {
+    phase = "final";
+    const ok = every.filter((g) => meetsSetRule(space, g, rule));
+    if (!ok.some((g) => genomeKey(g) === genomeKey(start))) ok.push(start);
+    for (let i = 0; i < ok.length; i += 64) {
+      if (i > 0 && out()) break;
+      await rateFinal(ok.slice(i, i + 64));
+    }
+    return finish(null);
+  }
   try {
     // ---- 1. starts
     phase = "seeds";
@@ -542,20 +557,43 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
     }
   }
 
-  // builds with the same score are variants of one result (the same set pieces in other slots …)
-  const rankedList: RankedGenome[] = [];
-  for (const x of [...finals.values()].sort(
-    (a, b) => b.v - a.v || (genomeKey(a.genome) < genomeKey(b.genome) ? -1 : 1),
-  )) {
-    const same = rankedList.find((r) => Math.abs(r.final - x.v) <= Math.abs(x.v) * 1e-9);
-    if (same) {
-      same.variants++;
-      continue;
+  return finish(finalRho);
+
+  function finish(rho: number | null): SearchResult {
+    // builds with the same score are variants of one result (the same set pieces in other slots …)
+    const rankedList: RankedGenome[] = [];
+    for (const x of [...finals.values()].sort(
+      (a, b) => b.v - a.v || (genomeKey(a.genome) < genomeKey(b.genome) ? -1 : 1),
+    )) {
+      const same = rankedList.find((r) => Math.abs(r.final - x.v) <= Math.abs(x.v) * 1e-9);
+      if (same) {
+        same.variants++;
+        continue;
+      }
+      if (rankedList.length >= Math.max(1, opts.top ?? 5)) continue;
+      rankedList.push({ genome: x.genome, final: x.v, coarse: memo.get(genomeKey(x.genome))?.v ?? NaN, variants: 0 });
     }
-    if (rankedList.length >= Math.max(1, opts.top ?? 5)) continue;
-    rankedList.push({ genome: x.genome, final: x.v, coarse: memo.get(genomeKey(x.genome))?.v ?? NaN, variants: 0 });
+    return { ranked: rankedList, evaluated, ended, finalRho: rho, elapsedMs: now() - t0 };
   }
-  return { ranked: rankedList, evaluated, ended, finalRho, elapsedMs: now() - t0 };
+}
+
+/** Spaces with at most this many builds are rated completely at the final level. */
+export const BRUTE_FORCE_LIMIT = 256;
+
+/** Every genome of a space, or null when there are more than `limit`. */
+export function allGenomes(space: OptSpace, limit: number): Genome[] | null {
+  let n = 1;
+  for (const g of space.genes) {
+    n *= Math.max(1, g.size);
+    if (n > limit) return null;
+  }
+  const out: Genome[] = [];
+  const walk = (i: number, cur: Genome) => {
+    if (i === space.genes.length) return void out.push(cur);
+    for (let o = 0; o < Math.max(1, space.genes[i].size); o++) walk(i + 1, [...cur, o]);
+  };
+  walk(0, []);
+  return out;
 }
 
 /**
@@ -613,7 +651,8 @@ export async function rankCheck(
     groups.push(pick.slice(0, per));
   }
   const sample = groups.flat();
-  if (!sample.length) return { samples: 0, fast: 1, fastMin: 1, short: null, shortMin: null, chosen: "fast", ms: now() - t0 };
+  // nothing to compare (a small space): the simulation itself
+  if (!sample.length) return { samples: 0, fast: 1, fastMin: 1, short: null, shortMin: null, chosen: "sim", ms: now() - t0 };
   const rhoOf = (a: number[], b: number[]) => {
     const list: number[] = [];
     let at = 0;
