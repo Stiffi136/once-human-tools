@@ -1,8 +1,11 @@
 /**
  * The combat scenario of the build (lib/scenario.ts): the player's HP and shield, the time in the
- * air, the height above the target and the hits from behind. One value per quantity: the calculator and the
- * build optimizer count every effect that depends on one of them with this value, so effects for
- * low and for full HP never count at the same time.
+ * air, the height above the target, the hits from behind and the distance to the target. One value
+ * per quantity: the calculator and the build optimizer count every effect that depends on one of
+ * them with this value, so effects for low and for full HP never count at the same time.
+ *
+ * ScenarioEditor (the inputs) is shared: the calculator's section and the optimizer dialog (a
+ * scenario of its own for the search) use it.
  */
 import { $, component$, type Signal } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
@@ -10,6 +13,7 @@ import { LuRotateCcw } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import {
   DEFAULT_SCENARIO_STATE,
+  isAutoDistance,
   SCENARIO_FIELDS,
   type ScenarioState,
 } from "../../lib/scenario";
@@ -27,6 +31,34 @@ export interface ScenarioPanelProps {
   scenario: ScenarioState;
   /** The last simulation: how many effects the scenario decides and how many assumptions are left. */
   sim?: Signal<SimView | null>;
+  /** The automatic distance of the build's guns (an empty distance field), in m. */
+  autoDistance: Signal<number>;
+}
+
+export interface ScenarioEditorProps {
+  /** The scenario to edit (a store: the inputs change it). */
+  scenario: ScenarioState;
+  /** The automatic distance of the build's guns (an empty distance field), in m. */
+  autoDistance: Signal<number>;
+  /** Prefix of the input ids (unique on the page: the calculator and the optimizer dialog). */
+  idPrefix: string;
+  /** Columns of the grid (the dialog has room for three). */
+  columns?: 2 | 3;
+}
+
+/** Set every value of a scenario to the default. */
+export function resetScenario(sc: ScenarioState): void {
+  for (const k of SCENARIO_FIELDS) sc[k] = DEFAULT_SCENARIO_STATE[k];
+}
+
+/** Copy the values of one scenario into another (stores stay the same objects). */
+export function copyScenario(to: ScenarioState, from: ScenarioState): void {
+  for (const k of SCENARIO_FIELDS) to[k] = from[k];
+}
+
+/** Do two scenarios have the same inputs? */
+export function sameScenario(a: ScenarioState, b: ScenarioState): boolean {
+  return SCENARIO_FIELDS.every((k) => a[k] === b[k]);
 }
 
 /** Counts of the effect modes of a simulation (null before the first run). */
@@ -56,10 +88,13 @@ function ScenarioField(p: {
   max: number;
   step: number;
   decides: string;
+  /** Value of an empty field (the automatic distance): the slider's position and the placeholder. */
+  auto?: string;
 }) {
   const value = p.scenario[p.field];
   const changed = value !== DEFAULT_SCENARIO_STATE[p.field];
   const hintText = String(p.hint);
+  const shown = p.auto !== undefined && !value.trim() ? p.auto : value;
   return (
     <div class="flex min-w-0 flex-col gap-1">
       <div class="flex h-4 items-center gap-1.5">
@@ -76,7 +111,7 @@ function ScenarioField(p: {
           min={p.min}
           max={p.max}
           step={p.step}
-          value={Number.parseFloat(value.replace(",", ".")) || 0}
+          value={Number.parseFloat(shown.replace(",", ".")) || 0}
           class="accent-primary h-1 min-w-0 flex-1 cursor-pointer"
           onInput$={(_, el) => (p.scenario[p.field] = el.value)}
         />
@@ -89,6 +124,7 @@ function ScenarioField(p: {
             min={p.min}
             max={p.max}
             data-scenario={p.field}
+            placeholder={p.auto}
             class={cn(
               fieldClass,
               "h-8 w-full pr-7 text-right tabular-nums",
@@ -109,14 +145,133 @@ function ScenarioField(p: {
   );
 }
 
+/** The inputs of a scenario (shared: the calculator's section and the optimizer dialog). */
+export const ScenarioEditor = component$<ScenarioEditorProps>((props) => {
+  const t = inlineTranslate();
+  const fn = useFormatNumber();
+  const sc = props.scenario;
+  const pre = props.idPrefix;
+  const auto = isAutoDistance(sc);
+  const autoText = fn(props.autoDistance.value, { maximumFractionDigits: 1 });
+  return (
+    <div
+      class={cn(
+        "grid gap-x-4 gap-y-3",
+        props.columns === 3 ? "grid-cols-3" : "grid-cols-2",
+      )}
+    >
+      <ScenarioField
+        id={`${pre}-hp`}
+        label={t("calc.scenario.playerHp@@Your HP")}
+        unit="%"
+        hint={t(
+          "calc.scenario.playerHpHint@@Your HP in % of the maximum, the same for the whole fight. It decides every condition on your own HP: thresholds (“HP above 90 %”, “HP below 30 %”) and effects that grow with lost HP (“the lower your HP …”). The simulation does not change it: healing and HP costs of effects are not followed.",
+        )}
+        scenario={sc}
+        field="playerHp"
+        min={0}
+        max={100}
+        step={5}
+        decides={t(
+          "calc.scenario.playerHpDecides@@HP thresholds, Lunar, Rush Hour …",
+        )}
+      />
+      <ScenarioField
+        id={`${pre}-air`}
+        label={t("calc.scenario.airborne@@Time in the air")}
+        unit="%"
+        hint={t(
+          "calc.scenario.airborneHint@@Share of the fight in which you shoot while airborne (jumping, falling, gliding). Effects “while airborne” count with this share; at 0 % effects after a jump do not count either.",
+        )}
+        scenario={sc}
+        field="airborne"
+        min={0}
+        max={100}
+        step={5}
+        decides={t(
+          "calc.scenario.airborneDecides@@Aero, airborne effects of sets, hides and the cradle",
+        )}
+      />
+      <ScenarioField
+        id={`${pre}-height`}
+        label={t("calc.scenario.height@@Height above the target")}
+        unit="m"
+        hint={t(
+          "calc.scenario.heightHint@@How many metres you stand above the target. The Downstar sub-attributes add DMG against enemies standing lower, per metre up to their cap (5 m). 0 m: on the same level, only their base value counts.",
+        )}
+        scenario={sc}
+        field="height"
+        min={0}
+        max={10}
+        step={0.5}
+        decides={t(
+          "calc.scenario.heightDecides@@Downstar: up to the cap of 5 m",
+        )}
+      />
+      <ScenarioField
+        id={`${pre}-behind`}
+        label={t("calc.scenario.behind@@Hits from behind")}
+        unit="%"
+        hint={t(
+          "calc.scenario.behindHint@@Share of your hits that come from behind the target. Effects “when attacking from behind” count with this share.",
+        )}
+        scenario={sc}
+        field="behind"
+        min={0}
+        max={100}
+        step={5}
+        decides={t("calc.scenario.behindDecides@@Mirror")}
+      />
+      <ScenarioField
+        id={`${pre}-shield`}
+        label={t("calc.scenario.shield@@Your shield")}
+        unit="%"
+        hint={t(
+          "calc.scenario.shieldHint@@Your shield in % of your max HP, the same for the whole fight (0: no shield). It decides every condition on your own shield: “while you have a shield”, thresholds (“Shield above 30 % of Max HP”) and effects that grow with the shield (Crescent: a level per 4 %, the full bonus at 40 %). Effects that create a shield do not change it: set the value that you keep in the fight.",
+        )}
+        scenario={sc}
+        field="shield"
+        min={0}
+        max={100}
+        step={5}
+        decides={t(
+          "calc.scenario.shieldDecides@@Crescent, effects “while you have a shield”",
+        )}
+      />
+      <ScenarioField
+        id={`${pre}-distance`}
+        label={t("calc.scenario.distance@@Distance to the target")}
+        unit="m"
+        hint={t(
+          "calc.scenario.distanceHint@@How far the target is, the same for the whole fight. It decides the falloff of your guns and every effect that depends on the distance: Wild (more DMG close up, less beyond 5 m), Distant Strike (beyond 20 m), “no enemy within 7 m” (Secluded Strike: the target is the enemy), Precision Load (beyond 50 m). Empty: automatic, the farthest distance at which your guns deal full damage. Kills keep their own distance (the ice cube of the melee kill lies at your feet).",
+        )}
+        scenario={sc}
+        field="distance"
+        min={0}
+        max={100}
+        step={1}
+        auto={autoText}
+        decides={
+          auto
+            ? t(
+                "calc.scenario.distanceAuto@@Automatic: {{m}} m, the full-damage range of your guns. Falloff, Wild, Distant Strike, Secluded Strike, Precision Load",
+                { m: autoText },
+              )
+            : t(
+                "calc.scenario.distanceDecides@@Falloff, Wild, Distant Strike, Secluded Strike, Precision Load",
+              )
+        }
+      />
+    </div>
+  );
+});
+
 export const ScenarioPanel = component$<ScenarioPanelProps>((props) => {
   const t = inlineTranslate();
   const fn = useFormatNumber();
   const sc = props.scenario;
   const counts = modeCounts(props.sim?.value);
-  const reset = $(() => {
-    for (const k of SCENARIO_FIELDS) sc[k] = DEFAULT_SCENARIO_STATE[k];
-  });
+  const reset = $(() => resetScenario(sc));
   const decided = counts ? fn(counts.scenario) : "";
   const left = counts ? fn(counts.assumed) : "";
 
@@ -151,89 +306,14 @@ export const ScenarioPanel = component$<ScenarioPanelProps>((props) => {
             {t("calc.reset@@Reset")}
           </Button>
         </div>
-        <div class="grid grid-cols-2 gap-x-4 gap-y-3">
-          <ScenarioField
-            id="sc-hp"
-            label={t("calc.scenario.playerHp@@Your HP")}
-            unit="%"
-            hint={t(
-              "calc.scenario.playerHpHint@@Your HP in % of the maximum, the same for the whole fight. It decides every condition on your own HP: thresholds (“HP above 90 %”, “HP below 30 %”) and effects that grow with lost HP (“the lower your HP …”). The simulation does not change it: healing and HP costs of effects are not followed.",
-            )}
-            scenario={sc}
-            field="playerHp"
-            min={0}
-            max={100}
-            step={5}
-            decides={t(
-              "calc.scenario.playerHpDecides@@HP thresholds, Lunar, Rush Hour …",
-            )}
-          />
-          <ScenarioField
-            id="sc-air"
-            label={t("calc.scenario.airborne@@Time in the air")}
-            unit="%"
-            hint={t(
-              "calc.scenario.airborneHint@@Share of the fight in which you shoot while airborne (jumping, falling, gliding). Effects “while airborne” count with this share; at 0 % effects after a jump do not count either.",
-            )}
-            scenario={sc}
-            field="airborne"
-            min={0}
-            max={100}
-            step={5}
-            decides={t(
-              "calc.scenario.airborneDecides@@Aero, airborne effects of sets, hides and the cradle",
-            )}
-          />
-          <ScenarioField
-            id="sc-height"
-            label={t("calc.scenario.height@@Height above the target")}
-            unit="m"
-            hint={t(
-              "calc.scenario.heightHint@@How many metres you stand above the target. The Downstar sub-attributes add DMG against enemies standing lower, per metre up to their cap (5 m). 0 m: on the same level, only their base value counts.",
-            )}
-            scenario={sc}
-            field="height"
-            min={0}
-            max={10}
-            step={0.5}
-            decides={t(
-              "calc.scenario.heightDecides@@Downstar: up to the cap of 5 m",
-            )}
-          />
-          <ScenarioField
-            id="sc-behind"
-            label={t("calc.scenario.behind@@Hits from behind")}
-            unit="%"
-            hint={t(
-              "calc.scenario.behindHint@@Share of your hits that come from behind the target. Effects “when attacking from behind” count with this share.",
-            )}
-            scenario={sc}
-            field="behind"
-            min={0}
-            max={100}
-            step={5}
-            decides={t("calc.scenario.behindDecides@@Mirror")}
-          />
-          <ScenarioField
-            id="sc-shield"
-            label={t("calc.scenario.shield@@Your shield")}
-            unit="%"
-            hint={t(
-              "calc.scenario.shieldHint@@Your shield in % of your max HP, the same for the whole fight (0: no shield). It decides every condition on your own shield: “while you have a shield”, thresholds (“Shield above 30 % of Max HP”) and effects that grow with the shield (Crescent: a level per 4 %, the full bonus at 40 %). Effects that create a shield do not change it: set the value that you keep in the fight.",
-            )}
-            scenario={sc}
-            field="shield"
-            min={0}
-            max={100}
-            step={5}
-            decides={t(
-              "calc.scenario.shieldDecides@@Crescent, effects “while you have a shield”",
-            )}
-          />
-        </div>
+        <ScenarioEditor
+          scenario={sc}
+          autoDistance={props.autoDistance}
+          idPrefix="sc"
+        />
         <p class="text-muted-foreground text-[11px] leading-snug text-pretty">
           {t(
-            "calc.scenario.rest2@@Not part of the scenario (they stay assumptions with their uptime): kills, stamina, sanity, enemies nearby, the target's HP and shield, weather and time of day. Fortune's Favor needs no setting: it caps your Weakspot DMG at 0 %.",
+            "calc.scenario.rest3@@Not part of the scenario (they stay assumptions with their uptime): kills, stamina, sanity, more enemies than the target, the target's HP and shield, weather and time of day. Fortune's Favor needs no setting: it caps your Weakspot DMG at 0 %.",
           )}
         </p>
       </Section>

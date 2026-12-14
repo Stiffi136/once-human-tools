@@ -87,10 +87,12 @@ export interface ArmorPanelProps {
   labels?: Record<string, string>;
   /** The last simulation: how each effect is counted (simulated or an assumption) and its activity. */
   sim?: Signal<SimView | null>;
+  /** The automatic distance of the build's guns (the scenario's distance is empty), in m. */
+  autoDistance?: Signal<number>;
 }
 
 export const ArmorPanel = component$<ArmorPanelProps>(
-  ({ ctx, status, build, inventory, result, labels, sim }) => {
+  ({ ctx, status, build, inventory, result, labels, sim, autoDistance }) => {
     const t = inlineTranslate();
     // text helpers: the inline plugin wants params as `key: variable` pairs
     const piecesText = (n: number, m: number) =>
@@ -112,7 +114,13 @@ export const ArmorPanel = component$<ArmorPanelProps>(
 
     const view = useComputed$(() => {
       const c = ctx.value;
-      return c ? armorView(c, build.armor, scenarioOf(build.scenario)) : null;
+      return c
+        ? armorView(
+            c,
+            build.armor,
+            scenarioOf(build.scenario, autoDistance?.value),
+          )
+        : null;
     });
 
     // hand the bonuses to the calculator

@@ -69,6 +69,8 @@ export interface FoodPanelProps {
   labels?: Record<string, string>;
   /** The last simulation: how each effect is counted and its activity. */
   sim?: Signal<SimView | null>;
+  /** The automatic distance of the build's guns (the scenario's distance is empty), in m. */
+  autoDistance?: Signal<number>;
 }
 
 /**
@@ -77,7 +79,7 @@ export interface FoodPanelProps {
  * kind whose slots are full replaces the oldest one, as in the game.
  */
 export const FoodPanel = component$<FoodPanelProps>(
-  ({ ctx, status, build, result, labels, sim }) => {
+  ({ ctx, status, build, result, labels, sim, autoDistance }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
@@ -89,7 +91,13 @@ export const FoodPanel = component$<FoodPanelProps>(
 
     const view = useComputed$(() => {
       const c = ctx.value;
-      return c ? foodView(c, build.food, scenarioOf(build.scenario)) : null;
+      return c
+        ? foodView(
+            c,
+            build.food,
+            scenarioOf(build.scenario, autoDistance?.value),
+          )
+        : null;
     });
     const res = useComputed$(() =>
       view.value ? foodResult(view.value, build.food) : emptyFoodResult(),

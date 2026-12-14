@@ -10,6 +10,7 @@ import {
 import { cn } from "@qwik-ui/utils";
 import { LuLock, LuPlus, LuReplace, LuTrash2 } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
+import { nearbyKind, scenarioOf, type ScenarioState } from "../../lib/scenario";
 import {
   defaultSetting,
   type Condition,
@@ -69,12 +70,14 @@ export interface ModPanelProps {
   ctx: Signal<NoSerialize<ModContext> | undefined>;
   status: Signal<"loading" | "ready" | "error">;
   /** The build: the panel reads and changes its mod slots (`build.mods`). */
-  build: { mods: ModSlotState[] };
+  build: { mods: ModSlotState[]; scenario?: ScenarioState };
   /** The player's own items: the picker offers the mods first; the panel adds mods. */
   inventory: { list: InventoryItem[] };
   views: Signal<(SlotView | null)[]>;
   /** The last simulation: how each effect is counted (simulated or an assumption) and its activity. */
   sim?: Signal<SimView | null>;
+  /** The automatic distance of the build's guns (the scenario's distance is empty), in m. */
+  autoDistance?: Signal<number>;
   /**
    * Only the first slot, without the section and the slot tiles (the weapon mod of the
    * secondary weapon in the weapon section).
@@ -85,7 +88,17 @@ export interface ModPanelProps {
 }
 
 export const ModPanel = component$<ModPanelProps>(
-  ({ ctx, status, build, inventory, views, sim, embedded, effectPrefix }) => {
+  ({
+    ctx,
+    status,
+    build,
+    inventory,
+    views,
+    sim,
+    embedded,
+    effectPrefix,
+    autoDistance,
+  }) => {
     const t = inlineTranslate();
     // text helpers: the inline plugin wants params as `key: variable` pairs
     const coreLevelText = (n: number) =>
@@ -157,7 +170,14 @@ export const ModPanel = component$<ModPanelProps>(
         }));
     });
 
-    const totals = useComputed$(() => modTotals(views.value, build.mods));
+    // the sums count the effects of the scenario with its values, as the result does
+    const totals = useComputed$(() =>
+      modTotals(
+        views.value,
+        build.mods,
+        build.scenario ? scenarioOf(build.scenario, autoDistance?.value) : null,
+      ),
+    );
 
     const openPicker = $((i: number) => {
       active.value = i;
@@ -240,10 +260,27 @@ export const ModPanel = component$<ModPanelProps>(
           return t("calc.mod.cond.counter@@counter");
         case "item":
           return t("calc.mod.cond.item@@item use");
-        case "nearby":
+        case "nearby": {
+          const kind = nearbyKind(c);
+          if (kind === "any")
+            return t("calc.mod.cond.nearbyAny@@an enemy within {{n}} m", {
+              n: n,
+            });
+          if (kind === "none")
+            return t("calc.mod.cond.nearbyNone@@no enemy within {{n}} m", {
+              n: n,
+            });
           return t("calc.mod.cond.nearby@@enemies within {{n}} m", { n: n });
-        case "distance":
-          return t("calc.mod.cond.distance@@distance up to {{n}} m", { n: n });
+        }
+        case "distance": {
+          const from = c.from ?? 0;
+          return c.from !== undefined
+            ? t("calc.mod.cond.distanceRange@@{{from}}–{{n}} m to the target", {
+                from: from,
+                n: n,
+              })
+            : t("calc.mod.cond.distance@@distance up to {{n}} m", { n: n });
+        }
         case "shield":
           return t("calc.mod.cond.shield@@shield");
         case "behind":

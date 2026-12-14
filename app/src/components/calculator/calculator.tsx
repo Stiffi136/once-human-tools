@@ -129,6 +129,7 @@ import {
   type DeviationResult,
 } from "./deviation-view";
 import {
+  buildAutoDistance,
   computeBuild,
   traitViewOf,
   type KeywordContext,
@@ -153,7 +154,7 @@ import {
   type ModContext,
   type SlotView,
 } from "./mod-view";
-import { scenarioOf } from "../../lib/scenario";
+import { FALLBACK_DISTANCE, scenarioOf } from "../../lib/scenario";
 import { ResultPanel } from "./result-panel";
 import { TargetPanel } from "./target-panel";
 import { ScenarioPanel } from "./scenario-panel";
@@ -630,17 +631,38 @@ export const Calculator = component$(() => {
         : null;
   });
 
+  // the distance of the scenario when its field is empty: the full-damage range of the guns
+  const autoDistance = useComputed$(() => {
+    const byId = weapons.value?.byId;
+    if (!byId) return FALLBACK_DISTANCE;
+    return buildAutoDistance(
+      { weapons: byId, calibration: calibCtx.value ?? null },
+      {
+        weaponId: build.weaponId,
+        calib: build.calib,
+        loadout: build.loadout,
+      },
+    );
+  });
+
   const result = useComputed$(() => {
     const w0 = selected.value;
     if (!w0) return null;
     // the calibration of the main weapon (only for it)
     const w = calibratedWeapon(w0, calibCtx.value?.data, build.calib);
+    const sc = scenarioOf(build.scenario, autoDistance.value);
     return computeBuild(
       w,
-      build,
+      {
+        tier: build.tier,
+        star: build.star,
+        bonuses: build.bonuses,
+        target: build.target,
+        distance: sc.distance,
+      },
       traitView.value,
       [
-        ...slotBonuses(modViews.value, build.mods, scenarioOf(build.scenario)),
+        ...slotBonuses(modViews.value, build.mods, sc),
         ...cradleResult.value.bonuses,
         ...deviationResult.value.bonuses,
         ...foodResult.value.bonuses,
@@ -1663,6 +1685,7 @@ export const Calculator = component$(() => {
 
           {/* 2 and 3: equipment */}
           <ModPanel
+            autoDistance={autoDistance}
             ctx={modCtx}
             status={modStatus}
             build={build}
@@ -1671,6 +1694,7 @@ export const Calculator = component$(() => {
             sim={simView}
           />
           <ArmorPanel
+            autoDistance={autoDistance}
             ctx={armorCtx}
             status={armorStatus}
             build={build}
@@ -1680,6 +1704,7 @@ export const Calculator = component$(() => {
             labels={bucketLabels(bucketLabel)}
           />
           <CradlePanel
+            autoDistance={autoDistance}
             ctx={cradleCtx}
             status={cradleStatus}
             build={build}
@@ -1690,6 +1715,7 @@ export const Calculator = component$(() => {
           />
 
           <DeviationPanel
+            autoDistance={autoDistance}
             ctx={deviationCtx}
             status={deviationStatus}
             build={build}
@@ -1701,6 +1727,7 @@ export const Calculator = component$(() => {
           />
 
           <FoodPanel
+            autoDistance={autoDistance}
             ctx={foodCtx}
             status={foodStatus}
             build={build}
@@ -1717,7 +1744,11 @@ export const Calculator = component$(() => {
           />
 
           {/* the combat scenario: shared by the result, the simulation and the optimizer */}
-          <ScenarioPanel scenario={build.scenario} sim={simView} />
+          <ScenarioPanel
+            scenario={build.scenario}
+            sim={simView}
+            autoDistance={autoDistance}
+          />
 
           {/* 5: manual bonuses */}
           <Section
@@ -1804,17 +1835,6 @@ export const Calculator = component$(() => {
                   field="weakspotHitRate"
                   hint={t(
                     "calc.weakspotHitsHint@@Share of your hits that land on a weakspot.",
-                  )}
-                />
-                <NumberField
-                  id="b-di"
-                  label={t("calc.distance@@Distance")}
-                  unit="m"
-                  store={build.bonuses}
-                  field="distance"
-                  placeholder="–"
-                  hint={t(
-                    "calc.distanceHint@@Distance to the target. Empty: full damage, no falloff.",
                   )}
                 />
               </div>
@@ -2036,6 +2056,7 @@ export const Calculator = component$(() => {
       <OptimizerDialog
         show={showOptimizer}
         build={build}
+        autoDistance={autoDistance}
         inventory={inventory}
         modCtx={modCtx}
         armorCtx={armorCtx}

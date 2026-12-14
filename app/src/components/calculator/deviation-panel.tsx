@@ -86,6 +86,8 @@ export interface DeviationPanelProps {
   labels?: Record<string, string>;
   /** The last simulation: how each effect is counted (simulated or an assumption). */
   sim?: Signal<SimView | null>;
+  /** The automatic distance of the build's guns (the scenario's distance is empty), in m. */
+  autoDistance?: Signal<number>;
 }
 
 /**
@@ -94,7 +96,17 @@ export interface DeviationPanelProps {
  * buffs and its own hits go into the result, the simulation and the comparison.
  */
 export const DeviationPanel = component$<DeviationPanelProps>(
-  ({ ctx, status, build, inventory, result, psi, labels, sim }) => {
+  ({
+    ctx,
+    status,
+    build,
+    inventory,
+    result,
+    psi,
+    labels,
+    sim,
+    autoDistance,
+  }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
@@ -107,7 +119,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
       const c = ctx.value;
       if (!c) return { view: null, result: emptyDeviationResult() };
       // the view also when the deviation is off (the panel shows it dimmed)
-      const sc = scenarioOf(build.scenario);
+      const sc = scenarioOf(build.scenario, autoDistance?.value);
       const on = computeDeviation(c, build.deviation, sc);
       if (on.view || !build.deviation.id) return on;
       const shown = computeDeviation(c, { ...build.deviation, on: true }, sc);

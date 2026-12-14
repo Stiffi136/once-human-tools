@@ -94,6 +94,8 @@ export interface CradlePanelProps {
   labels?: Record<string, string>;
   /** The last simulation: how each effect is counted (simulated or an assumption) and its activity. */
   sim?: Signal<SimView | null>;
+  /** The automatic distance of the build's guns (the scenario's distance is empty), in m. */
+  autoDistance?: Signal<number>;
 }
 
 /**
@@ -102,7 +104,7 @@ export interface CradlePanelProps {
  * override or takes it off. Next to the list: the equipped overrides with their effect controls.
  */
 export const CradlePanel = component$<CradlePanelProps>(
-  ({ ctx, status, build, weaponType, result, labels, sim }) => {
+  ({ ctx, status, build, weaponType, result, labels, sim, autoDistance }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
@@ -115,7 +117,12 @@ export const CradlePanel = component$<CradlePanelProps>(
     const view = useComputed$(() => {
       const c = ctx.value;
       return c
-        ? cradleView(c, build.cradle, weaponType, scenarioOf(build.scenario))
+        ? cradleView(
+            c,
+            build.cradle,
+            weaponType,
+            scenarioOf(build.scenario, autoDistance?.value),
+          )
         : null;
     });
 

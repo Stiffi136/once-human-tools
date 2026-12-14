@@ -290,6 +290,11 @@ export function slotCaps(
 }
 
 /** Sum of all mod bonuses per bucket (fractions). */
-export function modTotals(views: (SlotView | null)[], slots: ModSlotState[]) {
-  return sumBuckets(slotBonuses(views, slots));
+/** Sums of all slots (`scenario`: the combat scenario of the build, as in the result). */
+export function modTotals(
+  views: (SlotView | null)[],
+  slots: ModSlotState[],
+  scenario: Scenario | null = null,
+) {
+  return sumBuckets(slotBonuses(views, slots, scenario));
 }

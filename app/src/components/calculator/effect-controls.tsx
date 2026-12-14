@@ -165,7 +165,7 @@ export const EffectRow = component$<EffectRowProps>(
           <span
             class="text-muted-foreground flex items-center gap-2 text-xs"
             title={t(
-              "calc.effect.scenarioHint2@@The combat scenario decides this effect (your HP and shield, time in the air, height, hits from behind): it counts on, off, with the share or with the stacks of the scenario. There is no uptime to set; change the scenario instead.",
+              "calc.effect.scenarioHint3@@The combat scenario decides this effect (your HP and shield, time in the air, height, hits from behind, distance to the target): it counts on, off, with the share or with the stacks of the scenario. There is no uptime to set; change the scenario instead.",
             )}
             data-effect-mode="scenario"
           >

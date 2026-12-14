@@ -4,7 +4,7 @@
  */
 import { inlineTranslate } from "qwik-speak";
 import { MELEE_WEAPON, type Condition } from "../../lib/buff-effects";
-import { AIR_STATES } from "../../lib/scenario";
+import { AIR_STATES, nearbyKind } from "../../lib/scenario";
 
 /** Label of one condition. */
 export type ConditionLabel = (c: Condition) => string;
@@ -122,10 +122,23 @@ export function conditionLabeler(): ConditionLabel {
       case "item":
       case "use_heal_item_pre_effect_check":
         return t("armor.cond.item@@item use");
-      case "nearby":
+      case "nearby": {
+        const kind = nearbyKind(c);
+        if (kind === "any")
+          return t("armor.cond.nearbyAny@@an enemy within {{n}} m", { n: n });
+        if (kind === "none")
+          return t("armor.cond.nearbyNone@@no enemy within {{n}} m", { n: n });
         return t("armor.cond.nearby@@enemies within {{n}} m", { n: n });
-      case "distance":
-        return t("armor.cond.distance@@distance up to {{n}} m", { n: n });
+      }
+      case "distance": {
+        const from = c.from ?? 0;
+        return c.from !== undefined
+          ? t("armor.cond.distanceRange@@{{from}}–{{n}} m to the target", {
+              from: from,
+              n: n,
+            })
+          : t("armor.cond.distance@@distance up to {{n}} m", { n: n });
+      }
       case "shield":
         return t("armor.cond.shield@@shield");
       case "behind":
