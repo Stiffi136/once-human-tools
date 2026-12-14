@@ -66,7 +66,13 @@ describe.skipIf(!haveGameData)("hides from the game data", () => {
     const w = mask.effect.effects.filter((e) => e.bucket === "weaponDmg");
     expect(w).toHaveLength(1);
     expect(w[0].value).toBeCloseTo(0.08, 6);
-    expect(w[0].conditions.map((c) => c.id)).toContain("attribute");
+    // stamina in points (attr_value_checker sp ≥ 120): a condition of the combat scenario
+    expect(w[0].conditions).toContainEqual({
+      id: "stamina",
+      value: 120,
+      op: 0,
+      abs: true,
+    });
     const helmet = h.effects.helmet!;
     expect(en(helmet.text)).toBe("Crit DMG Reduction +10%.");
     expect(helmet.effect.kind).toBe("text");
