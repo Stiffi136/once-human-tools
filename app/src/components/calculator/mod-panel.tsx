@@ -1,3 +1,4 @@
+import type { EnemyClass } from "../../lib/target";
 import {
   $,
   component$,
@@ -56,7 +57,12 @@ import {
   type ModSlotState,
   type SlotView,
 } from "./mod-view";
-import { opSign, stateLabeler } from "./cond-labels";
+import {
+  conditionLabeler,
+  opSign,
+  stateLabeler,
+  unavailableNoter,
+} from "./cond-labels";
 import { effectRows, type EffectRowModel } from "./effect-rows";
 import { effectTexts } from "./effect-texts";
 import { GameText } from "./game-text";
@@ -70,7 +76,12 @@ export interface ModPanelProps {
   ctx: Signal<NoSerialize<ModContext> | undefined>;
   status: Signal<"loading" | "ready" | "error">;
   /** The build: the panel reads and changes its mod slots (`build.mods`). */
-  build: { mods: ModSlotState[]; scenario?: ScenarioState };
+  build: {
+    mods: ModSlotState[];
+    scenario?: ScenarioState;
+    /** The target (its class decides checks of a unit's class). */
+    target?: { enemyClass: EnemyClass };
+  };
   /** The player's own items: the picker offers the mods first; the panel adds mods. */
   inventory: { list: InventoryItem[] };
   views: Signal<(SlotView | null)[]>;
@@ -106,6 +117,7 @@ export const ModPanel = component$<ModPanelProps>(
     autoMaxStamina,
   }) => {
     const t = inlineTranslate();
+    const unNote = unavailableNoter();
     // text helpers: the inline plugin wants params as `key: variable` pairs
     const coreLevelText = (n: number) =>
       t("calc.mod.coreLevelShort@@Level {{n}}", { n: n });
@@ -187,6 +199,7 @@ export const ModPanel = component$<ModPanelProps>(
               autoDistance?.value,
               weaponTraits?.value,
               autoMaxStamina?.value,
+              build.target?.enemyClass,
             )
           : null,
       ),
@@ -219,6 +232,7 @@ export const ModPanel = component$<ModPanelProps>(
     const bucketLabel = bucketLabeler(ctx.value?.keywordNames);
     const labels = bucketLabels(bucketLabel);
     const stateLabel = stateLabeler();
+    const sharedLabel = conditionLabeler();
     const texts = effectTexts(fn);
     const condLabel = (c: Condition): string => {
       const n = c.value ?? "?";
@@ -327,7 +341,8 @@ export const ModPanel = component$<ModPanelProps>(
         case "scaling":
           return t("calc.mod.cond.attribute@@attribute value");
         default:
-          return c.id;
+          // the labels shared with the armor and the cradle (class of the target, stamina …)
+          return sharedLabel(c);
       }
     };
 
@@ -680,7 +695,7 @@ export const ModPanel = component$<ModPanelProps>(
                             {notInModel
                               .map(
                                 (x) =>
-                                  `${x.attrName} ${p1(x.value || x.perStack)}${x.target === "enemy" ? ` (${t("calc.mod.onTarget@@on the target")})` : ""}`,
+                                  `${x.attrName} ${p1(x.value || x.perStack)}${unNote(x)}${x.target === "enemy" ? ` (${t("calc.mod.onTarget@@on the target")})` : ""}`,
                               )
                               .join(", ")}
                           </p>

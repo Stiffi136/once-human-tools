@@ -4,6 +4,13 @@
     "change": "Change",
     "choose": "Choose part",
     "chooseHide": "Choose hide",
+    "class": {
+      "boss": "Boss",
+      "elite": "Elite",
+      "leader": "Leader",
+      "normal": "Normal",
+      "player": "Player"
+    },
     "close": "Close",
     "cond": {
       "air": "while airborne",
@@ -20,6 +27,8 @@
       "distance": "distance up to {{n}} m",
       "distanceRange": "{{from}}–{{n}} m to the target",
       "dreamZone": "in the Dream Zone",
+      "enemyClass": "target: {{names}}",
+      "enemyClassNot": "target not: {{names}}",
       "enemyType": "enemy type",
       "event": "special event",
       "height": "higher than the target, up to {{n}} m",
@@ -39,6 +48,8 @@
       "nearbyNone": "no enemy within {{n}} m",
       "reload": "after reload",
       "scene": "scene condition",
+      "selfClass": "you are: {{names}}",
+      "selfClassNot": "you are not: {{names}}",
       "shield": "shield",
       "skill": "skill use",
       "sprint": "while sprinting",
@@ -59,6 +70,7 @@
     },
     "emptyNamed": "No part in the slot “{{slot}}”.",
     "emptySlot": "Empty",
+    "eventBuff": "event buff",
     "family": {
       "bear": "Bear",
       "cow": "Cow",
@@ -137,6 +149,7 @@
     "tier": "Tier",
     "total": "All armor:",
     "totalNone": "no bonuses yet",
+    "unavailableBuff": "not available in the build",
     "weapon": {
       "crossbow": "Crossbow",
       "heavy": "Heavy weapon",

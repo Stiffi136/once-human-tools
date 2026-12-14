@@ -3,7 +3,11 @@
  * (parts, sets, hides) and the cradle panel, so each name exists once (and in one translation).
  */
 import { inlineTranslate } from "qwik-speak";
-import { MELEE_WEAPON, type Condition } from "../../lib/buff-effects";
+import {
+  MELEE_WEAPON,
+  type AttrEffect,
+  type Condition,
+} from "../../lib/buff-effects";
 import { AIR_STATES, nearbyKind } from "../../lib/scenario";
 
 /** Label of one condition. */
@@ -64,6 +68,14 @@ export function conditionLabeler(): ConditionLabel {
     7: t("armor.weapon.crossbow@@Crossbow"),
     8: t("armor.weapon.heavy@@Heavy weapon"),
     [MELEE_WEAPON]: t("armor.weapon.melee@@Melee weapon"),
+  };
+  // unit prototypes of unit_prototype_checker (unit_const)
+  const classes: Record<number, string> = {
+    0: t("armor.class.player@@Player"),
+    1: t("armor.class.normal@@Normal"),
+    2: t("armor.class.elite@@Elite"),
+    3: t("armor.class.boss@@Boss"),
+    5: t("armor.class.leader@@Leader"),
   };
   return (c) => {
     const n = c.value ?? "?";
@@ -171,6 +183,22 @@ export function conditionLabeler(): ConditionLabel {
         return t("armor.cond.air@@while airborne");
       case "unit_prototype_checker":
         return t("armor.cond.enemyType@@enemy type");
+      case "enemyClass": {
+        const names = (c.classes ?? [])
+          .map((x) => classes[x] ?? String(x))
+          .join(", ");
+        if (c.self)
+          return c.negate
+            ? t("armor.cond.selfClassNot@@you are not: {{names}}", {
+                names: names,
+              })
+            : t("armor.cond.selfClass@@you are: {{names}}", { names: names });
+        return c.negate
+          ? t("armor.cond.enemyClassNot@@target not: {{names}}", {
+              names: names,
+            })
+          : t("armor.cond.enemyClass@@target: {{names}}", { names: names });
+      }
       case "attribute":
       case "property":
       case "scaling":
@@ -206,3 +234,18 @@ export const conditionLabels = (
   label: ConditionLabel,
   conditions: Condition[],
 ): string[] => [...new Set(conditions.map(label))];
+
+/**
+ * Note of an effect that needs a buff no build can have (AttrEffect.unavailable, see
+ * lib/buff-sources.ts): " (event buff)" or " (not available in the build)", else "". Call it in a
+ * component (inlineTranslate).
+ */
+export function unavailableNoter(): (
+  e: Pick<AttrEffect, "unavailable">,
+) => string {
+  const t = inlineTranslate();
+  const event = t("armor.eventBuff@@event buff");
+  const none = t("armor.unavailableBuff@@not available in the build");
+  return (e) =>
+    e.unavailable ? ` (${e.unavailable.event ? event : none})` : "";
+}

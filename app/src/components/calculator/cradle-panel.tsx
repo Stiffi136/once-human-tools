@@ -1,3 +1,4 @@
+import type { EnemyClass } from "../../lib/target";
 import {
   $,
   component$,
@@ -21,7 +22,11 @@ import { Section } from "../common/section";
 import { GameIcon } from "../game-icon/game-icon";
 import { Button, Skeleton, Switch, Tooltip } from "../ui";
 import { MAIN_ATTR } from "./bucket-labels";
-import { conditionLabeler, conditionLabels } from "./cond-labels";
+import {
+  conditionLabeler,
+  conditionLabels,
+  unavailableNoter,
+} from "./cond-labels";
 import {
   clearCradle,
   cradleLimit,
@@ -85,7 +90,12 @@ export interface CradlePanelProps {
   ctx: Signal<NoSerialize<CradleContext> | undefined>;
   status: Signal<"loading" | "ready" | "error">;
   /** The build: the panel reads and changes its cradle state (`build.cradle`). */
-  build: { cradle: CradleState; scenario?: ScenarioState };
+  build: {
+    cradle: CradleState;
+    scenario?: ScenarioState;
+    /** The target (its class decides checks of a unit's class). */
+    target?: { enemyClass: EnemyClass };
+  };
   /** weapon_type of the build's weapon (0 = none): effects for other weapon types count 0. */
   weaponType: number;
   /** Output: the bonuses of the overrides for the damage model. */
@@ -121,6 +131,7 @@ export const CradlePanel = component$<CradlePanelProps>(
     autoMaxStamina,
   }) => {
     const t = inlineTranslate();
+    const unNote = unavailableNoter();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
     const texts = effectTexts(fn);
@@ -141,6 +152,7 @@ export const CradlePanel = component$<CradlePanelProps>(
               autoDistance?.value,
               weaponTraits?.value,
               autoMaxStamina?.value,
+              build.target?.enemyClass,
             ),
           )
         : null;
@@ -516,7 +528,7 @@ export const CradlePanel = component$<CradlePanelProps>(
                   new Set(
                     outside.map(
                       (e) =>
-                        `${e.attrName}${e.effect.target === "enemy" ? ` (${t("armor.onTarget@@on the target")})` : ""}`,
+                        `${e.attrName}${unNote(e.effect)}${e.effect.target === "enemy" ? ` (${t("armor.onTarget@@on the target")})` : ""}`,
                     ),
                   ),
                 ).join(", ")}

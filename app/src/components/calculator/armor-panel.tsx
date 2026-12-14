@@ -1,3 +1,4 @@
+import type { EnemyClass } from "../../lib/target";
 import {
   $,
   component$,
@@ -37,7 +38,11 @@ import { Segmented } from "../common/segmented";
 import { GameIcon } from "../game-icon/game-icon";
 import { Button, Skeleton } from "../ui";
 import { MAIN_ATTR } from "./bucket-labels";
-import { conditionLabeler, conditionLabels } from "./cond-labels";
+import {
+  conditionLabeler,
+  conditionLabels,
+  unavailableNoter,
+} from "./cond-labels";
 import {
   CustomBonuses,
   EffectRow,
@@ -72,7 +77,12 @@ export interface ArmorPanelProps {
   ctx: Signal<NoSerialize<ArmorContext> | undefined>;
   status: Signal<"loading" | "ready" | "error">;
   /** The build: the panel reads and changes its armor state (`build.armor`). */
-  build: { armor: ArmorState; scenario?: ScenarioState };
+  build: {
+    armor: ArmorState;
+    scenario?: ScenarioState;
+    /** The target (its class decides checks of a unit's class). */
+    target?: { enemyClass: EnemyClass };
+  };
   /** The player's own items: the picker offers the armor parts first; the panel adds parts. */
   inventory: { list: InventoryItem[] };
   /**
@@ -109,6 +119,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     autoMaxStamina,
   }) => {
     const t = inlineTranslate();
+    const unNote = unavailableNoter();
     // text helpers: the inline plugin wants params as `key: variable` pairs
     const piecesText = (n: number, m: number) =>
       t("armor.pieces@@{{n}} of {{m}} pieces", { n: n, m: m });
@@ -138,6 +149,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
               autoDistance?.value,
               weaponTraits?.value,
               autoMaxStamina?.value,
+              build.target?.enemyClass,
             ),
           )
         : null;
@@ -469,7 +481,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                   .filter((e) => !e.inModel)
                   .map(
                     (e) =>
-                      `${e.attrName}${e.effect.target === "enemy" ? ` (${t("armor.onTarget@@on the target")})` : ""}`,
+                      `${e.attrName}${unNote(e.effect)}${e.effect.target === "enemy" ? ` (${t("armor.onTarget@@on the target")})` : ""}`,
                   ),
               ),
             ).join(", ")}

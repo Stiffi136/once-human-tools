@@ -4,6 +4,13 @@
     "change": "Ändern",
     "choose": "Teil wählen",
     "chooseHide": "Fell wählen",
+    "class": {
+      "boss": "Boss",
+      "elite": "Elite",
+      "leader": "Anführer",
+      "normal": "Gewöhnlich",
+      "player": "Spieler"
+    },
     "close": "Schließen",
     "cond": {
       "air": "in der Luft",
@@ -20,6 +27,8 @@
       "distance": "Entfernung bis {{n}} m",
       "distanceRange": "{{from}}–{{n}} m zum Ziel",
       "dreamZone": "in der Traumzone",
+      "enemyClass": "Ziel: {{names}}",
+      "enemyClassNot": "Ziel nicht: {{names}}",
       "enemyType": "Gegnertyp",
       "event": "besonderes Ereignis",
       "height": "höher als das Ziel, bis {{n}} m",
@@ -39,6 +48,8 @@
       "nearbyNone": "kein Gegner im Umkreis von {{n}} m",
       "reload": "nach dem Nachladen",
       "scene": "Szenenbedingung",
+      "selfClass": "du bist: {{names}}",
+      "selfClassNot": "du bist nicht: {{names}}",
       "shield": "Schild",
       "skill": "Fertigkeit benutzt",
       "sprint": "beim Sprinten",
@@ -59,6 +70,7 @@
     },
     "emptyNamed": "Kein Teil im Platz „{{slot}}“.",
     "emptySlot": "Leer",
+    "eventBuff": "Event-Buff",
     "family": {
       "bear": "Bär",
       "cow": "Rind",
@@ -137,6 +149,7 @@
     "tier": "Stufe",
     "total": "Gesamte Rüstung:",
     "totalNone": "noch keine Boni",
+    "unavailableBuff": "im Build nicht verfügbar",
     "weapon": {
       "crossbow": "Armbrust",
       "heavy": "Schwere Waffe",

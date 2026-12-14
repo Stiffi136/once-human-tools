@@ -1,3 +1,4 @@
+import type { EnemyClass } from "../../lib/target";
 import {
   $,
   component$,
@@ -37,7 +38,11 @@ import { Section } from "../common/section";
 import { Button, Skeleton, Switch } from "../ui";
 import { Segmented } from "../common/segmented";
 import { MAIN_ATTR } from "./bucket-labels";
-import { conditionLabeler, conditionLabels } from "./cond-labels";
+import {
+  conditionLabeler,
+  conditionLabels,
+  unavailableNoter,
+} from "./cond-labels";
 import {
   DeviationPicker,
   RoleBadges,
@@ -75,7 +80,12 @@ export interface DeviationPanelProps {
   ctx: Signal<NoSerialize<DeviationContext> | undefined>;
   status: Signal<"loading" | "ready" | "error">;
   /** The build: the panel reads and changes its deviation state (`build.deviation`). */
-  build: { deviation: DeviationState; scenario?: ScenarioState };
+  build: {
+    deviation: DeviationState;
+    scenario?: ScenarioState;
+    /** The target (its class decides checks of a unit's class). */
+    target?: { enemyClass: EnemyClass };
+  };
   /** The inventory (a store: the package button adds the deviation). */
   inventory: { list: InventoryItem[] };
   /** Output: the bonuses, the target changes and the own hits for the damage model. */
@@ -114,6 +124,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
     autoMaxStamina,
   }) => {
     const t = inlineTranslate();
+    const unNote = unavailableNoter();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
     const texts = effectTexts(fn);
@@ -130,6 +141,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
         autoDistance?.value,
         weaponTraits?.value,
         autoMaxStamina?.value,
+        build.target?.enemyClass,
       );
       const on = computeDeviation(c, build.deviation, sc);
       if (on.view || !build.deviation.id) return on;
@@ -276,7 +288,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                 new Set(
                   outside.map(
                     (e) =>
-                      `${e.attrName}${e.effect.target === "enemy" ? ` (${t("armor.onTarget@@on the target")})` : ""}`,
+                      `${e.attrName}${unNote(e.effect)}${e.effect.target === "enemy" ? ` (${t("armor.onTarget@@on the target")})` : ""}`,
                   ),
                 ),
               ).join(", ")}

@@ -27,7 +27,11 @@ import {
   type CalibContext,
   type CalibEffectView,
 } from "./calibration-view";
-import { conditionLabeler, conditionLabels } from "./cond-labels";
+import {
+  conditionLabeler,
+  conditionLabels,
+  unavailableNoter,
+} from "./cond-labels";
 import { EffectRow, KindBadge, fieldClass } from "./effect-controls";
 import { GameText, SectionHeading } from "./game-text";
 import type { RichView } from "./rich-view";
@@ -54,6 +58,7 @@ export interface CalibrationPanelProps {
 export const CalibrationPanel = component$<CalibrationPanelProps>(
   ({ ctx, status, state, weaponType, slot, labels }) => {
     const t = inlineTranslate();
+    const unNote = unavailableNoter();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
 
@@ -323,9 +328,11 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
               {outside.length > 0 && (
                 <p class="text-muted-foreground/80 text-xs">
                   {t("armor.notInModel@@Not in the damage model:")}{" "}
-                  {Array.from(new Set(outside.map((e) => e.attrName))).join(
-                    ", ",
-                  )}
+                  {Array.from(
+                    new Set(
+                      outside.map((e) => `${e.attrName}${unNote(e.effect)}`),
+                    ),
+                  ).join(", ")}
                 </p>
               )}
 

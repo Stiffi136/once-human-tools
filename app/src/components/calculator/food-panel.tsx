@@ -1,3 +1,4 @@
+import type { EnemyClass } from "../../lib/target";
 import {
   $,
   component$,
@@ -30,7 +31,11 @@ import { Section } from "../common/section";
 import { GameIcon } from "../game-icon/game-icon";
 import { Button, Skeleton, Switch } from "../ui";
 import { MAIN_ATTR } from "./bucket-labels";
-import { conditionLabeler, conditionLabels } from "./cond-labels";
+import {
+  conditionLabeler,
+  conditionLabels,
+  unavailableNoter,
+} from "./cond-labels";
 import {
   CustomBonuses,
   EffectRow,
@@ -63,7 +68,12 @@ export interface FoodPanelProps {
   ctx: Signal<NoSerialize<FoodContext> | undefined>;
   status: Signal<"loading" | "ready" | "error">;
   /** The build: the panel reads and changes its food state (`build.food`). */
-  build: { food: FoodState; scenario?: ScenarioState };
+  build: {
+    food: FoodState;
+    scenario?: ScenarioState;
+    /** The target (its class decides checks of a unit's class). */
+    target?: { enemyClass: EnemyClass };
+  };
   /** Output: the bonuses of the food for the damage model. */
   result: Signal<FoodResult>;
   labels?: Record<string, string>;
@@ -95,6 +105,7 @@ export const FoodPanel = component$<FoodPanelProps>(
     autoMaxStamina,
   }) => {
     const t = inlineTranslate();
+    const unNote = unavailableNoter();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
     const texts = effectTexts(fn);
@@ -114,6 +125,7 @@ export const FoodPanel = component$<FoodPanelProps>(
               autoDistance?.value,
               weaponTraits?.value,
               autoMaxStamina?.value,
+              build.target?.enemyClass,
             ),
           )
         : null;
@@ -341,7 +353,11 @@ export const FoodPanel = component$<FoodPanelProps>(
             {outside.length > 0 && (
               <p class="text-muted-foreground/80 text-xs">
                 {t("armor.notInModel@@Not in the damage model:")}{" "}
-                {Array.from(new Set(outside.map((e) => e.attrName))).join(", ")}
+                {Array.from(
+                  new Set(
+                    outside.map((e) => `${e.attrName}${unNote(e.effect)}`),
+                  ),
+                ).join(", ")}
               </p>
             )}
             <div class="mt-0.5 flex flex-col gap-1.5">

@@ -472,6 +472,8 @@ export const Calculator = component$(() => {
         .catch(() => {});
       // keywords, mods and armor load in the background: the weapon part works without them
       const ev = new BuffEvaluator(getTable);
+      // the deviations' behaviour trees give buffs too (checks of other buffs, lib/buff-sources.ts)
+      ev.useSourceTrees(() => cacheKeys(BEHAVIOR_PREFIX));
       const keywordsLoaded = (async () => {
         try {
           const keywords = await loadKeywords(getTable);
@@ -676,6 +678,7 @@ export const Calculator = component$(() => {
       autoDistance.value,
       weaponTraits.value,
       autoMaxStamina.value,
+      build.target.enemyClass,
     );
     return computeBuild(
       w,
