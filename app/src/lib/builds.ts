@@ -5,7 +5,7 @@
  * A build is everything the calculator needs: the weapon (tier, stars), the mods of the 7
  * slots, the 6 armor parts (with their hides), the cradle overrides, the combat deviation, the
  * effect settings, the manual bonuses and the target. It is plain JSON. Fields added later (hides,
- * cradle, simulation, target, loadout, deviation) are optional in stored data: older builds get the
+ * cradle, simulation, target, loadout, deviation, scenario) are optional in stored data: older builds get the
  * defaults (the default target is the training dummy of older versions, the secondary and melee
  * weapon are off and there is no deviation, so their numbers stay the same).
  * Removed fields are ignored (sim.view: the result always shows the simulation now).
@@ -25,6 +25,7 @@ import type { EffectSetting } from "./buff-effects";
 import { MOD_SLOTS, type ModelBucket, type ModSlot } from "./mods";
 import { calibItemOf, calibKey, defaultCalibState, restoreCalibState, type CalibState } from "./calibration";
 import { defaultFoodState, restoreFoodState, type FoodState } from "./food";
+import { defaultScenarioState, restoreScenarioState, type ScenarioState } from "./scenario";
 import { ENEMY_CLASSES, SPECIES, TARGET_STATUSES, type EnemyClass, type Species, type TargetStatus } from "./target";
 
 // ---------------------------------------------------------------- build data
@@ -596,6 +597,12 @@ export interface BuildData {
   calib: CalibState;
   /** Food and drinks (added later: older builds get none). */
   food: FoodState;
+  /**
+   * The combat scenario (player HP, time in the air, height, hits from behind; see lib/scenario.ts).
+   * Added later: older builds get the default, the character that the simulation assumed before
+   * (full HP, on the ground).
+   */
+  scenario: ScenarioState;
 }
 
 export const defaultBuild = (): BuildData => ({
@@ -612,6 +619,7 @@ export const defaultBuild = (): BuildData => ({
   deviation: defaultDeviationState(),
   calib: defaultCalibState(),
   food: defaultFoodState(),
+  scenario: defaultScenarioState(),
 });
 
 /** A complete, independent build from stored or imported data (broken parts get defaults). */
@@ -631,6 +639,7 @@ export function restoreBuild(raw: unknown): BuildData {
   out.deviation = restoreDeviationState(raw.deviation);
   out.calib = restoreCalibState(raw.calib);
   out.food = restoreFoodState(raw.food);
+  out.scenario = restoreScenarioState(raw.scenario);
   return out;
 }
 

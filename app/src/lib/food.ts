@@ -28,6 +28,7 @@ import {
   defaultSetting,
   effectValue,
 } from "./buff-effects";
+import type { Scenario } from "./scenario";
 import type { CustomBonus } from "./builds";
 import { MODEL_BUCKETS, type BucketValue, type ModelBucket } from "./mods";
 import type { GameText, GetTable } from "./weapons";
@@ -280,7 +281,7 @@ export interface FoodBonuses {
 }
 
 /** Bonuses of the food of a build (switch off: none). */
-export function foodBonuses(state: FoodState, data: FoodData): FoodBonuses {
+export function foodBonuses(state: FoodState, data: FoodData, scenario: Scenario | null = null): FoodBonuses {
   if (state.on === false) return { active: [], effects: [], bonuses: [] };
   const active = activeFood(state, data);
   const effects: FoodEffectInstance[] = [];
@@ -289,7 +290,7 @@ export function foodBonuses(state: FoodState, data: FoodData): FoodBonuses {
       const key = `${foodSourceKey(f.id)}:${i}`;
       const setting = state.effects[key] ?? defaultSetting(effect);
       const inModel = effect.bucket !== "other" && effect.target === "self";
-      effects.push({ key, itemId: f.id, effect, setting, inModel, value: inModel ? effectValue(effect, setting) : 0 });
+      effects.push({ key, itemId: f.id, effect, setting, inModel, value: inModel ? effectValue(effect, setting, scenario) : 0 });
     });
   const bonuses = effects.filter((x) => x.inModel).map((x) => ({ bucket: x.effect.bucket, attr: x.effect.attr, value: x.value }));
   return { active, effects, bonuses };

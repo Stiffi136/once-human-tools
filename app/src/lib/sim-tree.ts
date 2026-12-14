@@ -276,31 +276,51 @@ export function killFires(args: Value | undefined, kills: readonly AttackInfo[])
 }
 
 /**
- * A checker whose outcome the simulation cannot know: it never fires (kill, states) or it is an
- * assumption about the character (HP, stamina). Effects behind it are assumptions of the user
- * (uptime in the calculator), not simulated. A kill check that accepts a kill of the fight
- * (`kills`, see killOf) is simulated.
+ * An HP check (attr_percent_comp_checker hp / max_hp, attr_value_checker hp): on the player the
+ * combat scenario decides it (the player's HP is fixed for the fight, see lib/scenario.ts).
  */
-function assumedChecker(c: Obj, switching: boolean, kills: readonly AttackInfo[]): boolean {
+export function hpChecker(c: Obj): boolean {
+  const t = String(c.type ?? "");
+  const p = objOf(c.params);
+  if (t === "attr_percent_comp_checker") return p.attribute_l === "hp" && (p.attribute_r === "max_hp" || p.attribute_r === "real_max_hp");
+  return t === "attr_value_checker" && p.attribute === "hp";
+}
+
+/**
+ * A checker whose outcome the simulation cannot know: it never fires (kill, states) or it is an
+ * assumption about the character (stamina, the target's HP). Effects behind it are assumptions of
+ * the user (uptime in the calculator), not simulated. A kill check that accepts a kill of the
+ * fight (`kills`, see killOf) is simulated; so is an HP check of the player (`onPlayer`: the node
+ * checks the player), with the HP of the scenario.
+ */
+function assumedChecker(c: Obj, switching: boolean, kills: readonly AttackInfo[], onPlayer: boolean): boolean {
   const t = String(c.type ?? "");
   const p = objOf(c.params);
   if (t === "kill_checker") return !killFires(p.check_args, kills);
   if (t === "enter_state_checker") return !simulatedState(p, switching);
   if (t === "state_checker") return !!p.in_state && !(switching && num(p.state) === WEAPON_SWITCH_STATE);
+  if (onPlayer && hpChecker(c)) return false;
   return t === "attr_value_checker" || t === "attr_percent_comp_checker";
 }
 
 /** A list of checkers with its op (1 = all, else any) depends on an assumption. */
-function assumedList(cs: Value | undefined, op: number, switching: boolean, kills: readonly AttackInfo[]): boolean {
-  const l = list(cs).map((c) => assumedChecker(objOf(c), switching, kills));
+function assumedList(
+  cs: Value | undefined,
+  op: number,
+  switching: boolean,
+  kills: readonly AttackInfo[],
+  onPlayer: boolean,
+): boolean {
+  const l = list(cs).map((c) => assumedChecker(objOf(c), switching, kills, onPlayer));
   if (!l.length) return false;
   return op === 1 ? l.some(Boolean) : l.every(Boolean);
 }
 
 /**
- * The character in the simulation: full health, stamina, sanity, food and water, no shield,
- * no disease (attr_value_checker, attr_percent_comp_checker). Values in percent of the
- * maximum, or absolute values that are "large" for a full bar. Assumption.
+ * The character in the simulation: full health (or the player's HP of the combat scenario,
+ * RuntimeHost.playerHp), stamina, sanity, food and water, no shield, no disease
+ * (attr_value_checker, attr_percent_comp_checker). Values in percent of the maximum, or absolute
+ * values that are "large" for a full bar. Assumption.
  */
 const CHARACTER_PERCENT: Record<string, number> = { hp: 100, sp: 100, san: 100, food: 100, water: 100 };
 const CHARACTER_VALUE: Record<string, number> = {
@@ -510,6 +530,28 @@ export function staticLimits(program: SimProgram, rootKey: string): AttrLimit[] 
 }
 
 /**
+ * The unit that a pin of a node names (target_id of a check, target_uid of a cast): the holder
+ * without a pin or with NodeGetHolderUid, the player for the attacker or caster of an event, else
+ * the target (the victim of a hit). Only for the analysis; the interpreter reads the real unit.
+ */
+function pinUnit(tree: SimTree, n: SimNode, pin: string, holder: Unit): Unit {
+  const l = n.pins[pin];
+  if (!Array.isArray(l) || !l.length) return holder;
+  const src = tree.nodes[String(num(l[0]))]?.type ?? "";
+  const field = String(l[l.length - 1]);
+  if (src === "NodeGetHolderUid" || src === "NodeGetHolderTurretUid") return holder;
+  if (src === "NodeGetCasterID") return "self";
+  const victimEvent = src === "NodeBeHitEvent" || src === "NodeBeKilledEvent";
+  const isSelf = victimEvent ? field === "target" : field === "attacker" || field === "caster_uid";
+  return isSelf ? "self" : "enemy";
+}
+
+/** The unit that the checks of a node look at (its target_id pin, else the holder). */
+const checksUnit = (tree: SimTree, n: SimNode, holder: Unit): Unit => pinUnit(tree, n, "target_id", holder);
+/** The unit that a NodeCastBuffToTarget casts on. */
+const castUnit = (tree: SimTree, n: SimNode, holder: Unit): Unit => pinUnit(tree, n, "target_uid", holder);
+
+/**
  * Walk the nodes a buff can reach (flow outputs and data pins), also in the buffs it casts,
  * and list what the interpreter cannot run.
  */
@@ -528,16 +570,17 @@ export function analyzeBuff(
   const simChanges = new Set<string>();
   const assumedChanges = new Set<string>();
   let castsKeyword = false;
-  // sim: the path so far is one the simulation can decide (no assumed checker on it)
-  const visitBuff = (key: string, sim: boolean) => {
-    if (visitedBuffs.has(`${key}/${sim}`)) return;
-    visitedBuffs.add(`${key}/${sim}`);
+  // sim: the path so far is one the simulation can decide (no assumed checker on it); onEnemy:
+  // the buff is on the target (its holder checks are checks of the target)
+  const visitBuff = (key: string, sim: boolean, onEnemy = false) => {
+    if (visitedBuffs.has(`${key}/${sim}/${onEnemy}`)) return;
+    visitedBuffs.add(`${key}/${sim}/${onEnemy}`);
     seenBuffs.add(key);
     const def = program.buffs[key];
     const tree = def?.tree;
     if (!tree) return;
     const seen = new Set<string>();
-    const checkers = (cs: Value | undefined) => {
+    const checkers = (cs: Value | undefined, onPlayer: boolean) => {
       for (const c of list(cs)) {
         const o = objOf(c);
         const t = String(o.type ?? "");
@@ -554,7 +597,7 @@ export function analyzeBuff(
           const a = String(t === "attr_value_checker" ? p.attribute : p.attribute_l);
           if (!(a in (t === "attr_value_checker" ? CHARACTER_VALUE : CHARACTER_PERCENT)))
             unsupported.add(`attribute ${a}`);
-          else never.add("assume");
+          else if (!(onPlayer && hpChecker(o))) never.add("assume");
         }
       }
     };
@@ -579,11 +622,13 @@ export function analyzeBuff(
       if (CHANGE_NODES.has(n.type)) (simPath ? simChanges : assumedChanges).add(`${def.id}:${id}`);
       // the outputs of a node with an assumed checker (or a kill event) are assumptions
       const killOk = n.type !== "NodeKillEvent" || killFires(n.params.check_args, kills);
+      // the node checks the player: its holder on the player, no target_id of another unit
+      const onPlayer = checksUnit(tree, n, onEnemy ? "enemy" : "self") === "self";
       const simOut =
         simPath &&
         killOk &&
-        !assumedList(n.params.trigger_checker, num(n.params.trigger_op, 1), switching, kills) &&
-        !assumedList(n.params.condition, num(n.params.condition_op, 1), switching, kills);
+        !assumedList(n.params.trigger_checker, num(n.params.trigger_op, 1), switching, kills, onPlayer) &&
+        !assumedList(n.params.condition, num(n.params.condition_op, 1), switching, kills, onPlayer);
       if (!FLOW.has(n.type) && !TASK.has(n.type) && !EFFECT.has(n.type)) {
         unsupported.add(n.type);
         ok = false;
@@ -591,9 +636,9 @@ export function analyzeBuff(
       if (!killOk) never.add("kill");
       if (n.type === "NodeWeaponEffect" && (n.params.override_attack_type || list(n.params.trigger_checker).length))
         unsupported.add("NodeWeaponEffect (damage type)");
-      checkers(n.params.trigger_checker);
-      checkers(n.params.condition);
-      checkers(n.params.reset_checker);
+      checkers(n.params.trigger_checker, onPlayer);
+      checkers(n.params.condition, onPlayer);
+      checkers(n.params.reset_checker, onPlayer);
       if (n.params.check_args) {
         const a = objOf(n.params.check_args);
         if (list(a.hit_part).length) unsupported.add("hit part");
@@ -609,7 +654,7 @@ export function analyzeBuff(
         const subDef = program.buffs[subKey];
         if (subDef?.keyword) castsKeyword ||= ok;
         else if (subDef?.keywordSub) unsupported.add(`keyword effect ${sub}`);
-        else visitBuff(subKey, simOut);
+        else visitBuff(subKey, simOut, castUnit(tree, n, onEnemy ? "enemy" : "self") === "enemy");
       }
       for (const port in n.out) for (const x of n.out[port]) visit(x, ok, simOut);
     };
@@ -697,6 +742,8 @@ export interface RuntimeHost {
    * whether it is a proc (melee weapons) or not (guns: as before, the chance of the average model).
    */
   trapKeyword?(keyword: string, source: string): void;
+  /** The player's HP in % of the maximum (the combat scenario; missing: 100, full HP). */
+  playerHp?: number;
 }
 
 /** One attribute change: flat value and percent of the base (value_type 2, 1.0 = 1 %). */
@@ -1147,6 +1194,12 @@ export class TreeRuntime {
 
   // ------------------------------------------------------------ values
 
+  /** The player's HP in % (the combat scenario, default full). */
+  private playerHp(): number {
+    const v = this.host.playerHp;
+    return v === undefined || !Number.isFinite(v) ? 100 : Math.max(0, Math.min(100, v));
+  }
+
   private unitOf(v: Value | undefined): Unit | null {
     return v === "self" || v === "enemy" ? v : null;
   }
@@ -1339,13 +1392,16 @@ export class TreeRuntime {
         return p.in_state ? inState : !inState;
       }
       case "attr_value_checker": {
-        const x = CHARACTER_VALUE[String(p.attribute)];
+        let x = CHARACTER_VALUE[String(p.attribute)];
         if (x === undefined) break;
+        // the player's HP of the scenario (the target: full HP, an assumption of the analysis)
+        if (p.attribute === "hp" && unit === "self") x = (x * this.playerHp()) / 100;
         return compare(num(p.op), x, num(p.value));
       }
       case "attr_percent_comp_checker": {
-        const x = CHARACTER_PERCENT[String(p.attribute_l)];
+        let x = CHARACTER_PERCENT[String(p.attribute_l)];
         if (x === undefined) break;
+        if (hpChecker(c) && unit === "self") x = this.playerHp();
         return compare(num(p.op), x, num(p.value));
       }
       default:

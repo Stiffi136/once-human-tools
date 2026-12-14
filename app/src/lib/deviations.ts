@@ -41,6 +41,7 @@ import {
   effectValue,
   evalFormula,
 } from "./buff-effects";
+import type { Scenario } from "./scenario";
 import { bucketOf, type BucketValue, type ModelBucket } from "./mods";
 import type { SimSkill, SkillTiming } from "./simulation";
 import type { ResistElement, TargetSpec } from "./target";
@@ -1070,7 +1071,7 @@ export function validTraits(data: DeviationData, id: string | null, list: string
 }
 
 /** Bonuses of a chosen deviation. Settings by effect key (missing = on, always). */
-export function deviationBonuses(data: DeviationData, c: DeviationChoice): DeviationBonuses {
+export function deviationBonuses(data: DeviationData, c: DeviationChoice, scenario: Scenario | null = null): DeviationBonuses {
   const d = c.id ? (data.byId.get(c.id) ?? null) : null;
   const empty: DeviationBonuses = { deviation: d, effects: [], bonuses: [], target: {}, own: null, traits: [], skills: [] };
   if (!d) return empty;
@@ -1080,7 +1081,7 @@ export function deviationBonuses(data: DeviationData, c: DeviationChoice): Devia
     const setting = c.effects[key] ?? defaultSetting(effect);
     const model = inModel(effect);
     const targetKey = effect.target === "enemy" ? targetKeyOf(effect.attr) : null;
-    effects.push({ key, owner, effect, setting, inModel: model, targetKey, value: model ? effectValue(effect, setting) : 0 });
+    effects.push({ key, owner, effect, setting, inModel: model, targetKey, value: model ? effectValue(effect, setting, scenario) : 0 });
   };
   d.skill.forEach((s, i) => add(skillKey(i), "skill", skillAttrEffect(s, rating, i)));
   const traits = validTraits(data, d.id, c.traits);

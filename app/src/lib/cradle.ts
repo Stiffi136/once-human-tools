@@ -34,6 +34,7 @@ import {
   effectValue,
   weaponTypeOk,
 } from "./buff-effects";
+import type { Scenario } from "./scenario";
 import type { BucketValue } from "./mods";
 import type { GameText, GetTable } from "./weapons";
 
@@ -326,6 +327,8 @@ export function cradleBonuses(
   data: CradleData,
   settings: Record<string, EffectSetting> = {},
   weaponType = 0,
+  /** The combat scenario (an effect it decides counts with its share, see scenario.ts). */
+  scenario: Scenario | null = null,
 ): CradleBonuses {
   const effects: CradleEffectInstance[] = [];
   const active: string[] = [];
@@ -347,7 +350,7 @@ export function cradleBonuses(
         setting,
         inModel,
         otherWeapon,
-        value: inModel && !otherWeapon ? effectValue(effect, setting) : 0,
+        value: inModel && !otherWeapon ? effectValue(effect, setting, scenario) : 0,
       });
     });
   }

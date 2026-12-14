@@ -156,6 +156,11 @@ export interface SimInput {
   loadout?: SimLoadout;
   /** The skills of the combat deviation that the player casts (missing: none). */
   skills?: SimSkill[];
+  /**
+   * The character of the combat scenario (see lib/scenario.ts): the player's HP in % for the HP
+   * checks of the trees (missing: full HP, as in older versions).
+   */
+  scenario?: { playerHp: number };
 }
 
 /**
@@ -886,6 +891,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
   const handArm = () => held ?? main;
   let rt: TreeRuntime;
   const host: RuntimeHost = {
+    ...(input.scenario ? { playerHp: input.scenario.playerHp } : {}),
     now: () => now,
     chance: (stream, p) => streams.chance(stream, p),
     pick: (stream, w) => streams.pick(stream, w),

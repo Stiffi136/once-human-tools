@@ -20,6 +20,7 @@
  */
 import type { Value } from "./bindict";
 import { bucketOf, bucketOfBase, isAbsoluteBucket, type Bucket } from "./mods";
+import { MAX_HEIGHT, scenarioSetting, type Scenario } from "./scenario";
 import type { GetTable } from "./weapons";
 
 type Obj = Record<string, Value>;
@@ -27,8 +28,19 @@ type Obj = Record<string, Value>;
 export interface Condition {
   /** Short id, e.g. "hit", "kill", "magazine", "hp", "nearby", "state" (see conditionId). */
   id: string;
-  /** Extra number, e.g. the range in m for "nearby". */
+  /**
+   * Extra number, e.g. the range in m for "nearby", the threshold in % for "hp" and "targetHp",
+   * the HP lost in % per step for "hpLow", the cap in m for "height".
+   */
   value?: number;
+  /** OpType of a threshold ("hp", "targetHp"): GE 0, LE 1, GREATER 2, LESS 3, EQUAL 4, NE 5. */
+  op?: number;
+  /** "hpLow": the change per step of lost HP (the effect's value is the cap). */
+  step?: number;
+  /** "hp": an absolute HP value, not a percentage of the maximum. */
+  abs?: boolean;
+  /** "state": the event of entering the state (enter_state_checker), not "while in it". */
+  enter?: boolean;
 }
 
 export interface AttrEffect {
@@ -73,9 +85,19 @@ export interface CourseStep {
   delta: number;
 }
 
+/**
+ * A cap on an attribute that a buff sets for as long as it exists (NodeLimitAttr on its entry flow,
+ * without a condition): Fortune's Favor "cannot deal Weakspot DMG" is weak_dam_rate at most 0.
+ */
+export interface AttrCap {
+  attr: string;
+  value: number;
+  priority: number;
+}
+
 export type BuffEffect =
-  | { kind: "auto"; effects: AttrEffect[]; unresolved: boolean }
-  | { kind: "text"; effects: AttrEffect[]; unresolved: boolean };
+  | { kind: "auto"; effects: AttrEffect[]; unresolved: boolean; limits?: AttrCap[] }
+  | { kind: "text"; effects: AttrEffect[]; unresolved: boolean; limits?: AttrCap[] };
 
 interface TreeNode {
   effect_params?: { type?: string; params?: Obj };
@@ -105,8 +127,17 @@ export function weaponTypeOk(e: { conditions: Condition[] }, weaponType: number)
   return typed.some((c) => c.value === weaponType);
 }
 
-/** Condition id of a checker type (trigger_checker[].type, condition[].type). */
-function checkerCondition(c: Obj, selfBuff: number): Condition | null {
+/** HP thresholds of the player or the target (attr_percent_comp_checker hp / max_hp, attr_value_checker hp). */
+const MAX_HP_ATTRS = new Set(["max_hp", "real_max_hp"]);
+/** Shield attributes (sum_field: all shields; field and its kinds; temp_field: a temporary shield). */
+const SHIELD_ATTRS = new Set(["sum_field", "field", "field_type_1", "field_type_2", "temp_field"]);
+
+/**
+ * Condition id of a checker type (trigger_checker[].type, condition[].type). `onTarget`: the node
+ * checks another unit than the holder (its target_id pin: the target of a hit), e.g. Break Bounce
+ * "a bullet hits an enemy above 50 % HP".
+ */
+function checkerCondition(c: Obj, selfBuff: number, onTarget = false): Condition | null {
   const type = String(c.type ?? "");
   const p = (c.params ?? {}) as Obj;
   switch (type) {
@@ -121,7 +152,15 @@ function checkerCondition(c: Obj, selfBuff: number): Condition | null {
     case "define_property_value_checker":
       return { id: p.check_property === "cur_clip_left" ? "magazine" : "property" };
     case "attr_percent_comp_checker":
+      if (p.attribute_l === "hp" && MAX_HP_ATTRS.has(String(p.attribute_r)))
+        return { id: onTarget ? "targetHp" : "hp", value: num(p.value), op: num(p.op) };
+      if (SHIELD_ATTRS.has(String(p.attribute_l)) && MAX_HP_ATTRS.has(String(p.attribute_r)))
+        return { id: onTarget ? "targetShield" : "shield", value: num(p.value), op: num(p.op) };
+      return { id: [p.attr_name, p.attribute, p.attr, p.attribute_l].includes("hp") ? "hp" : "attribute" };
     case "attr_value_checker":
+      if (p.attribute === "hp" && !onTarget) return { id: "hp", value: num(p.value), op: num(p.op), abs: true };
+      if (SHIELD_ATTRS.has(String(p.attribute)))
+        return { id: onTarget ? "targetShield" : "shield", value: num(p.value), op: num(p.op), abs: true };
       return { id: [p.attr_name, p.attribute, p.attr, p.attribute_l].includes("hp") ? "hp" : "attribute" };
     case "fight_status_checker":
       return { id: "combat" };
@@ -131,7 +170,8 @@ function checkerCondition(c: Obj, selfBuff: number): Condition | null {
       // "not in state X" is no condition for the calculator
       if (type === "state_checker" && p.in_state === false) return null;
       const state = num(p.state);
-      return state ? { id: "state", value: state } : { id: "state" };
+      const enter = type === "enter_state_checker" && p.enter_state !== false ? { enter: true } : {};
+      return state ? { id: "state", value: state, ...enter } : { id: "state" };
     }
     case "buff_tag_type_checker":
       return { id: "state" };
@@ -149,7 +189,8 @@ function checkerCondition(c: Obj, selfBuff: number): Condition | null {
     case "use_item_check":
       return { id: "item" };
     case "field_value_checker":
-      return { id: "shield" };
+      // a shield value (field_attr_list) compared with an absolute value; Crescent: "≥ 0" on any change
+      return { id: onTarget ? "targetShield" : "shield", value: num(p.value), op: num(p.op), abs: true };
     case "attacker_hit_angle_checker":
       return { id: "behind" };
     case "hold_item_check": {
@@ -164,7 +205,7 @@ function checkerCondition(c: Obj, selfBuff: number): Condition | null {
 }
 
 /** Condition of an event or flow node, null for neutral nodes. */
-function nodeCondition(type: string, p: Obj, selfBuff: number): Condition[] | null {
+function nodeCondition(type: string, p: Obj, selfBuff: number, onTarget = false): Condition[] | null {
   switch (type) {
     case "NodeAttackEvent":
       return [{ id: "hit" }];
@@ -189,7 +230,7 @@ function nodeCondition(type: string, p: Obj, selfBuff: number): Condition[] | nu
         ...((p.trigger_checker as Obj[] | undefined) ?? []),
         ...((p.condition as Obj[] | undefined) ?? []),
       ];
-      return list.map((c) => checkerCondition(c, selfBuff)).filter((c): c is Condition => !!c);
+      return list.map((c) => checkerCondition(c, selfBuff, onTarget)).filter((c): c is Condition => !!c);
     }
     default:
       return null;
@@ -386,16 +427,19 @@ export class BuffEvaluator {
     return (await this.resolve(buffId, level)).info;
   }
 
-  private cached(key: string, run: () => Promise<{ effects: AttrEffect[]; unresolved: boolean }>): Promise<BuffEffect> {
+  private cached(
+    key: string,
+    run: () => Promise<{ effects: AttrEffect[]; unresolved: boolean; limits?: AttrCap[] }>,
+  ): Promise<BuffEffect> {
     let r = this.results.get(key);
     if (!r) {
       const errors = this.readErrors;
-      const p: Promise<BuffEffect> = run().then(({ effects, unresolved }) => {
+      const p: Promise<BuffEffect> = run().then(({ effects, unresolved, limits }) => {
         // a read failed while this was evaluated: the answer may be incomplete, do not keep it
         if (this.readErrors !== errors && this.results.get(key) === p) this.results.delete(key);
         const merged = mergeEffects(mergeSameNode(foldCourses(sumRandomShares(effects)))).map(({ at: _at, ...e }) => e);
         const auto = merged.some((e) => e.bucket !== "other" && e.target === "self");
-        return { kind: auto ? "auto" : "text", effects: merged, unresolved };
+        return { kind: auto ? "auto" : "text", effects: merged, unresolved, ...(limits?.length ? { limits } : {}) };
       });
       r = p;
       this.results.set(key, r);
@@ -432,7 +476,7 @@ export class BuffEvaluator {
     caster: "self" | "enemy" = target,
     /** Skill Rating of a deviation buff (see evaluateDeviation), null: not a deviation buff. */
     degree: number | null = null,
-  ): Promise<{ effects: AttrEffect[]; unresolved: boolean }> {
+  ): Promise<{ effects: AttrEffect[]; unresolved: boolean; limits?: AttrCap[] }> {
     const effects: AttrEffect[] = [];
     let unresolved = false;
     if (depth > 3 || seen.has(buffId)) return { effects, unresolved };
@@ -547,8 +591,8 @@ export class BuffEvaluator {
       }
     };
     /** Target of a cast: the holder, the caster, or someone from an event (enemy unless it is us). */
-    const castTarget = (n: TreeNode): "self" | "enemy" => {
-      const l = n.in_data_pin?.target_uid;
+    const castTarget = (n: TreeNode, pin = "target_uid"): "self" | "enemy" => {
+      const l = n.in_data_pin?.[pin];
       if (!Array.isArray(l) || !l.length) return target;
       const src = tree.nodes[String(l[0])]?.effect_params?.type ?? "";
       const field = String(l[l.length - 1]);
@@ -558,6 +602,17 @@ export class BuffEvaluator {
       const isSelf = victimEvent ? field === "target" : field === "attacker" || field === "caster_uid";
       return isSelf ? target : "enemy";
     };
+
+    // Downstar: the cap of the height difference (NodeLimitAttr on max_dam_add_height, e.g. 5 m)
+    let heightCap = 0;
+    for (const id in tree.nodes) {
+      const ep = tree.nodes[id].effect_params;
+      if (ep?.type !== "NodeLimitAttr") continue;
+      for (const c of (ep.params?.cost_attr as Obj[] | undefined) ?? [])
+        if (c.attribute === "max_dam_add_height" && num(c.value) > 0)
+          heightCap = heightCap ? Math.min(heightCap, num(c.value)) : num(c.value);
+    }
+    const limits: AttrCap[] = [];
 
     const push = (
       attr: string,
@@ -569,7 +624,15 @@ export class BuffEvaluator {
       percentOfBase = false,
     ) => {
       let bucket = percentOfBase ? bucketOfBase(attr) : bucketOf(attr);
-      if (percentOfBase) {
+      const high = highlandBucket(attr);
+      if (high && !percentOfBase) {
+        // Downstar: percent per metre above the target, up to the cap of the height difference
+        const cap = heightCap || MAX_HEIGHT;
+        bucket = high;
+        value = (value / 100) * cap;
+        extra = (extra / 100) * cap;
+        conds = dedupe([...conds, { id: "height", value: cap }]);
+      } else if (percentOfBase) {
         // value_type 2: in percent units (1.0 = +1 %); of the base value for Attack, magazine,
         // Psi Intensity, else a plain rate (Static Shock: duration -50 %)
         if (bucket === "other") bucket = bucketOf(attr);
@@ -643,7 +706,9 @@ export class BuffEvaluator {
       const type = n.effect_params?.type ?? "";
       const p = n.effect_params?.params ?? {};
       const opensGate = !!gate && refsBuff(p, gate);
-      let own = nodeCondition(type, p, buffId);
+      // a check of another unit than the holder (target_id: the target of a hit)
+      const onTarget = !!n.in_data_pin?.target_id && castTarget(n, "target_id") !== target;
+      let own = nodeCondition(type, p, buffId, onTarget);
       if (opensGate && own) own = own.filter((c) => c.id !== "buff");
       const here = own ? dedupe([...conds, ...own]) : conds;
 
@@ -658,13 +723,16 @@ export class BuffEvaluator {
             // the Skill Rating of a deviation buff as the level: a fixed value
             const rated = degree !== null && Array.isArray(lvl) && lvl.length ? expr(num(lvl[0])) : undefined;
             const stacked = !!lvl && !rated;
+            // stacks per share of the shield (Crescent: a level per 4 % of max HP as shield)
+            const step = stacked && Array.isArray(lvl) && lvl.length ? shieldStep(tree.nodes, num(lvl[0])) : 0;
+            const conds = step ? dedupe([...here, { id: "shieldStacks", value: step }]) : here;
             for (const c of (p.change_attr as Obj[] | undefined) ?? []) {
               push(
                 String(c.attribute),
                 rated ? num(c.value) + num(c.extra_value) * (rated.fixed + rated.perStack) : num(c.value),
                 rated ? 0 : num(c.extra_value),
                 rated ? 0 : num(p.max_level),
-                here,
+                conds,
                 stacked,
                 num(c.value_type) === 2,
               );
@@ -707,10 +775,22 @@ export class BuffEvaluator {
             break;
           }
           case "NodeRelateAttrChange": {
-            // grows with another attribute (e.g. lower HP), up to tar_value_restriction
+            // grows with another attribute (e.g. lower HP), up to tar_value_restriction; for HP
+            // (src_check_type 3: the lost share) tar_standard_value per src_standard_value % lost
             const src = String(p.src_attr ?? "");
             const max = num(p.tar_value_restriction);
-            push(String(p.tar_attr), max, 0, 0, dedupe([...here, { id: src === "hp" ? "hpLow" : "scaling" }]), false);
+            const lost = src === "hp" && num(p.src_check_type) === 3 && num(p.src_standard_value) > 0;
+            const cond: Condition = lost
+              ? { id: "hpLow", value: num(p.src_standard_value), step: num(p.tar_standard_value) }
+              : { id: src === "hp" ? "hpLow" : "scaling" };
+            push(String(p.tar_attr), max, 0, 0, dedupe([...here, cond]), false);
+            break;
+          }
+          case "NodeLimitAttr": {
+            // a cap of the entry flow (no condition): it holds as long as the buff
+            if (!here.length && depth === 0 && !link)
+              for (const c of (p.cost_attr as Obj[] | undefined) ?? [])
+                limits.push({ attr: String(c.attribute), value: num(c.value), priority: num(c.priority) });
             break;
           }
           case "NodeDistanceDamage": {
@@ -778,7 +858,7 @@ export class BuffEvaluator {
 
     walk(tree.entry, parentConds, !gate);
     await Promise.all(casts);
-    return { effects, unresolved };
+    return { effects, unresolved, limits };
   }
 }
 
@@ -816,6 +896,30 @@ export function evalFormula(formula: string, vars: Record<string, number>): numb
   return i === tokens.length ? v : NaN;
 }
 
+/**
+ * The level pin of a change that counts the shield in steps of the max HP: floor(sum_field / (max_hp
+ * × p %)) (NodeMathFloor of a division of NodeGetFloatAttr sum_field by NodeGetFloatAttr max_hp with
+ * `percent` p). Returns p (the % of max HP per level), 0 for other pins.
+ */
+function shieldStep(nodes: Record<string, TreeNode>, id: number): number {
+  const node = (i: unknown) => nodes[String(num(i as Value))];
+  const pinOf = (n: TreeNode | undefined, name: string) => {
+    const l = n?.in_data_pin?.[name];
+    return Array.isArray(l) && l.length ? node(l[0]) : undefined;
+  };
+  const floor = node(id);
+  if (floor?.effect_params?.type !== "NodeMathFloor") return 0;
+  const div = pinOf(floor, "data");
+  if (div?.effect_params?.type !== "NodeBBFloatCalculation" || num(div.effect_params.params?.operation) !== 3) return 0;
+  const a = pinOf(div, "data1")?.effect_params;
+  const b = pinOf(div, "data2")?.effect_params;
+  if (a?.type !== "NodeGetFloatAttr" || !SHIELD_ATTRS.has(String(a.params?.attr_name))) return 0;
+  if (b?.type !== "NodeGetFloatAttr" || !MAX_HP_ATTRS.has(String(b.params?.attr_name))) return 0;
+  const shieldPct = num(a.params?.percent, 100);
+  const hpPct = num(b.params?.percent, 100);
+  return shieldPct > 0 ? (hpPct * 100) / shieldPct : 0;
+}
+
 /** Gate of a linked evaluation: the mod buff and the source of blackboard values. */
 interface Link {
   /** Collect only behind a check that this buff exists (0 = everything). */
@@ -832,15 +936,31 @@ function refsBuff(p: Obj, buffId: number): boolean {
   });
 }
 
+/**
+ * Bucket of a "highland" attribute of the Downstar sub-attributes (more DMG against enemies standing
+ * lower, per metre of height): Weapon DMG, Status DMG, Elemental DMG, Crit DMG. Null for others.
+ */
+export function highlandBucket(attr: string): Bucket | null {
+  if (attr === "highland_crit_dam_rate") return "critDmg";
+  const m = /^(attack_type|element_type)_highland_dam_add_rate_(\w+)$/.exec(attr);
+  if (!m) return null;
+  const b = bucketOf(`${m[1]}_dam_add_rate_${m[2]}`);
+  return b === "other" ? null : b;
+}
+
 /** Attributes that only count against targets with a status (e.g. debuff_type_crit_rate_add_rate_mark). */
 function targetCondition(attr: string): Condition | null {
   return /^debuff_type_/.test(attr) ? { id: "targetStatus" } : null;
 }
 
+/** A key of a condition with its numbers ("hp/90/3": HP below 90 %). */
+export const conditionKey = (c: Condition): string =>
+  `${c.id}/${c.value ?? ""}${c.op !== undefined ? `/${c.op}` : ""}${c.step !== undefined ? `/s${c.step}` : ""}${c.abs ? "/abs" : ""}${c.enter ? "/enter" : ""}`;
+
 function dedupe(conds: Condition[]): Condition[] {
   const seen = new Set<string>();
   return conds.filter((c) => {
-    const k = c.id + "/" + (c.value ?? "");
+    const k = conditionKey(c);
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
@@ -997,8 +1117,12 @@ export function defaultSetting(e: AttrEffect): EffectSetting {
   return { on: true, stacks: e.maxStacks, uptime: 1 };
 }
 
-/** Average value of an effect with its setting. */
-export function effectValue(e: AttrEffect, s: EffectSetting): number {
+/**
+ * Average value of an effect with its setting; with a combat scenario (see scenario.ts) an effect
+ * whose conditions the scenario decides counts with the scenario's share instead of its uptime.
+ */
+export function effectValue(e: AttrEffect, setting: EffectSetting, sc?: Scenario | null): number {
+  const s = scenarioSetting(e, setting, sc);
   if (!s.on) return 0;
   const stacks = Math.max(0, Math.min(e.maxStacks, Math.round(s.stacks)));
   const uptime = Math.max(0, Math.min(1, s.uptime));
@@ -1033,7 +1157,12 @@ export async function entryEffect(
   if (!linked.effects.length) return own;
   const effects = mergeEffects([...own.effects, ...linked.effects]);
   const auto = effects.some((e) => e.bucket !== "other" && e.target === "self");
-  return { kind: auto ? "auto" : "text", effects, unresolved: own.unresolved || linked.unresolved };
+  return {
+    kind: auto ? "auto" : "text",
+    effects,
+    unresolved: own.unresolved || linked.unresolved,
+    ...(own.limits ? { limits: own.limits } : {}),
+  };
 }
 
 function entryEffectOwn(ev: BuffEvaluator, entry: EntryLike): Promise<BuffEffect> {
@@ -1085,7 +1214,7 @@ export function dedupeAlternatives(list: AttrEffect[]): AttrEffect[] {
   for (const e of list) {
     const rest = e.conditions
       .filter((c) => !TRIGGER_IDS.has(c.id))
-      .map((c) => `${c.id}/${c.value ?? ""}`)
+      .map(conditionKey)
       .sort();
     const key = [e.attr, e.value, e.perStack, e.maxStacks, e.duration, e.target, ...rest].join("|");
     const prev = out.get(key);
