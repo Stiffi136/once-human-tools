@@ -67,7 +67,7 @@ import {
 } from "./deviation-view";
 import {
   computeBuild,
-  resolveDistance,
+  resolveScenario,
   traitViewOf,
   typedNumber,
   type BuildEval,
@@ -122,17 +122,17 @@ export interface SimEffect {
 /**
  * How the calculator counts an effect (see docs/research.md, "Simulated effects and assumptions"):
  * "simulated": the simulation runs it from the logic tree (triggers, stacks, duration, course);
- * "scenario": the combat scenario of the build decides it (player HP, airborne, height, hits from
- * behind: see lib/scenario.ts), on, off or with a share, without an uptime of its own;
- * "assumed": the simulation cannot decide it (a kill, stamina, a tree it cannot run): it counts
+ * "scenario": the combat scenario of the build decides it (player HP, stamina, airborne, height,
+ * hits from behind: see lib/scenario.ts), on, off or with a share, without an uptime of its own;
+ * "assumed": the simulation cannot decide it (a kill, sanity, a tree it cannot run): it counts
  * with the user's stacks and uptime; "static": always on.
  */
 export type EffectMode = "simulated" | "scenario" | "assumed" | "static";
 
 /**
  * Conditions that the fight itself does not have (no height difference, no direction of the hits,
- * no HP scaling in the interpreter): an effect with one of them is never "simulated", the scenario
- * gives its share (see lib/scenario.ts).
+ * no HP scaling in the interpreter, no shield, no stamina): an effect with one of them is never
+ * "simulated", the scenario gives its share (see lib/scenario.ts).
  */
 const NOT_IN_FIGHT = new Set([
   "height",
@@ -140,6 +140,8 @@ const NOT_IN_FIGHT = new Set([
   "hpLow",
   "shield",
   "shieldStacks",
+  "stamina",
+  "staminaLost",
 ]);
 
 /** An effect in the result of a simulation: its mode and, if simulated, its activity. */
@@ -1613,8 +1615,8 @@ export async function simOfBuild(
   build: BuildData,
   run: SimRunner = runAtOnce,
 ): Promise<SimView | null> {
-  // the scenario's distance (an empty one: the automatic distance of the guns)
-  const b = resolveDistance(g, build);
+  // the scenario's distance and max stamina (empty ones: the automatic values of the build)
+  const b = resolveScenario(g, build);
   const w0 = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
   if (!w0 || !g.keywords) return null;
   // the calibration of each gun counts only for it (lib/calibration.ts)

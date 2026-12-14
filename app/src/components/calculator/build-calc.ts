@@ -64,11 +64,17 @@ import { slotBonuses, slotCaps, slotView, type ModContext } from "./mod-view";
 import {
   autoDistance,
   isAutoDistance,
+  isAutoMaxStamina,
+  maxStaminaOf,
   scenarioOf,
   traitBuffsOf,
   type Scenario,
   type ScenarioState,
 } from "../../lib/scenario";
+import type { AttrEffect } from "../../lib/buff-effects";
+import type { ArmorData } from "../../lib/armor";
+import { activeFood, type FoodData } from "../../lib/food";
+import { validTraits, type DeviationData } from "../../lib/deviations";
 import { calibBonusesOf, calibratedWeapon } from "../../lib/calibration";
 import type { CalibrationData } from "../../lib/calibration";
 import { calibName, type CalibContext } from "./calibration-view";
@@ -470,12 +476,66 @@ export function resolveDistance<B extends BuildData>(
   };
 }
 
-/** The scenario of a build as numbers, with the automatic distance of its guns. */
+/** The parts of the game data that the automatic max stamina reads. */
+export interface StaminaSources {
+  armor?: { data: ArmorData } | null;
+  food?: { data: FoodData } | null;
+  deviation?: { data: DeviationData } | null;
+}
+
+/**
+ * The automatic max stamina of a build (its scenario's max stamina is empty): the base (100) and
+ * the Max Stamina bonuses without a condition of the hides in its parts, its food (when on) and
+ * the traits of its deviation (when on): lib/scenario.ts maxStaminaOf. The absolute stamina checks
+ * ("Stamina at least 120") compare the scenario's stamina share of it.
+ */
+export function buildMaxStamina(
+  g: StaminaSources,
+  b: Pick<BuildData, "armor" | "food" | "deviation">,
+): number {
+  const list: AttrEffect[] = [];
+  const hides = g.armor?.data.hides;
+  if (hides)
+    for (const s of b.armor.slots) {
+      if (!s.id || !s.hide) continue;
+      const e = hides.byId.get(s.hide)?.effects[s.slot];
+      if (e) list.push(...e.effect.effects);
+    }
+  if (g.food && b.food && foodOn(b.food))
+    for (const f of activeFood(b.food, g.food.data))
+      list.push(...f.effect.effects);
+  const dev = g.deviation?.data;
+  if (dev && b.deviation && deviationOn(b.deviation))
+    for (const id of validTraits(dev, b.deviation.id, b.deviation.traits))
+      list.push(...(dev.traitById.get(id)?.effect.effects ?? []));
+  return maxStaminaOf(list);
+}
+
+/**
+ * The build with the automatic values of its scenario set: the distance (an empty one: the
+ * full-damage range of the guns) and the max stamina (an empty one: buildMaxStamina).
+ */
+export function resolveScenario<B extends BuildData>(
+  g: {
+    weapons: Map<string, Weapon>;
+    calibration?: { data: CalibrationData } | null;
+  } & StaminaSources,
+  b: B,
+): B {
+  const d = resolveDistance(g, b);
+  if (!isAutoMaxStamina(d.scenario)) return d;
+  return {
+    ...d,
+    scenario: { ...d.scenario, maxStamina: String(buildMaxStamina(g, d)) },
+  };
+}
+
+/** The scenario of a build as numbers, with the automatic distance and max stamina. */
 export function buildScenario(
   g: {
     weapons: Map<string, Weapon>;
     calibration?: { data: CalibrationData } | null;
-  },
+  } & StaminaSources,
   b: BuildData,
 ): Scenario {
   const w = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
@@ -483,6 +543,7 @@ export function buildScenario(
     b.scenario,
     buildAutoDistance(g, b),
     w ? traitBuffsOf(w) : undefined,
+    buildMaxStamina(g, b),
   );
 }
 
@@ -491,7 +552,7 @@ export async function evaluateBuild(
   g: GameContext,
   build: BuildData,
 ): Promise<BuildEval | null> {
-  const b = resolveDistance(g, build);
+  const b = resolveScenario(g, build);
   const w0 = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
   if (!w0) return null;
   const w = calibratedWeapon(w0, g.calibration?.data, b.calib);

@@ -1,7 +1,7 @@
 /**
  * The combat scenario of a build: one value per quantity that effects of the game depend on and
- * that the simulation cannot know by itself (the player's HP and shield, time in the air, the height
- * above the target, hits from behind, the distance to the target). The calculator and the build optimizer use the
+ * that the simulation cannot know by itself (the player's HP, shield and stamina, time in the air, the
+ * height above the target, hits from behind, the distance to the target). The calculator and the build optimizer use the
  * same scenario, so an effect for "HP below 30 %" and one for "HP above 90 %" never count at the
  * same time. See docs/research.md, "Combat scenario".
  *
@@ -32,6 +32,13 @@ export interface Scenario {
    * distance effects (Wild, Distant Strike), "enemies within n m" (the target is the enemy).
    */
   distance: number;
+  /** The player's stamina in % of the maximum, the same for the whole fight (0..100). */
+  stamina: number;
+  /**
+   * The player's max stamina (points): the absolute stamina checks of the data ("Stamina at least
+   * 120") compare stamina / 100 × maxStamina. Automatic: 100 + the build's Max Stamina bonuses.
+   */
+  maxStamina: number;
   /**
    * The buffs of the trait of the weapon in hand (passive_skill_data.buff_id; see traitBuffsOf). A
    * check of a weapon trait's buff holds only with that weapon (Glide Pants: the bow traits).
@@ -53,9 +60,14 @@ export const FALLBACK_DISTANCE = 7;
 /** Highest distance that the scenario takes (beyond the minimum-damage range of every gun). */
 export const MAX_DISTANCE = 150;
 
+/** Max stamina of a character without bonuses (char_property_data max_sp init_val). */
+export const BASE_MAX_STAMINA = 100;
+/** Highest max stamina (char_property_data max_sp max_val). */
+export const MAX_MAX_STAMINA = 300;
+
 /**
- * The default: what the simulation assumed before the scenario existed (full HP, on the ground, the
- * same height as the target, hits from the front).
+ * The default: what the simulation assumed before the scenario existed (full HP and stamina, on the
+ * ground, the same height as the target, hits from the front).
  */
 export const DEFAULT_SCENARIO: Scenario = {
   playerHp: 100,
@@ -64,6 +76,8 @@ export const DEFAULT_SCENARIO: Scenario = {
   behind: 0,
   shield: 0,
   distance: FALLBACK_DISTANCE,
+  stamina: 100,
+  maxStamina: BASE_MAX_STAMINA,
 };
 
 /** The inputs of the scenario (strings as typed, like the other inputs of a build). */
@@ -80,9 +94,22 @@ export interface ScenarioState {
   shield: string;
   /** Distance to the target in m; empty: automatic (see autoDistance). */
   distance: string;
+  /** Stamina in % of the max stamina. Added later: older builds get the default (full). */
+  stamina: string;
+  /** Max stamina in points; empty: automatic (100 + the build's bonuses, see buildMaxStamina). */
+  maxStamina: string;
 }
 
-export const SCENARIO_FIELDS: (keyof ScenarioState)[] = ["playerHp", "airborne", "height", "behind", "shield", "distance"];
+export const SCENARIO_FIELDS: (keyof ScenarioState)[] = [
+  "playerHp",
+  "airborne",
+  "height",
+  "behind",
+  "shield",
+  "distance",
+  "stamina",
+  "maxStamina",
+];
 
 export const DEFAULT_SCENARIO_STATE: ScenarioState = {
   playerHp: "100",
@@ -91,6 +118,8 @@ export const DEFAULT_SCENARIO_STATE: ScenarioState = {
   behind: "0",
   shield: "0",
   distance: "",
+  stamina: "100",
+  maxStamina: "",
 };
 
 export const defaultScenarioState = (): ScenarioState => ({ ...DEFAULT_SCENARIO_STATE });
@@ -143,10 +172,13 @@ export function scenarioOf(
   auto: number = FALLBACK_DISTANCE,
   /** The trait buffs of the weapon in hand (traitBuffsOf; missing: not known). */
   traits?: number[],
+  /** The max stamina for an empty max stamina field (buildMaxStamina; default: the base, 100). */
+  autoMaxStamina: number = BASE_MAX_STAMINA,
 ): Scenario {
   const autoDist = clamp(Number.isFinite(auto) ? auto : FALLBACK_DISTANCE, 0, MAX_DISTANCE);
+  const autoMax = clamp(Number.isFinite(autoMaxStamina) ? autoMaxStamina : BASE_MAX_STAMINA, 1, MAX_MAX_STAMINA);
   const own = traits ? { traits } : {};
-  if (!s) return { ...DEFAULT_SCENARIO, distance: autoDist, ...own };
+  if (!s) return { ...DEFAULT_SCENARIO, distance: autoDist, maxStamina: autoMax, ...own };
   const n = (x: string | undefined, d: number) => {
     const v = Number.parseFloat(String(x ?? "").replace(",", "."));
     return String(x ?? "").trim() && Number.isFinite(v) ? v : d;
@@ -158,8 +190,33 @@ export function scenarioOf(
     behind: clamp(n(s.behind, 0) / 100, 0, 1),
     shield: clamp(n(s.shield, 0), 0, MAX_SHIELD),
     distance: clamp(n(s.distance, autoDist), 0, MAX_DISTANCE),
+    stamina: clamp(n(s.stamina, DEFAULT_SCENARIO.stamina), 0, 100),
+    maxStamina: clamp(n(s.maxStamina, autoMax), 1, MAX_MAX_STAMINA),
     ...own,
   };
+}
+
+/** Is the max stamina automatic (the field is empty or broken)? */
+export function isAutoMaxStamina(s: ScenarioState | undefined | null): boolean {
+  const x = String(s?.maxStamina ?? "").trim();
+  return !x || !Number.isFinite(Number.parseFloat(x.replace(",", ".")));
+}
+
+/**
+ * Max stamina of a list of effects (the build's hides, food, deviation traits): the base plus every
+ * Max Stamina change without a condition. A value below 1 is a share of the base (value_type 2:
+ * Stardust Mushroom Soup "+30 %"), a larger one points (hides "+20"). Conditional bonuses (in the
+ * Dream Zone, while fishing, HP below 30 %) do not count: an assumption, the field can override it.
+ */
+export function maxStaminaOf(effects: Iterable<Pick<AttrEffect, "attr" | "value" | "conditions">>): number {
+  let flat = 0;
+  let pct = 0;
+  for (const e of effects) {
+    if (e.attr !== "max_sp" || e.conditions.length) continue;
+    if (Math.abs(e.value) < 1) pct += e.value;
+    else flat += e.value;
+  }
+  return clamp(BASE_MAX_STAMINA * (1 + pct) + flat, 1, MAX_MAX_STAMINA);
 }
 
 /** Is the distance automatic (the field is empty or broken)? */
@@ -203,7 +260,7 @@ export function compareOp(op: number, a: number, b: number): boolean {
  * with "an enemy above 50 % HP", changes a blackboard value of the Bounce tree, which the
  * calculator cannot read); "targetHp" conditions stay assumptions.
  */
-export type ScenarioAxis = "playerHp" | "airborne" | "height" | "behind" | "shield" | "distance" | "weapon";
+export type ScenarioAxis = "playerHp" | "airborne" | "height" | "behind" | "shield" | "distance" | "weapon" | "stamina";
 
 export function scenarioAxis(c: Condition): ScenarioAxis | null {
   switch (c.id) {
@@ -221,6 +278,10 @@ export function scenarioAxis(c: Condition): ScenarioAxis | null {
       return c.op !== undefined && c.value !== undefined ? "shield" : null;
     case "shieldStacks":
       return c.value ? "shield" : null;
+    case "stamina":
+      return c.op !== undefined && c.value !== undefined ? "stamina" : null;
+    case "staminaLost":
+      return c.value ? "stamina" : null;
     case "distance":
       return c.value !== undefined ? "distance" : null;
     case "weaponTrait":
@@ -317,6 +378,14 @@ export function conditionRule(
       // "after a jump" (enter): no jump without time in the air; else an assumption
       if (c.enter) return { share: sc.airborne > 0 ? 1 : 0, decided: false };
       return { share: sc.airborne, decided: true };
+    case "stamina": {
+      // a level per `value` % of lost stamina (Power of Striving: +2 % per 10 %, the effect's stacks)
+      if (c.id === "staminaLost")
+        return { share: 1, decided: true, stacks: Math.max(0, Math.floor((100 - sc.stamina) / c.value! + 1e-9)) };
+      // a threshold in % of the max stamina, or in points ("Stamina at least 120": of the max stamina)
+      const x = c.abs ? (sc.stamina / 100) * sc.maxStamina : sc.stamina;
+      return { share: compareOp(c.op!, x, c.value!) ? 1 : 0, decided: true };
+    }
     case "height": {
       const cap = c.value && c.value > 0 ? c.value : MAX_HEIGHT;
       return { share: clamp(sc.height, 0, cap) / cap, decided: true };

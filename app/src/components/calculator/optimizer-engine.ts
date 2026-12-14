@@ -40,7 +40,8 @@ import type { Weapon } from "../../lib/weapons";
 import { computeArmor } from "./armor-view";
 import {
   computeBuild,
-  resolveDistance,
+  buildMaxStamina,
+  resolveScenario,
   traitViewOf,
   type EffectiveValues,
   type GameContext,
@@ -57,6 +58,7 @@ import {
   type SlotView,
 } from "./mod-view";
 import {
+  isAutoMaxStamina,
   scenarioOf,
   traitBuffsOf,
   type ScenarioState,
@@ -200,6 +202,11 @@ export class OptEngine implements OptScorer {
   private off: Promise<OptEngine> | null = null;
   /** The scenario of the build as given (results keep it; the ratings use the resolved distance). */
   private scenarioState: ScenarioState | null = null;
+  /**
+   * The max stamina of the scenario is automatic: each genome gets its own (the hides follow the
+   * parts in the inventory mode), see buildMaxStamina.
+   */
+  private autoMaxStamina = false;
   readonly settings: OptSettings;
 
   private constructor(
@@ -221,8 +228,10 @@ export class OptEngine implements OptScorer {
     if (!g.keywords || !g.mods || !g.armor)
       throw new Error("the game data has no keywords, mods or armor");
     // the scenario's distance for every rating (an empty one: the automatic distance of the guns)
-    const e = new OptEngine(g, resolveDistance(g, base), settings);
+    // and its max stamina (an empty one: the build's, again for each genome in buildOf)
+    const e = new OptEngine(g, resolveScenario(g, base), settings);
     e.scenarioState = { ...base.scenario };
+    e.autoMaxStamina = isAutoMaxStamina(base.scenario);
     e.inventory = inventory;
     await e.setup(inventory);
     return e;
@@ -664,6 +673,11 @@ export class OptEngine implements OptScorer {
         x.hide = o.hide;
       }
     });
+    if (this.autoMaxStamina)
+      b.scenario = {
+        ...b.scenario,
+        maxStamina: String(buildMaxStamina(this.g, b)),
+      };
     return b;
   }
 

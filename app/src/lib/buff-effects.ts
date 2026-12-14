@@ -20,7 +20,7 @@
  */
 import type { Value } from "./bindict";
 import { bucketOf, bucketOfBase, isAbsoluteBucket, type Bucket } from "./mods";
-import { MAX_HEIGHT, scenarioSetting, type Scenario } from "./scenario";
+import { BASE_MAX_STAMINA, MAX_HEIGHT, scenarioSetting, type Scenario } from "./scenario";
 import type { GetTable } from "./weapons";
 
 type Obj = Record<string, Value>;
@@ -29,15 +29,16 @@ export interface Condition {
   /** Short id, e.g. "hit", "kill", "magazine", "hp", "nearby", "state" (see conditionId). */
   id: string;
   /**
-   * Extra number, e.g. the range in m for "nearby", the threshold in % for "hp" and "targetHp",
-   * the HP lost in % per step for "hpLow", the cap in m for "height".
+   * Extra number, e.g. the range in m for "nearby", the threshold in % for "hp", "targetHp" and
+   * "stamina", the HP lost in % per step for "hpLow", the stamina lost in % per level for
+   * "staminaLost", the cap in m for "height".
    */
   value?: number;
-  /** OpType of a threshold ("hp", "targetHp"): GE 0, LE 1, GREATER 2, LESS 3, EQUAL 4, NE 5. */
+  /** OpType of a threshold ("hp", "targetHp", "stamina"): GE 0, LE 1, GREATER 2, LESS 3, EQUAL 4, NE 5. */
   op?: number;
   /** "hpLow": the change per step of lost HP (the effect's value is the cap). */
   step?: number;
-  /** "hp": an absolute HP value, not a percentage of the maximum. */
+  /** "hp", "stamina": an absolute value (points), not a percentage of the maximum. */
   abs?: boolean;
   /** "state": the event of entering the state (enter_state_checker), not "while in it". */
   enter?: boolean;
@@ -151,6 +152,9 @@ export function weaponTypeOk(e: { conditions: Condition[] }, weaponType: number)
 const MAX_HP_ATTRS = new Set(["max_hp", "real_max_hp"]);
 /** Shield attributes (sum_field: all shields; field and its kinds; temp_field: a temporary shield). */
 const SHIELD_ATTRS = new Set(["sum_field", "field", "field_type_1", "field_type_2", "temp_field"]);
+/** Stamina and max stamina (char_property_data sp, max_sp). */
+const STAMINA = "sp";
+const MAX_STAMINA = "max_sp";
 
 /**
  * Condition id of a checker type (trigger_checker[].type, condition[].type). `onTarget`: the node
@@ -176,11 +180,18 @@ function checkerCondition(c: Obj, selfBuff: number, onTarget = false, traits: Tr
         return { id: onTarget ? "targetHp" : "hp", value: num(p.value), op: num(p.op) };
       if (SHIELD_ATTRS.has(String(p.attribute_l)) && MAX_HP_ATTRS.has(String(p.attribute_r)))
         return { id: onTarget ? "targetShield" : "shield", value: num(p.value), op: num(p.op) };
+      // the player's stamina in % of the max (Hide 30341103: "below 50 % of the max")
+      if (p.attribute_l === STAMINA && p.attribute_r === MAX_STAMINA && !onTarget)
+        return { id: "stamina", value: num(p.value), op: num(p.op) };
       return { id: [p.attr_name, p.attribute, p.attr, p.attribute_l].includes("hp") ? "hp" : "attribute" };
     case "attr_value_checker":
       if (p.attribute === "hp" && !onTarget) return { id: "hp", value: num(p.value), op: num(p.op), abs: true };
       if (SHIELD_ATTRS.has(String(p.attribute)))
         return { id: onTarget ? "targetShield" : "shield", value: num(p.value), op: num(p.op), abs: true };
+      // stamina in points (Falcon Set "over 90", hides "at least 120"); "≥ 0" always holds: a
+      // trigger on every change of the stamina (Power of Striving), no condition
+      if (p.attribute === STAMINA && !onTarget)
+        return num(p.op) === 0 && num(p.value) <= 0 ? null : { id: "stamina", value: num(p.value), op: num(p.op), abs: true };
       return { id: [p.attr_name, p.attribute, p.attr, p.attribute_l].includes("hp") ? "hp" : "attribute" };
     case "fight_status_checker":
       return { id: "combat" };
@@ -791,7 +802,13 @@ export class BuffEvaluator {
             const stacked = !!lvl && !rated;
             // stacks per share of the shield (Crescent: a level per 4 % of max HP as shield)
             const step = stacked && Array.isArray(lvl) && lvl.length ? shieldStep(tree.nodes, num(lvl[0])) : 0;
-            const conds = step ? dedupe([...here, { id: "shieldStacks", value: step }]) : here;
+            // levels per share of lost stamina (Power of Striving: a level per 10 % lost)
+            const lost = stacked && !step && Array.isArray(lvl) && lvl.length ? staminaLostStep(tree.nodes, num(lvl[0])) : 0;
+            const conds = step
+              ? dedupe([...here, { id: "shieldStacks", value: step }])
+              : lost
+                ? dedupe([...here, { id: "staminaLost", value: lost }])
+                : here;
             for (const c of (p.change_attr as Obj[] | undefined) ?? []) {
               push(
                 String(c.attribute),
@@ -1005,6 +1022,73 @@ function shieldStep(nodes: Record<string, TreeNode>, id: number): number {
   const shieldPct = num(a.params?.percent, 100);
   const hpPct = num(b.params?.percent, 100);
   return shieldPct > 0 ? (hpPct * 100) / shieldPct : 0;
+}
+
+/**
+ * The level of a change per share of lost stamina: a chain of NodeBBFloatCalculation, NodeConstFloat
+ * and NodeMathFloor over NodeGetFloatAttr sp and max_sp (Power of Striving 589419000:
+ * floor(10 − sp / max_sp × 10)). Evaluated at 0, 50 and 100 % stamina: a level that falls
+ * linearly with the stamina, 0 at full stamina, gives the stamina lost in % per level (10); 0 for
+ * any other chain.
+ */
+function staminaLostStep(nodes: Record<string, TreeNode>, id: number): number {
+  let reads = false;
+  const at = (ratio: number) => {
+    const ev = (i: number, guard = 0): number => {
+      const n = nodes[String(i)];
+      if (!n || guard > 12) return NaN;
+      const type = n.effect_params?.type ?? "";
+      const p = n.effect_params?.params ?? {};
+      const pin = (name: string) => {
+        const l = n.in_data_pin?.[name];
+        if (Array.isArray(l) && l.length) return ev(num(l[0]), guard + 1);
+        const arg = n.in_data_args?.[name];
+        return typeof arg === "number" ? arg : NaN;
+      };
+      switch (type) {
+        case "NodeConstFloat":
+        case "NodeConstInt":
+          return num(p.value);
+        case "NodeIntToFloat":
+          return pin("data");
+        case "NodeMathFloor":
+          return Math.floor(pin("data") + 1e-9);
+        case "NodeGetFloatAttr": {
+          const share = num(p.percent, 100) / 100;
+          if (p.attr_name === STAMINA) {
+            reads = true;
+            return ratio * BASE_MAX_STAMINA * share;
+          }
+          return p.attr_name === MAX_STAMINA ? BASE_MAX_STAMINA * share : NaN;
+        }
+        case "NodeBBFloatCalculation": {
+          const a = pin("data1");
+          const b = pin("data2");
+          switch (num(p.operation)) {
+            case 0:
+              return a + b;
+            case 1:
+              return a * b;
+            case 2:
+              return a - b;
+            case 3:
+              return b ? a / b : NaN;
+            default:
+              return NaN;
+          }
+        }
+        default:
+          return NaN;
+      }
+    };
+    return ev(id);
+  };
+  const full = at(1);
+  const half = at(0.5);
+  const none = at(0);
+  if (!reads || ![full, half, none].every(Number.isFinite) || full !== 0 || none <= 0) return 0;
+  if (Math.abs(half - none / 2) > 1) return 0;
+  return 100 / none;
 }
 
 /** Gate of a linked evaluation: the mod buff and the source of blackboard values. */
