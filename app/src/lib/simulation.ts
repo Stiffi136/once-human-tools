@@ -71,6 +71,23 @@ export interface SimSettings {
   /** Runs in the random mode. */
   runs: number;
   seed: number;
+  /**
+   * Burst: the fight ends when the first magazine of the main weapon is empty, and only the damage
+   * up to that moment counts (`total`; `dps` = total / the time of the last shot; see BurstSettings).
+   * Missing: the fight over `duration` with reloads (sustained).
+   */
+  burst?: BurstSettings | null;
+}
+
+/**
+ * The burst of one magazine (the build optimizer, see docs/research.md "Build optimizer").
+ * `prep` true: what the simulation can do before the fight runs (heavy attacks and kills with the
+ * melee weapon, the opening shots of the secondary weapon, the deviation skills; the plan and the
+ * timings are searched for the most burst damage). False: a cold start: only the main weapon, no
+ * deviation skills. The damage of the secondary weapon never counts (it prepares, e.g. the mark).
+ */
+export interface BurstSettings {
+  prep: boolean;
 }
 
 export const DEFAULT_SIM_SETTINGS: SimSettings = {
@@ -452,6 +469,8 @@ export interface SimResult {
   statusShare: Partial<Record<TargetStatus, number>>;
   /** Activity of the followed effects by SimWatch id. */
   effectStats: Record<string, EffectStat>;
+  /** Burst (SimSettings.burst): seconds from the start to the last shot of the first magazine. */
+  burst?: { seconds: number };
   /** Milliseconds of computing time. */
   ms: number;
 }
@@ -579,6 +598,8 @@ interface RunOut {
   kills: SimKillEvent[];
   /** Seconds in the fight with each buff that a kill cast. */
   killTime: Map<number, number>;
+  /** Burst: seconds to the end of the first magazine (its last shot and the interval after it). */
+  burstSeconds: number;
 }
 
 /** Value of a change as a fraction of its bucket (as AttrEffect.value: percent units / 100). */
@@ -780,7 +801,11 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     windows: [],
     kills: [],
     killTime: new Map(),
+    burstSeconds: duration,
   };
+  // burst: the fight ends with the last shot of the main weapon's first magazine (SimSettings.burst)
+  const burst = !!s.burst;
+  let burstEnd = Infinity;
   // followed effects by source
   const watchBySource = new Map<string, SimWatch[]>();
   for (const w of input.watch ?? []) {
@@ -850,6 +875,8 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       out.preFight += dmg;
       return;
     }
+    // burst: only the damage up to the end of the first magazine, not the secondary weapon's
+    if (burst && (now > burstEnd + 1e-9 || arm?.key === "secondary")) return;
     split[source] += dmg;
     timeline[Math.min(bins - 1, Math.floor(now))][source] += dmg;
     out.total += dmg;
@@ -947,6 +974,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
   let weakNow = s.weakspotRate;
 
   // damage values: recomputed when the trees, the keywords, the statuses or the skill buffs change something
+  const valueMemo = new Map<string, NonNullable<Arm["cache"]>>();
   const values = (arm: Arm) => {
     const flags = kwStatuses.map((st) => (statusOn(st) ? 1 : 0)).join("");
     const key = `${rt.version}/${kwVersion}/${flags}/${skillVersion}`;
@@ -972,13 +1000,19 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       : arm.base;
     const dw = withSkills(bucketDeltas(rt, input.program.attrInit, true, target));
     const caps = [...(input.limits ?? []), ...rt.attrLimits("self")];
+    const hasWeaponOnly = rt.attrChanges("self", true).length !== rt.attrChanges("self", false).length;
+    const dOther = hasWeaponOnly ? withSkills(bucketDeltas(rt, input.program.attrInit, false, target)) : null;
+    // the same values again (stacks that come and go): the damage of the last time
+    const memoKey = JSON.stringify([arm.key, dw, dOther, buff, st, caps, skills.length ? sk : 0, weakNow]);
+    const memo = valueMemo.get(memoKey);
+    if (memo) {
+      arm.cache = { ...memo, key };
+      return arm.cache;
+    }
     const wIn = inputWith(base, dw, buff, st, caps);
     const weapon = computeDamage(wIn);
-    const hasWeaponOnly = rt.attrChanges("self", true).length !== rt.attrChanges("self", false).length;
-    const oIn = hasWeaponOnly
-      ? inputWith(base, withSkills(bucketDeltas(rt, input.program.attrInit, false, target)), buff, st, caps)
-      : wIn;
-    const other = hasWeaponOnly ? computeDamage(oIn) : weapon;
+    const oIn = dOther ? inputWith(base, dOther, buff, st, caps) : wIn;
+    const other = dOther ? computeDamage(oIn) : weapon;
     const count = oIn.keyword ? Math.max(1, Math.round(oIn.keyword.params.count + oIn.keyword.bonuses.count)) : 1;
     // hits of the deviation skills with the values of this moment (the player's bonuses)
     const skillHits = skills.map((x) =>
@@ -997,6 +1031,8 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
         : null,
     );
     arm.cache = { key, weapon, other, critRate: Math.min(1, Math.max(0, wIn.critRate)), count, skillHits };
+    if (valueMemo.size >= 1024) valueMemo.clear();
+    valueMemo.set(memoKey, arm.cache);
     return arm.cache;
   };
 
@@ -1481,6 +1517,10 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       }
     } else rt.emit({ kind: "miss" });
     const interval = 60 / Math.max(1, values(arm).weapon.rpm || w.rpm);
+    if (burst && arm === main && arm.clip <= 0 && burstEnd === Infinity) {
+      burstEnd = now;
+      out.burstSeconds = Math.min(duration, now + interval);
+    }
     if (!multi) {
       if (arm.clip <= 0) startReload(arm, interval);
       else nextShot = now + interval;
@@ -1630,7 +1670,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     const tShot = held && !held.melee && held.reload === 0 ? nextShot : Infinity;
     const t = Math.min(tTimer, tShot);
     // a small margin: sums of intervals have rounding errors
-    if (!(t < duration - 1e-9)) break;
+    if (!(t < duration - 1e-9) || t > burstEnd + 1e-9) break;
     now = t;
     if (tTimer <= tShot) timers.pop()!.fn();
     else act();
@@ -1838,6 +1878,8 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
     weakspotRate: Math.min(1, Math.max(0, settings.weakspotRate)),
     runs: settings.mode === "random" ? Math.min(1000, Math.max(1, Math.round(settings.runs))) : 1,
   };
+  // burst without preparation: a cold start (only the main weapon, no deviation skills)
+  const cold = !!s.burst && !s.burst.prep;
   // the weakspot rate of the simulation is also the share in the expected damage of a hit
   const ws = (b: DamageInput): DamageInput => ({ ...b, weakspotHitRate: s.weakspotRate });
   const lo = input.loadout;
@@ -1850,9 +1892,11 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
             ...lo,
             secondary: lo.secondary ? { ...lo.secondary, base: ws(lo.secondary.base) } : null,
             melee: lo.melee ? { ...lo.melee, base: ws(lo.melee.base) } : null,
+            ...(cold ? { plan: { mode: "manual" as const, plan: MAIN_ONLY } } : {}),
           },
         }
       : {}),
+    ...(cold ? { skills: undefined } : {}),
   };
   let plan: SwapPlan | null = null;
   let planResult: SimPlanResult | null = null;
@@ -1897,6 +1941,8 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
     skillPlan = { kinds: inp.skills.map((x) => x.kind), timings: best, tried };
   }
   const runProgress = { done: 0, total: s.runs * (inp.loadout ? 2 : 1) };
+  // the time of the DPS: the fight, or the first magazine (burst)
+  const secondsOf = (o: RunOut) => (s.burst ? Math.max(1e-6, o.burstSeconds) : s.duration);
   if (inp.loadout) {
     const ts = typeof performance !== "undefined" ? performance.now() : Date.now();
     const l = inp.loadout;
@@ -1911,7 +1957,7 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
     planResult = {
       mode: l.plan.mode,
       plan,
-      baselineDps: base.reduce((a, o) => a + o.total, 0) / base.length / s.duration,
+      baselineDps: base.reduce((a, o) => a + o.total, 0) / base.reduce((a, o) => a + secondsOf(o), 0),
       tried,
       searchMs: l.plan.mode === "auto" ? te - ts : 0,
     };
@@ -1920,8 +1966,8 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
   const n = outs.length;
   const bins = outs[0].timeline.length;
   const mean = (f: (o: RunOut) => number) => outs.reduce((a, o) => a + f(o), 0) / n;
-  const dpsList = outs.map((o) => o.total / s.duration);
-  const dps = mean((o) => o.total) / s.duration;
+  const dpsList = outs.map((o) => o.total / secondsOf(o));
+  const dps = mean((o) => o.total) / mean(secondsOf);
   const variance = n > 1 ? dpsList.reduce((a, x) => a + (x - dps) ** 2, 0) / (n - 1) : 0;
   const split = emptySplit();
   const timeline = Array.from({ length: bins }, emptySplit);
@@ -1993,6 +2039,7 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
     missing: [...missing].sort(),
     statusShare,
     effectStats,
+    ...(s.burst ? { burst: { seconds: mean(secondsOf) } } : {}),
     ms: t1 - t0,
   };
 }
