@@ -89,10 +89,22 @@ export interface ArmorPanelProps {
   sim?: Signal<SimView | null>;
   /** The automatic distance of the build's guns (the scenario's distance is empty), in m. */
   autoDistance?: Signal<number>;
+  /** The trait buffs of the main weapon (checks of weapon trait buffs), see traitBuffsOf. */
+  weaponTraits?: Signal<number[]>;
 }
 
 export const ArmorPanel = component$<ArmorPanelProps>(
-  ({ ctx, status, build, inventory, result, labels, sim, autoDistance }) => {
+  ({
+    ctx,
+    status,
+    build,
+    inventory,
+    result,
+    labels,
+    sim,
+    autoDistance,
+    weaponTraits,
+  }) => {
     const t = inlineTranslate();
     // text helpers: the inline plugin wants params as `key: variable` pairs
     const piecesText = (n: number, m: number) =>
@@ -118,7 +130,11 @@ export const ArmorPanel = component$<ArmorPanelProps>(
         ? armorView(
             c,
             build.armor,
-            scenarioOf(build.scenario, autoDistance?.value),
+            scenarioOf(
+              build.scenario,
+              autoDistance?.value,
+              weaponTraits?.value,
+            ),
           )
         : null;
     });

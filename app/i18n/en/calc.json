@@ -131,7 +131,7 @@
       "decayStacks": "then −{{n}} stacks every {{s}} s",
       "extra": "additional",
       "scenario": "Scenario",
-      "scenarioHint3": "The combat scenario decides this effect (your HP and shield, time in the air, height, hits from behind, distance to the target): it counts on, off, with the share or with the stacks of the scenario. There is no uptime to set; change the scenario instead.",
+      "scenarioHint4": "The combat scenario decides this effect (your HP and shield, time in the air, height, hits from behind, distance to the target) or the weapon in hand (an effect for the buff of another weapon's trait is off): it counts on, off, with the share or with the stacks of the scenario. There is no uptime to set; change the scenario instead.",
       "scenarioOff": "off",
       "scenarioOn": "on",
       "scenarioShare": "{{a}} %",
@@ -326,6 +326,8 @@
         "state": "special state",
         "targetHp": "target HP {{op}} {{n}} %",
         "targetStatus": "target status",
+        "weaponTrait": "only with the weapons of a trait",
+        "weaponTraitNot": "not with the weapons of a trait",
         "weaponType": "weapon type"
       },
       "core": "Core effect",

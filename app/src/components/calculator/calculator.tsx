@@ -154,7 +154,11 @@ import {
   type ModContext,
   type SlotView,
 } from "./mod-view";
-import { FALLBACK_DISTANCE, scenarioOf } from "../../lib/scenario";
+import {
+  FALLBACK_DISTANCE,
+  scenarioOf,
+  traitBuffsOf,
+} from "../../lib/scenario";
 import { ResultPanel } from "./result-panel";
 import { TargetPanel } from "./target-panel";
 import { ScenarioPanel } from "./scenario-panel";
@@ -645,12 +649,19 @@ export const Calculator = component$(() => {
     );
   });
 
+  // the trait buffs of the main weapon: checks of a weapon trait's buff hold only with it
+  const weaponTraits = useComputed$(() => traitBuffsOf(selected.value));
+
   const result = useComputed$(() => {
     const w0 = selected.value;
     if (!w0) return null;
     // the calibration of the main weapon (only for it)
     const w = calibratedWeapon(w0, calibCtx.value?.data, build.calib);
-    const sc = scenarioOf(build.scenario, autoDistance.value);
+    const sc = scenarioOf(
+      build.scenario,
+      autoDistance.value,
+      weaponTraits.value,
+    );
     return computeBuild(
       w,
       {
@@ -1686,6 +1697,7 @@ export const Calculator = component$(() => {
           {/* 2 and 3: equipment */}
           <ModPanel
             autoDistance={autoDistance}
+            weaponTraits={weaponTraits}
             ctx={modCtx}
             status={modStatus}
             build={build}
@@ -1695,6 +1707,7 @@ export const Calculator = component$(() => {
           />
           <ArmorPanel
             autoDistance={autoDistance}
+            weaponTraits={weaponTraits}
             ctx={armorCtx}
             status={armorStatus}
             build={build}
@@ -1705,6 +1718,7 @@ export const Calculator = component$(() => {
           />
           <CradlePanel
             autoDistance={autoDistance}
+            weaponTraits={weaponTraits}
             ctx={cradleCtx}
             status={cradleStatus}
             build={build}
@@ -1716,6 +1730,7 @@ export const Calculator = component$(() => {
 
           <DeviationPanel
             autoDistance={autoDistance}
+            weaponTraits={weaponTraits}
             ctx={deviationCtx}
             status={deviationStatus}
             build={build}
@@ -1728,6 +1743,7 @@ export const Calculator = component$(() => {
 
           <FoodPanel
             autoDistance={autoDistance}
+            weaponTraits={weaponTraits}
             ctx={foodCtx}
             status={foodStatus}
             build={build}

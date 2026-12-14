@@ -49,6 +49,8 @@
       "team": "im Team oder allein",
       "vehicle": "im Fahrzeug",
       "weaponNamed": "Waffe: {{name}}",
+      "weaponTrait": "nur mit den Waffen einer Eigenschaft",
+      "weaponTraitNot": "nicht mit den Waffen einer Eigenschaft",
       "weaponType": "Waffentyp"
     },
     "emptyNamed": "Kein Teil im Platz „{{slot}}“.",

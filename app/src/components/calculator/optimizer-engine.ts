@@ -56,7 +56,11 @@ import {
   slotView,
   type SlotView,
 } from "./mod-view";
-import { scenarioOf, type ScenarioState } from "../../lib/scenario";
+import {
+  scenarioOf,
+  traitBuffsOf,
+  type ScenarioState,
+} from "../../lib/scenario";
 import {
   loadoutPlan,
   runPlan,
@@ -268,7 +272,7 @@ export class OptEngine implements OptScorer {
     // the rules on the parts that the optimizer does not change
     const s = this.settings;
     const fixed = cloneBuild(b);
-    const sc = scenarioOf(b.scenario);
+    const sc = this.scenarioOf(b);
     fixed.cradle.on = fixed.cradle.on && s.cradle;
     if (g.cradle && fixed.cradle.on)
       for (const wt of new Set([
@@ -687,9 +691,14 @@ export class OptEngine implements OptScorer {
     return views;
   }
 
-  private armorOf(b: BuildData, rules: boolean) {
+  /** The scenario of a build with the weapon in hand (its trait decides checks of weapon trait buffs). */
+  private scenarioOf(b: BuildData, w: Weapon = this.w) {
+    return scenarioOf(b.scenario, undefined, traitBuffsOf(w));
+  }
+
+  private armorOf(b: BuildData, rules: boolean, w: Weapon = this.w) {
     const ctx = this.g.armor!;
-    const sc = scenarioOf(b.scenario);
+    const sc = this.scenarioOf(b, w);
     const first = computeArmor(ctx, b.armor, sc);
     if (!rules) return first;
     const v = first.view;
@@ -710,7 +719,7 @@ export class OptEngine implements OptScorer {
     const g = this.g;
     const views = await this.modsOf(b, true);
     const armor = this.armorOf(b, true);
-    const sc = scenarioOf(b.scenario);
+    const sc = this.scenarioOf(b);
     const cradleCtx = g.cradle;
     const cradle = cradleCtx
       ? computeCradle(cradleCtx, b.cradle, this.w.weaponType, sc)
@@ -720,6 +729,7 @@ export class OptEngine implements OptScorer {
       cradleFor: cradleCtx
         ? (wt) => computeCradle(cradleCtx, b.cradle, wt, sc)
         : undefined,
+      armorFor: (wp) => this.armorOf(b, true, wp),
     };
     const deviation = g.deviation
       ? computeDeviation(g.deviation, b.deviation, sc)
@@ -757,7 +767,7 @@ export class OptEngine implements OptScorer {
     const g = this.g;
     const views = await this.modsOf(b, true);
     const armor = this.armorOf(b, true).result;
-    const sc = scenarioOf(b.scenario);
+    const sc = this.scenarioOf(b);
     const cradle = g.cradle
       ? computeCradle(g.cradle, b.cradle, this.w.weaponType, sc)
       : null;

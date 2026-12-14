@@ -96,6 +96,8 @@ export interface CradlePanelProps {
   sim?: Signal<SimView | null>;
   /** The automatic distance of the build's guns (the scenario's distance is empty), in m. */
   autoDistance?: Signal<number>;
+  /** The trait buffs of the main weapon (checks of weapon trait buffs), see traitBuffsOf. */
+  weaponTraits?: Signal<number[]>;
 }
 
 /**
@@ -104,7 +106,17 @@ export interface CradlePanelProps {
  * override or takes it off. Next to the list: the equipped overrides with their effect controls.
  */
 export const CradlePanel = component$<CradlePanelProps>(
-  ({ ctx, status, build, weaponType, result, labels, sim, autoDistance }) => {
+  ({
+    ctx,
+    status,
+    build,
+    weaponType,
+    result,
+    labels,
+    sim,
+    autoDistance,
+    weaponTraits,
+  }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
@@ -121,7 +133,11 @@ export const CradlePanel = component$<CradlePanelProps>(
             c,
             build.cradle,
             weaponType,
-            scenarioOf(build.scenario, autoDistance?.value),
+            scenarioOf(
+              build.scenario,
+              autoDistance?.value,
+              weaponTraits?.value,
+            ),
           )
         : null;
     });

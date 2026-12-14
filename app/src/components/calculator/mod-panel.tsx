@@ -78,6 +78,8 @@ export interface ModPanelProps {
   sim?: Signal<SimView | null>;
   /** The automatic distance of the build's guns (the scenario's distance is empty), in m. */
   autoDistance?: Signal<number>;
+  /** The trait buffs of the main weapon (checks of weapon trait buffs), see traitBuffsOf. */
+  weaponTraits?: Signal<number[]>;
   /**
    * Only the first slot, without the section and the slot tiles (the weapon mod of the
    * secondary weapon in the weapon section).
@@ -98,6 +100,7 @@ export const ModPanel = component$<ModPanelProps>(
     embedded,
     effectPrefix,
     autoDistance,
+    weaponTraits,
   }) => {
     const t = inlineTranslate();
     // text helpers: the inline plugin wants params as `key: variable` pairs
@@ -175,7 +178,9 @@ export const ModPanel = component$<ModPanelProps>(
       modTotals(
         views.value,
         build.mods,
-        build.scenario ? scenarioOf(build.scenario, autoDistance?.value) : null,
+        build.scenario
+          ? scenarioOf(build.scenario, autoDistance?.value, weaponTraits?.value)
+          : null,
       ),
     );
 
@@ -281,6 +286,10 @@ export const ModPanel = component$<ModPanelProps>(
               })
             : t("calc.mod.cond.distance@@distance up to {{n}} m", { n: n });
         }
+        case "weaponTrait":
+          return c.negate
+            ? t("calc.mod.cond.weaponTraitNot@@not with the weapons of a trait")
+            : t("calc.mod.cond.weaponTrait@@only with the weapons of a trait");
         case "shield":
           return t("calc.mod.cond.shield@@shield");
         case "behind":

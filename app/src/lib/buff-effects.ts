@@ -53,7 +53,15 @@ export interface Condition {
   negate?: boolean;
   /** "nearby": camp_type of the AOI node (8: enemy units; 99: any unit, often with a filter). */
   camp?: number;
+  /**
+   * "weaponTrait": the buffs of weapon traits that the check asks for (one of them is enough); only
+   * the weapons with such a trait give them (`negate`: the buff must be absent).
+   */
+  traits?: number[];
 }
+
+/** The buff of a weapon trait (passive_skill_data.buff_id of a fixed_skill_code) → the blueprints that have it. */
+export type TraitBuffs = Map<number, string[]>;
 
 export interface AttrEffect {
   attr: string;
@@ -149,7 +157,7 @@ const SHIELD_ATTRS = new Set(["sum_field", "field", "field_type_1", "field_type_
  * checks another unit than the holder (its target_id pin: the target of a hit), e.g. Break Bounce
  * "a bullet hits an enemy above 50 % HP".
  */
-function checkerCondition(c: Obj, selfBuff: number, onTarget = false): Condition | null {
+function checkerCondition(c: Obj, selfBuff: number, onTarget = false, traits: TraitBuffs | null = null): Condition | null {
   const type = String(c.type ?? "");
   const p = (c.params ?? {}) as Obj;
   switch (type) {
@@ -191,7 +199,11 @@ function checkerCondition(c: Obj, selfBuff: number, onTarget = false): Condition
     case "change_buff_checker":
     case "buff_stack_checker":
       // a buff that watches its own stacks: bookkeeping, no condition
-      return num(p.buff_id) === selfBuff || type === "buff_stack_checker" ? null : { id: "buff" };
+      if (num(p.buff_id) === selfBuff || type === "buff_stack_checker") return null;
+      // the buff of a weapon trait exists only with that weapon (Glide Pants: the bow traits)
+      if (type === "buff_checker" && traits?.has(num(p.buff_id)))
+        return { id: "weaponTrait", traits: [num(p.buff_id)], ...(p.exist === false ? { negate: true } : {}) };
+      return { id: "buff" };
     case "target_buff_tag_checker":
       return { id: "targetStatus" };
     case "keyword_event_checker":
@@ -217,7 +229,13 @@ function checkerCondition(c: Obj, selfBuff: number, onTarget = false): Condition
 }
 
 /** Condition of an event or flow node, null for neutral nodes. */
-function nodeCondition(type: string, p: Obj, selfBuff: number, onTarget = false): Condition[] | null {
+function nodeCondition(
+  type: string,
+  p: Obj,
+  selfBuff: number,
+  onTarget = false,
+  traits: TraitBuffs | null = null,
+): Condition[] | null {
   switch (type) {
     case "NodeAttackEvent":
       return [{ id: "hit" }];
@@ -238,11 +256,18 @@ function nodeCondition(type: string, p: Obj, selfBuff: number, onTarget = false)
       return [{ id: "nearby", value: num(p.aoi_range), camp: num(p.camp_type) }];
     case "NodeChecker":
     case "NodeBuffCheckerTask": {
-      const list = [
-        ...((p.trigger_checker as Obj[] | undefined) ?? []),
-        ...((p.condition as Obj[] | undefined) ?? []),
-      ];
-      return list.map((c) => checkerCondition(c, selfBuff, onTarget)).filter((c): c is Condition => !!c);
+      const of = (key: string, op: string) => {
+        const list = ((p[key] as Obj[] | undefined) ?? [])
+          .map((c) => checkerCondition(c, selfBuff, onTarget, traits))
+          .filter((c): c is Condition => !!c);
+        // "any of" (op 0) checks of weapon trait buffs: one condition with all of them
+        const any = num(p[op], 1) === 0;
+        const trait = list.filter((c) => c.id === "weaponTrait" && !c.negate);
+        if (!any || trait.length < 2) return list;
+        const merged: Condition = { id: "weaponTrait", traits: [...new Set(trait.flatMap((c) => c.traits ?? []))] };
+        return [...list.filter((c) => !trait.includes(c)), merged];
+      };
+      return [...of("trigger_checker", "trigger_op"), ...of("condition", "condition_op")];
     }
     default:
       return null;
@@ -271,7 +296,35 @@ export class BuffEvaluator {
   /** Reads that failed for another reason than a missing table: results built on them are not kept. */
   private readErrors = 0;
 
+  private traitData: Promise<TraitBuffs> | null = null;
+
   constructor(private getTable: GetTable) {}
+
+  /**
+   * The buffs of the weapon traits and the weapons that have them: fixed_skill_code of
+   * gun_blueprint_attr_data (guns and melee weapons, every star) → passive_skill_data.buff_id.
+   */
+  traitBuffs(): Promise<TraitBuffs> {
+    this.traitData ??= (async () => {
+      const [bp, skills] = await Promise.all([this.read("data/gun_blueprint_attr_data"), this.read("data/passive_skill_data")]);
+      const out: TraitBuffs = new Map();
+      const rows = (bp.table ?? {}) as Record<string, Obj>;
+      const skillRows = (skills.table ?? {}) as Record<string, Obj>;
+      for (const key in rows) {
+        const m = /^\((\d+), (\d+)\)$/.exec(key);
+        const code = rows[key]?.fixed_skill_code;
+        if (!m || typeof code !== "string" || !code) continue;
+        const buff = num(skillRows[code]?.buff_id);
+        if (!buff) continue;
+        const list = out.get(buff) ?? [];
+        if (!list.includes(m[1])) list.push(m[1]);
+        out.set(buff, list);
+      }
+      if (!bp.kept || !skills.kept) this.traitData = null; // try again at the next access
+      return out;
+    })();
+    return this.traitData;
+  }
 
   /**
    * A table read with retries. A missing table gives null (that answer may be kept); any other
@@ -496,6 +549,7 @@ export class BuffEvaluator {
     const { info, tree } = await this.resolve(buffId, level);
     if (!tree) return { effects, unresolved: true };
     const levels = await this.loadLevelData();
+    const traits = await this.traitBuffs();
     const bp = (info?.buff_params ?? {}) as Obj;
     const life = num(bp.life_time, -1);
     const duration = life > 0 ? life : 0;
@@ -720,7 +774,7 @@ export class BuffEvaluator {
       const opensGate = !!gate && refsBuff(p, gate);
       // a check of another unit than the holder (target_id: the target of a hit)
       const onTarget = !!n.in_data_pin?.target_id && castTarget(n, "target_id") !== target;
-      let own = nodeCondition(type, p, buffId, onTarget);
+      let own = nodeCondition(type, p, buffId, onTarget, traits);
       if (opensGate && own) own = own.filter((c) => c.id !== "buff");
       const here = own ? dedupe([...conds, ...own]) : conds;
 
@@ -990,7 +1044,8 @@ function targetCondition(attr: string): Condition | null {
 export const conditionKey = (c: Condition): string =>
   `${c.id}/${c.value ?? ""}${c.op !== undefined ? `/${c.op}` : ""}${c.step !== undefined ? `/s${c.step}` : ""}${c.abs ? "/abs" : ""}${c.enter ? "/enter" : ""}` +
   `${c.from !== undefined ? `/f${c.from}` : ""}${c.interval !== undefined ? `/i${c.interval}` : ""}${c.base !== undefined ? `/b${c.base}` : ""}` +
-  `${c.count !== undefined ? `/c${c.count}` : ""}${c.negate ? "/not" : ""}${c.camp !== undefined ? `/u${c.camp}` : ""}`;
+  `${c.count !== undefined ? `/c${c.count}` : ""}${c.negate ? "/not" : ""}${c.camp !== undefined ? `/u${c.camp}` : ""}` +
+  `${c.traits ? `/t${c.traits.join(",")}` : ""}`;
 
 /**
  * A NodeBuffIfTask whose condition compares the entity count of a NodeGetAoiEntity with a number

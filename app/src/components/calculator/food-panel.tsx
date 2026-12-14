@@ -71,6 +71,8 @@ export interface FoodPanelProps {
   sim?: Signal<SimView | null>;
   /** The automatic distance of the build's guns (the scenario's distance is empty), in m. */
   autoDistance?: Signal<number>;
+  /** The trait buffs of the main weapon (checks of weapon trait buffs), see traitBuffsOf. */
+  weaponTraits?: Signal<number[]>;
 }
 
 /**
@@ -79,7 +81,7 @@ export interface FoodPanelProps {
  * kind whose slots are full replaces the oldest one, as in the game.
  */
 export const FoodPanel = component$<FoodPanelProps>(
-  ({ ctx, status, build, result, labels, sim, autoDistance }) => {
+  ({ ctx, status, build, result, labels, sim, autoDistance, weaponTraits }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
@@ -95,7 +97,11 @@ export const FoodPanel = component$<FoodPanelProps>(
         ? foodView(
             c,
             build.food,
-            scenarioOf(build.scenario, autoDistance?.value),
+            scenarioOf(
+              build.scenario,
+              autoDistance?.value,
+              weaponTraits?.value,
+            ),
           )
         : null;
     });

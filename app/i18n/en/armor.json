@@ -49,6 +49,8 @@
       "team": "team or solo",
       "vehicle": "in a vehicle",
       "weaponNamed": "weapon: {{name}}",
+      "weaponTrait": "only with the weapons of a trait",
+      "weaponTraitNot": "not with the weapons of a trait",
       "weaponType": "weapon type"
     },
     "emptyNamed": "No part in the slot “{{slot}}”.",

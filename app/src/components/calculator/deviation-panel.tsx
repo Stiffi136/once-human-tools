@@ -88,6 +88,8 @@ export interface DeviationPanelProps {
   sim?: Signal<SimView | null>;
   /** The automatic distance of the build's guns (the scenario's distance is empty), in m. */
   autoDistance?: Signal<number>;
+  /** The trait buffs of the main weapon (checks of weapon trait buffs), see traitBuffsOf. */
+  weaponTraits?: Signal<number[]>;
 }
 
 /**
@@ -106,6 +108,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
     labels,
     sim,
     autoDistance,
+    weaponTraits,
   }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
@@ -119,7 +122,11 @@ export const DeviationPanel = component$<DeviationPanelProps>(
       const c = ctx.value;
       if (!c) return { view: null, result: emptyDeviationResult() };
       // the view also when the deviation is off (the panel shows it dimmed)
-      const sc = scenarioOf(build.scenario, autoDistance?.value);
+      const sc = scenarioOf(
+        build.scenario,
+        autoDistance?.value,
+        weaponTraits?.value,
+      );
       const on = computeDeviation(c, build.deviation, sc);
       if (on.view || !build.deviation.id) return on;
       const shown = computeDeviation(c, { ...build.deviation, on: true }, sc);

@@ -131,7 +131,7 @@
       "decayStacks": "dann −{{n}} Stapel alle {{s}} s",
       "extra": "zusätzlich",
       "scenario": "Szenario",
-      "scenarioHint3": "Das Kampfszenario entscheidet diesen Effekt (deine LP und dein Schild, Zeit in der Luft, Höhe, Treffer von hinten, Entfernung zum Ziel): Er zählt an, aus, mit dem Anteil oder mit den Stapeln des Szenarios. Ein Aktiv-Anteil ist nicht einzustellen; ändere stattdessen das Szenario.",
+      "scenarioHint4": "Das Kampfszenario entscheidet diesen Effekt (deine LP und dein Schild, Zeit in der Luft, Höhe, Treffer von hinten, Entfernung zum Ziel) oder die Waffe in der Hand (ein Effekt für den Buff der Eigenschaft einer anderen Waffe ist aus): Er zählt an, aus, mit dem Anteil oder mit den Stapeln des Szenarios. Ein Aktiv-Anteil ist nicht einzustellen; ändere stattdessen das Szenario.",
       "scenarioOff": "aus",
       "scenarioOn": "an",
       "scenarioShare": "{{a}} %",
@@ -326,6 +326,8 @@
         "state": "besonderer Zustand",
         "targetHp": "LP des Ziels {{op}} {{n}} %",
         "targetStatus": "Zustand des Ziels",
+        "weaponTrait": "nur mit den Waffen einer Eigenschaft",
+        "weaponTraitNot": "nicht mit den Waffen einer Eigenschaft",
         "weaponType": "Waffentyp"
       },
       "core": "Kerneffekt",

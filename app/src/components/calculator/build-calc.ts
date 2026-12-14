@@ -65,6 +65,7 @@ import {
   autoDistance,
   isAutoDistance,
   scenarioOf,
+  traitBuffsOf,
   type Scenario,
   type ScenarioState,
 } from "../../lib/scenario";
@@ -477,7 +478,12 @@ export function buildScenario(
   },
   b: BuildData,
 ): Scenario {
-  return scenarioOf(b.scenario, buildAutoDistance(g, b));
+  const w = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
+  return scenarioOf(
+    b.scenario,
+    buildAutoDistance(g, b),
+    w ? traitBuffsOf(w) : undefined,
+  );
 }
 
 /** Everything of a stored build, from the game data. Null without a weapon (or an unknown one). */
@@ -496,7 +502,8 @@ export async function evaluateBuild(
   const views = mods
     ? await Promise.all(b.mods.map((s) => slotView(mods, s)))
     : [];
-  const sc = scenarioOf(b.scenario);
+  // the main weapon in hand (its trait decides checks of weapon trait buffs)
+  const sc = scenarioOf(b.scenario, undefined, traitBuffsOf(w));
   const av = g.armor ? armorView(g.armor, b.armor, sc) : null;
   const armor = av ? armorResult(av, b.armor) : emptyArmorResult();
   const cradle = g.cradle

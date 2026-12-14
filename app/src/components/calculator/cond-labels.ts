@@ -139,6 +139,10 @@ export function conditionLabeler(): ConditionLabel {
             })
           : t("armor.cond.distance@@distance up to {{n}} m", { n: n });
       }
+      case "weaponTrait":
+        return c.negate
+          ? t("armor.cond.weaponTraitNot@@not with the weapons of a trait")
+          : t("armor.cond.weaponTrait@@only with the weapons of a trait");
       case "shield":
         return t("armor.cond.shield@@shield");
       case "behind":

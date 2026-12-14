@@ -76,7 +76,12 @@ import {
   type TraitView,
 } from "./build-calc";
 import { calibratedWeapon } from "../../lib/calibration";
-import { scenarioDecides, scenarioOf, scenarioRule } from "../../lib/scenario";
+import {
+  scenarioDecides,
+  scenarioOf,
+  scenarioRule,
+  traitBuffsOf,
+} from "../../lib/scenario";
 import { killCheck, meleeInput, simKillOf } from "./kill-calc";
 import { computeFood, type FoodResult, type FoodView } from "./food-view";
 import {
@@ -369,7 +374,8 @@ export async function simPlan(
   opts: SimPlanOptions = {},
 ): Promise<SimPlan> {
   const getTable = c.getTable ?? tableByKey;
-  const sc = scenarioOf(b.scenario);
+  // the scenario of this weapon's plan (its trait decides checks of weapon trait buffs)
+  const sc = scenarioOf(b.scenario, undefined, traitBuffsOf(w));
   const switching = !!opts.switching;
   const kills = opts.kills ?? [];
   const prefix = opts.modPrefix ?? MAIN_MODS;
@@ -1270,6 +1276,8 @@ export interface LoadoutContext {
   cradleFor?: (
     weaponType: number,
   ) => { view: CradleView; result: CradleResult } | null;
+  /** The armor of the build for a weapon in hand (its effects check the weapon's trait buffs). */
+  armorFor?: (w: Weapon) => { view: ArmorView; result: ArmorResult } | null;
   /** Translated weapon names by id (guns and melee weapons). */
   names?: Map<string, string>;
   /** Translated trait names by weapon id (missing: the weapon names). */
@@ -1395,7 +1403,8 @@ export async function loadoutPlan(
       m.slot === "weapon" ? v2 : (views[i] ?? null),
     );
     const cr2 = lc?.cradleFor ? lc.cradleFor(sec.weaponType) : cradle;
-    const p2 = await simPlan(c, sec, b2, tv2, views2, armor, cr2, {
+    const armor2 = lc?.armorFor ? lc.armorFor(sec) : armor;
+    const p2 = await simPlan(c, sec, b2, tv2, views2, armor2, cr2, {
       switching: true,
       modPrefix: SECONDARY_MODS,
       deviation,
@@ -1622,8 +1631,10 @@ export async function simOfBuild(
   const views = mods
     ? await Promise.all(b.mods.map((s) => slotView(mods, s)))
     : [];
-  const sc = scenarioOf(b.scenario);
-  const armor = g.armor ? computeArmor(g.armor, b.armor, sc) : null;
+  // the main weapon in hand (its trait decides checks of weapon trait buffs)
+  const sc = scenarioOf(b.scenario, undefined, traitBuffsOf(w));
+  const armorCtx = g.armor;
+  const armor = armorCtx ? computeArmor(armorCtx, b.armor, sc) : null;
   const cradleCtx = g.cradle;
   const cradle = cradleCtx
     ? computeCradle(cradleCtx, b.cradle, w.weaponType, sc)
@@ -1641,6 +1652,14 @@ export async function simOfBuild(
     melee: g.melee ?? new Map(),
     cradleFor: cradleCtx
       ? (wt) => computeCradle(cradleCtx, b.cradle, wt, sc)
+      : undefined,
+    armorFor: armorCtx
+      ? (wp) =>
+          computeArmor(
+            armorCtx,
+            b.armor,
+            scenarioOf(b.scenario, undefined, traitBuffsOf(wp)),
+          )
       : undefined,
     names: new Map([...g.weaponNames, ...(g.meleeNames ?? new Map())]),
     traitNames: g.traitNames,

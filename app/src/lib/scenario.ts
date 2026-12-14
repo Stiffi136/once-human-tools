@@ -32,6 +32,17 @@ export interface Scenario {
    * distance effects (Wild, Distant Strike), "enemies within n m" (the target is the enemy).
    */
   distance: number;
+  /**
+   * The buffs of the trait of the weapon in hand (passive_skill_data.buff_id; see traitBuffsOf). A
+   * check of a weapon trait's buff holds only with that weapon (Glide Pants: the bow traits).
+   * Missing: the weapon is not known, such checks stay assumptions.
+   */
+  traits?: number[];
+}
+
+/** The trait buffs of a weapon (its trait's buff_id), for Scenario.traits. */
+export function traitBuffsOf(w: { trait?: { buffId: number } | null } | null | undefined): number[] {
+  return w?.trait?.buffId ? [w.trait.buffId] : [];
 }
 
 /**
@@ -127,9 +138,15 @@ const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x
  * The numbers of the inputs (empty or broken fields: the default). `auto`: the distance for an
  * empty distance field (autoDistance of the build's guns; FALLBACK_DISTANCE without them).
  */
-export function scenarioOf(s: ScenarioState | undefined | null, auto: number = FALLBACK_DISTANCE): Scenario {
+export function scenarioOf(
+  s: ScenarioState | undefined | null,
+  auto: number = FALLBACK_DISTANCE,
+  /** The trait buffs of the weapon in hand (traitBuffsOf; missing: not known). */
+  traits?: number[],
+): Scenario {
   const autoDist = clamp(Number.isFinite(auto) ? auto : FALLBACK_DISTANCE, 0, MAX_DISTANCE);
-  if (!s) return { ...DEFAULT_SCENARIO, distance: autoDist };
+  const own = traits ? { traits } : {};
+  if (!s) return { ...DEFAULT_SCENARIO, distance: autoDist, ...own };
   const n = (x: string | undefined, d: number) => {
     const v = Number.parseFloat(String(x ?? "").replace(",", "."));
     return String(x ?? "").trim() && Number.isFinite(v) ? v : d;
@@ -141,6 +158,7 @@ export function scenarioOf(s: ScenarioState | undefined | null, auto: number = F
     behind: clamp(n(s.behind, 0) / 100, 0, 1),
     shield: clamp(n(s.shield, 0), 0, MAX_SHIELD),
     distance: clamp(n(s.distance, autoDist), 0, MAX_DISTANCE),
+    ...own,
   };
 }
 
@@ -185,7 +203,7 @@ export function compareOp(op: number, a: number, b: number): boolean {
  * with "an enemy above 50 % HP", changes a blackboard value of the Bounce tree, which the
  * calculator cannot read); "targetHp" conditions stay assumptions.
  */
-export type ScenarioAxis = "playerHp" | "airborne" | "height" | "behind" | "shield" | "distance";
+export type ScenarioAxis = "playerHp" | "airborne" | "height" | "behind" | "shield" | "distance" | "weapon";
 
 export function scenarioAxis(c: Condition): ScenarioAxis | null {
   switch (c.id) {
@@ -205,6 +223,8 @@ export function scenarioAxis(c: Condition): ScenarioAxis | null {
       return c.value ? "shield" : null;
     case "distance":
       return c.value !== undefined ? "distance" : null;
+    case "weaponTrait":
+      return c.traits?.length ? "weapon" : null;
     case "nearby":
       // enemy units around the player (camp_type 8): the target is one; other units (sentries,
       // any unit with a filter: Snow Panther, Burning Wrath, Fire Rune Boots) stay assumptions
@@ -306,6 +326,13 @@ export function conditionRule(
     case "distance":
       if (c.id === "nearby") return nearbyRule(c, sc.distance);
       return { share: distanceShare(c, sc.distance), decided: true };
+    case "weapon": {
+      // the buff of a weapon trait: only the weapon with that trait gives it (unknown weapon: null,
+      // the check stays an assumption)
+      if (!sc.traits) return null;
+      const held = (c.traits ?? []).some((b) => sc.traits!.includes(b));
+      return { share: held !== !!c.negate ? 1 : 0, decided: true };
+    }
     default:
       return null;
   }
