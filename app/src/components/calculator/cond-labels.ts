@@ -99,6 +99,16 @@ export function conditionLabeler(): ConditionLabel {
         return c.step !== undefined
           ? t("armor.cond.hpLost@@per {{n}} % HP lost", { n: n })
           : t("armor.cond.hpLow@@lower HP");
+      case "stamina": {
+        if (c.op === undefined || c.value === undefined)
+          return t("armor.cond.stamina@@stamina threshold");
+        const op = opSign(c.op);
+        return c.abs
+          ? t("armor.cond.staminaAbs@@stamina {{op}} {{n}}", { op: op, n: n })
+          : t("armor.cond.staminaOp@@stamina {{op}} {{n}} %", { op: op, n: n });
+      }
+      case "staminaLost":
+        return t("armor.cond.staminaLost@@per {{n}} % stamina lost", { n: n });
       case "height":
         return t("armor.cond.height@@higher than the target, up to {{n}} m", {
           n: n,

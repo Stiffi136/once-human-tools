@@ -91,6 +91,8 @@ export interface ArmorPanelProps {
   autoDistance?: Signal<number>;
   /** The trait buffs of the main weapon (checks of weapon trait buffs), see traitBuffsOf. */
   weaponTraits?: Signal<number[]>;
+  /** The automatic max stamina of the build (the scenario's max stamina is empty), see buildMaxStamina. */
+  autoMaxStamina?: Signal<number>;
 }
 
 export const ArmorPanel = component$<ArmorPanelProps>(
@@ -104,6 +106,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     sim,
     autoDistance,
     weaponTraits,
+    autoMaxStamina,
   }) => {
     const t = inlineTranslate();
     // text helpers: the inline plugin wants params as `key: variable` pairs
@@ -134,6 +137,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
               build.scenario,
               autoDistance?.value,
               weaponTraits?.value,
+              autoMaxStamina?.value,
             ),
           )
         : null;

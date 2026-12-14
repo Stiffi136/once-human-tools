@@ -73,6 +73,8 @@ export interface FoodPanelProps {
   autoDistance?: Signal<number>;
   /** The trait buffs of the main weapon (checks of weapon trait buffs), see traitBuffsOf. */
   weaponTraits?: Signal<number[]>;
+  /** The automatic max stamina of the build (the scenario's max stamina is empty), see buildMaxStamina. */
+  autoMaxStamina?: Signal<number>;
 }
 
 /**
@@ -81,7 +83,17 @@ export interface FoodPanelProps {
  * kind whose slots are full replaces the oldest one, as in the game.
  */
 export const FoodPanel = component$<FoodPanelProps>(
-  ({ ctx, status, build, result, labels, sim, autoDistance, weaponTraits }) => {
+  ({
+    ctx,
+    status,
+    build,
+    result,
+    labels,
+    sim,
+    autoDistance,
+    weaponTraits,
+    autoMaxStamina,
+  }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
@@ -101,6 +113,7 @@ export const FoodPanel = component$<FoodPanelProps>(
               build.scenario,
               autoDistance?.value,
               weaponTraits?.value,
+              autoMaxStamina?.value,
             ),
           )
         : null;

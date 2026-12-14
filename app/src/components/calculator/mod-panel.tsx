@@ -80,6 +80,8 @@ export interface ModPanelProps {
   autoDistance?: Signal<number>;
   /** The trait buffs of the main weapon (checks of weapon trait buffs), see traitBuffsOf. */
   weaponTraits?: Signal<number[]>;
+  /** The automatic max stamina of the build (the scenario's max stamina is empty), see buildMaxStamina. */
+  autoMaxStamina?: Signal<number>;
   /**
    * Only the first slot, without the section and the slot tiles (the weapon mod of the
    * secondary weapon in the weapon section).
@@ -101,6 +103,7 @@ export const ModPanel = component$<ModPanelProps>(
     effectPrefix,
     autoDistance,
     weaponTraits,
+    autoMaxStamina,
   }) => {
     const t = inlineTranslate();
     // text helpers: the inline plugin wants params as `key: variable` pairs
@@ -179,7 +182,12 @@ export const ModPanel = component$<ModPanelProps>(
         views.value,
         build.mods,
         build.scenario
-          ? scenarioOf(build.scenario, autoDistance?.value, weaponTraits?.value)
+          ? scenarioOf(
+              build.scenario,
+              autoDistance?.value,
+              weaponTraits?.value,
+              autoMaxStamina?.value,
+            )
           : null,
       ),
     );
@@ -246,6 +254,24 @@ export const ModPanel = component$<ModPanelProps>(
           return c.step !== undefined
             ? t("calc.mod.cond.hpLost@@per {{n}} % HP lost", { n: n })
             : t("calc.mod.cond.hpLow@@lower HP");
+        case "stamina": {
+          if (c.op === undefined || c.value === undefined)
+            return t("calc.mod.cond.stamina@@stamina threshold");
+          const op = opSign(c.op);
+          return c.abs
+            ? t("calc.mod.cond.staminaAbs@@stamina {{op}} {{n}}", {
+                op: op,
+                n: n,
+              })
+            : t("calc.mod.cond.staminaOp@@stamina {{op}} {{n}} %", {
+                op: op,
+                n: n,
+              });
+        }
+        case "staminaLost":
+          return t("calc.mod.cond.staminaLost@@per {{n}} % stamina lost", {
+            n: n,
+          });
         case "height":
           return t(
             "calc.mod.cond.height@@higher than the target, up to {{n}} m",

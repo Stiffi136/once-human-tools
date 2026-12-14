@@ -130,6 +130,7 @@ import {
 } from "./deviation-view";
 import {
   buildAutoDistance,
+  buildMaxStamina,
   computeBuild,
   traitViewOf,
   type KeywordContext,
@@ -652,6 +653,19 @@ export const Calculator = component$(() => {
   // the trait buffs of the main weapon: checks of a weapon trait's buff hold only with it
   const weaponTraits = useComputed$(() => traitBuffsOf(selected.value));
 
+  // the max stamina of the scenario when its field is empty: 100 and the bonuses of the hides,
+  // the food and the deviation traits (the absolute stamina checks: "Stamina at least 120")
+  const autoMaxStamina = useComputed$(() =>
+    buildMaxStamina(
+      {
+        armor: armorCtx.value ?? null,
+        food: foodCtx.value ?? null,
+        deviation: deviationCtx.value ?? null,
+      },
+      { armor: build.armor, food: build.food, deviation: build.deviation },
+    ),
+  );
+
   const result = useComputed$(() => {
     const w0 = selected.value;
     if (!w0) return null;
@@ -661,6 +675,7 @@ export const Calculator = component$(() => {
       build.scenario,
       autoDistance.value,
       weaponTraits.value,
+      autoMaxStamina.value,
     );
     return computeBuild(
       w,
@@ -1698,6 +1713,7 @@ export const Calculator = component$(() => {
           <ModPanel
             autoDistance={autoDistance}
             weaponTraits={weaponTraits}
+            autoMaxStamina={autoMaxStamina}
             ctx={modCtx}
             status={modStatus}
             build={build}
@@ -1708,6 +1724,7 @@ export const Calculator = component$(() => {
           <ArmorPanel
             autoDistance={autoDistance}
             weaponTraits={weaponTraits}
+            autoMaxStamina={autoMaxStamina}
             ctx={armorCtx}
             status={armorStatus}
             build={build}
@@ -1719,6 +1736,7 @@ export const Calculator = component$(() => {
           <CradlePanel
             autoDistance={autoDistance}
             weaponTraits={weaponTraits}
+            autoMaxStamina={autoMaxStamina}
             ctx={cradleCtx}
             status={cradleStatus}
             build={build}
@@ -1731,6 +1749,7 @@ export const Calculator = component$(() => {
           <DeviationPanel
             autoDistance={autoDistance}
             weaponTraits={weaponTraits}
+            autoMaxStamina={autoMaxStamina}
             ctx={deviationCtx}
             status={deviationStatus}
             build={build}
@@ -1744,6 +1763,7 @@ export const Calculator = component$(() => {
           <FoodPanel
             autoDistance={autoDistance}
             weaponTraits={weaponTraits}
+            autoMaxStamina={autoMaxStamina}
             ctx={foodCtx}
             status={foodStatus}
             build={build}
@@ -1764,6 +1784,7 @@ export const Calculator = component$(() => {
             scenario={build.scenario}
             sim={simView}
             autoDistance={autoDistance}
+            autoMaxStamina={autoMaxStamina}
           />
 
           {/* 5: manual bonuses */}
@@ -2073,6 +2094,7 @@ export const Calculator = component$(() => {
         show={showOptimizer}
         build={build}
         autoDistance={autoDistance}
+        autoMaxStamina={autoMaxStamina}
         inventory={inventory}
         modCtx={modCtx}
         armorCtx={armorCtx}

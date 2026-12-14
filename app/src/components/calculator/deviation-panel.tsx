@@ -90,6 +90,8 @@ export interface DeviationPanelProps {
   autoDistance?: Signal<number>;
   /** The trait buffs of the main weapon (checks of weapon trait buffs), see traitBuffsOf. */
   weaponTraits?: Signal<number[]>;
+  /** The automatic max stamina of the build (the scenario's max stamina is empty), see buildMaxStamina. */
+  autoMaxStamina?: Signal<number>;
 }
 
 /**
@@ -109,6 +111,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
     sim,
     autoDistance,
     weaponTraits,
+    autoMaxStamina,
   }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
@@ -126,6 +129,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
         build.scenario,
         autoDistance?.value,
         weaponTraits?.value,
+        autoMaxStamina?.value,
       );
       const on = computeDeviation(c, build.deviation, sc);
       if (on.view || !build.deviation.id) return on;

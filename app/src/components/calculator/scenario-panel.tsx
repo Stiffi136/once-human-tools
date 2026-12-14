@@ -1,8 +1,9 @@
 /**
- * The combat scenario of the build (lib/scenario.ts): the player's HP and shield, the time in the
- * air, the height above the target, the hits from behind and the distance to the target. One value
- * per quantity: the calculator and the build optimizer count every effect that depends on one of
- * them with this value, so effects for low and for full HP never count at the same time.
+ * The combat scenario of the build (lib/scenario.ts): the player's HP, shield and stamina, the time
+ * in the air, the height above the target, the hits from behind and the distance to the target. One
+ * value per quantity: the calculator and the build optimizer count every effect that depends on one
+ * of them with this value, so effects for low and for full HP (or stamina) never count at the same
+ * time.
  *
  * ScenarioEditor (the inputs) is shared: the calculator's section and the optimizer dialog (a
  * scenario of its own for the search) use it.
@@ -14,7 +15,9 @@ import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import {
   DEFAULT_SCENARIO_STATE,
   isAutoDistance,
+  isAutoMaxStamina,
   SCENARIO_FIELDS,
+  scenarioOf,
   type ScenarioState,
 } from "../../lib/scenario";
 import { Hint } from "../common/hint";
@@ -33,6 +36,8 @@ export interface ScenarioPanelProps {
   sim?: Signal<SimView | null>;
   /** The automatic distance of the build's guns (an empty distance field), in m. */
   autoDistance: Signal<number>;
+  /** The automatic max stamina of the build (an empty max stamina field), see buildMaxStamina. */
+  autoMaxStamina: Signal<number>;
 }
 
 export interface ScenarioEditorProps {
@@ -40,6 +45,8 @@ export interface ScenarioEditorProps {
   scenario: ScenarioState;
   /** The automatic distance of the build's guns (an empty distance field), in m. */
   autoDistance: Signal<number>;
+  /** The automatic max stamina of the build (an empty max stamina field), see buildMaxStamina. */
+  autoMaxStamina: Signal<number>;
   /** Prefix of the input ids (unique on the page: the calculator and the optimizer dialog). */
   idPrefix: string;
   /** Columns of the grid (the dialog has room for three). */
@@ -88,7 +95,7 @@ function ScenarioField(p: {
   max: number;
   step: number;
   decides: string;
-  /** Value of an empty field (the automatic distance): the slider's position and the placeholder. */
+  /** Value of an empty field (an automatic value): the slider's position and the placeholder. */
   auto?: string;
 }) {
   const value = p.scenario[p.field];
@@ -133,9 +140,11 @@ function ScenarioField(p: {
             value={value}
             onInput$={(_, el) => (p.scenario[p.field] = el.value)}
           />
-          <span class="text-muted-foreground pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs">
-            {p.unit}
-          </span>
+          {p.unit && (
+            <span class="text-muted-foreground pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs">
+              {p.unit}
+            </span>
+          )}
         </div>
       </div>
       <p class="text-muted-foreground text-[11px] leading-snug text-pretty">
@@ -153,6 +162,16 @@ export const ScenarioEditor = component$<ScenarioEditorProps>((props) => {
   const pre = props.idPrefix;
   const auto = isAutoDistance(sc);
   const autoText = fn(props.autoDistance.value, { maximumFractionDigits: 1 });
+  const autoMax = isAutoMaxStamina(sc);
+  const autoMaxText = fn(props.autoMaxStamina.value, {
+    maximumFractionDigits: 1,
+  });
+  // the stamina in points (the absolute checks of the data compare it)
+  const st = scenarioOf(sc, undefined, undefined, props.autoMaxStamina.value);
+  const points = fn((st.stamina / 100) * st.maxStamina, {
+    maximumFractionDigits: 1,
+  });
+  const maxText = fn(st.maxStamina, { maximumFractionDigits: 1 });
   return (
     <div
       class={cn(
@@ -262,6 +281,47 @@ export const ScenarioEditor = component$<ScenarioEditorProps>((props) => {
               )
         }
       />
+      <ScenarioField
+        id={`${pre}-stamina`}
+        label={t("calc.scenario.stamina@@Your stamina")}
+        unit="%"
+        hint={t(
+          "calc.scenario.staminaHint@@Your stamina in % of your max stamina, the same for the whole fight. It decides every condition on your stamina: thresholds (Falcon Set “over 90”, hides “at least 120”, “below 60”) and effects that grow with lost stamina (Power of Striving: +2 % per 10 % lost). Thresholds in points compare this share of your max stamina. Sprinting, rolling and dodging are not part of it: effects after them stay assumptions.",
+        )}
+        scenario={sc}
+        field="stamina"
+        min={0}
+        max={100}
+        step={5}
+        decides={t(
+          "calc.scenario.staminaDecides@@{{p}} of {{max}} stamina. Power of Striving, Falcon Set, stamina hides",
+          { p: points, max: maxText },
+        )}
+      />
+      <ScenarioField
+        id={`${pre}-max-stamina`}
+        label={t("calc.scenario.maxStamina@@Max stamina")}
+        unit=""
+        hint={t(
+          "calc.scenario.maxStaminaHint@@Your max stamina in points. Empty: automatic, 100 and the Max Stamina bonuses without a condition of the hides in your parts, your food and the traits of your deviation. Conditional bonuses (in the Dream Zone, while fishing) do not count: set the value yourself if you fight with them.",
+        )}
+        scenario={sc}
+        field="maxStamina"
+        min={100}
+        max={200}
+        step={5}
+        auto={autoMaxText}
+        decides={
+          autoMax
+            ? t(
+                "calc.scenario.maxStaminaAuto@@Automatic: {{n}} (100 + Max Stamina of your hides, food and deviation traits). Stamina thresholds in points (“at least 120”)",
+                { n: autoMaxText },
+              )
+            : t(
+                "calc.scenario.maxStaminaDecides@@Stamina thresholds in points (“at least 120”)",
+              )
+        }
+      />
     </div>
   );
 });
@@ -309,11 +369,12 @@ export const ScenarioPanel = component$<ScenarioPanelProps>((props) => {
         <ScenarioEditor
           scenario={sc}
           autoDistance={props.autoDistance}
+          autoMaxStamina={props.autoMaxStamina}
           idPrefix="sc"
         />
         <p class="text-muted-foreground text-[11px] leading-snug text-pretty">
           {t(
-            "calc.scenario.rest3@@Not part of the scenario (they stay assumptions with their uptime): kills, stamina, sanity, more enemies than the target, the target's HP and shield, weather and time of day. Fortune's Favor needs no setting: it caps your Weakspot DMG at 0 %.",
+            "calc.scenario.rest4@@Not part of the scenario (they stay assumptions with their uptime): kills, sprinting, rolling and dodging, sanity, more enemies than the target, the target's HP and shield, weather and time of day. Fortune's Favor needs no setting: it caps your Weakspot DMG at 0 %.",
           )}
         </p>
       </Section>

@@ -98,6 +98,8 @@ export interface CradlePanelProps {
   autoDistance?: Signal<number>;
   /** The trait buffs of the main weapon (checks of weapon trait buffs), see traitBuffsOf. */
   weaponTraits?: Signal<number[]>;
+  /** The automatic max stamina of the build (the scenario's max stamina is empty), see buildMaxStamina. */
+  autoMaxStamina?: Signal<number>;
 }
 
 /**
@@ -116,6 +118,7 @@ export const CradlePanel = component$<CradlePanelProps>(
     sim,
     autoDistance,
     weaponTraits,
+    autoMaxStamina,
   }) => {
     const t = inlineTranslate();
     const fn = useFormatNumber();
@@ -137,6 +140,7 @@ export const CradlePanel = component$<CradlePanelProps>(
               build.scenario,
               autoDistance?.value,
               weaponTraits?.value,
+              autoMaxStamina?.value,
             ),
           )
         : null;

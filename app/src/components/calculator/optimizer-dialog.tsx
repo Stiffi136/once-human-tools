@@ -143,6 +143,8 @@ interface RunInfo {
   scenario: ScenarioState;
   /** Its distance when the field was empty (the full-damage range of the guns), in m. */
   autoDistance: number;
+  /** Its max stamina when the field was empty (the build's, see buildMaxStamina). */
+  autoMaxStamina: number;
 }
 
 export interface OptimizerDialogProps {
@@ -151,6 +153,8 @@ export interface OptimizerDialogProps {
   build: BuildData;
   /** The automatic distance of the build's guns (an empty distance of the scenario), in m. */
   autoDistance: Signal<number>;
+  /** The automatic max stamina of the build (an empty max stamina of the scenario). */
+  autoMaxStamina: Signal<number>;
   inventory: { list: InventoryItem[] };
   modCtx: Signal<NoSerialize<ModContext>>;
   armorCtx: Signal<NoSerialize<ArmorContext>>;
@@ -303,6 +307,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
     const runScenario: ScenarioState = { ...scenario };
     base.scenario = { ...runScenario };
     const runAuto = props.autoDistance.value;
+    const runMaxStamina = props.autoMaxStamina.value;
     error.value = "";
     savedMsg.value = "";
     if (!base.weaponId) {
@@ -556,6 +561,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         cradle: s.cradle,
         scenario: runScenario,
         autoDistance: runAuto,
+        autoMaxStamina: runMaxStamina,
       };
       status.value = "done";
     } catch (e) {
@@ -664,13 +670,19 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
   // the scenario of the dialog against the build's
   const ownScenario = !sameScenario(scenario, props.build.scenario);
   // the scenario of the last search, for its results
-  const rsc = inf ? scenarioOf(inf.scenario, inf.autoDistance) : null;
+  const rsc = inf
+    ? scenarioOf(inf.scenario, inf.autoDistance, undefined, inf.autoMaxStamina)
+    : null;
   const rHp = rsc ? fn(rsc.playerHp, { maximumFractionDigits: 1 }) : "";
   const rAir = rsc ? fn(rsc.airborne * 100, { maximumFractionDigits: 1 }) : "";
   const rHeight = rsc ? fn(rsc.height, { maximumFractionDigits: 1 }) : "";
   const rBehind = rsc ? fn(rsc.behind * 100, { maximumFractionDigits: 1 }) : "";
   const rShield = rsc ? fn(rsc.shield, { maximumFractionDigits: 1 }) : "";
   const rDistance = rsc ? fn(rsc.distance, { maximumFractionDigits: 1 }) : "";
+  const rStamina = rsc ? fn(rsc.stamina, { maximumFractionDigits: 1 }) : "";
+  const rMaxStamina = rsc
+    ? fn(rsc.maxStamina, { maximumFractionDigits: 1 })
+    : "";
   const rAuto = !!inf && isAutoDistance(inf.scenario);
   const rOwn = !!inf && !sameScenario(inf.scenario, props.build.scenario);
   const shinyOn = settings.caps.shiny;
@@ -698,7 +710,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
               </span>
               <Hint
                 text={t(
-                  "opt.scenarioHint3@@The search counts every effect that depends on your HP, your shield, the time in the air, the height, the hits from behind or the distance with this scenario only: no result mixes effects for low and full HP. A change here counts only for the search, so you can compare scenarios without changing the build; “Use in the build” copies it to the build, and taking a result over takes its scenario along. The rules of the game hold too: one mod and one armor part per slot (a core effect exists for one slot only), at most one piece of Key Gear, your set rule.",
+                  "opt.scenarioHint4@@The search counts every effect that depends on your HP, your shield, your stamina, the time in the air, the height, the hits from behind or the distance with this scenario only: no result mixes effects for low and full HP or stamina. A change here counts only for the search, so you can compare scenarios without changing the build; “Use in the build” copies it to the build, and taking a result over takes its scenario along. The rules of the game hold too: one mod and one armor part per slot (a core effect exists for one slot only), at most one piece of Key Gear, your set rule.",
                 )}
               />
               {ownScenario && (
@@ -763,6 +775,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
             <ScenarioEditor
               scenario={scenario}
               autoDistance={props.autoDistance}
+              autoMaxStamina={props.autoMaxStamina}
               idPrefix="opt-sc"
               columns={3}
             />
@@ -856,7 +869,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   {t("opt.assumptions@@Count assumptions")}
                   <span class="text-muted-foreground block text-[11px] leading-snug text-pretty">
                     {t(
-                      "opt.assumptionsHint2@@Off: only what the simulation and the combat scenario decide counts. On: assumptions (kills, stamina, shields …) count with their uptime; a result whose lead depends on them is marked.",
+                      "opt.assumptionsHint3@@Off: only what the simulation and the combat scenario decide counts. On: assumptions (kills, sprinting and rolling, the Dream Zone …) count with their uptime; a result whose lead depends on them is marked.",
                     )}
                   </span>
                 </span>
@@ -1269,6 +1282,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                     },
                   )}
                   {rAuto && ` ${t("opt.runScenarioAuto@@(automatic)")}`}
+                  {` · ${t("opt.runStamina@@stamina {{st}} % of {{max}}", { st: rStamina, max: rMaxStamina })}`}
                   {rOwn &&
                     ` · ${t("opt.runScenarioOwn@@not the build's scenario: taking a result over takes this scenario along")}`}
                 </p>
