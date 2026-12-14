@@ -1,0 +1,650 @@
+/**
+ * Build optimizer (phase 1): the search for the best mods and armor parts of a build. The weapon,
+ * the secondary and melee weapon, the calibration, the cradle, the deviation, the food, the target,
+ * the bonuses and the simulation settings stay as they are. See docs/research.md, "Build optimizer".
+ *
+ * This module is the search only, over an abstract space: genes (the 7 mod slots and the 6 armor
+ * slots) with a number of options each, and a scorer that rates a list of genomes at a level
+ * ("fast": the average model, "short": a shorter simulation, "sim": the simulation with the fixed
+ * plan of the current build, "final": the simulation as the calculator runs it). The scorer runs in
+ * workers (components/calculator/opt-client.ts); the tests pass their own.
+ *
+ * The search is deterministic: fixed orders, ties keep the earlier option, the sample of the rank
+ * check comes from a seeded generator. A time limit or a stop only cuts it short.
+ * No framework code here.
+ */
+import { ARMOR_SLOTS, type ArmorSlot } from "./armor";
+import { MAX_MOD_LEVEL } from "./builds";
+import { MOD_SLOTS, type ModSlot } from "./mods";
+import { seededRandom } from "./simulation";
+
+// ---------------------------------------------------------------- settings
+
+/** Burst: the damage of the first magazine; sustained: the DPS of the fight (with reloads). */
+export type OptMode = "burst" | "sustained";
+
+/** Where the items come from: the inventory (with their real values) or the best version of every item. */
+export type OptSource = "best" | "inventory";
+
+export interface OptSettings {
+  mode: OptMode;
+  /** Burst: what the simulation does before the fight may run (melee, mark, deviation skills); off: cold start. */
+  prep: boolean;
+  /** Count the cradle of the build (off: rated without it; it is not optimized). */
+  cradle: boolean;
+  /** Count the assumptions (effects the simulation cannot decide) with their uptime; off: only simulated effects. */
+  assumptions: boolean;
+  /** Uptime (0..1) of an assumption without an own setting in the build (never 100 % unless chosen). */
+  assumedUptime: number;
+  source: OptSource;
+  /** Limits of the "best" items. */
+  caps: { modLevel: number; shiny: boolean; armorTier: number; armorStar: number };
+  /** Slots that keep the item of the current build. */
+  pins: { mods: ModSlot[]; armor: ArmorSlot[] };
+  /** At least `pieces` parts of the set `set` (suit id), null = no rule. */
+  setMin: { set: number; pieces: number } | null;
+  /** Time limit in seconds. */
+  budget: number;
+}
+
+export const OPT_BUDGETS = [10, 20, 30, 45, 60, 120];
+
+export const DEFAULT_OPT_SETTINGS: OptSettings = {
+  mode: "sustained",
+  prep: true,
+  cradle: true,
+  assumptions: false,
+  assumedUptime: 0.5,
+  source: "best",
+  caps: { modLevel: MAX_MOD_LEVEL, shiny: true, armorTier: 5, armorStar: 6 },
+  pins: { mods: [], armor: [] },
+  setMin: null,
+  budget: 30,
+};
+
+const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const clampNum = (x: unknown, min: number, max: number, d: number) =>
+  typeof x === "number" && Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : d;
+
+/** Settings from stored data (localStorage `oh-optimizer-v1`); unknown parts get the defaults. */
+export function restoreOptSettings(raw: unknown): OptSettings {
+  const d = DEFAULT_OPT_SETTINGS;
+  const out: OptSettings = { ...d, caps: { ...d.caps }, pins: { mods: [], armor: [] }, setMin: null };
+  if (!isObject(raw)) return out;
+  if (raw.mode === "burst" || raw.mode === "sustained") out.mode = raw.mode;
+  if (raw.source === "best" || raw.source === "inventory") out.source = raw.source;
+  for (const k of ["prep", "cradle", "assumptions"] as const) if (typeof raw[k] === "boolean") out[k] = raw[k] as boolean;
+  out.assumedUptime = clampNum(raw.assumedUptime, 0, 1, d.assumedUptime);
+  out.budget = Math.round(clampNum(raw.budget, 5, 600, d.budget));
+  const c = isObject(raw.caps) ? raw.caps : {};
+  out.caps = {
+    modLevel: Math.round(clampNum(c.modLevel, 1, MAX_MOD_LEVEL, d.caps.modLevel)),
+    shiny: typeof c.shiny === "boolean" ? c.shiny : d.caps.shiny,
+    armorTier: Math.round(clampNum(c.armorTier, 1, 5, d.caps.armorTier)),
+    armorStar: Math.round(clampNum(c.armorStar, 1, 6, d.caps.armorStar)),
+  };
+  const p = isObject(raw.pins) ? raw.pins : {};
+  out.pins = {
+    mods: MOD_SLOTS.filter((s) => Array.isArray(p.mods) && p.mods.includes(s)),
+    armor: ARMOR_SLOTS.filter((s) => Array.isArray(p.armor) && p.armor.includes(s)),
+  };
+  const sm = raw.setMin;
+  if (isObject(sm) && typeof sm.set === "number" && sm.set > 0)
+    out.setMin = { set: sm.set, pieces: Math.round(clampNum(sm.pieces, 1, 6, 4)) };
+  return out;
+}
+
+// ---------------------------------------------------------------- space
+
+/** Levels of the rating (cheap to exact). */
+export type OptLevel = "fast" | "short" | "sim" | "final";
+
+export interface OptGene {
+  /** "mod:helmet", "armor:top". */
+  key: string;
+  kind: "mod" | "armor";
+  slot: ModSlot;
+  /** Number of options. */
+  size: number;
+  /** Armor: the set (suit id, 0 = none) of every option. */
+  sets?: number[];
+  /** Armor: the set of the current build's part (0 = none or empty). */
+  currentSet?: number;
+}
+
+/**
+ * The genes of a search. A genome holds one option index per gene; -1 = the item of the current
+ * build (the start of the search, and the "keep" of the explanation; never a move of the search).
+ */
+export interface OptSpace {
+  genes: OptGene[];
+  /** The start: -1 where the current item may stay (best items), else an option. */
+  start: number[];
+}
+
+export type Genome = number[];
+
+export const genomeKey = (g: Genome): string => g.join(",");
+
+export interface OptScorer {
+  /** Scores (higher is better) of the genomes at a level, in the order of the list. */
+  score(list: Genome[], level: OptLevel): Promise<number[]>;
+}
+
+/** Pieces of a set in a genome. */
+export function setPieces(space: OptSpace, g: Genome, set: number): number {
+  let n = 0;
+  space.genes.forEach((gene, i) => {
+    if (gene.kind !== "armor") return;
+    const s = g[i] < 0 ? (gene.currentSet ?? 0) : (gene.sets?.[g[i]] ?? 0);
+    if (s === set) n++;
+  });
+  return n;
+}
+
+/** The genome meets the set rule (or there is none). */
+export const meetsSetRule = (space: OptSpace, g: Genome, rule: OptSettings["setMin"]): boolean =>
+  !rule || setPieces(space, g, rule.set) >= rule.pieces;
+
+/**
+ * The genome with the parts of `set` in more slots until the rule holds (in gene order, the first
+ * option of the set), or null when the set has too few parts in the free slots.
+ */
+export function enforceSetRule(space: OptSpace, g: Genome, rule: OptSettings["setMin"]): Genome | null {
+  if (meetsSetRule(space, g, rule)) return g;
+  const out = [...g];
+  for (let i = 0; i < space.genes.length && !meetsSetRule(space, out, rule); i++) {
+    const gene = space.genes[i];
+    const cur = out[i] < 0 ? gene.currentSet : gene.sets?.[out[i]];
+    if (gene.kind !== "armor" || cur === rule!.set) continue;
+    const o = gene.sets?.indexOf(rule!.set) ?? -1;
+    if (o >= 0) out[i] = o;
+  }
+  return meetsSetRule(space, out, rule) ? out : null;
+}
+
+// ---------------------------------------------------------------- rank check
+
+/** Spearman rank correlation of two lists (ties get their mean rank); 1 for fewer than 3 values. */
+export function spearman(a: number[], b: number[]): number {
+  const n = Math.min(a.length, b.length);
+  if (n < 3) return 1;
+  const ranks = (x: number[]) => {
+    const idx = x.slice(0, n).map((v, i) => [v, i] as const);
+    idx.sort((p, q) => p[0] - q[0]);
+    const r = new Array<number>(n);
+    for (let i = 0; i < n; ) {
+      let j = i;
+      while (j + 1 < n && idx[j + 1][0] === idx[i][0]) j++;
+      for (let k = i; k <= j; k++) r[idx[k][1]] = (i + j) / 2;
+      i = j + 1;
+    }
+    return r;
+  };
+  const ra = ranks(a);
+  const rb = ranks(b);
+  const mean = (n - 1) / 2;
+  let sab = 0;
+  let saa = 0;
+  let sbb = 0;
+  for (let i = 0; i < n; i++) {
+    sab += (ra[i] - mean) * (rb[i] - mean);
+    saa += (ra[i] - mean) ** 2;
+    sbb += (rb[i] - mean) ** 2;
+  }
+  return saa > 0 && sbb > 0 ? sab / Math.sqrt(saa * sbb) : 1;
+}
+
+/**
+ * Random genomes near the start (1 to `maxChanged` genes changed), from a seeded generator: the sample of the
+ * rank check. Builds that break the set rule are repaired or left out.
+ */
+export function sampleGenomes(
+  space: OptSpace,
+  n: number,
+  rule: OptSettings["setMin"],
+  seed = 7,
+  maxChanged = 4,
+): Genome[] {
+  const rnd = seededRandom(seed);
+  const free = space.genes.map((g, i) => (g.size > 1 ? i : -1)).filter((i) => i >= 0);
+  const out: Genome[] = [];
+  const seen = new Set<string>();
+  for (let tries = 0; out.length < n && tries < n * 20 && free.length; tries++) {
+    const g = [...space.start];
+    const m = 1 + Math.floor(rnd() * Math.min(maxChanged, free.length));
+    for (let k = 0; k < m; k++) {
+      const i = free[Math.floor(rnd() * free.length)];
+      g[i] = Math.floor(rnd() * space.genes[i].size);
+    }
+    const f = enforceSetRule(space, g, rule);
+    if (!f || seen.has(genomeKey(f))) continue;
+    seen.add(genomeKey(f));
+    out.push(f);
+  }
+  return out;
+}
+
+/** The rank check: how well the cheap levels order a sample like the simulation. */
+export interface RankCheck {
+  samples: number;
+  /** Spearman's rho against the level "sim": mean and minimum over the genes (null: not measured). */
+  fast: number;
+  fastMin: number;
+  short: number | null;
+  shortMin: number | null;
+  /** The level the search uses. */
+  chosen: OptLevel;
+  ms: number;
+}
+
+/** Mean rho (over the genes) a cheap level needs to replace the simulation in the search. */
+export const RANK_THRESHOLD = 0.95;
+/** The lowest rho of a gene that a cheap level may have. */
+export const RANK_MIN = 0.8;
+
+// ---------------------------------------------------------------- search
+
+export interface SearchProgress {
+  phase: "check" | "seeds" | "search" | "final" | "polish";
+  /** Builds rated so far (all levels). */
+  evaluated: number;
+  /** Restart (1-based) of the local search, and their number. */
+  restart: number;
+  restarts: number;
+  /** Best score so far at the coarse level (search) or the final level (final, polish). */
+  best: number;
+  elapsedMs: number;
+}
+
+export interface SearchOptions {
+  /** The level of the search (see RankCheck); default "fast". */
+  coarse?: OptLevel;
+  /** Start points of the local search (default 4). */
+  restarts?: number;
+  /** Builds of the coarse search rated at the final level (default 30). */
+  finalists?: number;
+  /** Builds in the result (default 5). */
+  top?: number;
+  setMin?: OptSettings["setMin"];
+  /** Time limit (ms of `now`): the search stops there and rates what it has. */
+  deadline?: number;
+  now?: () => number;
+  /** The user stopped the search: rate the best builds so far and end. */
+  stop?: () => boolean;
+  onProgress?: (p: SearchProgress) => void;
+  /** Passes of the local search per start (default 6). */
+  passes?: number;
+  /** Polish the best build with the final level (default true). */
+  polish?: boolean;
+}
+
+export interface RankedGenome {
+  genome: Genome;
+  /** Score at the coarse level (NaN: not rated there). */
+  coarse: number;
+  final: number;
+  /** Other builds with the same score (e.g. the same set pieces in other slots). */
+  variants: number;
+}
+
+export interface SearchResult {
+  ranked: RankedGenome[];
+  /** Ratings by level. */
+  evaluated: Record<OptLevel, number>;
+  /** "done": the search ended by itself; "time": the time limit; "stop": the user. */
+  ended: "done" | "time" | "stop";
+  /** Rank correlation of the coarse level with the final level over the finalists. */
+  finalRho: number | null;
+  elapsedMs: number;
+}
+
+class StopSearch extends Error {}
+
+/** Sets of the pair moves (the best ones as a whole set in the starts). */
+export const PAIR_SETS = 8;
+
+/**
+ * The search (see docs/research.md "Build optimizer"):
+ *  1. starts: the start genome, every set in all its slots, the best 4+2 and 3+3 pairs of sets;
+ *  2. local search from the best starts: one gene at a time (every option), then pairs of armor
+ *     slots into one set, until nothing improves;
+ *  3. the best builds of all that the search rated, at the final level;
+ *  4. polish: the best build, each gene with its best options of the coarse level, at the final level.
+ */
+export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: SearchOptions = {}): Promise<SearchResult> {
+  const now = opts.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
+  const t0 = now();
+  const coarse = opts.coarse ?? "fast";
+  const restarts = Math.max(1, opts.restarts ?? 4);
+  const rule = opts.setMin ?? null;
+  const evaluated: Record<OptLevel, number> = { fast: 0, short: 0, sim: 0, final: 0 };
+  let ended: SearchResult["ended"] = "done";
+  const memo = new Map<string, { genome: Genome; v: number }>();
+  const finals = new Map<string, { genome: Genome; v: number }>();
+  let phase: SearchProgress["phase"] = "seeds";
+  let restart = 0;
+  let best = -Infinity;
+  const total = () => evaluated.fast + evaluated.short + evaluated.sim + evaluated.final;
+  const report = () =>
+    opts.onProgress?.({ phase, evaluated: total(), restart, restarts, best, elapsedMs: now() - t0 });
+  const out = () => {
+    if (opts.stop?.()) {
+      ended = "stop";
+      return true;
+    }
+    if (opts.deadline !== undefined && now() > opts.deadline) {
+      ended = "time";
+      return true;
+    }
+    return false;
+  };
+
+  /** Coarse scores of genomes (memo); throws StopSearch when the time is up. */
+  const rate = async (list: Genome[]): Promise<number[]> => {
+    const todo: Genome[] = [];
+    const keys = new Set<string>();
+    for (const g of list) {
+      const k = genomeKey(g);
+      if (!memo.has(k) && !keys.has(k)) {
+        keys.add(k);
+        todo.push(g);
+      }
+    }
+    if (todo.length) {
+      if (out()) throw new StopSearch();
+      const v = await scorer.score(todo, coarse);
+      evaluated[coarse] += todo.length;
+      todo.forEach((g, i) => memo.set(genomeKey(g), { genome: g, v: v[i] }));
+      for (const x of v) if (x > best) best = x;
+      report();
+    }
+    return list.map((g) => memo.get(genomeKey(g))!.v);
+  };
+  const rateFinal = async (list: Genome[]): Promise<number[]> => {
+    const todo = list.filter((g, i) => !finals.has(genomeKey(g)) && list.findIndex((h) => genomeKey(h) === genomeKey(g)) === i);
+    if (todo.length) {
+      const v = await scorer.score(todo, "final");
+      evaluated.final += todo.length;
+      todo.forEach((g, i) => finals.set(genomeKey(g), { genome: g, v: v[i] }));
+      report();
+    }
+    return list.map((g) => finals.get(genomeKey(g))!.v);
+  };
+  const better = (v: number, ref: number) => v > ref + Math.abs(ref) * 1e-9;
+
+  const armorGenes = space.genes.map((g, i) => (g.kind === "armor" && g.size > 1 ? i : -1)).filter((i) => i >= 0);
+  const optionOf = (i: number, set: number) => space.genes[i].sets?.indexOf(set) ?? -1;
+  const sets = [...new Set(armorGenes.flatMap((i) => space.genes[i].sets ?? []))].filter((s) => s > 0).sort((a, b) => a - b);
+
+  const start = enforceSetRule(space, [...space.start], rule);
+  if (!start) throw new Error("set-rule");
+  let pairSets = sets;
+  try {
+    // ---- 1. starts
+    phase = "seeds";
+    const single = sets.map((s) => {
+      const g = [...start];
+      for (const i of armorGenes) {
+        const o = optionOf(i, s);
+        if (o >= 0) g[i] = o;
+      }
+      return g;
+    });
+    const singleOk = single.map((g) => enforceSetRule(space, g, rule));
+    const sv = await rate([start, ...singleOk.filter((g): g is Genome => !!g)]);
+    const bySet = sets
+      .map((s, k) => ({ s, v: singleOk[k] ? sv[1 + singleOk.slice(0, k).filter(Boolean).length] : -Infinity }))
+      .sort((a, b) => b.v - a.v || a.s - b.s)
+      .map((x) => x.s);
+    const ranked = bySet.slice(0, 6);
+    // the pair moves of the local search: the best sets and the set of the rule
+    pairSets = [...new Set([...bySet.slice(0, PAIR_SETS), ...(rule ? [rule.set] : [])])].filter((x) => sets.includes(x));
+    const pairs: Genome[] = [];
+    for (const a of ranked)
+      for (const b of ranked) {
+        if (a === b) continue;
+        for (const k of [4, 3]) {
+          const g = [...start];
+          // slots that only `a` has first, then the shared ones, up to k pieces of `a`; `b` fills the rest
+          const onlyA = armorGenes.filter((i) => optionOf(i, a) >= 0 && optionOf(i, b) < 0);
+          const both = armorGenes.filter((i) => optionOf(i, a) >= 0 && optionOf(i, b) >= 0);
+          const forA = [...onlyA, ...both].slice(0, k);
+          for (const i of forA) g[i] = optionOf(i, a);
+          for (const i of armorGenes) if (!forA.includes(i) && optionOf(i, b) >= 0) g[i] = optionOf(i, b);
+          const f = enforceSetRule(space, g, rule);
+          if (f) pairs.push(f);
+        }
+      }
+    await rate(pairs);
+    const seeds = [start, ...singleOk.filter((g): g is Genome => !!g), ...pairs];
+    const starts: Genome[] = [start];
+    const sigs = new Set([genomeKey(start)]);
+    for (const g of [...seeds].sort((x, y) => memo.get(genomeKey(y))!.v - memo.get(genomeKey(x))!.v)) {
+      if (starts.length >= restarts) break;
+      if (!sigs.has(genomeKey(g))) {
+        sigs.add(genomeKey(g));
+        starts.push(g);
+      }
+    }
+
+    // ---- 2. local search from each start
+    phase = "search";
+    const passes = Math.max(1, opts.passes ?? 6);
+    for (restart = 1; restart <= starts.length; restart++) {
+      let cur = starts[restart - 1];
+      let curV = (await rate([cur]))[0];
+      for (let pass = 0; pass < passes; pass++) {
+        let improved = false;
+        for (let i = 0; i < space.genes.length; i++) {
+          const gene = space.genes[i];
+          if (gene.size <= 1 && cur[i] >= 0) continue;
+          const cands: Genome[] = [];
+          for (let o = 0; o < gene.size; o++) {
+            if (o === cur[i]) continue;
+            const g = [...cur];
+            g[i] = o;
+            if (meetsSetRule(space, g, rule)) cands.push(g);
+          }
+          if (!cands.length) continue;
+          const v = await rate(cands);
+          let bi = -1;
+          for (let k = 0; k < v.length; k++) if (better(v[k], bi < 0 ? curV : v[bi])) bi = k;
+          if (bi >= 0 && better(v[bi], curV)) {
+            cur = cands[bi];
+            curV = v[bi];
+            improved = true;
+          }
+        }
+        // pairs of armor slots into one set
+        const cands: Genome[] = [];
+        for (const s of pairSets)
+          for (let x = 0; x < armorGenes.length; x++)
+            for (let y = x + 1; y < armorGenes.length; y++) {
+              const i = armorGenes[x];
+              const j = armorGenes[y];
+              const oi = optionOf(i, s);
+              const oj = optionOf(j, s);
+              if (oi < 0 || oj < 0 || (cur[i] === oi && cur[j] === oj)) continue;
+              const g = [...cur];
+              g[i] = oi;
+              g[j] = oj;
+              if (meetsSetRule(space, g, rule)) cands.push(g);
+            }
+        if (cands.length) {
+          const v = await rate(cands);
+          let bi = -1;
+          for (let k = 0; k < v.length; k++) if (better(v[k], bi < 0 ? curV : v[bi])) bi = k;
+          if (bi >= 0 && better(v[bi], curV)) {
+            cur = cands[bi];
+            curV = v[bi];
+            improved = true;
+          }
+        }
+        if (!improved) break;
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof StopSearch)) throw e;
+  }
+
+  // ---- 3. finalists at the final level
+  phase = "final";
+  const all = [...memo.values()].sort((a, b) => b.v - a.v || (genomeKey(a.genome) < genomeKey(b.genome) ? -1 : 1));
+  const nFinal = ended === "done" ? Math.max(1, opts.finalists ?? 30) : Math.max(opts.top ?? 5, 8);
+  const finalists = all.slice(0, nFinal).map((x) => x.genome);
+  if (!finalists.some((g) => genomeKey(g) === genomeKey(start))) finalists.push(start);
+  const fv = await rateFinal(finalists);
+  const finalRho =
+    finalists.length >= 3 ? spearman(finalists.map((g) => memo.get(genomeKey(g))?.v ?? NaN), fv) : null;
+  best = Math.max(...fv);
+
+  // ---- 4. polish: the best build, gene by gene, the best coarse options at the final level
+  if (opts.polish !== false && ended === "done") {
+    phase = "polish";
+    let cur = [...finals.values()].sort((a, b) => b.v - a.v)[0].genome;
+    let curV = finals.get(genomeKey(cur))!.v;
+    try {
+      for (let pass = 0; pass < 2; pass++) {
+        let improved = false;
+        for (let i = 0; i < space.genes.length; i++) {
+          const gene = space.genes[i];
+          if (gene.size <= 1) continue;
+          const cands: Genome[] = [];
+          for (let o = 0; o < gene.size; o++) {
+            if (o === cur[i]) continue;
+            const g = [...cur];
+            g[i] = o;
+            if (meetsSetRule(space, g, rule)) cands.push(g);
+          }
+          if (!cands.length) continue;
+          const v = await rate(cands);
+          const top = cands
+            .map((g, k) => ({ g, v: v[k], k }))
+            .sort((a, b) => b.v - a.v || a.k - b.k)
+            .slice(0, 3)
+            .map((x) => x.g);
+          if (out()) throw new StopSearch();
+          const tv = await rateFinal(top);
+          let bi = -1;
+          for (let k = 0; k < tv.length; k++) if (better(tv[k], bi < 0 ? curV : tv[bi])) bi = k;
+          if (bi >= 0 && better(tv[bi], curV)) {
+            cur = top[bi];
+            curV = tv[bi];
+            best = curV;
+            improved = true;
+          }
+        }
+        if (!improved) break;
+      }
+    } catch (e) {
+      if (!(e instanceof StopSearch)) throw e;
+    }
+  }
+
+  // builds with the same score are variants of one result (the same set pieces in other slots …)
+  const rankedList: RankedGenome[] = [];
+  for (const x of [...finals.values()].sort(
+    (a, b) => b.v - a.v || (genomeKey(a.genome) < genomeKey(b.genome) ? -1 : 1),
+  )) {
+    const same = rankedList.find((r) => Math.abs(r.final - x.v) <= Math.abs(x.v) * 1e-9);
+    if (same) {
+      same.variants++;
+      continue;
+    }
+    if (rankedList.length >= Math.max(1, opts.top ?? 5)) continue;
+    rankedList.push({ genome: x.genome, final: x.v, coarse: memo.get(genomeKey(x.genome))?.v ?? NaN, variants: 0 });
+  }
+  return { ranked: rankedList, evaluated, ended, finalRho, elapsedMs: now() - t0 };
+}
+
+/**
+ * The rank check (see docs/research.md, "Build optimizer"): a quick greedy pass of the average model
+ * (one pass over the genes) gives a good build; then, per gene, up to `perGene` of its options in
+ * that build (a seeded sample) are rated at "fast", "short" (sustained only) and "sim". The local
+ * search picks per gene the best option, so what counts is how well a level orders the options of
+ * one slot: Spearman's rho per gene, and its mean and minimum over the genes. A level replaces "sim"
+ * in the search when the mean reaches RANK_THRESHOLD and no gene is below RANK_MIN; the search uses
+ * the cheapest such level, else "sim" itself.
+ */
+export async function rankCheck(
+  space: OptSpace,
+  scorer: OptScorer,
+  opts: { mode: OptMode; perGene?: number; setMin?: OptSettings["setMin"]; now?: () => number },
+): Promise<RankCheck> {
+  const now = opts.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
+  const t0 = now();
+  const per = opts.perGene ?? 16;
+  const rule = opts.setMin ?? null;
+  // a greedy pass of the average model
+  let greedy = enforceSetRule(space, [...space.start], rule) ?? [...space.start];
+  let gv = (await scorer.score([greedy], "fast"))[0];
+  const neighbours = (base: Genome, i: number) => {
+    const out: Genome[] = [];
+    for (let o = 0; o < space.genes[i].size; o++) {
+      const g = [...base];
+      g[i] = o;
+      if (meetsSetRule(space, g, rule)) out.push(g);
+    }
+    return out;
+  };
+  for (let i = 0; i < space.genes.length; i++) {
+    const cands = neighbours(greedy, i);
+    if (!cands.length) continue;
+    const v = await scorer.score(cands, "fast");
+    v.forEach((x, k) => {
+      if (x > gv + Math.abs(gv) * 1e-9) {
+        gv = x;
+        greedy = cands[k];
+      }
+    });
+  }
+  // per gene: a sample of its options in the greedy build
+  const rnd = seededRandom(7);
+  const groups: Genome[][] = [];
+  for (let i = 0; i < space.genes.length; i++) {
+    const all = neighbours(greedy, i);
+    if (all.length < 3) continue;
+    const pick = [...all];
+    for (let k = pick.length - 1; k > 0; k--) {
+      const j = Math.floor(rnd() * (k + 1));
+      [pick[k], pick[j]] = [pick[j], pick[k]];
+    }
+    groups.push(pick.slice(0, per));
+  }
+  const sample = groups.flat();
+  if (!sample.length) return { samples: 0, fast: 1, fastMin: 1, short: null, shortMin: null, chosen: "fast", ms: now() - t0 };
+  const rhoOf = (a: number[], b: number[]) => {
+    const list: number[] = [];
+    let at = 0;
+    for (const grp of groups) {
+      const x = a.slice(at, at + grp.length);
+      const y = b.slice(at, at + grp.length);
+      at += grp.length;
+      // a gene whose options the simulation does not tell apart says nothing
+      if (new Set(y.map((v) => v.toPrecision(9))).size > 1) list.push(spearman(x, y));
+    }
+    return list.length
+      ? { mean: list.reduce((p, q) => p + q, 0) / list.length, min: Math.min(...list) }
+      : { mean: 1, min: 1 };
+  };
+  const [fast, sim] = await Promise.all([scorer.score(sample, "fast"), scorer.score(sample, "sim")]);
+  const rf = rhoOf(fast, sim);
+  const ok = (r: { mean: number; min: number }) => r.mean >= RANK_THRESHOLD && r.min >= RANK_MIN;
+  let rs: { mean: number; min: number } | null = null;
+  let chosen: OptLevel = ok(rf) ? "fast" : "sim";
+  if (chosen !== "fast" && opts.mode === "sustained") {
+    const short = await scorer.score(sample, "short");
+    rs = rhoOf(short, sim);
+    if (ok(rs)) chosen = "short";
+  }
+  return {
+    samples: sample.length,
+    fast: rf.mean,
+    fastMin: rf.min,
+    short: rs?.mean ?? null,
+    shortMin: rs?.min ?? null,
+    chosen,
+    ms: now() - t0,
+  };
+}
