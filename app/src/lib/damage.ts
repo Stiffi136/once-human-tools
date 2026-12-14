@@ -173,6 +173,50 @@ export interface DamageInput {
   statusUptime?: Partial<Record<TargetStatus, number>>;
   /** The own hits of the combat deviation (null / missing: none). */
   deviation?: DeviationHitInput | null;
+  /**
+   * Caps on values that effects of the build set (NodeLimitAttr, see capsOf): Fortune's Favor
+   * "cannot deal Weakspot DMG" caps the Weakspot DMG at 0, so a weakspot hit deals the damage of a
+   * normal hit (keyword weakspot bonuses are their own attribute and stay).
+   */
+  caps?: Partial<Record<CapField, number>>;
+}
+
+/** Values of the damage input that a cap can limit, by attribute. */
+export const CAP_FIELDS = {
+  weak_dam_rate: "weakspotDmg",
+  crit_rate: "critRate",
+  crit_dam_rate: "critDmg",
+  attack_type_dam_add_rate_remote: "weaponDmg",
+} as const;
+export type CapField = (typeof CAP_FIELDS)[keyof typeof CAP_FIELDS];
+
+/**
+ * The caps of a list of attribute caps (NodeLimitAttr: several caps on one attribute, the highest
+ * priority wins, equal priorities: the smaller cap). Attributes without a field of the damage
+ * input are left out.
+ */
+export function capsOf(list: readonly { attr: string; value: number; priority: number }[]): Partial<Record<CapField, number>> {
+  const best = new Map<string, { value: number; priority: number }>();
+  for (const l of list) {
+    if (!(l.attr in CAP_FIELDS)) continue;
+    const b = best.get(l.attr);
+    if (!b || l.priority > b.priority || (l.priority === b.priority && l.value < b.value)) best.set(l.attr, l);
+  }
+  const out: Partial<Record<CapField, number>> = {};
+  for (const [attr, l] of best) out[CAP_FIELDS[attr as keyof typeof CAP_FIELDS]] = l.value;
+  return out;
+}
+
+/** The input with its caps applied. */
+export function cappedInput(i: DamageInput): DamageInput {
+  const c = i.caps;
+  if (!c) return i;
+  const out = { ...i };
+  for (const k of Object.keys(c) as CapField[]) {
+    const v = c[k];
+    if (v !== undefined) out[k] = Math.min(out[k], v);
+  }
+  return out;
 }
 
 /** What a buff keyword adds to the weapon damage. */
@@ -263,7 +307,8 @@ export function falloffFactor(falloff: Falloff | null | undefined, distance: num
   return 1 - t * (1 - falloff.minFactor);
 }
 
-export function computeDamage(i: DamageInput): DamageResult {
+export function computeDamage(input: DamageInput): DamageResult {
+  const i = cappedInput(input);
   const f = falloffFactor(i.falloff, i.distance);
   const magazine = Math.max(1, Math.round(i.magazine * (1 + (i.magazinePct ?? 0))));
   const baseRpm = i.rpm * Math.max(0, 1 + (i.fireRate ?? 0));
