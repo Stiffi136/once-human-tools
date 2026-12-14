@@ -15,6 +15,7 @@ import {
   LuScale,
   LuTrash2,
   LuUpload,
+  LuWand2,
 } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatDate } from "qwik-speak";
 import { Dialog } from "../common/dialog";
@@ -36,13 +37,15 @@ export interface BuildBarProps {
   showBuilds: Signal<boolean>;
   showInventory: Signal<boolean>;
   showCompare: Signal<boolean>;
+  /** The dialog of the build optimizer. */
+  showOptimizer: Signal<boolean>;
   /** Save under the name: overwrite the saved build, or create it. */
   onSave$: QRL<() => void>;
   /** Save as a new build (keeps the saved build as it is). */
   onSaveAs$: QRL<() => void>;
 }
 
-/** The bar above the build: name, save state and the dialogs for builds, inventory, comparison. */
+/** The bar above the build: name, save state and the dialogs for builds, inventory, comparison, optimizer. */
 export const BuildBar = component$<BuildBarProps>((props) => {
   const t = inlineTranslate();
   const count = (n: number) =>
@@ -153,6 +156,19 @@ export const BuildBar = component$<BuildBarProps>((props) => {
         >
           <LuScale class="size-3.5" />
           {t("calc.cmp.open@@Compare")}
+        </Button>
+        <Button
+          size="sm"
+          look="outline"
+          class="h-8 gap-1.5 px-2.5 text-xs"
+          title={t(
+            "opt.openHint@@Find the best mods and armor parts for this weapon.",
+          )}
+          data-opt-open
+          onClick$={() => (props.showOptimizer.value = true)}
+        >
+          <LuWand2 class="size-3.5" />
+          {t("opt.open@@Optimize")}
         </Button>
       </div>
     </div>

@@ -144,6 +144,7 @@ import { fieldClass } from "./effect-controls";
 import { SectionHeading } from "./game-text";
 import { InventoryButton } from "./inventory-button";
 import { InventoryDialog, type InventoryView } from "./inventory-dialog";
+import { OptimizerDialog } from "./optimizer-dialog";
 import { ModPanel } from "./mod-panel";
 import {
   modContext,
@@ -297,6 +298,9 @@ export const Calculator = component$(() => {
   const showBuilds = useSignal(false);
   const showInventory = useSignal(false);
   const showCompare = useSignal(false);
+  const showOptimizer = useSignal(false);
+  /** Version of the game data of the workers (calc-client.ts initCalc; the optimizer's workers too). */
+  const calcStamp = useSignal("");
   const transferMessage = useSignal("");
   const compareA = useSignal(COMPARE_CURRENT);
   const evalA = useSignal<BuildEvalSim | null>(null);
@@ -373,6 +377,7 @@ export const Calculator = component$(() => {
     loadingSnapshot.value = data.origin === "snapshot";
     // the calculation worker reads the game data itself (once per version and language)
     initCalc(data.stamp, gameLang(locale.lang));
+    calcStamp.value = data.stamp;
     if (new URLSearchParams(location.search).has("devtest"))
       (
         window as unknown as { __ohCalcFail?: (m: string) => void }
@@ -930,6 +935,21 @@ export const Calculator = component$(() => {
     link.compare = COMPARE_SNAPSHOT;
   });
 
+  /** A result of the optimizer: on screen (the name and the saved build stay: unsaved changes). */
+  const applyOptimized = $((b: BuildData) => {
+    Object.assign(build, cloneBuild(b));
+  });
+  /** A result of the optimizer as build B, the build on screen as A, in the comparison table. */
+  const compareOptimized = $((b: BuildData, name: string) => {
+    link.snapshot = { name, build: cloneBuild(b) };
+    link.compare = COMPARE_SNAPSHOT;
+    compareA.value = COMPARE_CURRENT;
+    showCompare.value = true;
+  });
+  const saveOptimized = $((b: BuildData, name: string) => {
+    saved.list = addBuild(saved.list, name, b).list;
+  });
+
   const setCompare = $((value: string) => {
     link.compare = value || null;
   });
@@ -1345,6 +1365,7 @@ export const Calculator = component$(() => {
         showBuilds={showBuilds}
         showInventory={showInventory}
         showCompare={showCompare}
+        showOptimizer={showOptimizer}
         onSave$={saveBuild}
         onSaveAs$={saveAsNew}
       />
@@ -2004,6 +2025,19 @@ export const Calculator = component$(() => {
         views={inventoryViews}
         missing={missingItems}
         onAddCurrent$={addCurrentToInventory}
+      />
+      <OptimizerDialog
+        show={showOptimizer}
+        build={build}
+        inventory={inventory}
+        modCtx={modCtx}
+        armorCtx={armorCtx}
+        stamp={calcStamp}
+        lang={gameLang(locale.lang)}
+        buildName={buildName.value}
+        onApply$={applyOptimized}
+        onCompare$={compareOptimized}
+        onSave$={saveOptimized}
       />
       <CompareDialog
         show={showCompare}

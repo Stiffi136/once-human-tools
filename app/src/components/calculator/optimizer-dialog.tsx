@@ -1,0 +1,1486 @@
+/**
+ * The dialog "Optimize build": the settings of the build optimizer (mode, preparation, cradle,
+ * assumptions, source of the items with limits, pins, a set rule, time limit), the run with its
+ * progress, and the best builds with the difference to the current build, the changed slots, why
+ * they win, and the buttons to take one over, compare it as B or save it.
+ * The search is lib/optimizer.ts; the ratings run in the workers of opt-client.ts.
+ */
+import {
+  $,
+  component$,
+  noSerialize,
+  useSignal,
+  useStore,
+  useTask$,
+  type NoSerialize,
+  type QRL,
+  type Signal,
+} from "@builder.io/qwik";
+import { cn } from "@qwik-ui/utils";
+import {
+  LuAlertTriangle,
+  LuCheck,
+  LuLoader2,
+  LuPin,
+  LuPlay,
+  LuSave,
+  LuScale,
+  LuSquare,
+  LuWand2,
+} from "@qwikest/icons/lucide";
+import { inlineTranslate, useFormatNumber } from "qwik-speak";
+import { ARMOR_SLOTS, type ArmorSlot } from "../../lib/armor";
+import {
+  cloneBuild,
+  MAX_MOD_LEVEL,
+  type BuildData,
+  type InventoryItem,
+} from "../../lib/builds";
+import { coreLevelOf, MOD_SLOTS, type ModSlot } from "../../lib/mods";
+import {
+  OPT_BUDGETS,
+  rankCheck,
+  restoreOptSettings,
+  searchBuilds,
+  type Genome,
+  type OptSettings,
+  type RankCheck,
+  type SearchProgress,
+  type SearchResult,
+} from "../../lib/optimizer";
+import type { SourceSplit } from "../../lib/simulation";
+import { Dialog } from "../common/dialog";
+import { ITEM_QUALITY, MOD_QUALITY, qualityOf } from "../common/quality";
+import { DATA_REF_CLASS } from "../common/semantic-colors";
+import { Button, Switch } from "../ui";
+import type { ArmorContext } from "./armor-view";
+import type { EffectiveValues } from "./build-calc";
+import { fieldClass } from "./effect-controls";
+import type { ModContext } from "./mod-view";
+import { OptPool, poolSize } from "./opt-client";
+import type { OptDetail, OptSpaceInfo } from "./optimizer-engine";
+
+/** localStorage key of the optimizer's settings. */
+export const OPT_STORAGE_KEY = "oh-optimizer-v1";
+
+/** An item of a slot for display. */
+interface ItemLabel {
+  name: string;
+  sub: string;
+  /** Class of the rarity colour (empty slot: none). */
+  quality: string;
+  empty: boolean;
+}
+
+interface ChangeView {
+  slot: string;
+  kind: "mod" | "armor";
+  from: ItemLabel;
+  to: ItemLabel;
+  /** Share of the score that the change brings (the score with the current item in this slot instead). */
+  share: number;
+}
+
+interface ResultView {
+  rank: number;
+  score: number;
+  dps: number;
+  total: number;
+  seconds: number;
+  delta: number;
+  /** Fraction (0.1 = +10 %). */
+  deltaPct: number;
+  variants: number;
+  /** The lead over the current build depends on assumptions (they count, and without them it is gone or halved). */
+  depends: boolean;
+  /** Difference without the assumptions (null: they do not count). */
+  deltaNoAssumptions: number | null;
+  assumed: number;
+  changes: ChangeView[];
+  values: { key: string; from: number; to: number }[];
+  split: { key: keyof SourceSplit; from: number; to: number }[];
+  build: BuildData;
+  /** Slots whose item differs from result #1, with the item here ("Mod: Helmet: Fortune's Favor"). */
+  diff: string[];
+}
+
+interface RunInfo {
+  current: number;
+  currentDps: number;
+  currentSeconds: number;
+  mode: OptSettings["mode"];
+  rank: RankCheck;
+  result: Omit<SearchResult, "ranked">;
+  workers: number;
+  ms: number;
+  options: number[];
+  before: number[];
+  /** The build (JSON) the results belong to. */
+  base: string;
+  assumptions: boolean;
+  cradle: boolean;
+}
+
+export interface OptimizerDialogProps {
+  show: Signal<boolean>;
+  /** The build on screen (a store). */
+  build: BuildData;
+  inventory: { list: InventoryItem[] };
+  modCtx: Signal<NoSerialize<ModContext>>;
+  armorCtx: Signal<NoSerialize<ArmorContext>>;
+  /** Version of the game data (see calc-client.ts initCalc) and the game language. */
+  stamp: Signal<string>;
+  lang: string;
+  /** Name of the build on screen (for the names of saved results). */
+  buildName: string;
+  onApply$: QRL<(b: BuildData) => void>;
+  onCompare$: QRL<(b: BuildData, name: string) => void>;
+  onSave$: QRL<(b: BuildData, name: string) => void>;
+}
+
+const EFF_KEYS: (keyof EffectiveValues)[] = [
+  "weaponDmg",
+  "critRate",
+  "critDmg",
+  "weakspotDmg",
+  "statusDmg",
+  "elementalDmg",
+  "keywordDmg",
+  "psi",
+  "attack",
+  "fireRate",
+  "magazinePct",
+  "enemyDmg",
+  "vulnerability",
+  "finalDmg",
+  "vsStatusDmg",
+];
+const ABSOLUTE = new Set(["psi", "attack"]);
+const SPLIT_KEYS: (keyof SourceSplit)[] = [
+  "weapon",
+  "keyword",
+  "dot",
+  "extra",
+  "deviation",
+  "skill",
+];
+
+export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
+  const t = inlineTranslate();
+  const fn = useFormatNumber();
+  const settings = useStore<OptSettings>(restoreOptSettings(null));
+  const loaded = useSignal(false);
+  const status = useSignal<"idle" | "loading" | "running" | "done" | "error">(
+    "idle",
+  );
+  const error = useSignal("");
+  const progress = useSignal<SearchProgress | null>(null);
+  const started = useSignal(0);
+  const now = useSignal(0);
+  const info = useSignal<RunInfo | null>(null);
+  const results = useSignal<ResultView[]>([]);
+  const pool = useSignal<NoSerialize<OptPool>>();
+  const stop = useSignal(false);
+  const savedMsg = useSignal("");
+
+  // the settings of the last visit; the workers end when the dialog closes (their game data is large)
+  useTask$(({ track }) => {
+    const open = track(() => props.show.value);
+    if (typeof window === "undefined") return;
+    if (open && !loaded.value) {
+      try {
+        Object.assign(
+          settings,
+          restoreOptSettings(
+            JSON.parse(localStorage.getItem(OPT_STORAGE_KEY) ?? "null"),
+          ),
+        );
+      } catch {
+        /* broken settings: the defaults */
+      }
+      loaded.value = true;
+    }
+    if (!open) {
+      stop.value = true;
+      pool.value?.dispose();
+      pool.value = undefined;
+      if (status.value === "running" || status.value === "loading")
+        status.value = "idle";
+    }
+  });
+
+  const slotNames: Record<string, string> = {
+    weapon: t("calc.mod.slot.weapon@@Weapon"),
+    helmet: t("calc.mod.slot.helmet@@Helmet"),
+    mask: t("calc.mod.slot.mask@@Mask"),
+    top: t("calc.mod.slot.top@@Top"),
+    gloves: t("calc.mod.slot.gloves@@Gloves"),
+    bottoms: t("calc.mod.slot.bottoms@@Bottoms"),
+    shoes: t("calc.mod.slot.shoes@@Shoes"),
+  };
+  const effLabel: Record<string, string> = {
+    weaponDmg: t("calc.weaponDmg@@Weapon DMG"),
+    critRate: t("calc.critRate@@Crit rate"),
+    critDmg: t("calc.critDmg@@Crit DMG"),
+    weakspotDmg: t("calc.weakspotDmg@@Weakspot DMG"),
+    statusDmg: t("calc.kw.statusDmg@@Status DMG"),
+    elementalDmg: t("opt.eff.elementalDmg@@Elemental DMG"),
+    keywordDmg: t("opt.eff.keywordDmg@@Keyword DMG"),
+    psi: t("calc.kw.psi@@Psi Intensity"),
+    attack: t("opt.eff.attack@@Attack per bullet"),
+    fireRate: t("calc.fireRate@@Fire rate"),
+    magazinePct: t("calc.magazine@@Magazine"),
+    enemyDmg: t("calc.enemyDmg@@DMG vs enemy type"),
+    vulnerability: t("calc.vulnerability@@Vulnerability"),
+    finalDmg: t("calc.bucket.finalDmg@@Final DMG"),
+    vsStatusDmg: t("opt.eff.vsStatus@@DMG vs the target's status"),
+  };
+  const splitLabel: Record<string, string> = {
+    weapon: t("calc.weapon@@Weapon"),
+    keyword: t("calc.keyword@@Keyword"),
+    dot: t("calc.sim.dot@@Damage over time"),
+    extra: t("calc.sim.extra@@Extra triggers"),
+    deviation: t("calc.sim.deviation@@Combat deviation"),
+    skill: t("calc.sim.skill@@Deviation skills"),
+  };
+  const phaseLabel: Record<SearchProgress["phase"], string> = {
+    check: t("opt.phase.check@@Rank check"),
+    seeds: t("opt.phase.seeds@@Starts (set combinations)"),
+    search: t("opt.phase.search@@Local search"),
+    final: t("opt.phase.final@@Full simulation of the best builds"),
+    polish: t("opt.phase.polish@@Fine tuning with the full simulation"),
+  };
+  const levelLabel: Record<string, string> = {
+    fast: t("opt.level.fast@@average model"),
+    short: t("opt.level.short@@short simulation"),
+    sim: t("opt.level.sim@@simulation"),
+    final: t("opt.level.final@@simulation"),
+  };
+
+  const save = $(() => {
+    try {
+      localStorage.setItem(OPT_STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      /* storage full or blocked: the settings stay for this visit */
+    }
+  });
+
+  const run = $(async () => {
+    const t = inlineTranslate();
+    const s = restoreOptSettings(JSON.parse(JSON.stringify(settings)));
+    await save();
+    const base = cloneBuild(props.build);
+    error.value = "";
+    savedMsg.value = "";
+    if (!base.weaponId) {
+      error.value = t(
+        "opt.noWeapon@@Choose a weapon first: the optimizer keeps it and finds its mods and armor.",
+      );
+      status.value = "error";
+      return;
+    }
+    stop.value = false;
+    status.value = "loading";
+    progress.value = null;
+    started.value = performance.now();
+    now.value = started.value;
+    const timer = setInterval(() => (now.value = performance.now()), 250);
+    let p: OptPool | undefined = pool.value;
+    if (!p) {
+      p = new OptPool();
+      pool.value = noSerialize(p);
+    }
+    try {
+      p.init(props.stamp.value, props.lang);
+      const inventory = JSON.parse(
+        JSON.stringify(props.inventory.list),
+      ) as InventoryItem[];
+      const space: OptSpaceInfo = await p.setup(base, s, inventory);
+      status.value = "running";
+      progress.value = {
+        phase: "check",
+        evaluated: 0,
+        restart: 0,
+        restarts: 0,
+        best: 0,
+        elapsedMs: 0,
+      };
+      const rank = await rankCheck(space, p, {
+        mode: s.mode,
+        setMin: s.setMin,
+      });
+      const deadline = started.value + s.budget * 1000;
+      const r = await searchBuilds(space, p, {
+        coarse: rank.chosen,
+        setMin: s.setMin,
+        deadline,
+        stop: () => stop.value,
+        onProgress: (x) =>
+          (progress.value = {
+            ...x,
+            evaluated: x.evaluated + rank.samples * 2,
+          }),
+      });
+      // the details: the current build and the results; the share of every changed slot
+      const cur = space.genes.map(() => -1);
+      const [cd, ...ds] = await Promise.all(
+        [cur, ...r.ranked.map((x) => x.genome)].map((g) => p!.detail(g)),
+      );
+      const changed = (genome: Genome) =>
+        space.genes
+          .map((gene, i) => ({ gene, i }))
+          .filter(({ gene, i }) => {
+            if (genome[i] < 0) return false;
+            if (gene.kind === "mod") {
+              const o = space.mods[i][genome[i]];
+              const m = base.mods.find((x) => x.slot === gene.slot)!;
+              return (
+                o.code !== m.code ||
+                (!!o.code && (o.level !== m.level || o.shiny !== m.shiny))
+              );
+            }
+            const o = space.armor[i - MOD_SLOTS.length][genome[i]];
+            const a = base.armor.slots.find((x) => x.slot === gene.slot)!;
+            return (
+              o.id !== a.id ||
+              (!!o.id &&
+                (o.tier !== a.tier || o.star !== a.star || o.hide !== a.hide))
+            );
+          });
+      const loo: Genome[] = [];
+      for (const x of r.ranked)
+        for (const { i } of changed(x.genome)) {
+          const g = [...x.genome];
+          g[i] = -1;
+          loo.push(g);
+        }
+      const looScores = await p.score(loo, "final");
+      const mods = props.modCtx.value;
+      const armor = props.armorCtx.value;
+      const modItems = new Map((mods?.items ?? []).map((x) => [x.code, x]));
+      const armorItems = new Map((armor?.items ?? []).map((x) => [x.id, x]));
+      const hideNames = new Map(
+        (armor?.hideItems ?? []).map((x) => [x.id, x.name]),
+      );
+      const empty: ItemLabel = {
+        name: t("opt.empty@@empty"),
+        sub: "",
+        quality: "",
+        empty: true,
+      };
+      const slotOf: Record<string, string> = {
+        weapon: t("calc.mod.slot.weapon@@Weapon"),
+        helmet: t("calc.mod.slot.helmet@@Helmet"),
+        mask: t("calc.mod.slot.mask@@Mask"),
+        top: t("calc.mod.slot.top@@Top"),
+        gloves: t("calc.mod.slot.gloves@@Gloves"),
+        bottoms: t("calc.mod.slot.bottoms@@Bottoms"),
+        shoes: t("calc.mod.slot.shoes@@Shoes"),
+      };
+      const slotName = (slot: string, kind: "mod" | "armor") => {
+        const name = slotOf[slot] ?? slot;
+        return kind === "mod"
+          ? t("opt.slot.mod@@Mod: {{name}}", { name: name })
+          : t("opt.slot.armor@@Armor: {{name}}", { name: name });
+      };
+      const modLabel = (b: BuildData, slot: string): ItemLabel => {
+        const m = b.mods.find((x) => x.slot === slot);
+        const item = m?.code ? modItems.get(m.code) : undefined;
+        if (!m?.code || !item || !mods) return empty;
+        const level = m.level;
+        return {
+          name: item.name,
+          sub: [
+            item.variant,
+            t("calc.mod.levelTag@@Lv {{n}}", { n: level }) +
+              (m.shiny ? " ✦" : ""),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          quality: qualityOf(MOD_QUALITY, coreLevelOf(mods.data, m.level)).text,
+          empty: false,
+        };
+      };
+      const armorLabel = (b: BuildData, slot: string): ItemLabel => {
+        const a = b.armor.slots.find((x) => x.slot === slot);
+        const item = a?.id ? armorItems.get(a.id) : undefined;
+        if (!a?.id || !item) return empty;
+        const hide = a.hide ? hideNames.get(a.hide) : "";
+        return {
+          name: item.name,
+          sub: [item.setName, `T${a.tier} · ★${a.star}`, hide]
+            .filter(Boolean)
+            .join(" · "),
+          quality: qualityOf(ITEM_QUALITY, item.quality).text,
+          empty: false,
+        };
+      };
+      let at = 0;
+      const views: ResultView[] = r.ranked.map((x, k) => {
+        const d: OptDetail = ds[k];
+        const ch = changed(x.genome).map(({ gene }) => {
+          const share = d.score > 0 ? (d.score - looScores[at++]) / d.score : 0;
+          return {
+            slot: slotName(gene.slot, gene.kind),
+            kind: gene.kind,
+            from:
+              gene.kind === "mod"
+                ? modLabel(base, gene.slot)
+                : armorLabel(base, gene.slot),
+            to:
+              gene.kind === "mod"
+                ? modLabel(d.build, gene.slot)
+                : armorLabel(d.build, gene.slot),
+            share,
+          };
+        });
+        const lead = d.score - cd.score;
+        const leadOff =
+          d.scoreNoAssumptions !== null && cd.scoreNoAssumptions !== null
+            ? d.scoreNoAssumptions - cd.scoreNoAssumptions
+            : null;
+        return {
+          rank: k + 1,
+          score: d.score,
+          dps: d.dps,
+          total: d.total,
+          seconds: d.seconds,
+          delta: lead,
+          deltaPct: cd.score > 0 ? lead / cd.score : 0,
+          variants: x.variants,
+          depends:
+            s.assumptions &&
+            lead > 0 &&
+            leadOff !== null &&
+            (leadOff <= 0 || leadOff < lead * 0.5),
+          deltaNoAssumptions: leadOff,
+          assumed: d.assumed,
+          changes: ch,
+          values: EFF_KEYS.map((key) => ({
+            key,
+            from: cd.eff[key],
+            to: d.eff[key],
+          })).filter((v) => Math.abs(v.to - v.from) > 1e-9),
+          split: SPLIT_KEYS.map((key) => ({
+            key,
+            from: cd.split[key],
+            to: d.split[key],
+          }))
+            .filter((v) => Math.abs(v.to - v.from) > 1e-6)
+            .sort((a, b) => Math.abs(b.to - b.from) - Math.abs(a.to - a.from)),
+          build: d.build,
+          diff: [],
+        };
+      });
+      // what the other results do differently from #1
+      const first = ds[0]?.build;
+      if (first)
+        views.forEach((v, k) => {
+          if (k === 0) return;
+          const b2 = ds[k].build;
+          for (const slot of MOD_SLOTS) {
+            const x = b2.mods.find((m) => m.slot === slot)!;
+            const y = first.mods.find((m) => m.slot === slot)!;
+            if (x.code !== y.code || x.level !== y.level || x.shiny !== y.shiny)
+              v.diff.push(
+                `${slotName(slot, "mod")}: ${modLabel(b2, slot).name}`,
+              );
+          }
+          for (const slot of ARMOR_SLOTS) {
+            const x = b2.armor.slots.find((m) => m.slot === slot)!;
+            const y = first.armor.slots.find((m) => m.slot === slot)!;
+            if (
+              x.id !== y.id ||
+              x.tier !== y.tier ||
+              x.star !== y.star ||
+              x.hide !== y.hide
+            )
+              v.diff.push(
+                `${slotName(slot, "armor")}: ${armorLabel(b2, slot).name}`,
+              );
+          }
+        });
+      results.value = views;
+      const rest: Omit<SearchResult, "ranked"> = {
+        evaluated: r.evaluated,
+        ended: r.ended,
+        finalRho: r.finalRho,
+        elapsedMs: r.elapsedMs,
+      };
+      info.value = {
+        current: cd.score,
+        currentDps: cd.dps,
+        currentSeconds: cd.seconds,
+        mode: s.mode,
+        rank,
+        result: rest,
+        workers: p.size,
+        ms: performance.now() - started.value,
+        options: space.genes.map((g) => g.size),
+        before: space.before,
+        base: JSON.stringify(base),
+        assumptions: s.assumptions,
+        cradle: s.cradle,
+      };
+      status.value = "done";
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      if (m === "the optimizer was closed") return;
+      error.value =
+        m === "set-rule"
+          ? t(
+              "opt.setRuleImpossible@@The set rule cannot be met: the set has too few parts in the slots that are not pinned.",
+            )
+          : m === "no-weapon"
+            ? t(
+                "opt.noWeapon@@Choose a weapon first: the optimizer keeps it and finds its mods and armor.",
+              )
+            : t("opt.failed@@The optimizer stopped with an error: {{m}}", {
+                m: m,
+              });
+      status.value = "error";
+    } finally {
+      clearInterval(timer);
+    }
+  });
+
+  const running = status.value === "loading" || status.value === "running";
+  const pg = progress.value;
+  const elapsed = running ? Math.max(0, now.value - started.value) / 1000 : 0;
+  const budget = settings.budget;
+  const inf = info.value;
+  const outdated =
+    !!inf && inf.base !== JSON.stringify(cloneBuild(props.build));
+  const burst = inf?.mode === "burst";
+  const scoreText = (x: number) => fn(Math.round(x));
+  const pct = (x: number, digits = 1) =>
+    `${x >= 0 ? "+" : "−"}${fn(Math.abs(x * 100), { maximumFractionDigits: digits })} %`;
+  const effText = (key: string, v: number) =>
+    ABSOLUTE.has(key)
+      ? fn(Math.round(v))
+      : `${fn(v * 100, { maximumFractionDigits: 1 })} %`;
+  const sets = [...(props.armorCtx.value?.data.sets ?? [])]
+    .map((x) => ({
+      id: x.id,
+      name: props.armorCtx.value?.setNames.get(x.id) ?? String(x.id),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const ownMods = props.inventory.list.filter((x) => x.kind === "mod").length;
+  const ownArmor = props.inventory.list.filter(
+    (x) => x.kind === "armor",
+  ).length;
+  const sectionTitle =
+    "text-muted-foreground mb-1.5 text-[11px] font-medium tracking-wide uppercase";
+  const optionBtn = (on: boolean) =>
+    cn(
+      "focus-visible:ring-ring h-7 rounded-sm px-2.5 text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
+      on
+        ? "bg-primary text-primary-foreground"
+        : "text-muted-foreground hover:bg-accent hover:text-foreground",
+    );
+  const workers = poolSize();
+  const restartI = pg?.restart ?? 0;
+  const restartN = pg?.restarts ?? 0;
+  const ratedNow = fn(pg?.evaluated ?? 0);
+  const curSecs = inf
+    ? fn(inf.currentSeconds, { maximumFractionDigits: 1 })
+    : "";
+  const ev = inf?.result.evaluated;
+  const ratedAll =
+    inf && ev
+      ? fn(ev.fast + ev.short + ev.sim + ev.final + inf.rank.samples * 2)
+      : "";
+  const runSecs = inf ? fn(inf.ms / 1000, { maximumFractionDigits: 1 }) : "";
+  const workersUsed = inf?.workers ?? 0;
+  const coarseName = inf ? levelLabel[inf.rank.chosen] : "";
+  const coarseCount =
+    inf && ev
+      ? fn(ev[inf.rank.chosen === "final" ? "sim" : inf.rank.chosen])
+      : "";
+  const finalCount = ev ? fn(ev.final) : "";
+  const rankN = inf?.rank.samples ?? 0;
+  const rhoFast = inf ? fn(inf.rank.fast, { maximumFractionDigits: 2 }) : "";
+  const rhoFastMin = inf
+    ? fn(inf.rank.fastMin, { maximumFractionDigits: 2 })
+    : "";
+  const rhoShort =
+    inf?.rank.short != null
+      ? fn(inf.rank.short, { maximumFractionDigits: 2 })
+      : "";
+  const rhoShortMin =
+    inf?.rank.shortMin != null
+      ? fn(inf.rank.shortMin, { maximumFractionDigits: 2 })
+      : "";
+  const rhoFinal =
+    inf?.result.finalRho != null
+      ? fn(inf.result.finalRho, { maximumFractionDigits: 2 })
+      : "";
+  const optionList = inf
+    ? inf.options
+        .map((n, i) =>
+          n === inf.before[i] ? String(n) : `${n}/${inf.before[i]}`,
+        )
+        .join(" · ")
+    : "";
+  const prepOn = settings.prep;
+  const cradleOn = settings.cradle;
+  const assumptionsOn = settings.assumptions;
+  const shinyOn = settings.caps.shiny;
+
+  return (
+    <Dialog
+      show={props.show}
+      size="lg"
+      title={t("opt.title@@Optimize build")}
+      description={t(
+        "opt.hint@@Finds the best mods and armor parts for the weapon of this build. Everything else stays as it is: weapons, calibration, cradle, deviation, food, target, bonuses and the settings of the simulation.",
+      )}
+      closeLabel={t("calc.close@@Close")}
+    >
+      {props.show.value && (
+        <div class="flex flex-col gap-4" data-optimizer>
+          {/* ---- settings */}
+          <div class="grid grid-cols-3 gap-4 rounded-md border p-3">
+            <div class="flex flex-col gap-3">
+              <div>
+                <p class={sectionTitle}>{t("opt.mode@@Rating")}</p>
+                <div
+                  role="radiogroup"
+                  aria-label={t("opt.mode@@Rating")}
+                  class="bg-background inline-flex rounded-md border p-0.5"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.mode === "burst"}
+                    class={optionBtn(settings.mode === "burst")}
+                    data-opt-mode="burst"
+                    onClick$={() => (settings.mode = "burst")}
+                  >
+                    {t("opt.burst@@Burst: one magazine")}
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.mode === "sustained"}
+                    class={optionBtn(settings.mode === "sustained")}
+                    data-opt-mode="sustained"
+                    onClick$={() => (settings.mode = "sustained")}
+                  >
+                    {t("opt.sustained@@Sustained: DPS")}
+                  </button>
+                </div>
+                <p class="text-muted-foreground mt-1 text-[11px] leading-snug text-pretty">
+                  {settings.mode === "burst"
+                    ? t(
+                        "opt.burstHint@@The damage of the first magazine, from the first to the last shot.",
+                      )
+                    : t(
+                        "opt.sustainedHint@@The DPS of the fight with reloads, over the duration of the simulation settings.",
+                      )}
+                </p>
+              </div>
+              {settings.mode === "burst" && (
+                <label class="flex items-start gap-2 text-xs">
+                  <Switch
+                    key="opt-prep"
+                    data-opt-prep
+                    class="mt-0.5"
+                    checked={prepOn}
+                    onInput$={(_, el) => (settings.prep = el.checked)}
+                  />
+                  <span>
+                    {t("opt.prep@@Preparation allowed")}
+                    <span class="text-muted-foreground block text-[11px] leading-snug text-pretty">
+                      {t(
+                        "opt.prepHint@@Before the first shot the simulation may prepare as it knows: heavy attacks and kills with the melee weapon (Fortress Warfare, kill buffs), the mark of the secondary weapon, deviation skills. Off: a cold start with the main weapon.",
+                      )}
+                    </span>
+                  </span>
+                </label>
+              )}
+              <label class="flex items-start gap-2 text-xs">
+                <Switch
+                  key="opt-cradle"
+                  data-opt-cradle
+                  class="mt-0.5"
+                  checked={cradleOn}
+                  onInput$={(_, el) => (settings.cradle = el.checked)}
+                />
+                <span>
+                  {t("opt.cradle@@Use the cradle")}
+                  <span class="text-muted-foreground block text-[11px] leading-snug text-pretty">
+                    {t(
+                      "opt.cradleHint@@Off: rated without the cradle (not every scenario has it). The cradle itself is not optimized.",
+                    )}
+                  </span>
+                </span>
+              </label>
+              <label class="flex items-start gap-2 text-xs">
+                <Switch
+                  key="opt-assumptions"
+                  data-opt-assumptions
+                  class="mt-0.5"
+                  checked={assumptionsOn}
+                  onInput$={(_, el) => (settings.assumptions = el.checked)}
+                />
+                <span>
+                  {t("opt.assumptions@@Count assumptions")}
+                  <span class="text-muted-foreground block text-[11px] leading-snug text-pretty">
+                    {t(
+                      "opt.assumptionsHint@@Off: only what the simulation decides counts. On: assumptions (airborne, HP thresholds, kills …) count with their uptime; a result whose lead depends on them is marked.",
+                    )}
+                  </span>
+                </span>
+              </label>
+              {settings.assumptions && (
+                <label class="flex items-center gap-2 pl-9 text-xs">
+                  <span class="text-muted-foreground">
+                    {t("opt.assumedUptime@@Uptime without an own setting")}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={5}
+                    class={cn(fieldClass, "w-16 tabular-nums")}
+                    value={Math.round(settings.assumedUptime * 100)}
+                    onChange$={(_, el) =>
+                      (settings.assumedUptime = Math.min(
+                        1,
+                        Math.max(0, (Number(el.value) || 0) / 100),
+                      ))
+                    }
+                  />
+                  <span class="text-muted-foreground">%</span>
+                </label>
+              )}
+            </div>
+
+            <div class="flex flex-col gap-3">
+              <div>
+                <p class={sectionTitle}>{t("opt.source@@Items")}</p>
+                <div
+                  role="radiogroup"
+                  aria-label={t("opt.source@@Items")}
+                  class="bg-background inline-flex rounded-md border p-0.5"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.source === "best"}
+                    class={optionBtn(settings.source === "best")}
+                    data-opt-source="best"
+                    onClick$={() => (settings.source = "best")}
+                  >
+                    {t("opt.best@@Best possible")}
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.source === "inventory"}
+                    class={optionBtn(settings.source === "inventory")}
+                    data-opt-source="inventory"
+                    onClick$={() => (settings.source = "inventory")}
+                  >
+                    {t("opt.inventory@@Inventory only")}
+                  </button>
+                </div>
+              </div>
+              {settings.source === "best" ? (
+                <div class="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 text-xs">
+                  <span class="text-muted-foreground">
+                    {t("calc.mod.level@@Mod level")}
+                  </span>
+                  <select
+                    class={cn(fieldClass, "w-20")}
+                    aria-label={t("calc.mod.level@@Mod level")}
+                    onChange$={(_, el) =>
+                      (settings.caps.modLevel = Number(el.value))
+                    }
+                  >
+                    {Array.from(
+                      { length: MAX_MOD_LEVEL },
+                      (_, i) => MAX_MOD_LEVEL - i,
+                    ).map((n) => (
+                      <option
+                        key={n}
+                        value={n}
+                        selected={n === settings.caps.modLevel}
+                      >
+                        {String(n)}
+                      </option>
+                    ))}
+                  </select>
+                  <span class="text-muted-foreground">
+                    {t("calc.mod.shiny@@Shiny")}
+                  </span>
+                  <Switch
+                    key="opt-shiny"
+                    checked={shinyOn}
+                    aria-label={t("calc.mod.shiny@@Shiny")}
+                    onInput$={(_, el) => (settings.caps.shiny = el.checked)}
+                  />
+                  <span class="text-muted-foreground">
+                    {t("opt.armorTier@@Armor tier")}
+                  </span>
+                  <select
+                    class={cn(fieldClass, "w-20")}
+                    aria-label={t("opt.armorTier@@Armor tier")}
+                    onChange$={(_, el) =>
+                      (settings.caps.armorTier = Number(el.value))
+                    }
+                  >
+                    {[5, 4, 3, 2, 1].map((n) => (
+                      <option
+                        key={n}
+                        value={n}
+                        selected={n === settings.caps.armorTier}
+                      >
+                        {`T${n}`}
+                      </option>
+                    ))}
+                  </select>
+                  <span class="text-muted-foreground">
+                    {t("opt.armorStar@@Armor stars")}
+                  </span>
+                  <select
+                    class={cn(fieldClass, "w-20")}
+                    aria-label={t("opt.armorStar@@Armor stars")}
+                    onChange$={(_, el) =>
+                      (settings.caps.armorStar = Number(el.value))
+                    }
+                  >
+                    {[6, 5, 4, 3, 2, 1].map((n) => (
+                      <option
+                        key={n}
+                        value={n}
+                        selected={n === settings.caps.armorStar}
+                      >
+                        {`★${n}`}
+                      </option>
+                    ))}
+                  </select>
+                  <p class="text-muted-foreground col-span-2 text-[11px] leading-snug text-pretty">
+                    {t(
+                      "opt.bestHint@@Every mod and armor part of the game at these limits. The hide of each slot stays as in the build (it is crafted into the part).",
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <p
+                  class="text-muted-foreground text-[11px] leading-snug text-pretty"
+                  data-opt-inventory
+                >
+                  {t(
+                    "opt.inventoryHint@@Only your own mods ({{mods}}) and armor parts ({{armor}}) with their level, shine, tier, stars and hide. A slot without an item of the inventory stays empty.",
+                    { mods: ownMods, armor: ownArmor },
+                  )}
+                </p>
+              )}
+              <div>
+                <p class={sectionTitle}>{t("opt.budget@@Time limit")}</p>
+                <select
+                  class={cn(fieldClass, "w-24")}
+                  aria-label={t("opt.budget@@Time limit")}
+                  data-opt-budget
+                  onChange$={(_, el) => (settings.budget = Number(el.value))}
+                >
+                  {OPT_BUDGETS.map((n) => (
+                    <option key={n} value={n} selected={n === settings.budget}>
+                      {`${n} s`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-3">
+              <div>
+                <p class={sectionTitle}>{t("opt.pins@@Keep (pin)")}</p>
+                <div class="flex flex-col gap-1.5">
+                  {(["mod", "armor"] as const).map((kind) => {
+                    const slots: string[] =
+                      kind === "mod" ? MOD_SLOTS : ARMOR_SLOTS;
+                    return (
+                      <div key={kind} class="flex flex-wrap items-center gap-1">
+                        <span class="text-muted-foreground w-14 text-[11px]">
+                          {kind === "mod"
+                            ? t("opt.mods@@Mods")
+                            : t("opt.armor@@Armor")}
+                        </span>
+                        {slots.map((slot) => {
+                          const list: string[] =
+                            kind === "mod"
+                              ? settings.pins.mods
+                              : settings.pins.armor;
+                          const on = list.includes(slot);
+                          return (
+                            <button
+                              key={`${kind}-${slot}`}
+                              type="button"
+                              aria-pressed={on}
+                              data-opt-pin={`${kind}:${slot}`}
+                              class={cn(
+                                "focus-visible:ring-ring flex h-6 items-center gap-1 rounded-sm border px-1.5 text-[11px] transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
+                                on
+                                  ? "border-primary/60 bg-primary/15 text-foreground"
+                                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                              )}
+                              onClick$={() => {
+                                if (kind === "mod") {
+                                  const s = slot as ModSlot;
+                                  settings.pins.mods = on
+                                    ? settings.pins.mods.filter((x) => x !== s)
+                                    : MOD_SLOTS.filter(
+                                        (x) =>
+                                          x === s ||
+                                          settings.pins.mods.includes(x),
+                                      );
+                                } else {
+                                  const s = slot as ArmorSlot;
+                                  settings.pins.armor = on
+                                    ? settings.pins.armor.filter((x) => x !== s)
+                                    : ARMOR_SLOTS.filter(
+                                        (x) =>
+                                          x === s ||
+                                          settings.pins.armor.includes(x),
+                                      );
+                                }
+                              }}
+                            >
+                              {on && <LuPin class="size-3" />}
+                              {slotNames[slot]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+                <p class="text-muted-foreground mt-1 text-[11px] leading-snug text-pretty">
+                  {t(
+                    "opt.pinsHint@@A pinned slot keeps the item of the build on screen.",
+                  )}
+                </p>
+              </div>
+              <div>
+                <p class={sectionTitle}>{t("opt.setRule@@Set rule")}</p>
+                <div class="flex items-center gap-1.5 text-xs">
+                  <select
+                    class={cn(fieldClass, "min-w-0 flex-1")}
+                    aria-label={t("opt.setRule@@Set rule")}
+                    data-opt-set
+                    onChange$={(_, el) => {
+                      const id = Number(el.value);
+                      settings.setMin = id
+                        ? { set: id, pieces: settings.setMin?.pieces ?? 4 }
+                        : null;
+                    }}
+                  >
+                    <option value="0" selected={!settings.setMin}>
+                      {t("opt.noSetRule@@– no rule –")}
+                    </option>
+                    {sets.map((x) => (
+                      <option
+                        key={x.id}
+                        value={x.id}
+                        selected={x.id === settings.setMin?.set}
+                      >
+                        {x.name}
+                      </option>
+                    ))}
+                  </select>
+                  {settings.setMin && (
+                    <>
+                      <span class="text-muted-foreground">
+                        {t("opt.atLeast@@at least")}
+                      </span>
+                      <select
+                        class={cn(fieldClass, "w-14")}
+                        aria-label={t("opt.pieces@@Pieces")}
+                        onChange$={(_, el) => {
+                          if (settings.setMin)
+                            settings.setMin = {
+                              ...settings.setMin,
+                              pieces: Number(el.value),
+                            };
+                        }}
+                      >
+                        {[1, 2, 3, 4, 5, 6].map((n) => (
+                          <option
+                            key={n}
+                            value={n}
+                            selected={n === settings.setMin?.pieces}
+                          >
+                            {String(n)}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* ---- run */}
+          <div class="flex items-center gap-3">
+            {running ? (
+              <Button
+                size="sm"
+                look="outline"
+                class="h-8 gap-1.5 px-3 text-xs"
+                data-opt-stop
+                onClick$={() => (stop.value = true)}
+              >
+                <LuSquare class="size-3.5" />
+                {t("opt.stop@@Stop")}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                class="h-8 gap-1.5 px-3 text-xs"
+                data-opt-start
+                onClick$={run}
+              >
+                {status.value === "done" ? (
+                  <LuPlay class="size-3.5" />
+                ) : (
+                  <LuWand2 class="size-3.5" />
+                )}
+                {status.value === "done"
+                  ? t("opt.again@@Search again")
+                  : t("opt.start@@Start the search")}
+              </Button>
+            )}
+            {running && (
+              <div class="flex min-w-0 flex-1 flex-col gap-1" data-opt-progress>
+                <div class="flex items-center gap-2 text-xs">
+                  <LuLoader2 class="text-primary size-3.5 animate-spin" />
+                  <span>
+                    {status.value === "loading"
+                      ? t(
+                          "opt.loading@@Starting {{n}} workers (each reads the game data) …",
+                          { n: workers },
+                        )
+                      : pg
+                        ? phaseLabel[pg.phase] +
+                          (pg.phase === "search" && pg.restarts
+                            ? ` ${t("opt.restart@@(start {{i}} of {{n}})", { i: restartI, n: restartN })}`
+                            : "")
+                        : ""}
+                  </span>
+                  <span
+                    class="text-muted-foreground ml-auto tabular-nums"
+                    data-opt-count
+                  >
+                    {t("opt.evaluated@@{{n}} builds rated", { n: ratedNow })} ·{" "}
+                    {fn(elapsed, { maximumFractionDigits: 0 })} / {budget} s
+                  </span>
+                </div>
+                <div class="bg-muted h-1.5 overflow-hidden rounded-full">
+                  <div
+                    class="bg-primary h-full transition-[width]"
+                    style={{
+                      width: `${Math.min(100, (elapsed / budget) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+            {!running && status.value === "idle" && (
+              <p class="text-muted-foreground text-xs text-pretty">
+                {t(
+                  "opt.startHint@@The search runs in {{n}} workers in the background; the page stays usable. A stop gives the best builds so far.",
+                  { n: workers },
+                )}
+              </p>
+            )}
+          </div>
+          {status.value === "error" && (
+            <p
+              class="text-alert flex items-center gap-1.5 text-xs"
+              role="alert"
+            >
+              <LuAlertTriangle class="size-3.5" />
+              {error.value}
+            </p>
+          )}
+
+          {/* ---- results */}
+          {inf && !running && (
+            <div class="flex flex-col gap-3" data-opt-results>
+              <div class="text-muted-foreground flex flex-col gap-0.5 rounded-md border px-3 py-2 text-[11px] leading-snug">
+                <p>
+                  {t("opt.currentBuild@@Current build")}:{" "}
+                  <span class={DATA_REF_CLASS} data-opt-current>
+                    {scoreText(inf.current)}
+                  </span>{" "}
+                  {burst
+                    ? t("opt.burstUnit@@damage in {{s}} s (first magazine)", {
+                        s: curSecs,
+                      })
+                    : t("opt.dpsUnit@@DPS")}
+                  {" · "}
+                  {inf.assumptions
+                    ? t("opt.withAssumptions@@assumptions count")
+                    : t("opt.noAssumptions@@only simulated effects")}
+                  {!inf.cradle && ` · ${t("opt.noCradle@@without the cradle")}`}
+                </p>
+                <p data-opt-stats>
+                  {t(
+                    "opt.stats@@{{n}} builds rated in {{s}} s with {{w}} workers (search: {{coarse}} {{c}}, full simulation {{f}}).",
+                    {
+                      n: ratedAll,
+                      s: runSecs,
+                      w: workersUsed,
+                      coarse: coarseName,
+                      c: coarseCount,
+                      f: finalCount,
+                    },
+                  )}
+                  {inf.result.ended === "time" &&
+                    ` ${t("opt.endedTime@@Stopped at the time limit: the best builds so far.")}`}
+                  {inf.result.ended === "stop" &&
+                    ` ${t("opt.endedStop@@Stopped: the best builds so far.")}`}
+                </p>
+                {rankN > 0 ? (
+                  <p data-opt-rank>
+                    {t(
+                      "opt.rank@@Rank check ({{n}} builds, per slot): average model ρ {{f}} (lowest {{fmin}})",
+                      { n: rankN, f: rhoFast, fmin: rhoFastMin },
+                    )}
+                    {inf.rank.short !== null &&
+                      `, ${t("opt.rankShort@@short simulation ρ {{f}} (lowest {{fmin}})", { f: rhoShort, fmin: rhoShortMin })}`}
+                    {` → ${levelLabel[inf.rank.chosen]}.`}
+                    {inf.result.finalRho !== null &&
+                      ` ${t("opt.finalRho@@Finalists: ρ {{r}}.", { r: rhoFinal })}`}
+                  </p>
+                ) : (
+                  <p data-opt-rank>
+                    {t(
+                      "opt.complete@@A small space: every build rated with the full simulation (exact optimum).",
+                    )}
+                  </p>
+                )}
+                <p>
+                  {t(
+                    "opt.options@@Options per slot after the prefilter: {{list}}.",
+                    { list: optionList },
+                  )}
+                </p>
+                {outdated && (
+                  <p class="text-amber-300">
+                    {t(
+                      "opt.outdated@@The build was changed since this search: search again.",
+                    )}
+                  </p>
+                )}
+              </div>
+              {savedMsg.value && (
+                <p class="text-xs text-emerald-400" role="status">
+                  <LuCheck class="mr-1 inline size-3.5" />
+                  {savedMsg.value}
+                </p>
+              )}
+              {results.value.length === 0 && (
+                <p class="text-muted-foreground text-xs">
+                  {t("opt.noResult@@No build found.")}
+                </p>
+              )}
+              {results.value.map((r) => {
+                const better = r.delta > Math.abs(inf.current) * 1e-9;
+                const rank = String(r.rank);
+                const secs = fn(r.seconds, { maximumFractionDigits: 1 });
+                const dOff =
+                  r.deltaNoAssumptions === null
+                    ? "–"
+                    : `${r.deltaNoAssumptions >= 0 ? "+" : "−"}${fn(Math.round(Math.abs(r.deltaNoAssumptions)))}`;
+                const variants = r.variants;
+                const diffList = r.diff.join(" · ");
+                const assumed = r.assumed;
+                const same = Math.abs(r.delta) <= Math.abs(inf.current) * 1e-9;
+                return (
+                  <div
+                    key={`${r.rank}-${r.score}`}
+                    class="rounded-md border"
+                    data-opt-result={r.rank}
+                  >
+                    <div class="flex items-center gap-2 border-b px-3 py-2">
+                      <span class="bg-primary/15 text-primary flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold">
+                        {r.rank}
+                      </span>
+                      <span
+                        class={cn(DATA_REF_CLASS, "text-base")}
+                        data-opt-score
+                      >
+                        {scoreText(r.score)}
+                      </span>
+                      <span class="text-muted-foreground text-xs">
+                        {burst
+                          ? t(
+                              "opt.burstUnit@@damage in {{s}} s (first magazine)",
+                              { s: secs },
+                            )
+                          : t("opt.dpsUnit@@DPS")}
+                      </span>
+                      <span
+                        class={cn(
+                          "rounded-full px-2 text-xs leading-5 font-medium tabular-nums",
+                          same
+                            ? "bg-muted text-muted-foreground"
+                            : better
+                              ? "bg-emerald-500/10 text-emerald-300"
+                              : "bg-red-500/10 text-red-300",
+                        )}
+                        data-opt-delta
+                      >
+                        {same
+                          ? t("opt.same@@as now")
+                          : `${pct(r.deltaPct)} (${r.delta >= 0 ? "+" : "−"}${fn(Math.round(Math.abs(r.delta)))})`}
+                      </span>
+                      {r.depends && (
+                        <span
+                          class="flex items-center gap-1 rounded-full bg-amber-400/10 px-2 text-[11px] leading-5 font-medium text-amber-300"
+                          title={t(
+                            "opt.dependsHint@@Without the assumptions the lead is gone or less than half: {{d}}.",
+                            { d: dOff },
+                          )}
+                          data-opt-depends
+                        >
+                          <LuAlertTriangle class="size-3" />
+                          {t("opt.depends@@depends on assumptions")}
+                        </span>
+                      )}
+                      {r.variants > 0 && (
+                        <span
+                          class="text-muted-foreground text-[11px]"
+                          title={t(
+                            "opt.variantsHint@@Other builds with the same score, e.g. the same set pieces in other slots.",
+                          )}
+                        >
+                          {t("opt.variants@@+{{n}} equal variants", {
+                            n: variants,
+                          })}
+                        </span>
+                      )}
+                      <div class="ml-auto flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          look="primary"
+                          class="h-7 gap-1.5 px-2.5 text-xs"
+                          data-opt-apply={rank}
+                          onClick$={async () => {
+                            await props.onApply$(r.build);
+                            props.show.value = false;
+                          }}
+                        >
+                          <LuCheck class="size-3.5" />
+                          {t("opt.apply@@Take over")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          look="outline"
+                          class="h-7 gap-1.5 px-2.5 text-xs"
+                          data-opt-compare={rank}
+                          onClick$={async () => {
+                            const t = inlineTranslate();
+                            const n = r.rank;
+                            await props.onCompare$(
+                              r.build,
+                              t("opt.resultName@@Optimized #{{n}}", { n: n }),
+                            );
+                            props.show.value = false;
+                          }}
+                        >
+                          <LuScale class="size-3.5" />
+                          {t("opt.compare@@Compare as B")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          look="outline"
+                          class="h-7 gap-1.5 px-2.5 text-xs"
+                          data-opt-save={rank}
+                          onClick$={async () => {
+                            const t = inlineTranslate();
+                            const n = r.rank;
+                            const base =
+                              props.buildName.trim() ||
+                              t("opt.buildDefault@@Build");
+                            const name = `${base} – ${t("opt.resultName@@Optimized #{{n}}", { n: n })}`;
+                            await props.onSave$(r.build, name);
+                            savedMsg.value = t(
+                              "opt.saved@@Saved as “{{name}}”.",
+                              { name: name },
+                            );
+                          }}
+                        >
+                          <LuSave class="size-3.5" />
+                          {t("opt.save@@Save as build")}
+                        </Button>
+                      </div>
+                    </div>
+                    <details open={r.rank === 1} class="group/details">
+                      <summary class="text-muted-foreground hover:text-foreground cursor-pointer px-3 py-1.5 text-[11px] select-none">
+                        {r.rank === 1 || !r.diff.length
+                          ? t("opt.details@@Changes and why it wins")
+                          : t("opt.differs@@Differs from #1: {{list}}", {
+                              list: diffList,
+                            })}
+                      </summary>
+                      <div class="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] gap-4 px-3 py-2 text-xs">
+                        <div>
+                          <p class={sectionTitle}>
+                            {t("opt.changes@@Changes")}
+                          </p>
+                          {r.changes.length === 0 ? (
+                            <p class="text-muted-foreground">
+                              {t(
+                                "opt.noChanges@@No change: the build on screen is the best one found.",
+                              )}
+                            </p>
+                          ) : (
+                            <table class="w-full">
+                              <tbody>
+                                {r.changes.map((c) => (
+                                  <tr
+                                    key={c.slot}
+                                    class="border-b border-dashed last:border-0"
+                                    data-opt-change={c.slot}
+                                  >
+                                    <td class="text-muted-foreground py-1 pr-2 align-top whitespace-nowrap">
+                                      {c.slot}
+                                    </td>
+                                    <td class="py-1 pr-2 align-top">
+                                      <span
+                                        class={cn(
+                                          c.from.empty
+                                            ? "text-muted-foreground italic"
+                                            : c.from.quality,
+                                          "line-through decoration-zinc-500/60",
+                                        )}
+                                      >
+                                        {c.from.name}
+                                      </span>
+                                      {c.from.sub && (
+                                        <span class="text-muted-foreground block text-[11px]">
+                                          {c.from.sub}
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td class="text-muted-foreground py-1 pr-2 align-top">
+                                      →
+                                    </td>
+                                    <td class="py-1 pr-2 align-top">
+                                      <span
+                                        class={cn(
+                                          c.to.empty
+                                            ? "text-muted-foreground italic"
+                                            : c.to.quality,
+                                          "font-medium",
+                                        )}
+                                      >
+                                        {c.to.name}
+                                      </span>
+                                      {c.to.sub && (
+                                        <span class="text-muted-foreground block text-[11px]">
+                                          {c.to.sub}
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td
+                                      class="py-1 text-right align-top whitespace-nowrap tabular-nums"
+                                      title={t(
+                                        "opt.shareHint@@What the change brings: the score with the current item in this slot instead is lower by this share.",
+                                      )}
+                                    >
+                                      <span class={DATA_REF_CLASS}>
+                                        {pct(c.share)}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                        <div class="flex flex-col gap-2">
+                          <div>
+                            <p class={sectionTitle}>
+                              {t("opt.why@@Why it wins")}
+                            </p>
+                            {r.split.length === 0 && r.values.length === 0 && (
+                              <p class="text-muted-foreground">–</p>
+                            )}
+                            {r.split.length > 0 && (
+                              <ul class="flex flex-col gap-0.5">
+                                {r.split.slice(0, 4).map((x) => {
+                                  const div = burst
+                                    ? 1
+                                    : Math.max(1, r.seconds);
+                                  return (
+                                    <li key={x.key} class="flex gap-2">
+                                      <span class="text-muted-foreground">
+                                        {splitLabel[x.key]}
+                                      </span>
+                                      <span
+                                        class={cn(DATA_REF_CLASS, "ml-auto")}
+                                      >
+                                        {fn(Math.round(x.from / div))} →{" "}
+                                        {fn(Math.round(x.to / div))}
+                                      </span>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                          {r.values.length > 0 && (
+                            <div>
+                              <p class="text-muted-foreground mb-0.5 text-[11px]">
+                                {t(
+                                  "opt.values@@Values without the simulation (static effects)",
+                                )}
+                              </p>
+                              <ul class="flex flex-col gap-0.5">
+                                {r.values.map((x) => (
+                                  <li key={x.key} class="flex gap-2">
+                                    <span class="text-muted-foreground">
+                                      {effLabel[x.key]}
+                                    </span>
+                                    <span class={cn(DATA_REF_CLASS, "ml-auto")}>
+                                      {effText(x.key, x.from)} →{" "}
+                                      {effText(x.key, x.to)}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                          {inf.assumptions && r.assumed > 0 && (
+                            <p class="text-muted-foreground text-[11px]">
+                              {t(
+                                "opt.assumedCount@@{{n}} assumptions count in this build.",
+                                { n: assumed },
+                              )}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </details>
+                  </div>
+                );
+              })}
+              <p class="text-muted-foreground text-[11px] leading-snug text-pretty">
+                {t(
+                  "opt.limits@@Rated with expected values (the random mode of the build is not used). The hides, the cradle and everything outside mods and armor are not optimized. Take over or compare a result to see it in the calculator.",
+                )}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+    </Dialog>
+  );
+});
