@@ -75,7 +75,7 @@ readable. Writing texts and adding kinds: [knowledge base guide](docs/knowledge-
 AI agents).
 
 The calculator page goes from left to right: weapons, mods, armor (with the hide of each
-part), cradle overrides, the combat deviation, food and drinks, the target and manual bonuses in the left column, the result in the right column (always in view).
+part; one piece of Key Gear at a time, as in the game), cradle overrides, the combat deviation, food and drinks, the target and manual bonuses in the left column, the result in the right column (always in view).
 Each gun (main and secondary weapon) has a calibration: the blueprint from the game data (its
 style, an Attack roll and one sub-attribute, sliders in the range of the data, default the
 maximum); it counts only for this gun, also with switches, and stays with the gun in the
@@ -101,7 +101,12 @@ before the fight and in a kill cycle of the plan; the result shows the kills and
 kill buffs (see [research notes](docs/research.md#melee-kill-trigger)). A build can be saved under a
 name, and two builds can be compared (the result shows the difference to build B). The
 target (training dummy, normal, elite, leader, boss; species; status; DMG reduction and
-resistances) decides which bonuses count (see [research notes](docs/research.md#target)).
+resistances) decides which bonuses count (see [research notes](docs/research.md#target)). The combat
+scenario below it (your HP and shield, the time in the air, the height above the target, the hits from
+behind; one value each) decides every effect that depends on one of them, in the result, the simulation, the
+comparison and the optimizer: effects for low and for full HP never count together, and such an effect
+needs no uptime of its own (Fortune's Favor caps the Weakspot DMG at 0 %; see
+[research notes](docs/research.md#combat-scenario)).
 The result is a combat simulation: a fight shot by shot (default 60 s) that
 runs the logic trees of the weapon trait, the mods, the armor and the cradle (stacks, durations, last
 bullet, reloads, counters), with DPS over time and the damage by source (see
@@ -112,7 +117,7 @@ inventory stay in the browser (`localStorage`); they can be exported to a JSON f
 imported from one. "Optimize" (build optimizer, phase 1) finds the best mods and armor parts for the
 weapon of the build: burst (the first magazine, with or without preparation) or sustained DPS, with or
 without the cradle, only simulated effects or also the assumptions, the best items (with limits) or
-only the inventory, pins and a set rule; it rates thousands of builds with the simulation in up to six
+only the inventory, pins and a set rule, always in the combat scenario of the build and with at most one piece of Key Gear (as the game); it rates thousands of builds with the simulation in up to six
 workers and shows the best five with the difference to the build, the changes per slot and why they
 win (take over, compare as B, save; see [research notes](docs/research.md#build-optimizer)).
 
@@ -137,13 +142,14 @@ The data code in `app/src/lib/` has no framework dependency:
 | `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets, switch times; melee weapons |
 | `damage.ts` | damage model: hits, keyword damage, averages, burst and sustained DPS |
 | `target.ts` | the target: enemy classes, species, statuses, presets, which bonuses count |
+| `scenario.ts` | the combat scenario of a build (player HP and shield, time in the air, height, hits from behind): which effects it decides and with which share or stacks |
 | `sim-tree.ts`, `simulation.ts` | combat simulation: logic tree interpreter, a fight shot by shot (with weapon switches, deviation skills and the search for the best plan and timing), Monte Carlo runs; step by step with progress |
 | `calc-jobs.ts` | requests of the calculation worker: running numbers, stale answers, checkpoints, priorities (pure functions) |
 | `idle-save.ts` | writes to `localStorage` after a short pause, in an idle moment |
 | `mods.ts` | mods: slots, levels, sub-attributes, core effects, shiny effects |
 | `buff-effects.ts` | mod effects evaluated from the buff logic trees |
 | `keywords.ts` | weapon trait keywords (Shrapnel, Burn, ...): base values, triggers |
-| `armor.ts` | armor parts, sets and their effects; Psi Intensity and HP of the parts |
+| `armor.ts` | armor parts, sets and their effects; Psi Intensity and HP of the parts; Key Gear (one piece at a time) |
 | `hides.ts` | hides in armor parts: effect per slot, HP / Psi Intensity bonus by quality (assumed) |
 | `cradle.ts` | cradle overrides (8 slots): texts, effects, weapon-type checks |
 | `calibration.ts` | calibration blueprints: style, Attack roll, sub-attribute; the calibrated weapon |

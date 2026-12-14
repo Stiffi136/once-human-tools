@@ -1376,8 +1376,9 @@ trees read attributes as `init_val` + build bucket + changes; `cur_clip_left` an
 
 ### Simulated effects and assumptions
 
-Every effect row of the calculator (mods, armor, hides, cradle, combat deviation) is one of two
-kinds; the rule is the same everywhere (`sim-calc.ts` `classify`, `EffectMode`):
+Every effect row of the calculator (mods, armor, hides, cradle, combat deviation) is one of three
+kinds; the rule is the same everywhere (`sim-calc.ts` `classify`, `EffectMode`; the third kind,
+"determined by the scenario", is in "Combat scenario" below):
 
 - **Simulated**: the simulation runs the effect from the logic tree: trigger, stacks, duration,
   course. Its root runs, every change node of the effect (`AttrEffect.sources`) is in the
@@ -1391,14 +1392,15 @@ kinds; the rule is the same everywhere (`sim-calc.ts` `classify`, `EffectMode`):
   `kill_checker` / `NodeKillEvent` (the target does not die; with the melee kill switch a kill
   check that accepts the kill of an ice cube is simulated, see "Melee kill trigger"), `enter_state_checker` (every
   state but the weapon switch at the start), `state_checker` with `in_state` (airborne,
-  rolling, aiming, …) and `attr_value_checker` / `attr_percent_comp_checker` (HP, stamina,
-  sanity thresholds) are assumptions (`analyzeBuff` → `TreeSupport.assumed`); so are all
+  rolling, aiming, …) and `attr_value_checker` / `attr_percent_comp_checker` (stamina, sanity,
+  the target's HP; an HP check of the player runs with the HP of the combat scenario) are
+  assumptions (`analyzeBuff` → `TreeSupport.assumed`); so are all
   conditional effects of a root that does not run (an unsupported node, a keyword branch, a
   `NodeRelateAttrChange` that grows with an attribute). The static input of the simulation
   counts the effect with the user's setting: (value + per stack × stacks) × uptime, an
   expected value in both modes (also in the random mode: no random on/off phases). If its root
-  runs, the simulation mutes its change nodes, so it does not count twice (the tree runs with
-  full health, so an "HP ≥ 90 %" branch would fire there).
+  runs, the simulation mutes its change nodes, so it does not count twice. An assumption with a
+  condition of the combat scenario counts with uptime × the scenario's share (0: off).
 - Without a condition, duration, stacks or course an effect is static (no control).
 
 Example (KAM - Pioneer, Shatter Them All in the weapon slot, an assumption: "Shrapnel DMG
@@ -1519,8 +1521,10 @@ Back to the setting before takes about 75 ms (the worker's cache).
 
 - A training dummy: one target that does not die (no kill events except the ice cubes of the melee
   kill switch), no character states
-  (aiming, airborne) except one weapon switch at the start, full health / stamina / sanity,
-  no shield, no diseases. Effects behind these are assumptions with the user's uptime.
+  (aiming, airborne) except one weapon switch at the start, the player's HP of the combat
+  scenario (fixed), full stamina / sanity, no shield, no diseases. Effects behind these are
+  assumptions with the user's uptime (airborne, height and hits from behind: the share of the
+  scenario, see "Combat scenario").
 - Without a secondary or melee weapon the weapon switch at the start is the only one: Weapon
   Symphony stays at its end value (+4 % / +10 %) after 6 s. With them the simulation switches
   weapons as the plan says (see "Weapon swap").
@@ -1922,6 +1926,230 @@ DPS, with Crumbly Bread 3,416, with the drink too 3,689.
   trigger; Delicious Mix: a random range) are text only.
 - The food lasts the whole fight (30 min against 60 s).
 
+## Combat scenario
+
+Code: `app/src/lib/scenario.ts` (the scenario, its rules per condition), `app/src/lib/buff-effects.ts`
+(the conditions of the trees: HP thresholds of the player and the target, HP scaling, airborne,
+height; `effectValue` with the scenario; the caps `BuffEffect.limits`), `app/src/lib/damage.ts`
+(`capsOf`, `cappedInput`), `app/src/lib/sim-tree.ts` (HP checks with the scenario's HP),
+`app/src/components/calculator/sim-calc.ts` (mode "scenario"), `scenario-panel.tsx` (UI, in the
+calculator after the target), the optimizer dialog (the scenario at the top, a link to edit it);
+tests in `app/tests/scenario.test.ts`.
+
+The scenario of a build (`BuildData.scenario`, strings as typed) holds one value per quantity that
+effects depend on and that the fight itself does not have. The calculator, the simulation, the
+comparison and the build optimizer use the same values, so two effects for contradicting states
+(Lunar "the lower your HP …" and Slow and Steady "HP above 90 %") never count together.
+
+| Value | Default | Decides |
+|---|---|---|
+| Player HP (%) | 100 | HP thresholds of the player (`attr_percent_comp_checker` hp / max_hp or real_max_hp, `attr_value_checker` hp), and "the lower your HP" (`NodeRelateAttrChange` with `src_attr` hp, `src_check_type` 3: `tar_standard_value` per `src_standard_value` % of lost HP, up to `tar_value_restriction`; whole steps, an assumption) |
+| Time in the air (%) | 0 | `state_checker` in the air states 2, 29, 40, 83, 95, 110, 111 (one check counts once); `enter_state_checker` of a jump: off at 0 %, else an assumption |
+| Height above the target (m) | 0 | the Downstar sub-attributes (below) |
+| Hits from behind (%) | 0 | `attacker_hit_angle_checker` (the Mirror sub-attributes) |
+| Shield (% of max HP) | 0 | the player's shield: `attr_percent_comp_checker` sum_field / field / temp_field to max_hp (a threshold in %), `attr_value_checker` and `field_value_checker` on a shield attribute (an absolute value: any shield is above the small thresholds of the data, 0 and 1,000), and levels per share of the shield (`NodeChangeAttr` whose `extra_level` is floor(sum_field / (max_hp × p %)): Crescent, a level per 4 %, full at 40 %) |
+
+The defaults are the character that the simulation assumed before (full HP, on the ground, the same
+height, hits from the front, no shield). Older builds get them.
+
+**Rule per effect** (`scenarioRule`): the share of every condition of the scenario (a threshold: 1 or
+0; airborne, behind: the share; height: min(height, cap) / cap; HP scaling: the steps reached / the
+cap), multiplied. "Decided": every other condition is neutral (the weapon type). Then the effect is
+**determined by the scenario** (mode `scenario`): it counts with the share, the user's uptime does not
+count, and the row shows "Scenario: on / off / 40 %" instead of the uptime control (stacks stay). An
+effect with other conditions too (a kill, a trigger with a duration) stays an assumption with
+uptime × share; at a share of 0 it is off and shown as determined by the scenario. In a tree that
+runs, an HP check of the player is simulated: the interpreter reads the scenario's HP
+(`RuntimeHost.playerHp`, `SimInput.scenario`), `analyzeBuff` no longer marks it as an assumption
+(`hpChecker`; a check with a `target_id` pin of another unit stays one). Effects with a height, a
+direction or an HP scaling are never "simulated" (the fight has no such quantity): the static values
+count them with their share.
+
+**Shields.** One value, fixed for the fight, because the data has thresholds ("Shield above 30 % of Max
+HP", "at least 40 %"), levels per 4 % and "while you have a shield" (a switch or a share of time would not
+decide the thresholds). The simulation has no shield (`field` and `sum_field` are 0 in the
+interpreter): effects with a shield condition are never "simulated", the static values count them with
+the scenario (`NOT_IN_FIGHT`). Effects that create a shield (Savior Set, Rejuvenating, the deviation
+traits Shield Charge, Chrono Shield …, food) do not change the value: the user sets the shield that the
+build keeps. A check of the target's shield (Shield Breaker: `field_type_1` of the hit target) is the
+condition `targetShield` and stays an assumption.
+
+**Limits** (documented in the UI): the player's HP and shield are fixed. The simulation follows no healing, no HP
+costs (e.g. Blood Frenzy, HP loss of effects) and no damage taken: an effect that changes the HP does
+not change the scenario. "When HP changes" events (`NodeAttrChangeTask` on hp: Against All Odds,
+Savior Set) stay assumptions. Airborne is a share of time, not phases of the fight: the static values
+count it as an expected value (as an assumption with an uptime).
+
+### Fortune's Favor (and other effects on hit properties)
+
+Data: buff 589116000 (helmet core, "Cannot deal Weakspot DMG. Crit Rate +10 % and Crit DMG +30 %")
+has on its entry flow a `NodeLimitAttr` `weak_dam_rate` ≤ 0 (priority 5) and the change of crit
+rate and crit DMG. So the game does not stop weakspot hits: it caps the attribute Weakspot DMG at 0 %.
+In the formula a weakspot hit is (1 + crit × Crit DMG + weak × Weakspot DMG): with the cap it deals
+the damage of a normal hit (`unit_part_weak_dam_rate` of the body part and the keyword's own
+`keyword_proc_weak_dam_add_rate` stay: other attributes). The hit info of the game sets `is_weak` /
+`weak_attack` from the body part (`CompBeHitCommon._calc_damage`, names of the code), so "on a
+weakspot hit" triggers still fire. Effective weakspot rate for the damage: 0.
+
+In the calculator: `BuffEffect.limits` (caps of the entry flow without a condition), `slotCaps` of the
+mods for the average model, `staticLimits` of every limit root for the simulation; `DamageInput.caps`
+(`capsOf`: weak_dam_rate, crit_rate, crit_dam_rate, attack_type_dam_add_rate_remote; the highest
+priority wins, equal priorities the smaller cap); `computeDamage` applies them, also after the changes
+of the trees (the simulation adds them to the input). The result says "Weakspot DMG is capped at 0 %".
+Numbers (KAM - Pioneer, no other mods, T5 ★1): normal hit 198.7, weakspot 198.7 (without the mod
+182.0 / 282.1); DPS at 30 % weakspot hits 1,755 (before the cap 2,019); in the optimizer the mod's
+rating at 30 % and 100 % weakspot hits is the same (1,760; before 2,024 and 2,641).
+
+Other effects that force or forbid a hit property (all trees of the calculator's items):
+
+| Effect | Data | In the calculator |
+|---|---|---|
+| Fortune's Favor | `NodeLimitAttr` weak_dam_rate ≤ 0 | cap (above) |
+| "next shot(s) count as weakspot hits" (Old Huntsman Boots 365005000/365005100, 300400100, 550000181) | `NodeWeaponEffect` `non_weak_convert_to_weak_rate` 1 | not in the damage model (3 trees, no optimizable item) |
+| deviation skills (Butterfly's Emissary …: every hit a weakspot hit) | `non_weak_convert_to_weak_rate` in the skill's buff | simulated: the skill window (`SimSkill.window.weakspot`); with Fortune's Favor such hits deal normal damage |
+| SN700 - Gulped Lore | `NodeRelateAttrChange` weak_dam_rate → Blast keyword crit DMG | the conversion reads the capped attribute |
+| keyword crit enables (`keyword_proc_crit_enable_*` ≤ 1), Gas-tight Helmet (1 Shrapnel hit part) | `NodeLimitAttr` | flags; the hit parts as before |
+| "cannot crit, cannot strike weakspots" of status damage | text of the keywords | the formula (status damage has no weakspot) |
+
+### Conditions of the effects
+
+Counted over the logic trees (with the buffs they cast) of every item the calculator knows (svn
+2464723): 871 mods (core, sub-attributes, shiny), armor sets and parts, hides and hide sets, cradle
+overrides, food, deviation traits, weapon traits and the keyword trees: number of buffs with the
+condition anywhere in their trees (also defensive effects). Mod = mod buff (a sub-attribute buff is
+one buff for all mods of its suffix).
+
+| Condition | Buffs (mod / set / part / hide / cradle / food / deviation / trait / keyword) | Mapping |
+|---|---|---|
+| player HP threshold | 48 (10 / 6 / 1 / 22 / 3 / 1 / 3 / 2 / 0) | scenario: player HP |
+| player HP scaling ("the lower your HP") | 9 (6 / 1 / 0 / 2 / 0 …) | scenario: player HP |
+| HP change event | 3 (Against All Odds, Savior Set, MPS5 - Primal Rage) | stays an assumption |
+| target HP | 4 (MPS5 - Primal Rage, keyword trees: Break Bounce in the Bounce tree) | stays an assumption (below) |
+| airborne (states, jump, `on_air_dist_trigger`, `check_avatar_is_ground`) | 46 (4 / 1 / 0 / 26 / 4 / 3 / 8 / 0 / 0) | scenario: time in the air |
+| height (Downstar) | 4 mod buffs (582100000–582103000) | scenario: height |
+| from behind (Mirror) | 4 mod buffs | scenario: hits from behind |
+| weapon switch (state 45) | 18 | simulation |
+| magazine (`cur_clip_left`) | 17 | simulation |
+| enemy class (`unit_prototype_checker`), target status | 16, 12 | target section / simulation |
+| kill | 13 | assumption (melee kill switch: simulation) |
+| shield of the player (`field_value_checker`, sum_field, field, temp_field) | 23 (8 / 2 / 0 / 2 / 4 / 1 / 5 / 0 / 1): Crescent and Crescent Deviant Energy sub-attributes, Ardent Shield, Enduring Shield, Rejuvenating, Savior Set, Shield Protection, Advantage Barrier, Deviant Energy Defense, Starry Bubble Tea, Shield Charge … (damage effects: only Crescent; the others are defensive) | scenario: shield |
+| shield of the target | 1 (Shield Breaker) | stays an assumption |
+| combat state (`fight_status_checker`) | 20 (mostly hides) | assumption (could be "always in combat") |
+| stamina, sanity, temperature, food / water, carry weight | 15, 12, 17, 11, 6 | assumption |
+| dream zone, survival values, scene, weather, day / night, team, Deviant Power, deviation summoned | 28, 13, 6, 3, 4, 8, 7, 8 | assumption (no optimizable mod or part) |
+| reload state, throw (`enter_state` 18 / 68), shooting, dying | 10, 2, 3, 4 | assumption |
+| moving, crouching, rolling, swimming, aiming (scope), sprinting, dash | 6, 3, 6, 10, 3, 5, 1 | assumption (hides, traits, deviations; no mod) |
+| enemies nearby (`NodeGetAoiEntity`) | 7 (Head-on Conflict, Secluded Strike, Heavy Duty Set, Snow Panther Set, Fire Rune Boots, Burning Wrath, R500 - Hammerhead Shark) | assumption |
+| distance (`NodeDistanceDamage`) | 6 (Distant Strike, Wild sub-attributes) | as before: the value at `max_distance` with an uptime |
+
+Decisions: the scenario has the quantities that optimizable items (mods, armor parts) depend on and
+that one number decides: the player's HP and shield (Crescent; Elemental Havoc, Slow and Steady, Rush Hour, Lunar, the
+盈律 sub-attributes, Bastille and Treacherous Tides Set), the time in the air (Aero), the height
+(Downstar), the hits from behind (Mirror). Enemies nearby (a count with "none" and "at least one"), the distance (the semantics of
+`NodeDistanceDamage` with a negative `increase` is not clear: Wild) and the target's HP stay
+assumptions. **The target's HP** gets no value: the effects in the game texts are a pet's traits
+(`live_stock_trait_data`: "after attacking a target with HP above 80 % / below 50 %"), enemy affixes
+(`combat_affix_data`: "the lower the enemy's HP …"), the mark of the deviation Lethal Rabbit
+(`deviation_skills_data`, its own skill), Overclock: Power Surge (entry 9903, no item of the
+calculator), MPS5 - Primal Rage (a weapon trait) and Break Bounce (mod, "a bullet hits an enemy above
+50 % HP: final DMG +X %": the mod stores a blackboard value that the Bounce keyword tree reads, which
+the calculator cannot evaluate). None is in the damage model of an optimizable item, so a value for
+the target's HP would change nothing. The evaluator still tells the target's HP from the player's (a
+check with a `target_id` pin of the hit target: condition `targetHp`), so such an effect never
+follows the player's HP.
+
+### Downstar
+
+"Downfall" is no name in the game data (the English text 陨落 "Downfall" is a UI word). The suffix
+family of mods is **Downstar** (坠星; frames 11 Downstar and 17 Downstar Deviant Energy, lower body
+and shoes; `activation_mapping` [11, 17]). Its sub-attributes (entries 2200–2203, buffs
+582100000–582103000) give a base value (Weapon DMG +6 %, Crit DMG +15 %, …) and "increased by up to
+3 % / 7.5 % … against enemies standing at a lower level than yourself (max at 5 meters)": a
+`NodeChangeAttr` of a highland attribute (`attack_type_highland_dam_add_rate_remote` 0.6,
+`highland_crit_dam_rate` 1.5, `element_type_highland_dam_add_rate_*`, `attack_type_highland_dam_add_rate_dot`:
+percent per metre of height) and a `NodeLimitAttr` `max_dam_add_height` ≤ 5 (priority 0). The formula
+graph has the leaves `attack_delta_position_height` and `max_dam_add_height` only as outputs: the game
+code adds the bonus. The rule: the extra counts only with a height advantage, per metre up to 5 m.
+There is no rule "only one active" (`multi_buff_limit` 7: every Downstar mod adds its part, as the
+other sub-attributes; `unique_tag` is only set on food and a few other buffs, not on mods or armor).
+
+In the calculator the highland attribute goes into its bucket (Weapon DMG, Crit DMG, Elemental DMG,
+Status DMG) with value = rate / 100 × cap and the condition "height" (`highlandBucket`): at 0 m (the
+default) the extra is off, so older builds keep their numbers (the highland attributes were not in
+the damage model before). The optimizer rates it with the build's height (a hard rule: at 0 m a
+Downstar mod rates as without its extra; test "Downstar …").
+
+Other rules of the data that the optimizer keeps: one mod and one armor part per slot; a core effect
+exists for one slot only (`main_entry_no` of the 102 core effects: never in two slots), so a core
+buff (`multi_buff_limit` 1) cannot count twice; deviation traits one per group, food one per
+`unique_tag` and kind, a cradle override once (all as in the calculator; they are not optimized).
+
+### Assumptions before and after
+
+Each mod (all 871 at level 17), armor part, whole set and cradle override alone on KAM - Pioneer
+(T5 ★1, 30 % weakspot hits, 10 s), counted by the modes of the result:
+
+| | assumptions before | after | to "scenario" | to "simulated" |
+|---|---|---|---|---|
+| weapon mods | 56 | 56 | 0 | 0 |
+| armor mods | 1,414 | 559 | 643 | 212 (HP checks in trees that run) |
+| armor parts | 14 | 14 | 0 | 0 |
+| set bonuses | 88 | 80 | 8 | 0 |
+| cradle | 38 | 30 | 8 | 0 |
+| total | 1,610 | 739 | 659 | 212 |
+
+133 effects more are in the damage model, determined by the scenario (the Downstar highland
+attributes; before "other", not counted).
+
+### Older builds (numbers before / after)
+
+KAM - Pioneer, T5 ★1, 30 % weakspot hits, 60 s, default scenario (test "older builds …"):
+
+| Build | before | after | why |
+|---|---|---|---|
+| no mods | 1,660 | 1,660 | |
+| Slow and Steady | 2,252 | 2,252 | HP > 90 %: before an assumption at 100 %, now simulated at 100 % HP |
+| Downstar bottoms | 1,906 | 1,906 | height 0 m (the extra was not counted before) |
+| Aero gloves | 2,097 | 2,014 | the aerial extra counted at 100 % uptime before; 0 % in the air |
+| Lunar helmet + Slow and Steady | 2,808 | 2,237 | both counted before (contradiction); at 100 % HP Lunar's extra is 0 |
+| Rush Hour | 2,609 | 1,894 | "per 10 % HP lost" counted at its cap before |
+| Fortune's Favor | 2,019 | 1,755 | weakspot hits deal normal damage |
+| Crescent gloves | 1,988 | 1,866 | the shield levels counted with all 10 stacks before; no shield now (4 % base only) |
+
+A build that wants the old numbers sets the scenario (HP 30 %, 100 % in the air, shield 40 % …): then
+the contradicting effect is off.
+
+### Key Gear
+
+Data: `equip_origin_data.suit_type` of an armor part (constants of `game_common/item/EquipConst`:
+`EQUIP_SUIT_FULL_TYPE`, `EQUIP_SUIT_PART_TYPE`, `EQUIP_SUIT_GOLDEN_TYPE`; the armor filter of the UI,
+`ui_template_sub_filter_data` 4, has the keys 1 set, 2 single part, 3 key armor). 41 parts have
+suit_type 3: the parts without a set with a fixed key effect (Cage Helmet, Gas-tight Helmet, Fire Rune
+Boots, Frost Tactical Vest …). The game checks the rule when a part is equipped
+(`ArmorListPanel.can_equip_suit_type`: `suit_type` against `EQUIP_SUIT_GOLDEN_TYPE` among the worn
+parts, else the hint `TEXT_SPACIAL_EQUIP_HINT` "Only one key armor item can be equipped at the same
+time"); the help text says "Only one key effect can be active at a time, so you can only equip one
+piece of Key Gear". `ArmorPart.key`, `KEY_GEAR_LIMIT` 1 (`lib/armor.ts`).
+
+- **Optimizer**: a hard rule (`meetsSetRule` checks it with the set rule; `fixKeyGear` repairs a genome:
+  a move that puts Key Gear into a slot takes it off the other slot, which gets an option without Key
+  Gear, of the set with the most pieces). The start (an older build with two) is repaired; in the
+  inventory mode a slot whose items are all Key Gear also gets the empty option. Test: the search on a
+  made-up space whose scorer rewards two pieces, and with the game data in both modes.
+- **Calculator**: choosing Key Gear for a slot while another slot has Key Gear takes the other part off
+  (its slot is emptied) and says so, as a new food replaces the oldest one; the picker marks Key Gear
+  ("Key Gear · replaces …"). An older build with two keeps both parts: their stats count, only the key
+  effect of the first one in slot order counts (as the game's text: one key effect at a time), and a
+  warning names both. Why not refuse the choice like the game: the calculator is used to try parts, and
+  the food panel already replaces; why not drop the second part of an older build: its numbers would
+  change without the user's choice, the warning lets the user decide.
+
+Other limits checked in the data: a core effect of a mod exists for one slot only (no duplicates
+possible); the sub-attributes of a suffix family stack (`multi_buff_limit` 7, no "one per build");
+`unique_tag` only on food (one per tag and kind, as in the calculator) and a few other buffs; deviation
+traits one per group; a cradle override and a cradle buff count once; sets by pieces. The weapons (main,
+secondary, melee) were not checked for a "unique" rule.
+
 ## Build optimizer
 
 Code: `app/src/lib/optimizer.ts` (settings, search, rank check; no framework code),
@@ -1931,8 +2159,19 @@ the build bar); tests in `app/tests/optimizer.test.ts`. Settings in `localStorag
 
 Phase 1 finds the 7 mods (weapon mod and 6 armor mods) and the 6 armor parts of a build (with the set
 bonuses: whole sets, 4 + 2, 3 + 3, 4 + 1 + 1, no set, …). Everything else stays as in the build: the
-weapons (main, secondary, melee), calibrations, cradle, deviation, food, target, manual bonuses and the
-simulation settings.
+weapons (main, secondary, melee), calibrations, cradle, deviation, food, target, manual bonuses, the
+combat scenario and the simulation settings.
+
+**Combat scenario** (see "Combat scenario"): every rating uses the scenario of the build (player HP,
+time in the air, height, hits from behind). An effect that the scenario decides counts with its share
+whatever the switch "Count assumptions" says (it is no assumption); an assumption with a condition of
+the scenario counts with uptime × share. So a result can only use effects that the scenario allows: at
+100 % HP no low-HP effect counts, at 0 m no Downstar extra, at 0 % in the air no Aero extra (hard
+rules, not a penalty). The dialog shows the scenario at the top with a link to its section in the
+calculator. Caps of effects (Fortune's Favor: Weakspot DMG ≤ 0) count at every level (the average
+model through `slotCaps`, the simulation through `staticLimits`). Before the cap the optimizer rated
+Fortune's Favor with its crit bonuses and the full weakspot damage (KAM - Pioneer, helmet slot free:
+2,024 DPS at 30 % and 2,641 at 100 % weakspot hits; now 1,760 at both).
 
 ### Rating
 
@@ -1949,8 +2188,9 @@ simulation settings.
 - **Cradle** switch (default on): off rates the build with `cradle.on = false`. The cradle is not
   optimized; "Take over" keeps the user's cradle.
 - **Assumptions** (see "Simulated effects and assumptions"): by default only what the simulation
-  decides counts: every conditional effect (a condition, a duration, stacks or a course) gets uptime 0;
-  a simulated effect ignores the uptime, so only the assumptions fall out. A condition on the weapon
+  and the combat scenario decide counts: every conditional effect (a condition, a duration, stacks or a
+  course) gets uptime 0; a simulated effect and one that the scenario decides ignore the uptime, so only
+  the assumptions fall out. A condition on the weapon
   type is no assumption (the calculator decides it with the weapon: the cradle's "for shotguns").
   With the switch on, an assumption counts with the user's setting; an effect without an own setting
   (a new mod or part) gets the optimizer's "uptime without an own setting" (default 50 %), never a
@@ -2068,6 +2308,9 @@ workers use about 400 MB each in Chrome (6 workers: about 2.5 GB more).
 - 2- and 3-piece moves are limited to the 8 best sets of the starts; a set that is weak as a whole but
   strong as 2 pieces next to another can be missed.
 - The result is as good as the simulation: effects it cannot decide stay assumptions.
+- The scenario is not optimized: the optimizer finds the best build for the scenario of the build (to
+  compare scenarios, run it once per scenario). Shields, enemies nearby and the distance are not in the
+  scenario yet: their effects stay assumptions.
 
 ## Next steps
 
