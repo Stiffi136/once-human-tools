@@ -31,6 +31,7 @@ import {
   effectValue,
   entryEffect,
 } from "./buff-effects";
+import type { Scenario } from "./scenario";
 
 export { dedupeAlternatives };
 import { countHideFamilies, EMPTY_HIDES, HIDE_STAT_AFFIXES, type HideData, loadHides } from "./hides";
@@ -101,7 +102,21 @@ export interface ArmorPart {
   icons: string[];
   /** Effect of a legendary single part (blueprint attribute `fixed_skill_code`). */
   skill: (ArmorEffectInfo & { code: string; name: GameText }) | null;
+  /**
+   * Key Gear (key armor): `equip_origin_data.suit_type` 3 (EquipConst.EQUIP_SUIT_GOLDEN_TYPE). The
+   * game lets the player wear one piece at a time (see KEY_GEAR_LIMIT).
+   */
+  key?: boolean;
 }
+
+/** equip_origin_data.suit_type of Key Gear (EquipConst: 1 set part, 2 single part, 3 key armor). */
+export const KEY_GEAR_SUIT_TYPE = 3;
+/**
+ * Key Gear worn at a time. The game checks it when a part is equipped
+ * (`ArmorListPanel.can_equip_suit_type`, hint TEXT_SPACIAL_EQUIP_HINT: "Only one key armor item can
+ * be equipped at the same time"; the help text: "Only one key effect can be active at a time").
+ */
+export const KEY_GEAR_LIMIT = 1;
 
 export interface ArmorSetBonus extends ArmorEffectInfo {
   /** Pieces needed (1..4); the bonuses of lower counts apply too. */
@@ -249,6 +264,7 @@ export async function loadArmor(getTable: GetTable, ev: BuffEvaluator = new Buff
     }
     for (const [suit, group] of bySuit) {
       const tiers: ArmorTier[] = [];
+      let keyGear = false;
       for (const tier of forge) {
         // "Customize" skins have the same stats and a higher item number: take the lowest
         const hit = group
@@ -261,6 +277,7 @@ export async function loadArmor(getTable: GetTable, ev: BuffEvaluator = new Buff
         const stats = names.map((affix, i) => ({ affix, value: num(vals[i]) }));
         for (const s of stats) statAffixes.add(s.affix);
         tiers.push({ tier, itemId: hit.id, stats });
+        if (num(o.suit_type) === KEY_GEAR_SUIT_TYPE) keyGear = true;
       }
       if (!tiers.length) continue;
       tiers.sort((a, c) => a.tier - c.tier);
@@ -279,6 +296,7 @@ export async function loadArmor(getTable: GetTable, ev: BuffEvaluator = new Buff
         stars: stars.length ? stars : [{ star: 1, ratios: {} }],
         icons: [str(item?.icon), str(item?.forge_icon), str(item?.icon_female)].filter(Boolean),
         skill: null,
+        ...(keyGear ? { key: true } : {}),
       };
       parts.push(part);
       const passive = sk ? skills[sk.code] : undefined;
@@ -452,6 +470,11 @@ export interface ArmorBonuses {
   psiIntensity: number;
   /** HP of the parts (affix A0200, with the hide bonus). */
   hp: number;
+  /**
+   * Key Gear beyond the first (in slot order): the game lets the player wear one piece, and only one
+   * key effect can be active. Their stats count, their key effect does not (older builds).
+   */
+  inactiveKeys: string[];
   /** The part of the stats that comes from the hides, by affix. */
   hideStats: Record<string, number>;
 }
@@ -465,6 +488,8 @@ export function armorBonuses(
   selection: (ArmorSelection | null | undefined)[],
   data: ArmorData,
   settings: Record<string, EffectSetting> = {},
+  /** The combat scenario (an effect it decides counts with its share, see scenario.ts). */
+  scenario: Scenario | null = null,
 ): ArmorBonuses {
   const stats: Record<string, number> = {};
   const hideStats: Record<string, number> = {};
@@ -472,6 +497,8 @@ export function armorBonuses(
   const setPieces = new Map<number, number>();
   const seenSlots = new Set<ArmorSlot>();
   const hideTags: number[] = [];
+  const inactiveKeys: string[] = [];
+  let keys = 0;
 
   const add = (source: ArmorSource, list: AttrEffect[]) => {
     const prefix = sourceKey(source);
@@ -479,7 +506,7 @@ export function armorBonuses(
       const key = `${prefix}:${i}`;
       const setting = settings[key] ?? defaultSetting(effect);
       const inModel = effect.bucket !== "other" && effect.target === "self";
-      effects.push({ key, source, effect, setting, inModel, value: inModel ? effectValue(effect, setting) : 0 });
+      effects.push({ key, source, effect, setting, inModel, value: inModel ? effectValue(effect, setting, scenario) : 0 });
     });
   };
 
@@ -496,7 +523,10 @@ export function armorBonuses(
       if (s.hide) hideStats[s.affix] = (hideStats[s.affix] ?? 0) + s.hide;
     }
     if (part.suit) setPieces.set(part.suit, (setPieces.get(part.suit) ?? 0) + 1);
-    if (part.skill) add({ type: "part", slot: part.slot, partId: part.id }, part.skill.effect.effects);
+    // Key Gear: one key effect at a time (the first in slot order)
+    const keyOff = !!part.key && ++keys > KEY_GEAR_LIMIT;
+    if (keyOff) inactiveKeys.push(part.id);
+    if (part.skill && !keyOff) add({ type: "part", slot: part.slot, partId: part.id }, part.skill.effect.effects);
     // the hide in the part: its effect for this slot
     const hide = sel.hide ? data.hides?.byId.get(sel.hide)?.effects[part.slot] : undefined;
     if (hide) {
@@ -540,5 +570,10 @@ export function armorBonuses(
     psiIntensity: stats[PSI_INTENSITY] ?? 0,
     hp: stats[HP_AFFIX] ?? 0,
     hideStats,
+    inactiveKeys,
   };
 }
+
+/** Key Gear among a list of part ids (unknown ids are left out). */
+export const keyGearOf = (data: ArmorData, ids: (string | null | undefined)[]): string[] =>
+  ids.filter((id): id is string => !!id && !!data.partById.get(id)?.key);

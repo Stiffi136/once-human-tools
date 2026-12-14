@@ -13,7 +13,7 @@
  * check comes from a seeded generator. A time limit or a stop only cuts it short.
  * No framework code here.
  */
-import { ARMOR_SLOTS, type ArmorSlot } from "./armor";
+import { ARMOR_SLOTS, KEY_GEAR_LIMIT, type ArmorSlot } from "./armor";
 import { MAX_MOD_LEVEL } from "./builds";
 import { MOD_SLOTS, type ModSlot } from "./mods";
 import { seededRandom } from "./simulation";
@@ -110,6 +110,10 @@ export interface OptGene {
   sets?: number[];
   /** Armor: the set of the current build's part (0 = none or empty). */
   currentSet?: number;
+  /** Armor: Key Gear per option (the game lets you wear one piece, KEY_GEAR_LIMIT). */
+  keys?: boolean[];
+  /** Armor: the current build's part is Key Gear. */
+  currentKey?: boolean;
 }
 
 /**
@@ -131,6 +135,13 @@ export interface OptScorer {
   score(list: Genome[], level: OptLevel): Promise<number[]>;
 }
 
+/** A copy of a genome with option `o` in gene `i`. */
+const withGene = (g: Genome, i: number, o: number): Genome => {
+  const out = [...g];
+  out[i] = o;
+  return out;
+};
+
 /** Pieces of a set in a genome. */
 export function setPieces(space: OptSpace, g: Genome, set: number): number {
   let n = 0;
@@ -142,15 +153,57 @@ export function setPieces(space: OptSpace, g: Genome, set: number): number {
   return n;
 }
 
-/** The genome meets the set rule (or there is none). */
-export const meetsSetRule = (space: OptSpace, g: Genome, rule: OptSettings["setMin"]): boolean =>
-  !rule || setPieces(space, g, rule.set) >= rule.pieces;
+/** The option of a gene is Key Gear (-1: the current build's part). */
+const isKey = (gene: OptGene, o: number): boolean => (o < 0 ? !!gene.currentKey : !!gene.keys?.[o]);
+
+/** Key Gear in a genome. */
+export const keyCount = (space: OptSpace, g: Genome): number =>
+  space.genes.reduce((n, gene, i) => n + (gene.kind === "armor" && isKey(gene, g[i]) ? 1 : 0), 0);
 
 /**
- * The genome with the parts of `set` in more slots until the rule holds (in gene order, the first
- * option of the set), or null when the set has too few parts in the free slots.
+ * The genome keeps the rules of the game and of the user: at most KEY_GEAR_LIMIT pieces of Key Gear
+ * (a hard rule of the game) and the set rule (or there is none).
  */
-export function enforceSetRule(space: OptSpace, g: Genome, rule: OptSettings["setMin"]): Genome | null {
+export const meetsSetRule = (space: OptSpace, g: Genome, rule: OptSettings["setMin"]): boolean =>
+  keyCount(space, g) <= KEY_GEAR_LIMIT && (!rule || setPieces(space, g, rule.set) >= rule.pieces);
+
+/**
+ * The genome with one piece of Key Gear: the one of gene `keep` (if it is Key Gear), else the first;
+ * the others get an option without Key Gear (of the set with the most pieces, else the first). Null
+ * when a slot with Key Gear has no other option (a pinned part).
+ */
+export function fixKeyGear(space: OptSpace, g: Genome, keep = -1): Genome | null {
+  if (keyCount(space, g) <= KEY_GEAR_LIMIT) return g;
+  const out = [...g];
+  const keyGenes = space.genes.map((gene, i) => (gene.kind === "armor" && isKey(gene, out[i]) ? i : -1)).filter((i) => i >= 0);
+  const kept = keyGenes.includes(keep) ? [keep] : keyGenes.slice(0, KEY_GEAR_LIMIT);
+  // the set with the most pieces among the other slots: a replacement keeps its bonus
+  const pieces = new Map<number, number>();
+  space.genes.forEach((gene, i) => {
+    if (gene.kind !== "armor") return;
+    const set = out[i] < 0 ? (gene.currentSet ?? 0) : (gene.sets?.[out[i]] ?? 0);
+    if (set) pieces.set(set, (pieces.get(set) ?? 0) + 1);
+  });
+  const top = [...pieces].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? 0;
+  for (const i of keyGenes) {
+    if (kept.includes(i)) continue;
+    const gene = space.genes[i];
+    let o = top ? (gene.sets ?? []).findIndex((s, k) => s === top && !isKey(gene, k)) : -1;
+    if (o < 0) o = Array.from({ length: gene.size }, (_, k) => k).find((k) => !isKey(gene, k)) ?? -1;
+    if (o < 0) return null;
+    out[i] = o;
+  }
+  return out;
+}
+
+/**
+ * The genome with one piece of Key Gear (fixKeyGear) and the parts of `set` in more slots until the
+ * rule holds (in gene order, the first option of the set), or null when the set has too few parts in
+ * the free slots.
+ */
+export function enforceSetRule(space: OptSpace, g0: Genome, rule: OptSettings["setMin"]): Genome | null {
+  const g = fixKeyGear(space, g0);
+  if (!g) return null;
   if (meetsSetRule(space, g, rule)) return g;
   const out = [...g];
   for (let i = 0; i < space.genes.length && !meetsSetRule(space, out, rule); i++) {
@@ -457,9 +510,8 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
           const cands: Genome[] = [];
           for (let o = 0; o < gene.size; o++) {
             if (o === cur[i]) continue;
-            const g = [...cur];
-            g[i] = o;
-            if (meetsSetRule(space, g, rule)) cands.push(g);
+            const g = fixKeyGear(space, withGene(cur, i, o), i);
+            if (g && meetsSetRule(space, g, rule)) cands.push(g);
           }
           if (!cands.length) continue;
           const v = await rate(cands);
@@ -528,9 +580,8 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
           const cands: Genome[] = [];
           for (let o = 0; o < gene.size; o++) {
             if (o === cur[i]) continue;
-            const g = [...cur];
-            g[i] = o;
-            if (meetsSetRule(space, g, rule)) cands.push(g);
+            const g = fixKeyGear(space, withGene(cur, i, o), i);
+            if (g && meetsSetRule(space, g, rule)) cands.push(g);
           }
           if (!cands.length) continue;
           const v = await rate(cands);
@@ -620,9 +671,8 @@ export async function rankCheck(
   const neighbours = (base: Genome, i: number) => {
     const out: Genome[] = [];
     for (let o = 0; o < space.genes[i].size; o++) {
-      const g = [...base];
-      g[i] = o;
-      if (meetsSetRule(space, g, rule)) out.push(g);
+      const g = fixKeyGear(space, withGene(base, i, o), i);
+      if (g && meetsSetRule(space, g, rule)) out.push(g);
     }
     return out;
   };
