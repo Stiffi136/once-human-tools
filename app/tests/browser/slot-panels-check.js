@@ -1779,8 +1779,12 @@ async function slotPanelsCheck(step = "all") {
       "best plan",
       30000,
     );
+    // kills before the fight count too: whether kills in the fight pay off depends on the build
+    // and its combat scenario (at full HP the best plan of this build kills before the fight only)
     await waitFor(
-      () => document.querySelectorAll("[data-sim-kill]").length > 0,
+      () =>
+        /kill/i.test(plan().querySelector("ol")?.textContent ?? "") &&
+        !!document.querySelector("[data-sim-kill-uptime]"),
       "kills of the best plan",
       30000,
     );
