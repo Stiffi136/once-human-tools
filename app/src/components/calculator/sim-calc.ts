@@ -194,7 +194,20 @@ export interface SimContext {
   getTable?: GetTable;
   /** Buff of a deviation trait (deviation_quality_data buff_id), 0 if unknown. */
   deviationTraitBuff?: (id: string) => number;
+  /**
+   * The program of a set of roots (missing: one program per set of roots, kept for the page). The
+   * build optimizer passes a shared program that grows (sharedPrograms): thousands of builds.
+   */
+  program?: ProgramSource;
+  /** Leave out the names of all buffs of the program (SimPlan.buffNames; the optimizer needs none). */
+  lean?: boolean;
 }
+
+/** A program with the trees of the roots (and of what they cast). */
+export type ProgramSource = (
+  roots: SimRoot[],
+  keywordBuffs: Map<number, string>,
+) => Promise<SimProgram>;
 
 type Rows = Record<string, Record<string, unknown>>;
 
@@ -235,11 +248,12 @@ async function programOf(
   roots: SimRoot[],
   keywordBuffs: Map<number, string>,
   getTable: GetTable,
+  keep = true,
 ): Promise<SimProgram> {
   let m = programs.get(ev);
   if (!m) programs.set(ev, (m = new Map()));
   const key = roots.map((r) => buffKey(r.buffId, r.level)).join(",");
-  let p = m.get(key);
+  let p = keep ? m.get(key) : undefined;
   if (!p) {
     p = (async () => {
       const props = ((await getTable("data/char_property_data").catch(
@@ -251,9 +265,37 @@ async function programOf(
       };
       return loadSimProgram(ev, roots, keywordBuffs, init);
     })();
-    m.set(key, p);
+    if (keep) m.set(key, p);
   }
   return p;
+}
+
+/**
+ * One program that grows with the roots it is asked for: a root that it has holds its closure
+ * already (loadSimProgram reads the closure of every root). A superset of the trees is the same for
+ * the simulation (it starts the roots of SimInput only), so every build can use it.
+ */
+export function sharedPrograms(
+  ev: BuffEvaluator,
+  getTable: GetTable,
+): ProgramSource {
+  const shared: SimProgram = { buffs: {}, attrInit: {} };
+  let queue: Promise<unknown> = Promise.resolve();
+  return (roots, keywordBuffs) => {
+    const run = queue.then(async () => {
+      const missing = roots.filter(
+        (r) => !shared.buffs[buffKey(r.buffId, r.level)],
+      );
+      if (missing.length) {
+        const p = await programOf(ev, missing, keywordBuffs, getTable, false);
+        Object.assign(shared.buffs, p.buffs);
+        Object.assign(shared.attrInit, p.attrInit);
+      }
+      return shared;
+    });
+    queue = run.catch(() => {});
+    return run;
+  };
 }
 
 /** A root runs completely, partly (some branches are not run) or not at all. */
@@ -529,12 +571,9 @@ export async function simPlan(
   // buffs of active effects that cap an attribute (NodeLimitAttr), also the static ones
   const limitRoots = await limitRootsOf(getTable, c, b, views, armor, cradle);
   const allRoots = [...candidates.map((x) => x.root), ...limitRoots];
-  const program = await programOf(
-    c.keywords.ev,
-    allRoots,
-    keywordBuffs,
-    getTable,
-  );
+  const program = c.program
+    ? await c.program(allRoots, keywordBuffs)
+    : await programOf(c.keywords.ev, allRoots, keywordBuffs, getTable);
 
   // ---- which roots run: the trait always (its supported branches); mods and armor only completely
   const roots: SimRoot[] = [];
@@ -886,12 +925,13 @@ export async function simPlan(
     .filter((x) => x.bound && roots.includes(x.root))
     .map((x) => x.root);
   const buffNames: Record<string, string> = {};
-  for (const k in program.buffs) {
-    const def = program.buffs[k];
-    const row = names[`(${def.id}, 1)`];
-    if (row?.buff_name)
-      buffNames[def.id] = gameText(row.buff_name as never, tr);
-  }
+  if (!c.lean)
+    for (const k in program.buffs) {
+      const def = program.buffs[k];
+      const row = names[`(${def.id}, 1)`];
+      if (row?.buff_name)
+        buffNames[def.id] = gameText(row.buff_name as never, tr);
+    }
   // buffs that a kill can cast: the name of the effect whose tree casts them
   const killInfo: Record<string, KillBuffInfo> = {};
   if (kills.length)
@@ -1196,10 +1236,14 @@ export function swapPlanOf(b: BuildData): SimLoadout["plan"] {
   };
 }
 
-const mergePrograms = (a: SimProgram, b: SimProgram): SimProgram => ({
-  buffs: { ...a.buffs, ...b.buffs },
-  attrInit: { ...a.attrInit, ...b.attrInit },
-});
+const mergePrograms = (a: SimProgram, b: SimProgram): SimProgram =>
+  // the shared program of the optimizer (SimContext.program) holds both already
+  a === b
+    ? a
+    : {
+        buffs: { ...a.buffs, ...b.buffs },
+        attrInit: { ...a.attrInit, ...b.attrInit },
+      };
 
 /**
  * The simulation plan of a build with its secondary and melee weapon (see docs/research.md,
@@ -1344,7 +1388,9 @@ export async function loadoutPlan(
         kwData.list.map((k) => [k.buffId, k.spec.id]),
       );
       const root = { buffId: mel.trait.buffId, level: 1 };
-      const pm = await programOf(c.keywords.ev, [root], keywordBuffs, getTable);
+      const pm = c.program
+        ? await c.program([root], keywordBuffs)
+        : await programOf(c.keywords.ev, [root], keywordBuffs, getTable);
       program = mergePrograms(program, pm);
       if (pm.buffs[buffKey(root.buffId, 1)]?.tree) {
         roots.push(root);
@@ -1368,14 +1414,15 @@ export async function loadoutPlan(
       const nm = (await getTable("data/buff_level_data").catch(
         () => ({}),
       )) as Rows;
-      for (const k in pm.buffs) {
-        const row = nm[`(${pm.buffs[k].id}, 1)`];
-        if (row?.buff_name)
-          buffNames[pm.buffs[k].id] = gameText(
-            row.buff_name as never,
-            c.keywords.tr,
-          );
-      }
+      if (!c.lean)
+        for (const k in pm.buffs) {
+          const row = nm[`(${pm.buffs[k].id}, 1)`];
+          if (row?.buff_name)
+            buffNames[pm.buffs[k].id] = gameText(
+              row.buff_name as never,
+              c.keywords.tr,
+            );
+        }
       // the buffs of the kills: the name of the trait's buff (Wilderness Hunter; the trait record
       // of the Kukri names the weapon)
       if (kills.length && roots.length)
