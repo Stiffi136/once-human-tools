@@ -1922,6 +1922,153 @@ DPS, with Crumbly Bread 3,416, with the drink too 3,689.
   trigger; Delicious Mix: a random range) are text only.
 - The food lasts the whole fight (30 min against 60 s).
 
+## Build optimizer
+
+Code: `app/src/lib/optimizer.ts` (settings, search, rank check; no framework code),
+`app/src/components/calculator/optimizer-engine.ts` (options, prefilter, builds, ratings with the game
+data), `opt.worker.ts` + `opt-client.ts` (worker pool), `optimizer-dialog.tsx` (UI, button "Optimize" in
+the build bar); tests in `app/tests/optimizer.test.ts`. Settings in `localStorage` `oh-optimizer-v1`.
+
+Phase 1 finds the 7 mods (weapon mod and 6 armor mods) and the 6 armor parts of a build (with the set
+bonuses: whole sets, 4 + 2, 3 + 3, 4 + 1 + 1, no set, …). Everything else stays as in the build: the
+weapons (main, secondary, melee), calibrations, cradle, deviation, food, target, manual bonuses and the
+simulation settings.
+
+### Rating
+
+- **Sustained**: the DPS of the simulation over the duration of the build (with reloads).
+- **Burst**: the damage of the first magazine of the main weapon (`SimSettings.burst`): the fight ends
+  with its last shot; damage up to that moment counts (also keyword hits and DoT ticks until then, the
+  deviation's own hits and skill hits), not the secondary weapon's (it prepares: the mark), not the melee
+  damage before the fight. A bigger magazine is more burst damage (by definition). "Preparation
+  allowed" (default on): what the simulation does before the first shot runs as in the calculator
+  (heavy attacks and kills with the melee weapon, opening shots of the secondary weapon, deviation
+  skills; the plan and the skill timings are searched for the most burst damage). Off: a cold start
+  (main weapon only, plan `MAIN_ONLY`, no deviation skills). The result shows the seconds of the burst
+  (last shot + one shot interval).
+- **Cradle** switch (default on): off rates the build with `cradle.on = false`. The cradle is not
+  optimized; "Take over" keeps the user's cradle.
+- **Assumptions** (see "Simulated effects and assumptions"): by default only what the simulation
+  decides counts: every conditional effect (a condition, a duration, stacks or a course) gets uptime 0;
+  a simulated effect ignores the uptime, so only the assumptions fall out. A condition on the weapon
+  type is no assumption (the calculator decides it with the weapon: the cradle's "for shotguns").
+  With the switch on, an assumption counts with the user's setting; an effect without an own setting
+  (a new mod or part) gets the optimizer's "uptime without an own setting" (default 50 %), never a
+  silent 100 %. A result is marked "depends on assumptions" when its lead over the current build is
+  gone or less than half without the assumptions (the details rate both builds again without them).
+  The deviation's own hits are a damage source, not an assumption with an uptime: they count as set.
+- All levels use expected values (reproducible); the random mode of the build is not used.
+
+Levels of a rating (`OptLevel`): `fast` the average model (`computeBuild`, about 0.15 ms per build in
+Node), `short` the simulation over a third of the fight (at least 10 s; sustained only, about 1 ms),
+`sim` the simulation with the plan of the switches and the skill timings of the current build fixed
+(about 2 ms; each rating would else search them again), `final` the simulation as the calculator runs
+it (the user's plan, "auto" searches it).
+
+### Items
+
+- **Best possible** (default): every mod of the slot at the mod level limit (default 17) and shiny
+  where the mod has a shiny version (switch); every armor part of the slot at the highest tier and star
+  within the limits (default T5, ★6).
+- **Inventory only**: the mods and armor parts of `oh-inventory-v1` with their own level, shine, tier,
+  stars and hide. A slot without an inventory item stays empty (the current item is no option).
+- **Hides** (decision): a hide is crafted into its part. Best possible: the hide of each slot stays as
+  in the build (the new part is assumed to be crafted with it), so the hide set bonuses stay; hides are
+  not optimized (only the mask has damage effects; a free choice would multiply the space by about 50
+  per slot). Inventory: the part comes with its own hide, so the hide set bonuses follow the chosen
+  parts and count.
+- **Pins**: a pinned slot has one option, the item of the build. **Set rule**: "set X with at least N
+  pieces"; the starts are repaired to meet it, moves that break it are not rated; an impossible rule is
+  an error before the search.
+- A changed slot starts with the default settings of its effects (as in the calculator: a new mod
+  clears the settings of the slot, a new part those of `part:<slot>` and `hide:<slot>`; set settings
+  stay by set).
+
+### Prefilter
+
+Only what cannot change the damage leaves, in doubt an option stays:
+
+- a mod without an effect of the damage model and without a buff (only HP, resistances, …) is the same
+  as any other such mod: the first one stays;
+- dominance: two mods with the same buffs (core effect, buff sub-attributes, shiny effect, the
+  conditional effects with their numbers) where every static attribute of one is at most the other's;
+  two parts of the same set with the same own effect and hide where every base stat of one is at most
+  the other's (assumption: more of an attribute never lowers the damage). Everything with a buff stays
+  (its tree can work through triggers).
+
+With the game data (svn 2464723) the rule removes nothing in the best mode: every mod has a core effect
+with a buff and its own sub-attributes (184 · 109 · 92 · 160 · 96 · 118 · 112 mods, 29 · 26 · 33 · 27 ·
+28 · 31 parts). It works on inventory duplicates (the same mod at a lower level and the same shine).
+
+### Search
+
+Genes: 7 mod slots and 6 armor slots, one option index each (-1 = the item of the current build:
+the start in the best mode, "keep" in the explanation). Deterministic: fixed orders, ties keep the
+earlier option, the samples come from a seeded generator (`seededRandom`).
+
+1. **Rank check**: a greedy pass of the average model gives a good build; per slot up to 16 of its
+   options in that build (seeded sample) are rated at `fast`, `short` and `sim`. Spearman's rho per
+   slot; the search uses the cheapest level whose mean rho is at least 0.95 and no slot below 0.8, else
+   `sim`. Per slot, because the local search picks the best option of one slot: a random sample of
+   whole builds ranks well (rho 0.93–0.98) even when the average model misses the special mechanics
+   that decide among the good builds.
+2. **Starts**: the current build, every set in all its slots, and for the 6 best sets the pairs 4 + 2
+   and 3 + 3 (slots that only the first set has, then the shared ones).
+3. **Local search** from the 4 best distinct starts: one slot at a time (every option), then pairs of
+   armor slots into one of the 8 best sets (a set bonus needs 2 or more pieces: one move of a single
+   part cannot reach it), until nothing improves (at most 6 passes). Ratings are kept by genome.
+4. **Finalists**: the 30 best builds of everything rated, at `final`.
+5. **Polish**: the best final build, slot by slot, its 3 best options of the coarse level at `final`.
+6. Results: the 5 best; builds with the same score (the same set pieces in other slots, an armor star
+   that changes nothing) are variants of one result.
+
+A space of at most 256 builds (pins, a small inventory) is rated completely at `final`: the exact
+optimum. The time limit (default 30 s) and "Stop" cut the search; the best builds so far are rated at
+`final` (at least 8). The search then depends on the speed of the computer: only a search that ends by
+itself is reproducible.
+
+### Workers
+
+`OptPool`: one worker per core but one, at most 6, and one per 2 GB of `navigator.deviceMemory`: each
+worker reads its own copy of the game data (the same source as the page) and keeps a shared program of
+the logic trees that grows with the builds (`sharedPrograms`; one program per set of roots would hold
+thousands). A list of builds is cut into small chunks; a free worker takes the next one. The scores do
+not depend on the worker. The workers end when the dialog closes.
+
+Simulation speed (for the optimizer, the calculator gains too): the hit of the formula graph is
+compiled once (`compileHits`: only the nodes the results need, operator lists as postfix programs, the
+same operations in the same order), and the damage values of a fight are kept by their inputs (stacks
+that come and go need no new formula run): a full build of the Finale for 60 s from 8.8 ms to 1.9 ms in
+Node.
+
+Measured (production build, Chrome headless, 16 cores: 6 workers; T5 ★1 weapons, 30 % weakspot hits,
+a build with four mods and six parts; best items, default settings):
+
+| Build, mode | rank check (rho mean / lowest) | search level | builds rated | time | current → #1 |
+|---|---|---|---|---|---|
+| SN700 - Finale, sustained | fast 0.86 / 0.27, short 0.95 / 0.74 | sim | 10,287 | 10.9 s | 3,188 → 13,938 DPS |
+| SN700 - Finale, burst | fast 0.59 / −0.47 | sim | 10,287 | 6.2 s | 46,892 → 253,998 |
+| KAM - Pioneer, sustained | fast 0.87 / 0.60, short 0.96 / 0.82 | short (finalists rho 0.95) | 11,543 | 12.9 s | 3,975 → 16,811 DPS |
+| KAM - Pioneer, burst | fast 0.94 / 0.73 | sim | 11,077 | 7.9 s | 31,264 → 149,495 |
+| Finale, inventory (16 builds) | – | complete | 16 | 0.1 s | 3,188 → 5,222 DPS |
+
+In Node (one thread) the Finale search with the average model as the search level found 11,323 DPS,
+with the 20 s simulation 12,363, with the simulation 13,419 (empty start build): the average model
+misses the Finale's mechanics (finalists rho 0.48), which the rank check per slot detects. The
+workers use about 400 MB each in Chrome (6 workers: about 2.5 GB more).
+
+### Assumptions and open points
+
+- Hides, the cradle, calibrations and food are not optimized (phase 2); nor are the secondary weapon's
+  mod and the effect settings.
+- Burst: DoT ticks after the last shot do not count (a Burn weapon's burst is its damage while firing).
+- The prefilter assumes that more of an attribute never lowers the damage.
+- The rank check sees the region of the greedy build of the average model; a level that orders that
+  region well can still miss a far region (the polish at `final` softens it).
+- 2- and 3-piece moves are limited to the 8 best sets of the starts; a set that is weak as a whole but
+  strong as 2 pieces next to another can be missed.
+- The result is as good as the simulation: effects it cannot decide stay assumptions.
+
 ## Next steps
 
 1. The battle skills of the combat deviations (cooldowns, Deviant Power) in the simulation;

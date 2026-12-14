@@ -109,7 +109,12 @@ bullet, reloads, counters), with DPS over time and the damage by source (see
 formula, and the details show the averages without special mechanics. The inventory holds the player's own
 weapons, mods, armor parts and combat deviations: when a slot is filled, the picker shows them first. Builds and
 inventory stay in the browser (`localStorage`); they can be exported to a JSON file and
-imported from one.
+imported from one. "Optimize" (build optimizer, phase 1) finds the best mods and armor parts for the
+weapon of the build: burst (the first magazine, with or without preparation) or sustained DPS, with or
+without the cradle, only simulated effects or also the assumptions, the best items (with limits) or
+only the inventory, pins and a set rule; it rates thousands of builds with the simulation in up to six
+workers and shows the best five with the difference to the build, the changes per slot and why they
+win (take over, compare as B, save; see [research notes](docs/research.md#build-optimizer)).
 
 The data code in `app/src/lib/` has no framework dependency:
 
@@ -147,6 +152,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
 | `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
 | `kb/` | knowledge base: registry of the kinds (loaders, fields, texts), resolver, data source (see [guide](docs/knowledge-base.md)) |
+| `optimizer.ts` | build optimizer: settings, the deterministic search over mods and armor (starts from set combinations, local search, finalists), rank check of the rating levels (the workers and the game data: `components/calculator/optimizer-engine.ts`, `opt-client.ts`) |
 | `builds.ts` | builds (with secondary and melee weapon, the plan of the switches and the combat deviation), saved builds and inventory (also melee weapons and deviations): data, `localStorage` (with migration), export / import |
 
 ### Main thread and worker
