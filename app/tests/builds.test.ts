@@ -583,8 +583,9 @@ describe("migration of the older settings", () => {
       ...DEFAULT_BONUSES,
       weaponDmg: "10",
       critRate: "5",
-      distance: "20",
     });
+    // the distance of the falloff is the distance of the combat scenario now
+    expect(b.scenario.distance).toBe("20");
     expect(b.mods[0]).toEqual({
       slot: "weapon",
       code: "2400314",
