@@ -134,7 +134,9 @@ export const SimResult = component$<SimResultProps>((props) => {
         ? t("calc.sim.st.partial@@Partly simulated")
         : x === "average"
           ? t("calc.sim.st.average@@Average")
-          : t("calc.sim.st.missing@@Not modelled");
+          : x === "scenario"
+            ? t("calc.sim.st.scenario@@Set by the scenario")
+            : t("calc.sim.st.missing@@Not modelled");
   const statusClass = (x: SimStatus) =>
     x === "simulated"
       ? "bg-emerald-500/10 text-emerald-300"
@@ -142,7 +144,9 @@ export const SimResult = component$<SimResultProps>((props) => {
         ? "bg-amber-500/10 text-amber-300"
         : x === "average"
           ? "bg-sky-500/10 text-sky-300"
-          : "bg-muted text-muted-foreground";
+          : x === "scenario"
+            ? "bg-indigo-500/10 text-indigo-300"
+            : "bg-muted text-muted-foreground";
 
   /** A note of the effect list: what the simulation does not run. */
   const note = (n: string) => {

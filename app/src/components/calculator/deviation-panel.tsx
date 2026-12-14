@@ -7,6 +7,7 @@ import {
   type NoSerialize,
   type Signal,
 } from "@builder.io/qwik";
+import { scenarioOf, type ScenarioState } from "../../lib/scenario";
 import { cn } from "@qwik-ui/utils";
 import { LuReplace, LuSparkles, LuX } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
@@ -74,7 +75,7 @@ export interface DeviationPanelProps {
   ctx: Signal<NoSerialize<DeviationContext> | undefined>;
   status: Signal<"loading" | "ready" | "error">;
   /** The build: the panel reads and changes its deviation state (`build.deviation`). */
-  build: { deviation: DeviationState };
+  build: { deviation: DeviationState; scenario?: ScenarioState };
   /** The inventory (a store: the package button adds the deviation). */
   inventory: { list: InventoryItem[] };
   /** Output: the bonuses, the target changes and the own hits for the damage model. */
@@ -106,9 +107,10 @@ export const DeviationPanel = component$<DeviationPanelProps>(
       const c = ctx.value;
       if (!c) return { view: null, result: emptyDeviationResult() };
       // the view also when the deviation is off (the panel shows it dimmed)
-      const on = computeDeviation(c, build.deviation);
+      const sc = scenarioOf(build.scenario);
+      const on = computeDeviation(c, build.deviation, sc);
       if (on.view || !build.deviation.id) return on;
-      const shown = computeDeviation(c, { ...build.deviation, on: true });
+      const shown = computeDeviation(c, { ...build.deviation, on: true }, sc);
       return { view: shown.view, result: on.result };
     });
     useTask$(({ track }) => {
@@ -223,6 +225,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
           }
           mode={info?.mode}
           simText={texts.simulated(info, x.maxStacks)}
+          fixedStacks={info?.mode === "scenario" && info.stacks !== undefined}
           onChange$={$((next: EffectSetting) => {
             for (const k of keys) build.deviation.effects[k] = { ...next };
           })}

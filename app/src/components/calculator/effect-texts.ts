@@ -88,6 +88,17 @@ export function effectTexts(fn: FormatNumber): EffectTexts {
           });
     },
     simulated(info, maxStacks, mean) {
+      if (info?.mode === "scenario") {
+        const share = info.active ?? 0;
+        if (info.stacks !== undefined && share > 0) {
+          const n = n1(Math.min(maxStacks, info.stacks));
+          return t("calc.effect.scenarioStacks@@{{n}} stacks", { n: n });
+        }
+        if (share >= 1 - 1e-9) return t("calc.effect.scenarioOn@@on");
+        if (share <= 1e-9) return t("calc.effect.scenarioOff@@off");
+        const a = n1(share * 100);
+        return t("calc.effect.scenarioShare@@{{a}} %", { a: a });
+      }
       if (!info || info.active === undefined)
         return t("calc.effect.simPending@@from the next run");
       const a = n1(info.active * 100);

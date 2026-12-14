@@ -7,6 +7,7 @@ import {
   type NoSerialize,
   type Signal,
 } from "@builder.io/qwik";
+import { scenarioOf, type ScenarioState } from "../../lib/scenario";
 import { cn } from "@qwik-ui/utils";
 import { LuCupSoda, LuSearch, LuUtensils, LuX } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
@@ -62,7 +63,7 @@ export interface FoodPanelProps {
   ctx: Signal<NoSerialize<FoodContext> | undefined>;
   status: Signal<"loading" | "ready" | "error">;
   /** The build: the panel reads and changes its food state (`build.food`). */
-  build: { food: FoodState };
+  build: { food: FoodState; scenario?: ScenarioState };
   /** Output: the bonuses of the food for the damage model. */
   result: Signal<FoodResult>;
   labels?: Record<string, string>;
@@ -88,7 +89,7 @@ export const FoodPanel = component$<FoodPanelProps>(
 
     const view = useComputed$(() => {
       const c = ctx.value;
-      return c ? foodView(c, build.food) : null;
+      return c ? foodView(c, build.food, scenarioOf(build.scenario)) : null;
     });
     const res = useComputed$(() =>
       view.value ? foodResult(view.value, build.food) : emptyFoodResult(),
@@ -232,6 +233,7 @@ export const FoodPanel = component$<FoodPanelProps>(
           }
           mode={mode}
           simText={texts.simulated(info, x.maxStacks)}
+          fixedStacks={info?.mode === "scenario" && info.stacks !== undefined}
           onChange$={$((next: EffectSetting) => {
             for (const k of keys) build.food.effects[k] = { ...next };
           })}

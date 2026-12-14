@@ -142,6 +142,7 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
       ? `${signed(((props.sim.dps - res.r.totalSustainedDps) / res.r.totalSustainedDps) * 100, 1)} %`
       : "";
   const falloff = res ? p1(res.r.falloffFactor) : "";
+  const weakspotCap = p1(res?.input.caps?.weakspotDmg ?? 0);
 
   const big = (
     label: string,
@@ -325,6 +326,14 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
               {res.r.falloffFactor < 1 && (
                 <p class="text-xs text-amber-300/90">
                   {t("calc.falloff@@falloff {{p}}", { p: falloff })}
+                </p>
+              )}
+              {res.input.caps?.weakspotDmg !== undefined && (
+                <p class="text-xs text-amber-300/90" data-weakspot-cap>
+                  {t(
+                    "calc.weakspotCap@@Weakspot DMG is capped at {{cap}} (Fortune's Favor: cannot deal Weakspot DMG): a weakspot hit deals the damage of a normal hit.",
+                    { cap: weakspotCap },
+                  )}
                 </p>
               )}
             </div>

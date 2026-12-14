@@ -7,6 +7,7 @@ import {
   type NoSerialize,
   type Signal,
 } from "@builder.io/qwik";
+import { scenarioOf, type ScenarioState } from "../../lib/scenario";
 import { cn } from "@qwik-ui/utils";
 import { LuBan, LuX } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
@@ -84,7 +85,7 @@ export interface CradlePanelProps {
   ctx: Signal<NoSerialize<CradleContext> | undefined>;
   status: Signal<"loading" | "ready" | "error">;
   /** The build: the panel reads and changes its cradle state (`build.cradle`). */
-  build: { cradle: CradleState };
+  build: { cradle: CradleState; scenario?: ScenarioState };
   /** weapon_type of the build's weapon (0 = none): effects for other weapon types count 0. */
   weaponType: number;
   /** Output: the bonuses of the overrides for the damage model. */
@@ -113,7 +114,9 @@ export const CradlePanel = component$<CradlePanelProps>(
 
     const view = useComputed$(() => {
       const c = ctx.value;
-      return c ? cradleView(c, build.cradle, weaponType) : null;
+      return c
+        ? cradleView(c, build.cradle, weaponType, scenarioOf(build.scenario))
+        : null;
     });
 
     // hand the bonuses to the calculator
@@ -272,6 +275,7 @@ export const CradlePanel = component$<CradlePanelProps>(
           }
           mode={mode}
           simText={texts.simulated(info, x.maxStacks, mean)}
+          fixedStacks={info?.mode === "scenario" && info.stacks !== undefined}
           onChange$={$((next: EffectSetting) => {
             // the members of a course row share the setting
             for (const k of keys) build.cradle.effects[k] = { ...next };

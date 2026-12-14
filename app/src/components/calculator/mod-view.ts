@@ -4,12 +4,14 @@
  * No Qwik code here, so the logic can be tested.
  */
 import {
+  type AttrCap,
   type AttrEffect,
   type BuffEvaluator,
   defaultSetting,
   effectValue,
   entryEffect,
 } from "../../lib/buff-effects";
+import type { Scenario } from "../../lib/scenario";
 import type { CustomBonus, ModSlotState } from "../../lib/builds";
 import { gameText, localize, type Translate } from "../../lib/data";
 import { modHost, type KeywordData } from "../../lib/keywords";
@@ -85,6 +87,8 @@ export interface EntryView {
   unresolved: boolean;
   effects: EffectView[];
   locked: boolean;
+  /** Caps of the entry's buff (Fortune's Favor: Weakspot DMG at most 0), see capsOf in lib/damage.ts. */
+  limits?: AttrCap[];
 }
 
 export interface SlotView {
@@ -173,6 +177,7 @@ async function entryView(
       attrName: gameText(ctx.data.attrName(x.attr), ctx.tr),
     })),
     locked: false,
+    ...(r.limits?.length ? { limits: r.limits.map((l) => ({ ...l })) } : {}),
   };
 }
 
@@ -226,10 +231,14 @@ export function customValue(c: CustomBonus): number {
   return isAbsoluteBucket(c.bucket) ? n : n / 100;
 }
 
-/** Bucket values of all slots with their effect settings and custom bonuses. */
+/**
+ * Bucket values of all slots with their effect settings and custom bonuses; `scenario`: the combat
+ * scenario of the build (an effect it decides counts with its share, see lib/scenario.ts).
+ */
 export function slotBonuses(
   views: (SlotView | null)[],
   slots: ModSlotState[],
+  scenario: Scenario | null = null,
 ): BucketValue[] {
   const out: BucketValue[] = [];
   for (const v of views) {
@@ -242,7 +251,7 @@ export function slotBonuses(
         out.push({
           bucket: x.bucket,
           attr: x.attr,
-          value: effectValue(x, set),
+          value: effectValue(x, set, scenario),
         });
       }
     }
@@ -251,6 +260,31 @@ export function slotBonuses(
     if (!s.code) continue;
     for (const c of s.custom)
       out.push({ bucket: c.bucket, attr: "custom", value: customValue(c) });
+  }
+  return out;
+}
+
+/**
+ * Caps of the mods of a build (NodeLimitAttr of their entries): a mod whose effects are all
+ * switched off does not count.
+ */
+export function slotCaps(
+  views: (SlotView | null)[],
+  slots: ModSlotState[],
+): AttrCap[] {
+  const out: AttrCap[] = [];
+  for (const v of views) {
+    if (!v) continue;
+    const s = slots.find((x) => x.slot === v.slot);
+    for (const e of v.entries) {
+      if (!e.limits?.length) continue;
+      if (
+        e.effects.length &&
+        e.effects.every((x) => s?.effects[x.key]?.on === false)
+      )
+        continue;
+      out.push(...e.limits);
+    }
   }
   return out;
 }

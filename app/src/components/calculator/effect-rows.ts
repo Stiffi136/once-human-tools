@@ -3,7 +3,7 @@
  * ("Fire Rate +10 %, Weapon DMG +25 %"), and an effect that adds the same value again under one
  * more condition is marked ("doubles while airborne"). No Qwik code here, so it can be tested.
  */
-import type { AttrEffect, Condition } from "../../lib/buff-effects";
+import { conditionKey, type AttrEffect } from "../../lib/buff-effects";
 
 export interface EffectRowModel<T> {
   /** The effects of the row (one, or the members of a course group). */
@@ -15,7 +15,7 @@ export interface EffectRowModel<T> {
   extra: boolean;
 }
 
-const condKey = (c: Condition) => `${c.id}/${c.value ?? ""}`;
+const condKey = conditionKey;
 
 /** Group the effects of one source into rows (the order of the list is kept). */
 export function effectRows<T>(

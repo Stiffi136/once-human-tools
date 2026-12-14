@@ -55,7 +55,7 @@ import {
   type ModSlotState,
   type SlotView,
 } from "./mod-view";
-import { stateLabeler } from "./cond-labels";
+import { opSign, stateLabeler } from "./cond-labels";
 import { effectRows, type EffectRowModel } from "./effect-rows";
 import { effectTexts } from "./effect-texts";
 import { GameText } from "./game-text";
@@ -202,10 +202,30 @@ export const ModPanel = component$<ModPanelProps>(
           return t("calc.mod.cond.reload@@after reload");
         case "magazine":
           return t("calc.mod.cond.magazine@@magazine ammo");
-        case "hp":
-          return t("calc.mod.cond.hp@@HP threshold");
+        case "hp": {
+          if (c.op === undefined || c.value === undefined)
+            return t("calc.mod.cond.hp@@HP threshold");
+          const op = opSign(c.op);
+          return c.abs
+            ? t("calc.mod.cond.hpAbs@@HP {{op}} {{n}}", { op: op, n: n })
+            : t("calc.mod.cond.hpOp@@HP {{op}} {{n}} %", { op: op, n: n });
+        }
+        case "targetHp": {
+          const op = opSign(c.op);
+          return t("calc.mod.cond.targetHp@@target HP {{op}} {{n}} %", {
+            op: op,
+            n: n,
+          });
+        }
         case "hpLow":
-          return t("calc.mod.cond.hpLow@@lower HP");
+          return c.step !== undefined
+            ? t("calc.mod.cond.hpLost@@per {{n}} % HP lost", { n: n })
+            : t("calc.mod.cond.hpLow@@lower HP");
+        case "height":
+          return t(
+            "calc.mod.cond.height@@higher than the target, up to {{n}} m",
+            { n: n },
+          );
         case "combat":
           return t("calc.mod.cond.combat@@combat state");
         case "state":
@@ -320,6 +340,7 @@ export const ModPanel = component$<ModPanelProps>(
           }
           mode={info?.mode}
           simText={texts.simulated(info, e.maxStacks, mean)}
+          fixedStacks={info?.mode === "scenario" && info.stacks !== undefined}
           onChange$={$((next: EffectSetting) => {
             // the members of a course row share the setting
             for (const k of keys) s.effects[k] = { ...next };

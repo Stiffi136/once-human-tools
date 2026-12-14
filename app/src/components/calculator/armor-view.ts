@@ -3,6 +3,7 @@
  * bonuses that go into the damage model. The armor state is in lib/builds.ts.
  * No Qwik code here, so the logic can be tested.
  */
+import type { Scenario } from "../../lib/scenario";
 import {
   type ArmorData,
   type ArmorEffectInstance,
@@ -42,6 +43,8 @@ export interface ArmorItem {
   slot: ArmorSlot;
   name: string;
   setName: string;
+  /** Key Gear (one piece at a time). */
+  key: boolean;
   quality: number;
   icons: string[];
   search: string;
@@ -97,6 +100,7 @@ export function armorContext(
       slot: p.slot,
       name,
       setName,
+      key: !!p.key,
       quality: p.quality,
       icons: p.icons,
       search: `${name} ${setName}`.toLowerCase(),
@@ -216,6 +220,10 @@ export interface PartView {
     effects: EffectView[];
     source: string;
   } | null;
+  /** Key Gear (the game lets you wear one piece at a time). */
+  key: boolean;
+  /** Key Gear beyond the first: its key effect does not count (only one key effect is active). */
+  keyInactive: boolean;
   /** The hide in the part and its effect for this slot (null = no hide). */
   hide: {
     id: string;
@@ -246,6 +254,8 @@ export interface ArmorView {
   stats: Record<string, number>;
   /** The part of the stats that comes from the hides, by affix. */
   hideStats: Record<string, number>;
+  /** Key Gear beyond the first (part ids): their key effects do not count. */
+  inactiveKeys: string[];
 }
 
 /** Part and its clamped tier and star for a slot state. */
@@ -269,7 +279,11 @@ function selection(
 }
 
 /** View model of the whole armor: parts, sets with the active bonuses, and the calculation. */
-export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
+export function armorView(
+  ctx: ArmorContext,
+  state: ArmorState,
+  scenario: Scenario | null = null,
+): ArmorView {
   const sel = state.slots.map((s) => selection(ctx, s));
   const calc = armorBonuses(
     sel.map(
@@ -277,6 +291,7 @@ export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
     ),
     ctx.data,
     state.effects,
+    scenario,
   );
   const effectViews = (prefix: string): EffectView[] =>
     calc.effects
@@ -310,6 +325,8 @@ export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
       star: x.star,
       tiers: part.tiers.map((t) => t.tier),
       stars: part.stars.map((t) => t.star),
+      key: !!part.key,
+      keyInactive: calc.inactiveKeys.includes(part.id),
       stats: partStatsWithHide(
         part,
         x.tier,
@@ -419,6 +436,7 @@ export function armorView(ctx: ArmorContext, state: ArmorState): ArmorView {
     bonuses: calc.bonuses,
     stats: calc.stats,
     hideStats: calc.hideStats,
+    inactiveKeys: [...calc.inactiveKeys],
   };
 }
 
@@ -477,7 +495,8 @@ export function armorResult(view: ArmorView, state: ArmorState): ArmorResult {
 export function computeArmor(
   ctx: ArmorContext,
   state: ArmorState,
+  scenario: Scenario | null = null,
 ): { view: ArmorView; result: ArmorResult } {
-  const view = armorView(ctx, state);
+  const view = armorView(ctx, state, scenario);
   return { view, result: armorResult(view, state) };
 }

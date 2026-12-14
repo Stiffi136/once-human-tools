@@ -3,6 +3,7 @@
  * and the bonuses that go into the damage model. The cradle state is in lib/builds.ts.
  * No Qwik code here, so the logic can be tested.
  */
+import type { Scenario } from "../../lib/scenario";
 import type { CradleState } from "../../lib/builds";
 import {
   type CradleData,
@@ -349,8 +350,15 @@ export function cradleView(
   ctx: CradleContext,
   state: CradleState,
   weaponType = 0,
+  scenario: Scenario | null = null,
 ): CradleView {
-  const calc = cradleBonuses(state.slots, ctx.data, state.effects, weaponType);
+  const calc = cradleBonuses(
+    state.slots,
+    ctx.data,
+    state.effects,
+    weaponType,
+    scenario,
+  );
   const slots = state.slots.map((id, index): CradleSlotView | null => {
     const o = id ? ctx.data.byId.get(id) : undefined;
     if (!o) return null;
@@ -421,13 +429,14 @@ export function computeCradle(
   ctx: CradleContext,
   state: CradleState,
   weaponType = 0,
+  scenario: Scenario | null = null,
 ): { view: CradleView; result: CradleResult } {
   if (!cradleOn(state))
     return {
       view: { slots: state.slots.map(() => null), bonuses: [] },
       result: emptyCradleResult(),
     };
-  const view = cradleView(ctx, state, weaponType);
+  const view = cradleView(ctx, state, weaponType, scenario);
   return { view, result: cradleResult(view, state) };
 }
 

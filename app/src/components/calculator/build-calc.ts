@@ -4,7 +4,7 @@
  * screen; the comparison uses it for saved builds.
  * No Qwik code here, so the logic can be tested.
  */
-import type { BuffEvaluator } from "../../lib/buff-effects";
+import type { AttrCap, BuffEvaluator } from "../../lib/buff-effects";
 import {
   DEFAULT_TARGET,
   type Bonuses,
@@ -12,6 +12,8 @@ import {
   type TargetState,
 } from "../../lib/builds";
 import {
+  cappedInput,
+  capsOf,
   computeDamage,
   type DamageInput,
   type DamageResult,
@@ -58,7 +60,8 @@ import {
   type DeviationContext,
   type DeviationResult,
 } from "./deviation-view";
-import { slotBonuses, slotView, type ModContext } from "./mod-view";
+import { slotBonuses, slotCaps, slotView, type ModContext } from "./mod-view";
+import { scenarioOf } from "../../lib/scenario";
 import { calibBonusesOf, calibratedWeapon } from "../../lib/calibration";
 import { calibName, type CalibContext } from "./calibration-view";
 import { computeFood, foodNames, foodOn, type FoodContext } from "./food-view";
@@ -230,6 +233,8 @@ export function computeBuild(
   armor: ArmorResult,
   formula: FormulaGraph | null = activeFormula(),
   deviation: Pick<DeviationResult, "target" | "own"> | null = null,
+  /** Caps of the effects of the build (NodeLimitAttr: Fortune's Favor caps the Weakspot DMG at 0). */
+  caps: readonly AttrCap[] = [],
 ): BuildNumbers {
   const bonuses = b.bonuses;
   const tierRow =
@@ -316,8 +321,10 @@ export function computeBuild(
           interval: deviation.own.interval,
         }
       : null,
+    ...(caps.length ? { caps: capsOf(caps) } : {}),
   } satisfies DamageInput;
   const r = computeDamage(input);
+  const shown = cappedInput(input);
   const psi = psiFlat * (1 + m.psiPct);
   return {
     attack,
@@ -333,10 +340,10 @@ export function computeBuild(
     psi,
     eff: {
       attack: attack * (1 + m.attackPct),
-      weaponDmg: input.weaponDmg,
-      critRate: input.critRate,
-      critDmg: input.critDmg,
-      weakspotDmg: input.weakspotDmg,
+      weaponDmg: shown.weaponDmg,
+      critRate: shown.critRate,
+      critDmg: shown.critDmg,
+      weakspotDmg: shown.weakspotDmg,
       enemyDmg: input.enemyDmg,
       vulnerability: input.vulnerability,
       weakspotHitRate: input.weakspotHitRate,
@@ -425,20 +432,23 @@ export async function evaluateBuild(
   const views = mods
     ? await Promise.all(b.mods.map((s) => slotView(mods, s)))
     : [];
-  const av = g.armor ? armorView(g.armor, b.armor) : null;
+  const sc = scenarioOf(b.scenario);
+  const av = g.armor ? armorView(g.armor, b.armor, sc) : null;
   const armor = av ? armorResult(av, b.armor) : emptyArmorResult();
   const cradle = g.cradle
-    ? computeCradle(g.cradle, b.cradle, w.weaponType)
+    ? computeCradle(g.cradle, b.cradle, w.weaponType, sc)
     : null;
   const cradleOff = !cradleOn(b.cradle);
-  const dev = g.deviation ? computeDeviation(g.deviation, b.deviation) : null;
-  const food = g.food ? computeFood(g.food, b.food) : null;
+  const dev = g.deviation
+    ? computeDeviation(g.deviation, b.deviation, sc)
+    : null;
+  const food = g.food ? computeFood(g.food, b.food, sc) : null;
   const numbers = computeBuild(
     w,
     b,
     tv,
     [
-      ...slotBonuses(views, b.mods),
+      ...slotBonuses(views, b.mods, sc),
       ...(cradle?.result.bonuses ?? []),
       ...(dev?.result.bonuses ?? []),
       ...(food?.result.bonuses ?? []),
@@ -446,6 +456,7 @@ export async function evaluateBuild(
     armor,
     g.keywords ? g.keywords.data.formula : activeFormula(),
     dev?.result ?? null,
+    slotCaps(views, b.mods),
   );
   const armorNames: string[] = [];
   if (av) {

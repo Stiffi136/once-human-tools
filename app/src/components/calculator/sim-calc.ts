@@ -75,6 +75,7 @@ import {
   type TraitView,
 } from "./build-calc";
 import { calibratedWeapon } from "../../lib/calibration";
+import { scenarioDecides, scenarioOf, scenarioRule } from "../../lib/scenario";
 import { killCheck, meleeInput, simKillOf } from "./kill-calc";
 import { computeFood, type FoodResult, type FoodView } from "./food-view";
 import {
@@ -86,7 +87,12 @@ import {
 } from "./mod-view";
 
 /** Status of an effect in the simulation. */
-export type SimStatus = "simulated" | "partial" | "average" | "missing";
+export type SimStatus =
+  | "simulated"
+  | "partial"
+  | "average"
+  | "scenario"
+  | "missing";
 
 export interface SimEffect {
   source:
@@ -110,10 +116,25 @@ export interface SimEffect {
 /**
  * How the calculator counts an effect (see docs/research.md, "Simulated effects and assumptions"):
  * "simulated": the simulation runs it from the logic tree (triggers, stacks, duration, course);
- * "assumed": the simulation cannot decide it (airborne, HP threshold, kill, a tree it cannot
- * run): it counts with the user's stacks and uptime; "static": always on.
+ * "scenario": the combat scenario of the build decides it (player HP, airborne, height, hits from
+ * behind: see lib/scenario.ts), on, off or with a share, without an uptime of its own;
+ * "assumed": the simulation cannot decide it (a kill, stamina, a tree it cannot run): it counts
+ * with the user's stacks and uptime; "static": always on.
  */
-export type EffectMode = "simulated" | "assumed" | "static";
+export type EffectMode = "simulated" | "scenario" | "assumed" | "static";
+
+/**
+ * Conditions that the fight itself does not have (no height difference, no direction of the hits,
+ * no HP scaling in the interpreter): an effect with one of them is never "simulated", the scenario
+ * gives its share (see lib/scenario.ts).
+ */
+const NOT_IN_FIGHT = new Set([
+  "height",
+  "behind",
+  "hpLow",
+  "shield",
+  "shieldStacks",
+]);
 
 /** An effect in the result of a simulation: its mode and, if simulated, its activity. */
 export interface EffectInfo {
@@ -148,6 +169,10 @@ export interface SimPlan {
   trackNames: Record<string, string>;
   /** Mode of every effect of the calculator by key (modEffectKey, armorEffectKey, cradle key). */
   modes: Record<string, EffectMode>;
+  /** Effects that the scenario decides: their share (0..1) by key (missing in older plans: none). */
+  shares?: Record<string, number>;
+  /** Effects whose stacks the scenario decides (Crescent: the shield): the stacks by key. */
+  scenarioStacks?: Record<string, number>;
   /** Roots bound to the weapon (its trait and its weapon mod): they run while it is in hand. */
   boundRoots: SimRoot[];
   /** Names of the buffs of the program by id (for the switches of the result). */
@@ -343,6 +368,7 @@ export async function simPlan(
   opts: SimPlanOptions = {},
 ): Promise<SimPlan> {
   const getTable = c.getTable ?? tableByKey;
+  const sc = scenarioOf(b.scenario);
   const switching = !!opts.switching;
   const kills = opts.kills ?? [];
   const prefix = opts.modPrefix ?? MAIN_MODS;
@@ -579,6 +605,8 @@ export async function simPlan(
   const roots: SimRoot[] = [];
   // the entry of each root that runs in the effect list (not the trait)
   const listed = new Map<SimRoot, SimEffect>();
+  // the entry of every root in the effect list (not the trait): the scenario may decide all of it
+  const entryOf = new Map<SimRoot, SimEffect>();
   let traitSupport: TreeSupport | null = null;
   for (const cand of candidates) {
     const support = analyzeBuff(
@@ -601,15 +629,20 @@ export async function simPlan(
         ...(cand.bound ? { bound: true } : {}),
       };
       effects.push(eff);
-      if (cand.source !== "trait") listed.set(cand.root, eff);
+      if (cand.source !== "trait") {
+        listed.set(cand.root, eff);
+        entryOf.set(cand.root, eff);
+      }
     } else {
-      effects.push({
+      const eff: SimEffect = {
         source: cand.source,
         name: cand.name,
         status: cand.skip() ? "missing" : "average",
         notes: cand.skip() ? ["off"] : notesOf(support),
         ...(cand.bound ? { bound: true } : {}),
-      });
+      };
+      effects.push(eff);
+      if (cand.source !== "trait" && !cand.skip()) entryOf.set(cand.root, eff);
     }
   }
 
@@ -632,14 +665,41 @@ export async function simPlan(
   const watch: SimWatch[] = [];
   const simulatedRoots = new Set<SimRoot>();
   const modes: Record<string, EffectMode> = {};
+  const shares: Record<string, number> = {};
+  const scenarioStacks: Record<string, number> = {};
+  /** Mode of an effect that the simulation does not run: the scenario, an assumption or static. */
+  const staticMode = (key: string, e: AttrEffect): EffectMode => {
+    if (scenarioDecides(e, sc)) {
+      const r = scenarioRule(e, sc)!;
+      shares[key] = r.share;
+      if (r.stacks !== undefined)
+        scenarioStacks[key] = Math.min(e.maxStacks, r.stacks);
+      return "scenario";
+    }
+    return conditional(e) ? "assumed" : "static";
+  };
   /**
    * Mode of one effect (`root`: the buff of its entry, null without one). Simulated: the root
    * runs and every change of the effect is in its closure on a path the simulation can decide;
-   * the static values leave it out, "off" mutes it in the simulation. Else an assumption (with a
-   * condition) or a static value: the static values count it with the user's setting, and the
-   * simulation mutes it (no double count). Returns whether the static values count it.
+   * the static values leave it out, "off" mutes it in the simulation. Else determined by the
+   * scenario, an assumption (with a condition) or a static value: the static values count it with
+   * the user's setting (or the scenario's share), and the simulation mutes it (no double count).
+   * Returns whether the static values count it.
    */
+  /** The modes of the conditional effects of each root (for the status of its entry). */
+  const rootModes = new Map<SimRoot, EffectMode[]>();
   const classify = (
+    key: string,
+    e: AttrEffect,
+    root: SimRoot | null,
+    on: boolean,
+  ): boolean => {
+    const counted = classifyOne(key, e, root, on);
+    if (root && conditional(e))
+      rootModes.set(root, [...(rootModes.get(root) ?? []), modes[key]]);
+    return counted;
+  };
+  const classifyOne = (
     key: string,
     e: AttrEffect,
     root: SimRoot | null,
@@ -650,6 +710,7 @@ export async function simPlan(
     const simulated =
       !!ids &&
       sources.length > 0 &&
+      !e.conditions.some((c) => NOT_IN_FIGHT.has(c.id)) &&
       sources.every((x) => ids.has(sourceBuff(x)) && !assumed.has(x));
     if (simulated) {
       modes[key] = "simulated";
@@ -658,7 +719,7 @@ export async function simPlan(
       else if (conditional(e)) watch.push({ id: key, attr: e.attr, sources });
       return false;
     }
-    modes[key] = conditional(e) ? "assumed" : "static";
+    modes[key] = staticMode(key, e);
     if (ids) for (const x of sources) muted.add(`${x}|${e.attr}`);
     return true;
   };
@@ -679,7 +740,7 @@ export async function simPlan(
           modValues.push({
             bucket: x.bucket,
             attr: x.attr,
-            value: effectValue(x, set),
+            value: effectValue(x, set, sc),
           });
       }
     }
@@ -805,14 +866,14 @@ export async function simPlan(
     if (devView.ownFull) modes[OWN_KEY] = "assumed";
     for (const x of devView.effects) {
       if (!x.inModel) continue;
-      modes[x.key] = conditional(x.effect) ? "assumed" : "static";
+      modes[x.key] = staticMode(x.key, x.effect);
     }
     for (const tv of devView.traits) {
       const root = devEntries.find((a) => a.source === tv.source)?.root ?? null;
       for (const x of tv.effects) {
         if (!x.inModel) continue;
         if (x.targetKey) {
-          modes[x.key] = conditional(x.effect) ? "assumed" : "static";
+          modes[x.key] = staticMode(x.key, x.effect);
           continue;
         }
         if (!classify(x.key, x.effect, root, x.setting.on)) continue;
@@ -837,7 +898,20 @@ export async function simPlan(
   // a root that runs but whose effects are all assumptions (airborne, HP threshold): averages
   for (const [root, eff] of listed)
     if (!simulatedRoots.has(root)) eff.status = "average";
+  // a root whose conditional effects the scenario decides (and none is simulated or an assumption)
+  for (const [root, eff] of entryOf) {
+    const m = rootModes.get(root) ?? [];
+    if (m.length && m.every((x) => x === "scenario")) {
+      eff.status = "scenario";
+      eff.notes = [];
+    }
+  }
 
+  // caps of the effects of the build (Fortune's Favor: Weakspot DMG at most 0): in the static
+  // values and, through the damage input, after the changes of the trees
+  const staticCaps = limitRoots.flatMap((r) =>
+    staticLimits(program, buffKey(r.buffId, r.level)),
+  );
   const numbers = computeBuild(
     w,
     b,
@@ -851,6 +925,7 @@ export async function simPlan(
     },
     kwData.formula,
     devResult,
+    staticCaps,
   );
 
   // ---- keyword trigger
@@ -899,9 +974,6 @@ export async function simPlan(
     trackNames.kw = tv?.keywordName || kw!.spec.id;
   }
 
-  const staticCaps = limitRoots.flatMap((r) =>
-    staticLimits(program, buffKey(r.buffId, r.level)),
-  );
   const input: SimInput = {
     base: numbers.input,
     totals: numbers.totals,
@@ -920,6 +992,7 @@ export async function simPlan(
     watch,
     ...(staticCaps.length ? { limits: staticCaps } : {}),
     ...(devResult?.skills.length ? { skills: devResult.skills } : {}),
+    scenario: { playerHp: sc.playerHp },
   };
   const boundRoots = candidates
     .filter((x) => x.bound && roots.includes(x.root))
@@ -950,6 +1023,8 @@ export async function simPlan(
     effects,
     trackNames,
     modes,
+    shares,
+    scenarioStacks,
     boundRoots,
     buffNames,
     armNames: {},
@@ -1156,7 +1231,16 @@ export async function runPlan(
   const r = await run(plan.input, settings);
   const effectInfo: Record<string, EffectInfo> = {};
   for (const key in plan.modes)
-    effectInfo[key] = { mode: plan.modes[key], ...r.effectStats?.[key] };
+    effectInfo[key] =
+      plan.modes[key] === "scenario"
+        ? {
+            mode: "scenario",
+            active: plan.shares?.[key] ?? 0,
+            ...(plan.scenarioStacks?.[key] !== undefined
+              ? { stacks: plan.scenarioStacks[key] }
+              : {}),
+          }
+        : { mode: plan.modes[key], ...r.effectStats?.[key] };
   // names only of the buffs that a switch ended (the view stays small)
   const buffNames: Record<string, string> = {};
   for (const sw of r.swaps)
@@ -1280,6 +1364,8 @@ export async function loadoutPlan(
   let program = main.input.program;
   const effects = [...main.effects];
   const modes = { ...main.modes };
+  const shares = { ...main.shares };
+  const scenarioStacks = { ...main.scenarioStacks };
   const watch = [...(main.input.watch ?? [])];
   const muted = new Set(main.input.muted ?? []);
   const buffNames = { ...main.buffNames };
@@ -1335,6 +1421,9 @@ export async function loadoutPlan(
     armNames.secondary = names.get(sec.id) ?? sec.id;
     const own = (k: string) => k.startsWith(`${SECONDARY_MODS}:`);
     for (const k in p2.modes) if (own(k)) modes[k] = p2.modes[k];
+    for (const k in p2.shares) if (own(k)) shares[k] = p2.shares[k];
+    for (const k in p2.scenarioStacks)
+      if (own(k)) scenarioStacks[k] = p2.scenarioStacks[k];
     watch.push(...(p2.input.watch ?? []).filter((x) => own(x.id)));
     for (const m of p2.input.muted ?? []) muted.add(m);
     Object.assign(buffNames, p2.buffNames);
@@ -1473,6 +1562,8 @@ export async function loadoutPlan(
     effects,
     trackNames,
     modes,
+    shares,
+    scenarioStacks,
     boundRoots: main.boundRoots,
     buffNames,
     armNames,
@@ -1531,10 +1622,11 @@ export async function simOfBuild(
   const views = mods
     ? await Promise.all(b.mods.map((s) => slotView(mods, s)))
     : [];
-  const armor = g.armor ? computeArmor(g.armor, b.armor) : null;
+  const sc = scenarioOf(b.scenario);
+  const armor = g.armor ? computeArmor(g.armor, b.armor, sc) : null;
   const cradleCtx = g.cradle;
   const cradle = cradleCtx
-    ? computeCradle(cradleCtx, b.cradle, w.weaponType)
+    ? computeCradle(cradleCtx, b.cradle, w.weaponType, sc)
     : null;
   const secId = b.loadout?.secondary.weaponId;
   const sec0 = secId ? g.weapons.get(secId) : undefined;
@@ -1548,14 +1640,14 @@ export async function simOfBuild(
         : g.weapons,
     melee: g.melee ?? new Map(),
     cradleFor: cradleCtx
-      ? (wt) => computeCradle(cradleCtx, b.cradle, wt)
+      ? (wt) => computeCradle(cradleCtx, b.cradle, wt, sc)
       : undefined,
     names: new Map([...g.weaponNames, ...(g.meleeNames ?? new Map())]),
     traitNames: g.traitNames,
   };
   const devCtx = g.deviation;
-  const deviation = devCtx ? computeDeviation(devCtx, b.deviation) : null;
-  const food = g.food ? computeFood(g.food, b.food) : null;
+  const deviation = devCtx ? computeDeviation(devCtx, b.deviation, sc) : null;
+  const food = g.food ? computeFood(g.food, b.food, sc) : null;
   return simulateView(
     {
       keywords: g.keywords,

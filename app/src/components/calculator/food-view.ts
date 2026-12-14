@@ -4,6 +4,7 @@
  * rules are in lib/food.ts, the state in lib/builds.ts (`food`).
  * No Qwik code here, so the logic can be tested.
  */
+import type { Scenario } from "../../lib/scenario";
 import { gameText, type Translate } from "../../lib/data";
 import {
   foodBonuses,
@@ -127,8 +128,12 @@ export interface FoodView {
   bonuses: BucketValue[];
 }
 
-export function foodView(ctx: FoodContext, state: FoodState): FoodView {
-  const calc = foodBonuses({ ...state, on: true }, ctx.data);
+export function foodView(
+  ctx: FoodContext,
+  state: FoodState,
+  scenario: Scenario | null = null,
+): FoodView {
+  const calc = foodBonuses({ ...state, on: true }, ctx.data, scenario);
   const slots = calc.active.map((f): FoodSlotView => {
     const item = ctx.byId.get(f.id);
     return {
@@ -188,13 +193,14 @@ export function foodResult(view: FoodView, state: FoodState): FoodResult {
 export function computeFood(
   ctx: FoodContext,
   state: FoodState | undefined,
+  scenario: Scenario | null = null,
 ): { view: FoodView; result: FoodResult } {
   if (!state || !foodOn(state))
     return {
       view: { slots: [], limit: foodLimit(!!state?.chef), bonuses: [] },
       result: emptyFoodResult(),
     };
-  const view = foodView(ctx, state);
+  const view = foodView(ctx, state, scenario);
   return { view, result: foodResult(view, state) };
 }
 

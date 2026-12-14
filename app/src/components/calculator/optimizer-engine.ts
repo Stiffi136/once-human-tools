@@ -51,9 +51,11 @@ import { computeFood } from "./food-view";
 import {
   isModelEffect,
   slotBonuses,
+  slotCaps,
   slotView,
   type SlotView,
 } from "./mod-view";
+import { scenarioOf } from "../../lib/scenario";
 import {
   loadoutPlan,
   runPlan,
@@ -261,25 +263,28 @@ export class OptEngine implements OptScorer {
     // the rules on the parts that the optimizer does not change
     const s = this.settings;
     const fixed = cloneBuild(b);
+    const sc = scenarioOf(b.scenario);
     fixed.cradle.on = fixed.cradle.on && s.cradle;
     if (g.cradle && fixed.cradle.on)
       for (const wt of new Set([
         this.w.weaponType,
         sec0?.weaponType ?? this.w.weaponType,
       ])) {
-        const v = computeCradle(g.cradle, fixed.cradle, wt).view;
+        const v = computeCradle(g.cradle, fixed.cradle, wt, sc).view;
         for (const slot of v.slots)
           if (slot) applyAssumptions(slot.effects, fixed.cradle.effects, s);
       }
     if (g.food)
       applyAssumptions(
-        computeFood(g.food, fixed.food).view.slots.flatMap((x) => x.effects),
+        computeFood(g.food, fixed.food, sc).view.slots.flatMap(
+          (x) => x.effects,
+        ),
         fixed.food.effects,
         s,
       );
     if (devCtx)
       applyAssumptions(
-        allEffects(computeDeviation(devCtx, fixed.deviation).view),
+        allEffects(computeDeviation(devCtx, fixed.deviation, sc).view),
         fixed.deviation.effects,
         s,
       );
@@ -434,8 +439,11 @@ export class OptEngine implements OptScorer {
       }
       before.push(list.length);
       if (!pinned) list = this.prefilterArmor(list);
-      if (!list.length)
-        list = [{ id: null, tier: 5, star: 1, hide: null, set: 0 }];
+      const keyOf = (id: string | null) =>
+        !!id && !!armor.partById.get(id)?.key;
+      // only Key Gear for this slot (a small inventory): an empty slot, so that one piece can stay
+      if (!list.length || (!pinned && list.every((x) => keyOf(x.id))))
+        list = [...list, { id: null, tier: 5, star: 1, hide: null, set: 0 }];
       genes.push({
         key: `armor:${slot}`,
         kind: "armor",
@@ -443,6 +451,9 @@ export class OptEngine implements OptScorer {
         size: list.length,
         sets: list.map((x) => x.set),
         currentSet: setOf(cur.id),
+        // Key Gear: one piece at a time (a hard rule, see lib/optimizer.ts meetsSetRule)
+        keys: list.map((x) => keyOf(x.id)),
+        currentKey: keyOf(cur.id),
       });
       armorOpts.push(list);
       start.push(
@@ -673,7 +684,8 @@ export class OptEngine implements OptScorer {
 
   private armorOf(b: BuildData, rules: boolean) {
     const ctx = this.g.armor!;
-    const first = computeArmor(ctx, b.armor);
+    const sc = scenarioOf(b.scenario);
+    const first = computeArmor(ctx, b.armor, sc);
     if (!rules) return first;
     const v = first.view;
     const list = [
@@ -686,27 +698,28 @@ export class OptEngine implements OptScorer {
     ];
     if (!list.some((x) => conditional(x.effect))) return first;
     applyAssumptions(list, b.armor.effects, this.settings);
-    return computeArmor(ctx, b.armor);
+    return computeArmor(ctx, b.armor, sc);
   }
 
   private async simulateBuild(b: BuildData, level: OptLevel): Promise<SimView> {
     const g = this.g;
     const views = await this.modsOf(b, true);
     const armor = this.armorOf(b, true);
+    const sc = scenarioOf(b.scenario);
     const cradleCtx = g.cradle;
     const cradle = cradleCtx
-      ? computeCradle(cradleCtx, b.cradle, this.w.weaponType)
+      ? computeCradle(cradleCtx, b.cradle, this.w.weaponType, sc)
       : null;
     const lc: LoadoutContext = {
       ...this.lc,
       cradleFor: cradleCtx
-        ? (wt) => computeCradle(cradleCtx, b.cradle, wt)
+        ? (wt) => computeCradle(cradleCtx, b.cradle, wt, sc)
         : undefined,
     };
     const deviation = g.deviation
-      ? computeDeviation(g.deviation, b.deviation)
+      ? computeDeviation(g.deviation, b.deviation, sc)
       : null;
-    const food = g.food ? computeFood(g.food, b.food) : null;
+    const food = g.food ? computeFood(g.food, b.food, sc) : null;
     const plan = await loadoutPlan(
       this.sim,
       this.w,
@@ -739,18 +752,21 @@ export class OptEngine implements OptScorer {
     const g = this.g;
     const views = await this.modsOf(b, true);
     const armor = this.armorOf(b, true).result;
+    const sc = scenarioOf(b.scenario);
     const cradle = g.cradle
-      ? computeCradle(g.cradle, b.cradle, this.w.weaponType)
+      ? computeCradle(g.cradle, b.cradle, this.w.weaponType, sc)
       : null;
-    const dev = g.deviation ? computeDeviation(g.deviation, b.deviation) : null;
-    const food = g.food ? computeFood(g.food, b.food) : null;
+    const dev = g.deviation
+      ? computeDeviation(g.deviation, b.deviation, sc)
+      : null;
+    const food = g.food ? computeFood(g.food, b.food, sc) : null;
     const ws = simSettingsOf(b).weakspotRate;
     const numbers = computeBuild(
       this.w,
       { ...b, bonuses: { ...b.bonuses, weakspotHitRate: String(ws * 100) } },
       this.tv,
       [
-        ...slotBonuses(views, b.mods),
+        ...slotBonuses(views, b.mods, sc),
         ...(cradle?.result.bonuses ?? []),
         ...(dev?.result.bonuses ?? []),
         ...(food?.result.bonuses ?? []),
@@ -758,6 +774,7 @@ export class OptEngine implements OptScorer {
       armor,
       g.keywords ? g.keywords.data.formula : activeFormula(),
       dev?.result ?? null,
+      slotCaps(views, b.mods),
     );
     const r = numbers.r;
     return {

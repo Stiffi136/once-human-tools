@@ -149,11 +149,14 @@ import { ModPanel } from "./mod-panel";
 import {
   modContext,
   slotBonuses,
+  slotCaps,
   type ModContext,
   type SlotView,
 } from "./mod-view";
+import { scenarioOf } from "../../lib/scenario";
 import { ResultPanel } from "./result-panel";
 import { TargetPanel } from "./target-panel";
+import { ScenarioPanel } from "./scenario-panel";
 import { STATUS_OF_KEYWORD } from "../../lib/target";
 import type { BuildEvalSim, SimView } from "./sim-calc";
 import { MeleePanel, SecondaryPanel, SwapPlanPanel } from "./loadout-panel";
@@ -637,7 +640,7 @@ export const Calculator = component$(() => {
       build,
       traitView.value,
       [
-        ...slotBonuses(modViews.value, build.mods),
+        ...slotBonuses(modViews.value, build.mods, scenarioOf(build.scenario)),
         ...cradleResult.value.bonuses,
         ...deviationResult.value.bonuses,
         ...foodResult.value.bonuses,
@@ -645,6 +648,7 @@ export const Calculator = component$(() => {
       armorResult.value,
       undefined,
       deviationResult.value,
+      slotCaps(modViews.value, build.mods),
     );
   });
 
@@ -1711,6 +1715,9 @@ export const Calculator = component$(() => {
             summary={targetSummary}
             keywordStatus={keywordStatusText}
           />
+
+          {/* the combat scenario: shared by the result, the simulation and the optimizer */}
+          <ScenarioPanel scenario={build.scenario} sim={simView} />
 
           {/* 5: manual bonuses */}
           <Section

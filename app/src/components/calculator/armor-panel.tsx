@@ -7,6 +7,7 @@ import {
   type NoSerialize,
   type Signal,
 } from "@builder.io/qwik";
+import { scenarioOf, type ScenarioState } from "../../lib/scenario";
 import { cn } from "@qwik-ui/utils";
 import { LuPlus, LuReplace, LuTrash2 } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
@@ -71,7 +72,7 @@ export interface ArmorPanelProps {
   ctx: Signal<NoSerialize<ArmorContext> | undefined>;
   status: Signal<"loading" | "ready" | "error">;
   /** The build: the panel reads and changes its armor state (`build.armor`). */
-  build: { armor: ArmorState };
+  build: { armor: ArmorState; scenario?: ScenarioState };
   /** The player's own items: the picker offers the armor parts first; the panel adds parts. */
   inventory: { list: InventoryItem[] };
   /**
@@ -106,10 +107,12 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const pickingHide = useSignal(false);
     const hideSearch = useSignal("");
     const hideFamily = useSignal(0);
+    /** Name of the Key Gear that a new piece replaced (the game lets you wear one), "" for none. */
+    const keyReplaced = useSignal("");
 
     const view = useComputed$(() => {
       const c = ctx.value;
-      return c ? armorView(c, build.armor) : null;
+      return c ? armorView(c, build.armor, scenarioOf(build.scenario)) : null;
     });
 
     // hand the bonuses to the calculator
@@ -212,6 +215,29 @@ export const ArmorPanel = component$<ArmorPanelProps>(
       return out;
     });
 
+    /**
+     * Key Gear: the game lets you wear one piece (lib/armor.ts KEY_GEAR_LIMIT). A new piece in the
+     * active slot replaces the Key Gear of another slot (that slot is emptied), with a note, as a new
+     * food replaces the oldest one.
+     */
+    const keepOneKey = $(() => {
+      const c = ctx.value;
+      keyReplaced.value = "";
+      if (!c) return;
+      const cur = build.armor.slots[active.value];
+      if (!cur?.id || !c.data.partById.get(cur.id)?.key) return;
+      const names: string[] = [];
+      build.armor.slots.forEach((sl, i) => {
+        if (i === active.value || !sl.id) return;
+        const other = c.data.partById.get(sl.id);
+        if (!other?.key) return;
+        names.push(c.items.find((x) => x.id === sl.id)?.name ?? sl.id);
+        sl.id = null;
+        sl.hide = null;
+      });
+      keyReplaced.value = names.join(", ");
+    });
+
     /** Put a hide into the part of the active slot (null = none); a new hide starts with default settings. */
     const setHide = $((id: string | null) => {
       const x = build.armor.slots[active.value];
@@ -302,6 +328,16 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const hideIcons = part?.hide ? [...part.hide.icons] : [];
     const hideName = part?.hide?.name ?? "";
     const partIcons = part ? [...part.icons] : [];
+    // Key Gear in another slot (the picker says that a new piece replaces it)
+    const keyOther = v?.parts.find((p, i) => !!p?.key && i !== active.value);
+    const keyOtherName = keyOther?.name ?? "";
+    const keyOtherSlot = keyOther?.slot ?? "";
+    // Key Gear beyond the first (an older build): its key effect does not count
+    const keyInactive = v?.parts.filter((p) => !!p?.keyInactive) ?? [];
+    const keyInactiveNames = keyInactive.map((p) => p!.name).join(", ");
+    const keyReplacedName = keyReplaced.value;
+    const keyActiveName =
+      v?.parts.find((p) => !!p?.key && !p.keyInactive)?.name ?? "";
     const partName = part?.name ?? "";
     const rowKey = `${s?.slot}:${s?.id}`;
     const hideBonusText = part?.hide ? p1(part.hide.statBonus) : "";
@@ -376,6 +412,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
           }
           mode={info?.mode}
           simText={texts.simulated(info, x.maxStacks, mean)}
+          fixedStacks={info?.mode === "scenario" && info.stacks !== undefined}
           onChange$={$((next: EffectSetting) => {
             // the members of a course row share the setting
             for (const k of keys) build.armor.effects[k] = { ...next };
@@ -551,6 +588,28 @@ export const ArmorPanel = component$<ArmorPanelProps>(
           </div>
         )}
 
+        {keyInactiveNames && (
+          <p
+            class="rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-200"
+            data-armor-key-warning
+          >
+            {t(
+              "armor.keyTwo@@Only one piece of Key Gear can be worn (only one key effect is active). This build has more: the key effect of {{inactive}} does not count, only the one of {{active}}. Remove one of them.",
+              { inactive: keyInactiveNames, active: keyActiveName },
+            )}
+          </p>
+        )}
+        {keyReplaced.value && (
+          <p
+            class="text-muted-foreground rounded-md border px-3 py-2 text-xs"
+            data-armor-key-replaced
+          >
+            {t(
+              "armor.keyReplaced@@Only one piece of Key Gear can be worn: {{name}} was taken off.",
+              { name: keyReplacedName },
+            )}
+          </p>
+        )}
         {c && s && part && (
           <div class="bg-background/60 flex flex-col rounded-md border">
             {/* selected part */}
@@ -575,7 +634,9 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                   </span>
                   <span class="text-muted-foreground text-xs">
                     {activeSlotName} ·{" "}
-                    {part.setName || t("armor.noSet@@No set")}
+                    {part.key
+                      ? t("armor.keyGear@@Key Gear")
+                      : part.setName || t("armor.noSet@@No set")}
                   </span>
                 </div>
               </div>
@@ -1059,6 +1120,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                       slot.tier = x.tier;
                       slot.star = x.star;
                       void setHide(x.hide ?? null);
+                      void keepOneKey();
                       picking.value = false;
                     }}
                   >
@@ -1102,6 +1164,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                     )}
                     onClick$={() => {
                       build.armor.slots[active.value].id = x.id;
+                      void keepOneKey();
                       picking.value = false;
                     }}
                   >
@@ -1121,7 +1184,14 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                         {x.name}
                       </span>
                       <span class="text-muted-foreground truncate text-xs">
-                        {x.setName || t("armor.noSet@@No set")}
+                        {x.key
+                          ? keyOtherName && x.slot !== keyOtherSlot
+                            ? t(
+                                "armor.keyReplaces@@Key Gear · replaces {{name}}",
+                                { name: keyOtherName },
+                              )
+                            : t("armor.keyGear@@Key Gear")
+                          : x.setName || t("armor.noSet@@No set")}
                       </span>
                     </span>
                   </button>

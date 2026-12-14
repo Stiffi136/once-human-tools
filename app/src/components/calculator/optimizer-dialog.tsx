@@ -50,6 +50,7 @@ import {
 } from "../../lib/optimizer";
 import type { SourceSplit } from "../../lib/simulation";
 import { Dialog } from "../common/dialog";
+import { Hint } from "../common/hint";
 import { ITEM_QUALITY, MOD_QUALITY, qualityOf } from "../common/quality";
 import { DATA_REF_CLASS } from "../common/semantic-colors";
 import { Button, Switch } from "../ui";
@@ -58,6 +59,8 @@ import type { EffectiveValues } from "./build-calc";
 import { fieldClass } from "./effect-controls";
 import type { ModContext } from "./mod-view";
 import { OptPool, poolSize } from "./opt-client";
+import { SCENARIO_SECTION_ID } from "./scenario-panel";
+import { scenarioOf } from "../../lib/scenario";
 import type { OptDetail, OptSpaceInfo } from "./optimizer-engine";
 
 /** localStorage key of the optimizer's settings. */
@@ -625,6 +628,12 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
   const prepOn = settings.prep;
   const cradleOn = settings.cradle;
   const assumptionsOn = settings.assumptions;
+  const sc = scenarioOf(props.build.scenario);
+  const scenarioHp = fn(sc.playerHp, { maximumFractionDigits: 1 });
+  const scenarioAir = fn(sc.airborne * 100, { maximumFractionDigits: 1 });
+  const scenarioHeight = fn(sc.height, { maximumFractionDigits: 1 });
+  const scenarioBehind = fn(sc.behind * 100, { maximumFractionDigits: 1 });
+  const scenarioShield = fn(sc.shield, { maximumFractionDigits: 1 });
   const shinyOn = settings.caps.shiny;
 
   return (
@@ -639,6 +648,49 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
     >
       {props.show.value && (
         <div class="flex flex-col gap-4" data-optimizer>
+          {/* ---- the combat scenario: the results use only effects that it allows */}
+          <div
+            class="bg-muted/40 flex items-center gap-3 rounded-md border px-3 py-2 text-xs"
+            data-opt-scenario
+          >
+            <span class="font-semibold">
+              {t("opt.scenario@@Combat scenario")}
+            </span>
+            <span class="text-muted-foreground tabular-nums">
+              {t(
+                "opt.scenarioLine2@@HP {{hp}} % · shield {{shield}} % · in the air {{air}} % · {{height}} m above the target · from behind {{behind}} %",
+                {
+                  hp: scenarioHp,
+                  shield: scenarioShield,
+                  air: scenarioAir,
+                  height: scenarioHeight,
+                  behind: scenarioBehind,
+                },
+              )}
+            </span>
+            <Hint
+              text={t(
+                "opt.scenarioHint2@@The results count every effect that depends on your HP, your shield, the time in the air, the height or the hits from behind with this scenario only: no result mixes effects for low and full HP. The rules of the game hold too: one mod and one armor part per slot (a core effect exists for one slot only), at most one piece of Key Gear, your set rule.",
+              )}
+            />
+            <button
+              type="button"
+              class="text-primary ml-auto font-medium hover:underline"
+              data-opt-scenario-edit
+              onClick$={() => {
+                props.show.value = false;
+                setTimeout(
+                  () =>
+                    document
+                      .getElementById(SCENARIO_SECTION_ID)
+                      ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                  80,
+                );
+              }}
+            >
+              {t("opt.scenarioEdit@@Edit scenario")}
+            </button>
+          </div>
           {/* ---- settings */}
           <div class="grid grid-cols-3 gap-4 rounded-md border p-3">
             <div class="flex flex-col gap-3">
@@ -728,7 +780,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   {t("opt.assumptions@@Count assumptions")}
                   <span class="text-muted-foreground block text-[11px] leading-snug text-pretty">
                     {t(
-                      "opt.assumptionsHint@@Off: only what the simulation decides counts. On: assumptions (airborne, HP thresholds, kills …) count with their uptime; a result whose lead depends on them is marked.",
+                      "opt.assumptionsHint2@@Off: only what the simulation and the combat scenario decide counts. On: assumptions (kills, stamina, shields …) count with their uptime; a result whose lead depends on them is marked.",
                     )}
                   </span>
                 </span>

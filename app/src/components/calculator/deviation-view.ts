@@ -4,6 +4,7 @@
  * the player, changes of the target's numbers, and the deviation's own hits. The deviation state
  * is in lib/builds.ts. No Qwik code here, so the logic can be tested.
  */
+import type { Scenario } from "../../lib/scenario";
 import {
   defaultSetting,
   effectValue,
@@ -362,10 +363,11 @@ export const SKILL_SOURCE = `${DEVIATION_SOURCE}:skill`;
 export function deviationView(
   ctx: DeviationContext,
   state: DeviationState,
+  scenario: Scenario | null = null,
 ): DeviationView | null {
   const d = state.id ? ctx.data.byId.get(state.id) : undefined;
   if (!d) return null;
-  const calc = deviationBonuses(ctx.data, state);
+  const calc = deviationBonuses(ctx.data, state, scenario);
   const withName = (e: DeviationEffectInstance): DeviationEffectView => ({
     ...e,
     setting: { ...e.setting },
@@ -469,12 +471,13 @@ export function deviationView(
 export function computeDeviation(
   ctx: DeviationContext,
   state: DeviationState | undefined,
+  scenario: Scenario | null = null,
 ): { view: DeviationView | null; result: DeviationResult } {
   if (!state || !deviationOn(state))
     return { view: null, result: emptyDeviationResult() };
-  const view = deviationView(ctx, state);
+  const view = deviationView(ctx, state, scenario);
   if (!view) return { view: null, result: emptyDeviationResult() };
-  const calc = deviationBonuses(ctx.data, state);
+  const calc = deviationBonuses(ctx.data, state, scenario);
   const bonuses = [...calc.bonuses];
   const sources = new Set([SKILL_SOURCE, ...view.traits.map((t) => t.source)]);
   for (const key in state.custom) {

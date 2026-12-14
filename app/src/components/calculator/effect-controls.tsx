@@ -8,6 +8,7 @@ import { cn } from "@qwik-ui/utils";
 import {
   LuActivity,
   LuCheck,
+  LuCompass,
   LuPenLine,
   LuPlus,
   LuType,
@@ -88,6 +89,8 @@ export interface EffectRowProps {
   mode?: EffectMode;
   /** Simulated: the activity of the last run ("Ø 3.2 stacks · 78 % active"). */
   simText?: string;
+  /** The combat scenario decides the stacks (Crescent: the shield): no stacks control. */
+  fixedStacks?: boolean;
   onChange$: QRL<(next: EffectSetting) => void>;
 }
 
@@ -101,13 +104,15 @@ export const EffectRow = component$<EffectRowProps>(
     conditional,
     mode,
     simText,
+    fixedStacks,
     onChange$,
   }) => {
     const t = inlineTranslate();
     const uptime = Math.round(setting.uptime * 100);
     const simulated = mode === "simulated";
-    const showStacks = !simulated && maxStacks > 1;
-    const showUptime = !simulated && conditional;
+    const scenario = mode === "scenario";
+    const showStacks = !simulated && !fixedStacks && maxStacks > 1;
+    const showUptime = !simulated && !scenario && conditional;
     return (
       <li class="flex flex-wrap items-center gap-x-4 gap-y-1 py-1">
         <label class="flex min-w-0 flex-1 basis-64 cursor-pointer items-center gap-2.5">
@@ -156,13 +161,30 @@ export const EffectRow = component$<EffectRowProps>(
             </span>
           </span>
         )}
+        {setting.on && scenario && (
+          <span
+            class="text-muted-foreground flex items-center gap-2 text-xs"
+            title={t(
+              "calc.effect.scenarioHint2@@The combat scenario decides this effect (your HP and shield, time in the air, height, hits from behind): it counts on, off, with the share or with the stacks of the scenario. There is no uptime to set; change the scenario instead.",
+            )}
+            data-effect-mode="scenario"
+          >
+            <span class="inline-flex h-5 items-center gap-1 rounded-full bg-indigo-500/10 px-2 text-[11px] font-medium whitespace-nowrap text-indigo-300">
+              <LuCompass class="size-3" />
+              {t("calc.effect.scenario@@Scenario")}
+            </span>
+            <span class={cn("text-foreground tabular-nums", STALE_DIM)}>
+              {simText}
+            </span>
+          </span>
+        )}
         {setting.on && (showStacks || showUptime) && (
           <div class="text-muted-foreground flex items-center gap-4 text-xs">
             {mode === "assumed" && (
               <span
                 class="inline-flex h-5 items-center rounded-full border border-dashed border-zinc-600 px-2 text-[11px] whitespace-nowrap"
                 title={t(
-                  "calc.effect.assumedHint@@The simulation cannot tell when this effect is active (for example airborne, an HP threshold or a kill). It counts the effect with your stacks for this share of the time.",
+                  "calc.effect.assumedHint2@@The simulation cannot tell when this effect is active (for example a kill or stamina). It counts the effect with your stacks for this share of the time; a condition of the combat scenario (HP, airborne) multiplies it.",
                 )}
               >
                 {t("calc.effect.assumed@@Assumption")}

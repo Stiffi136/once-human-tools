@@ -4,16 +4,15 @@
  */
 import { inlineTranslate } from "qwik-speak";
 import { MELEE_WEAPON, type Condition } from "../../lib/buff-effects";
+import { AIR_STATES } from "../../lib/scenario";
 
 /** Label of one condition. */
 export type ConditionLabel = (c: Condition) => string;
 
-/**
- * States of the character in the trees (StateAction of dcs_extend/const/state_const):
- * 2 jump, 29 fly, 40 fall, 83 glide, 95 updraft, 110/111 (with the other air states in the
- * airborne checks) = airborne.
- */
-const AIR_STATES = new Set([2, 29, 40, 83, 95, 110, 111]);
+/** Signs of the OpType of a threshold (GE, LE, GREATER, LESS, EQUAL, NE). */
+export const OP_SIGNS = ["≥", "≤", ">", "<", "=", "≠"];
+export const opSign = (op: number | undefined): string =>
+  OP_SIGNS[op ?? -1] ?? "?";
 
 /**
  * Label of a character state (enter_state_checker / state_checker), null for one without a
@@ -81,10 +80,29 @@ export function conditionLabeler(): ConditionLabel {
         return t("armor.cond.reload@@after reload");
       case "magazine":
         return t("armor.cond.magazine@@magazine ammo");
-      case "hp":
-        return t("armor.cond.hp@@HP threshold");
+      case "hp": {
+        if (c.op === undefined || c.value === undefined)
+          return t("armor.cond.hp@@HP threshold");
+        const op = opSign(c.op);
+        return c.abs
+          ? t("armor.cond.hpAbs@@HP {{op}} {{n}}", { op: op, n: n })
+          : t("armor.cond.hpOp@@HP {{op}} {{n}} %", { op: op, n: n });
+      }
+      case "targetHp": {
+        const op = opSign(c.op);
+        return t("armor.cond.targetHp@@target HP {{op}} {{n}} %", {
+          op: op,
+          n: n,
+        });
+      }
       case "hpLow":
-        return t("armor.cond.hpLow@@lower HP");
+        return c.step !== undefined
+          ? t("armor.cond.hpLost@@per {{n}} % HP lost", { n: n })
+          : t("armor.cond.hpLow@@lower HP");
+      case "height":
+        return t("armor.cond.height@@higher than the target, up to {{n}} m", {
+          n: n,
+        });
       case "combat":
         return t("armor.cond.combat@@combat state");
       case "state":
