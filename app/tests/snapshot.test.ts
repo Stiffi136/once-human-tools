@@ -231,11 +231,20 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
     expect(m.game.fingerprint.split("|")[0]).toBe(
       built.meta.fingerprint.split("|")[0],
     );
-    expect(m.game.fingerprint).toMatch(/\|icons:0:[0-9a-f]{16}$/);
+    // the icon count follows what the folder offers (none, an icon package or resource archives)
+    expect(m.game.fingerprint).toMatch(
+      new RegExp(`\\|icons:${m.counts.icons}:[0-9a-f]{16}$`),
+    );
+    expect(m.counts.icons).toBeGreaterThanOrEqual(0);
     expect(Number.isNaN(Date.parse(m.createdAt))).toBe(false);
     expect(m.langs).toEqual(["en", "de"]);
     let total = 0;
-    for (const f of [m.index, m.sources, ...m.packs]) {
+    for (const f of [
+      m.index,
+      m.sources,
+      ...m.packs,
+      ...(m.icons ? [m.icons.index] : []),
+    ]) {
       const bytes = fs.readFileSync(path.join(out, f.file));
       expect(bytes.length).toBe(f.bytes);
       expect(crypto.createHash("sha256").update(bytes).digest("hex")).toBe(
@@ -245,9 +254,10 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
       expect((await gunzip(new Uint8Array(bytes))).length).toBe(f.rawBytes);
       total += f.bytes;
     }
+    total += m.icons?.bytes ?? 0; // the icon files (PNG) are counted by the manifest
     expect(m.bytes).toBe(total);
     // far smaller than the extraction (about 160 MB): only what the app reads
-    expect(m.bytes).toBeLessThan(25e6);
+    expect(m.bytes - (m.icons?.bytes ?? 0)).toBeLessThan(25e6);
     expect(m.packs.map((p: { name: string }) => p.name)).toEqual(
       expect.arrayContaining([
         "data",
@@ -258,7 +268,9 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
         "texts-de",
       ]),
     );
-    expect(snapshotFiles(out)?.files).toHaveLength(m.packs.length + 3);
+    expect(snapshotFiles(out)?.files).toHaveLength(
+      m.packs.length + 3 + (m.icons ? m.icons.files + 1 : 0),
+    );
   });
 
   it("gives the same values as the extraction (roundtrip with the browser's reader)", async () => {
