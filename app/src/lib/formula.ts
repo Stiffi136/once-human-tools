@@ -230,6 +230,107 @@ export function evaluate(g: FormulaGraph, leaves: Leaves, overrides: Leaves = {}
   return v;
 }
 
+/**
+ * The hit of a graph as evaluate() with the override is_crit, compiled once: only the nodes that
+ * final_attack, final_crit_rate and use_crit need, the operator lists as postfix programs (the same
+ * operations in the same order as binopList), one array for the values. The simulation runs it for
+ * every change of the values of a fight: the plain evaluate() was most of its time.
+ */
+export function compileHits(g: FormulaGraph): (leaves: Leaves, crit: number) => FormulaHit {
+  const t = g.targets;
+  const critId = g.names.is_crit ?? -1;
+  const n = g.exprs.length;
+  const need = new Uint8Array(n);
+  const todo = [t.final_attack, t.final_crit_rate, t.use_crit].filter((x) => x !== undefined);
+  while (todo.length) {
+    const i = todo.pop()!;
+    if (need[i]) continue;
+    need[i] = 1;
+    if (i === critId) continue;
+    const e = g.exprs[i];
+    if (e.t === "name") todo.push(e.src);
+    else if (e.t === "op" || e.t === "fn") todo.push(...e.args);
+  }
+  const opList = Object.keys(BINOPS);
+  const opFns = opList.map((k) => BINOPS[k].f);
+  type Step =
+    | { i: number; k: 0; v: number }
+    | { i: number; k: 1; name: string; init: number }
+    | { i: number; k: 2; src: number }
+    | { i: number; k: 3; prog: Int32Array }
+    | { i: number; k: 4; fn: (a: number[]) => number; args: number[] }
+    | { i: number; k: 5 };
+  const steps: Step[] = [];
+  let depth = 1;
+  for (let i = 0; i < n; i++) {
+    if (!need[i]) continue;
+    if (i === critId) {
+      steps.push({ i, k: 5 });
+      continue;
+    }
+    const e = g.exprs[i];
+    if (e.t === "num") steps.push({ i, k: 0, v: e.v });
+    else if (e.t === "leaf") steps.push({ i, k: 1, name: e.name, init: e.init });
+    else if (e.t === "name") steps.push({ i, k: 2, src: e.src });
+    else if (e.t === "fn") steps.push({ i, k: 4, fn: FUNCTIONS[e.fn], args: e.args });
+    else {
+      // postfix: an operand is its id (>= 0), an operator -1 - its index in opList
+      const prog: number[] = [e.args[0]];
+      const stack: string[] = [];
+      for (let k = 0; k < e.ops.length; k++) {
+        const p = BINOPS[e.ops[k]].prec;
+        while (stack.length && BINOPS[stack[stack.length - 1]].prec >= p) prog.push(-1 - opList.indexOf(stack.pop()!));
+        stack.push(e.ops[k]);
+        prog.push(e.args[k + 1]);
+      }
+      while (stack.length) prog.push(-1 - opList.indexOf(stack.pop()!));
+      depth = Math.max(depth, e.args.length);
+      steps.push({ i, k: 3, prog: Int32Array.from(prog) });
+    }
+  }
+  const v = new Float64Array(n);
+  const st = new Float64Array(depth + 1);
+  return (leaves, crit) => {
+    for (let s = 0; s < steps.length; s++) {
+      const x = steps[s];
+      switch (x.k) {
+        case 0:
+          v[x.i] = x.v;
+          break;
+        case 1: {
+          const l = leaves[x.name];
+          v[x.i] = l === undefined ? x.init : l;
+          break;
+        }
+        case 2:
+          v[x.i] = v[x.src];
+          break;
+        case 3: {
+          let sp = 0;
+          const p = x.prog;
+          for (let k = 0; k < p.length; k++) {
+            const c = p[k];
+            if (c >= 0) st[sp++] = v[c];
+            else {
+              const b = st[--sp];
+              st[sp - 1] = opFns[-1 - c](st[sp - 1], b);
+            }
+          }
+          v[x.i] = st[0];
+          break;
+        }
+        case 4:
+          v[x.i] = x.fn(x.args.map((a) => v[a]));
+          break;
+        case 5:
+          v[x.i] = crit;
+          break;
+      }
+    }
+    return { damage: v[t.final_attack], critRate: v[t.final_crit_rate], canCrit: v[t.use_crit] > 0 };
+  };
+}
+
 /** Value of a named node (target, leaf or named intermediate) after evaluate(). */
 export function valueOf(g: FormulaGraph, values: Float64Array, name: string): number | undefined {
   const id = g.targets[name] ?? g.names[name];
@@ -323,15 +424,7 @@ export function damageFormula(g?: FormulaGraph | null): DamageFormula {
   if (!f) {
     if (missingLeaves(g).length) f = BUILTIN;
     else {
-      const t = g.targets;
-      f = {
-        source: "game",
-        version: g.version,
-        hit: (leaves, crit) => {
-          const v = evaluate(g, leaves, { is_crit: crit });
-          return { damage: v[t.final_attack], critRate: v[t.final_crit_rate], canCrit: v[t.use_crit] > 0 };
-        },
-      };
+      f = { source: "game", version: g.version, hit: compileHits(g) };
     }
     compiled.set(g, f);
   }
