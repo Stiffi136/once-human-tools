@@ -1974,6 +1974,9 @@ traits Shield Charge, Chrono Shield …, food) do not change the value: the user
 build keeps. A check of the target's shield (Shield Breaker: `field_type_1` of the hit target) is the
 condition `targetShield` and stays an assumption.
 
+In the list "Effects in the simulation" a buff whose conditional effects the scenario decides is
+"Set by the scenario" (instead of "Average").
+
 **Limits** (documented in the UI): the player's HP and shield are fixed. The simulation follows no healing, no HP
 costs (e.g. Blood Frenzy, HP loss of effects) and no damage taken: an effect that changes the HP does
 not change the scenario. "When HP changes" events (`NodeAttrChangeTask` on hp: Against All Odds,
@@ -2309,7 +2312,11 @@ workers use about 400 MB each in Chrome (6 workers: about 2.5 GB more).
   strong as 2 pieces next to another can be missed.
 - The result is as good as the simulation: effects it cannot decide stay assumptions.
 - The scenario is not optimized: the optimizer finds the best build for the scenario of the build (to
-  compare scenarios, run it once per scenario). Shields, enemies nearby and the distance are not in the
+  compare scenarios, run it once per scenario). The distance is no value of the scenario yet: the Wild sub-attributes
+  are a static +12 % Weapon DMG (+30 % Crit DMG) and an assumption of −8 % (−20 %) "at 15 m"
+  (`NodeDistanceDamage` with a negative `increase`); with "Count assumptions" off the minus falls out,
+  so the optimizer rates Wild as at 5 m or closer (an older behaviour; seen in the browser check:
+  14,725 DPS in the calculator, 15,953 in the optimizer for the same build). Shields, enemies nearby and the distance are not in the
   scenario yet: their effects stay assumptions.
 
 ## Next steps
