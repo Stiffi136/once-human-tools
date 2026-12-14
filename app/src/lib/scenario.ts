@@ -1,7 +1,7 @@
 /**
  * The combat scenario of a build: one value per quantity that effects of the game depend on and
  * that the simulation cannot know by itself (the player's HP and shield, time in the air, the height
- * above the target, hits from behind). The calculator and the build optimizer use the
+ * above the target, hits from behind, the distance to the target). The calculator and the build optimizer use the
  * same scenario, so an effect for "HP below 30 %" and one for "HP above 90 %" never count at the
  * same time. See docs/research.md, "Combat scenario".
  *
@@ -13,6 +13,7 @@
  * No framework code here.
  */
 import type { AttrEffect, Condition, EffectSetting } from "./buff-effects";
+import type { Falloff } from "./weapons";
 
 /** The scenario as numbers. */
 export interface Scenario {
@@ -26,7 +27,20 @@ export interface Scenario {
   behind: number;
   /** The player's shield in % of the max HP, the same for the whole fight (0: no shield). */
   shield: number;
+  /**
+   * Distance to the target in m, the same for the whole fight: the falloff of the guns, the
+   * distance effects (Wild, Distant Strike), "enemies within n m" (the target is the enemy).
+   */
+  distance: number;
 }
+
+/**
+ * Distance when the build sets none and no gun has falloff data (a melee build): a value inside
+ * every full-damage range of the data (the shortest is 7 m, shotguns), so no falloff counts.
+ */
+export const FALLBACK_DISTANCE = 7;
+/** Highest distance that the scenario takes (beyond the minimum-damage range of every gun). */
+export const MAX_DISTANCE = 150;
 
 /**
  * The default: what the simulation assumed before the scenario existed (full HP, on the ground, the
@@ -38,6 +52,7 @@ export const DEFAULT_SCENARIO: Scenario = {
   height: 0,
   behind: 0,
   shield: 0,
+  distance: FALLBACK_DISTANCE,
 };
 
 /** The inputs of the scenario (strings as typed, like the other inputs of a build). */
@@ -52,9 +67,11 @@ export interface ScenarioState {
   behind: string;
   /** Shield in % of the max HP. */
   shield: string;
+  /** Distance to the target in m; empty: automatic (see autoDistance). */
+  distance: string;
 }
 
-export const SCENARIO_FIELDS: (keyof ScenarioState)[] = ["playerHp", "airborne", "height", "behind", "shield"];
+export const SCENARIO_FIELDS: (keyof ScenarioState)[] = ["playerHp", "airborne", "height", "behind", "shield", "distance"];
 
 export const DEFAULT_SCENARIO_STATE: ScenarioState = {
   playerHp: "100",
@@ -62,15 +79,22 @@ export const DEFAULT_SCENARIO_STATE: ScenarioState = {
   height: "0",
   behind: "0",
   shield: "0",
+  distance: "",
 };
 
 export const defaultScenarioState = (): ScenarioState => ({ ...DEFAULT_SCENARIO_STATE });
 
 const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 
-/** Restore the scenario (missing in builds of older versions: the default). */
-export function restoreScenarioState(raw: unknown): ScenarioState {
+/**
+ * Restore the scenario (missing in builds of older versions: the default). `legacyDistance`: the
+ * distance of the falloff that older builds kept among the bonuses (`bonuses.distance`); it is the
+ * scenario's distance when the scenario has none.
+ */
+export function restoreScenarioState(raw: unknown, legacyDistance?: unknown): ScenarioState {
   const out = defaultScenarioState();
+  const old = typeof legacyDistance === "number" && Number.isFinite(legacyDistance) ? String(legacyDistance) : legacyDistance;
+  if (typeof old === "string") out.distance = old.trim();
   if (!isObject(raw)) return out;
   for (const k of SCENARIO_FIELDS) {
     const v = raw[k];
@@ -80,6 +104,18 @@ export function restoreScenarioState(raw: unknown): ScenarioState {
   return out;
 }
 
+/**
+ * The automatic distance (the scenario's distance is empty): the farthest distance at which every
+ * gun of the build deals full damage (the shortest `fullRange` of their falloff, after the
+ * calibration). Older builds without a distance had no falloff: at this distance they keep it, and
+ * the distance effects get a distance that fits the weapon (sniper 55 m, rifle 25 m, shotgun 7 m).
+ */
+export function autoDistance(falloffs: readonly (Falloff | null | undefined)[]): number {
+  let d = Infinity;
+  for (const f of falloffs) if (f && Number.isFinite(f.fullRange) && f.fullRange > 0) d = Math.min(d, f.fullRange);
+  return Number.isFinite(d) ? Math.min(d, MAX_DISTANCE) : FALLBACK_DISTANCE;
+}
+
 /** Highest height that counts (char_property_data max_val of max_dam_add_height). */
 export const MAX_HEIGHT = 30;
 /** Highest shield in % of the max HP that the scenario takes. */
@@ -87,9 +123,13 @@ export const MAX_SHIELD = 200;
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
-/** The numbers of the inputs (empty or broken fields: the default). */
-export function scenarioOf(s: ScenarioState | undefined | null): Scenario {
-  if (!s) return { ...DEFAULT_SCENARIO };
+/**
+ * The numbers of the inputs (empty or broken fields: the default). `auto`: the distance for an
+ * empty distance field (autoDistance of the build's guns; FALLBACK_DISTANCE without them).
+ */
+export function scenarioOf(s: ScenarioState | undefined | null, auto: number = FALLBACK_DISTANCE): Scenario {
+  const autoDist = clamp(Number.isFinite(auto) ? auto : FALLBACK_DISTANCE, 0, MAX_DISTANCE);
+  if (!s) return { ...DEFAULT_SCENARIO, distance: autoDist };
   const n = (x: string | undefined, d: number) => {
     const v = Number.parseFloat(String(x ?? "").replace(",", "."));
     return String(x ?? "").trim() && Number.isFinite(v) ? v : d;
@@ -100,7 +140,14 @@ export function scenarioOf(s: ScenarioState | undefined | null): Scenario {
     height: clamp(n(s.height, 0), 0, MAX_HEIGHT),
     behind: clamp(n(s.behind, 0) / 100, 0, 1),
     shield: clamp(n(s.shield, 0), 0, MAX_SHIELD),
+    distance: clamp(n(s.distance, autoDist), 0, MAX_DISTANCE),
   };
+}
+
+/** Is the distance automatic (the field is empty or broken)? */
+export function isAutoDistance(s: ScenarioState | undefined | null): boolean {
+  const x = String(s?.distance ?? "").trim();
+  return !x || !Number.isFinite(Number.parseFloat(x.replace(",", ".")));
 }
 
 /**
@@ -138,7 +185,7 @@ export function compareOp(op: number, a: number, b: number): boolean {
  * with "an enemy above 50 % HP", changes a blackboard value of the Bounce tree, which the
  * calculator cannot read); "targetHp" conditions stay assumptions.
  */
-export type ScenarioAxis = "playerHp" | "airborne" | "height" | "behind" | "shield";
+export type ScenarioAxis = "playerHp" | "airborne" | "height" | "behind" | "shield" | "distance";
 
 export function scenarioAxis(c: Condition): ScenarioAxis | null {
   switch (c.id) {
@@ -156,9 +203,64 @@ export function scenarioAxis(c: Condition): ScenarioAxis | null {
       return c.op !== undefined && c.value !== undefined ? "shield" : null;
     case "shieldStacks":
       return c.value ? "shield" : null;
+    case "distance":
+      return c.value !== undefined ? "distance" : null;
+    case "nearby":
+      // enemy units around the player (camp_type 8): the target is one; other units (sentries,
+      // any unit with a filter: Snow Panther, Burning Wrath, Fire Rune Boots) stay assumptions
+      return c.value !== undefined && c.value > 0 && c.camp === ENEMY_CAMP ? "distance" : null;
     default:
       return null;
   }
+}
+
+/**
+ * The value of a distance effect (NodeDistanceDamage) at a distance, as a share of its value at
+ * `max_distance` (the effect's value): `base` + `step` per whole `interval` m beyond `from`, up to
+ * `value` (max_distance); 0 while the threshold `op` of `from` does not hold (Wild: beyond 5 m
+ * −0.8 % per metre, at most at 15 m; Distant Strike: from 20 m +20 % and +1 % per metre up to 40 m).
+ * Whole steps: an assumption (the game's rounding is not known).
+ */
+export function distanceShare(c: Condition, d: number): number {
+  const from = c.from ?? 0;
+  const to = c.value ?? from;
+  const interval = c.interval && c.interval > 0 ? c.interval : 0;
+  const base = c.base ?? 0;
+  const step = c.step ?? 0;
+  const at = (x: number) => {
+    if (c.op !== undefined && !compareOp(c.op, x, from)) return 0;
+    const steps = interval ? Math.floor((Math.min(x, to) - from) / interval + 1e-9) : 0;
+    return base + step * Math.max(0, steps);
+  };
+  const full = at(Math.max(to, from));
+  if (Math.abs(full) < 1e-12) return 0;
+  return clamp(at(d) / full, 0, 1);
+}
+
+/** camp_type of NodeGetAoiEntity for enemy units. */
+export const ENEMY_CAMP = 8;
+
+/** What a check of "enemies within n m" asks: at least one ("any"), none ("none"), or null (a count). */
+export function nearbyKind(c: Condition): "any" | "none" | null {
+  if (c.op === undefined || c.count === undefined) return null;
+  const at = (n: number) => compareOp(c.op!, n, c.count!) !== !!c.negate;
+  if (at(1) && !at(0)) return "any";
+  if (at(0) && !at(1)) return "none";
+  return null;
+}
+
+/**
+ * "Enemies within n m" (NodeGetAoiEntity) in the scenario: the target is the one enemy of the
+ * fight, so the count is 1 when the distance is at most n m, else 0. A check of the count (count op
+ * `count`, on the "False" branch negated: Secluded Strike "no enemy within 7 m") is decided by it;
+ * a count used as stacks or as a list (Burning Wrath: per enemy with Burn) stays an assumption,
+ * but cannot hold beyond n m.
+ */
+export function nearbyRule(c: Condition, d: number): { share: number; decided: boolean } {
+  const n = d <= (c.value ?? 0) + 1e-9 ? 1 : 0;
+  if (c.op === undefined || c.count === undefined) return { share: n, decided: false };
+  const holds = compareOp(c.op, n, c.count) !== !!c.negate;
+  return { share: holds ? 1 : 0, decided: true };
 }
 
 /**
@@ -201,6 +303,9 @@ export function conditionRule(
     }
     case "behind":
       return { share: sc.behind, decided: true };
+    case "distance":
+      if (c.id === "nearby") return nearbyRule(c, sc.distance);
+      return { share: distanceShare(c, sc.distance), decided: true };
     default:
       return null;
   }

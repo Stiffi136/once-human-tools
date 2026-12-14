@@ -67,6 +67,7 @@ import {
 } from "./deviation-view";
 import {
   computeBuild,
+  resolveDistance,
   traitViewOf,
   typedNumber,
   type BuildEval,
@@ -992,7 +993,7 @@ export async function simPlan(
     watch,
     ...(staticCaps.length ? { limits: staticCaps } : {}),
     ...(devResult?.skills.length ? { skills: devResult.skills } : {}),
-    scenario: { playerHp: sc.playerHp },
+    scenario: { playerHp: sc.playerHp, distance: sc.distance },
   };
   const boundRoots = candidates
     .filter((x) => x.bound && roots.includes(x.root))
@@ -1603,9 +1604,11 @@ export async function simulateView(
 /** The simulation of a stored build (null without a weapon or without keyword data). */
 export async function simOfBuild(
   g: GameContext,
-  b: BuildData,
+  build: BuildData,
   run: SimRunner = runAtOnce,
 ): Promise<SimView | null> {
+  // the scenario's distance (an empty one: the automatic distance of the guns)
+  const b = resolveDistance(g, build);
   const w0 = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
   if (!w0 || !g.keywords) return null;
   // the calibration of each gun counts only for it (lib/calibration.ts)

@@ -61,8 +61,15 @@ import {
   type DeviationResult,
 } from "./deviation-view";
 import { slotBonuses, slotCaps, slotView, type ModContext } from "./mod-view";
-import { scenarioOf } from "../../lib/scenario";
+import {
+  autoDistance,
+  isAutoDistance,
+  scenarioOf,
+  type Scenario,
+  type ScenarioState,
+} from "../../lib/scenario";
 import { calibBonusesOf, calibratedWeapon } from "../../lib/calibration";
+import type { CalibrationData } from "../../lib/calibration";
 import { calibName, type CalibContext } from "./calibration-view";
 import { computeFood, foodNames, foodOn, type FoodContext } from "./food-view";
 import { EMPTY_RICH, richLookup, richView, type RichView } from "./rich-view";
@@ -227,7 +234,16 @@ export interface BuildNumbers {
  */
 export function computeBuild(
   w: Weapon,
-  b: { tier: number; star: number; bonuses: Bonuses; target?: TargetState },
+  b: {
+    tier: number;
+    star: number;
+    bonuses: Bonuses;
+    target?: TargetState;
+    /** The scenario: its distance decides the falloff (an empty distance: `distance`). */
+    scenario?: ScenarioState;
+    /** Distance to the target in m (the scenario's, resolved; missing: from `scenario`). */
+    distance?: number;
+  },
   tv: TraitView | null,
   bonusValues: BucketValue[],
   armor: ArmorResult,
@@ -241,9 +257,8 @@ export function computeBuild(
     w.tiers.find((x) => x.tier === b.tier) ?? w.tiers[w.tiers.length - 1];
   const starRow = w.stars.find((x) => x.star === b.star) ?? w.stars[0];
   const attack = tierRow.attack * starRow.attackRatio;
-  const distance = bonuses.distance.trim()
-    ? Number.parseFloat(bonuses.distance.replace(",", "."))
-    : undefined;
+  // the scenario's distance to the target (see lib/scenario.ts; resolveDistance fills an empty one)
+  const distance = b.distance ?? scenarioOf(b.scenario).distance;
   // mods, armor and the weapon's own trait: one sum (DMG vs enemy class and species: only
   // what fits the target)
   const target = targetWith(targetSpecOf(b.target), deviation?.target);
@@ -417,11 +432,60 @@ export interface BuildEval {
   foodOff?: boolean;
 }
 
+/**
+ * The automatic distance of a build (its scenario's distance is empty): the farthest distance at
+ * which the main weapon and the secondary weapon in use deal full damage, after their calibration
+ * (lib/scenario.ts autoDistance).
+ */
+export function buildAutoDistance(
+  g: {
+    weapons: Map<string, Weapon>;
+    calibration?: { data: CalibrationData } | null;
+  },
+  b: Pick<BuildData, "weaponId" | "calib" | "loadout">,
+): number {
+  const calib = g.calibration?.data;
+  const guns: Weapon["falloff"][] = [];
+  const w0 = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
+  if (w0) guns.push(calibratedWeapon(w0, calib, b.calib).falloff);
+  const s = b.loadout?.secondary;
+  const s0 = s?.use && s.weaponId ? g.weapons.get(s.weaponId) : undefined;
+  if (s && s0) guns.push(calibratedWeapon(s0, calib, s.calib).falloff);
+  return autoDistance(guns);
+}
+
+/** The build with the distance of its scenario set (an empty one: the automatic distance). */
+export function resolveDistance<B extends BuildData>(
+  g: {
+    weapons: Map<string, Weapon>;
+    calibration?: { data: CalibrationData } | null;
+  },
+  b: B,
+): B {
+  if (!isAutoDistance(b.scenario)) return b;
+  return {
+    ...b,
+    scenario: { ...b.scenario, distance: String(buildAutoDistance(g, b)) },
+  };
+}
+
+/** The scenario of a build as numbers, with the automatic distance of its guns. */
+export function buildScenario(
+  g: {
+    weapons: Map<string, Weapon>;
+    calibration?: { data: CalibrationData } | null;
+  },
+  b: BuildData,
+): Scenario {
+  return scenarioOf(b.scenario, buildAutoDistance(g, b));
+}
+
 /** Everything of a stored build, from the game data. Null without a weapon (or an unknown one). */
 export async function evaluateBuild(
   g: GameContext,
-  b: BuildData,
+  build: BuildData,
 ): Promise<BuildEval | null> {
+  const b = resolveDistance(g, build);
   const w0 = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
   if (!w0) return null;
   const w = calibratedWeapon(w0, g.calibration?.data, b.calib);

@@ -158,9 +158,10 @@ export interface SimInput {
   skills?: SimSkill[];
   /**
    * The character of the combat scenario (see lib/scenario.ts): the player's HP in % for the HP
-   * checks of the trees (missing: full HP, as in older versions).
+   * checks of the trees (missing: full HP, as in older versions); the distance to the target in m
+   * for the distance checks of the trees (Precision Load; missing: such checks do not run).
    */
-  scenario?: { playerHp: number };
+  scenario?: { playerHp: number; distance?: number };
 }
 
 /**
@@ -892,6 +893,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
   let rt: TreeRuntime;
   const host: RuntimeHost = {
     ...(input.scenario ? { playerHp: input.scenario.playerHp } : {}),
+    ...(input.scenario?.distance !== undefined ? { distance: input.scenario.distance } : {}),
     now: () => now,
     chance: (stream, p) => streams.chance(stream, p),
     pick: (stream, w) => streams.pick(stream, w),

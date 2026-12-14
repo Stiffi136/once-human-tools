@@ -40,6 +40,7 @@ import type { Weapon } from "../../lib/weapons";
 import { computeArmor } from "./armor-view";
 import {
   computeBuild,
+  resolveDistance,
   traitViewOf,
   type EffectiveValues,
   type GameContext,
@@ -55,7 +56,7 @@ import {
   slotView,
   type SlotView,
 } from "./mod-view";
-import { scenarioOf } from "../../lib/scenario";
+import { scenarioOf, type ScenarioState } from "../../lib/scenario";
 import {
   loadoutPlan,
   runPlan,
@@ -193,6 +194,8 @@ export class OptEngine implements OptScorer {
   private inventory: InventoryItem[] = [];
   /** The same optimizer without the assumptions (details: does a lead depend on them?). */
   private off: Promise<OptEngine> | null = null;
+  /** The scenario of the build as given (results keep it; the ratings use the resolved distance). */
+  private scenarioState: ScenarioState | null = null;
   readonly settings: OptSettings;
 
   private constructor(
@@ -213,7 +216,9 @@ export class OptEngine implements OptScorer {
   ): Promise<OptEngine> {
     if (!g.keywords || !g.mods || !g.armor)
       throw new Error("the game data has no keywords, mods or armor");
-    const e = new OptEngine(g, base, settings);
+    // the scenario's distance for every rating (an empty one: the automatic distance of the guns)
+    const e = new OptEngine(g, resolveDistance(g, base), settings);
+    e.scenarioState = { ...base.scenario };
     e.inventory = inventory;
     await e.setup(inventory);
     return e;
@@ -831,9 +836,14 @@ export class OptEngine implements OptScorer {
     };
   }
 
-  /** The current build with the mods and armor parts of a genome (to take over, compare or save). */
+  /**
+   * The current build with the mods and armor parts of a genome (to take over, compare or save),
+   * with the scenario as given (an automatic distance stays automatic).
+   */
   cleanBuild(genome: Genome): BuildData {
-    return cloneBuild(this.buildOf(genome, "final", false));
+    const b = cloneBuild(this.buildOf(genome, "final", false));
+    if (this.scenarioState) b.scenario = { ...this.scenarioState };
+    return b;
   }
 }
 

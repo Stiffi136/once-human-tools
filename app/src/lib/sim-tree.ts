@@ -373,22 +373,33 @@ export const killOf = (heavy: boolean, damage = 0): AttackInfo => ({
 });
 
 /**
- * NodeCompareVector of a kill tree that compares the positions of the killer and the victim of
- * its NodeKillEvent (Ferocious Charge: "kill within 10 m"): both pins are NodeGetTargetPos of
- * the event's attacker or victim. Only such a comparison runs (the object lies at the player's
- * feet); other positions are not known.
+ * The event whose attacker and victim a NodeCompareVector compares: both pins are NodeGetTargetPos
+ * of the attacker or the victim of one kind of event (or the hit position of a hit). "kill": a
+ * NodeKillEvent (Ferocious Charge: "kill within 10 m"; the object of the melee kill cycle lies at
+ * the player's feet, KILL_DISTANCE); "hit": a NodeAttackEvent (Precision Load: "a weakspot of a
+ * target beyond 50 m"; the target is at the scenario's distance). Null: other positions, which the
+ * simulation does not know.
  */
-function killDistanceNode(tree: SimTree, n: SimNode): boolean {
-  const fromKill = (pin: string) => {
+function distanceNode(tree: SimTree, n: SimNode): "kill" | "hit" | null {
+  const kindOf = (pin: string): "kill" | "hit" | null => {
     const l = n.pins[pin];
-    if (!Array.isArray(l) || l.length < 2 || l[1] !== "utility") return false;
+    if (!Array.isArray(l) || l.length < 2) return null;
+    const event = (id: Value, field: Value): "kill" | "hit" | null => {
+      const t = tree.nodes[String(num(id))]?.type;
+      if (field !== "attacker" && field !== "victim" && field !== "hit_pos") return null;
+      if (t === "NodeKillEvent") return field === "hit_pos" ? null : "kill";
+      return t === "NodeAttackEvent" || t === "NodeAttackEventWithCount" ? "hit" : null;
+    };
+    if (l[1] === "trigger") return l.length >= 3 && l[2] === "hit_pos" ? event(l[0], "hit_pos") : null;
+    if (l[1] !== "utility") return null;
     const pos = tree.nodes[String(num(l[0]))];
-    if (pos?.type !== "NodeGetTargetPos") return false;
+    if (pos?.type !== "NodeGetTargetPos") return null;
     const t = pos.pins.target_id;
-    if (!Array.isArray(t) || t.length < 3 || t[1] !== "trigger") return false;
-    return tree.nodes[String(num(t[0]))]?.type === "NodeKillEvent" && (t[2] === "attacker" || t[2] === "victim");
+    if (!Array.isArray(t) || t.length < 3 || t[1] !== "trigger") return null;
+    return event(t[0], t[2]);
   };
-  return fromKill("data1") && fromKill("data2");
+  const a = kindOf("data1");
+  return a && a === kindOf("data2") ? a : null;
 }
 
 // ---------------------------------------------------------------- loading
@@ -604,8 +615,10 @@ export function analyzeBuff(
     const visitData = (id: number, depth: number) => {
       const n = tree.nodes[String(id)];
       if (!n || depth > 20) return;
-      const killDistance = n.type === "NodeCompareVector" && kills.length > 0 && killDistanceNode(tree, n);
-      if (!UTILITY.has(n.type) && !COSMETIC.has(n.type) && !TASK.has(n.type) && !killDistance)
+      // a distance of the player to the object of a kill or to the target of a hit (the scenario's)
+      const dist = n.type === "NodeCompareVector" ? distanceNode(tree, n) : null;
+      const knownDistance = dist === "hit" || (dist === "kill" && kills.length > 0);
+      if (!UTILITY.has(n.type) && !COSMETIC.has(n.type) && !TASK.has(n.type) && !knownDistance)
         unsupported.add(n.type);
       for (const k in n.pins) {
         const l = n.pins[k];
@@ -744,6 +757,8 @@ export interface RuntimeHost {
   trapKeyword?(keyword: string, source: string): void;
   /** The player's HP in % of the maximum (the combat scenario; missing: 100, full HP). */
   playerHp?: number;
+  /** Distance to the target in m (the combat scenario; missing: not known). */
+  distance?: number;
 }
 
 /** One attribute change: flat value and percent of the base (value_type 2, 1.0 = 1 %). */
@@ -1200,6 +1215,20 @@ export class TreeRuntime {
     return v === undefined || !Number.isFinite(v) ? 100 : Math.max(0, Math.min(100, v));
   }
 
+  /**
+   * Metres between two positions of NodeGetTargetPos (or a hit position): the object of a kill lies
+   * at the player's feet, the target at the scenario's distance; undefined: not known.
+   */
+  private distance(a: Value | undefined, b: Value | undefined): number | undefined {
+    if (!a || !b) return undefined;
+    if (a === b) return 0;
+    const pair = new Set([a, b]);
+    if (pair.has("self") && pair.has(HIT_OBJECT)) return KILL_DISTANCE;
+    const d = this.host.distance;
+    if (pair.has("self") && pair.has("enemy") && d !== undefined && Number.isFinite(d)) return Math.max(0, d);
+    return undefined;
+  }
+
   private unitOf(v: Value | undefined): Unit | null {
     return v === "self" || v === "enemy" ? v : null;
   }
@@ -1293,19 +1322,20 @@ export class TreeRuntime {
       case "NodeBBLoadIdData":
         return inst.bb.get(String(p.bb_key ?? "")) ?? null;
       case "NodeGetTargetPos": {
-        // only the player and the object of a kill (see killDistanceNode)
+        // the player, the target and the object of a kill (see distanceNode)
         const u = this.val(inst, n, "target_id", ctx, depth);
-        return u === "self" || u === HIT_OBJECT ? { at: u } : undefined;
+        return u === "self" || u === "enemy" || u === HIT_OBJECT ? { at: u } : undefined;
       }
       case "NodeCompareVector": {
         const a = objOf(this.val(inst, n, "data1", ctx, depth)).at;
         const b = objOf(this.val(inst, n, "data2", ctx, depth)).at;
         const d = v("data3");
-        if (!a || !b || d === undefined) {
+        const far = this.distance(a, b);
+        if (far === undefined || d === undefined) {
           this.missing.add(n.type);
           return undefined;
         }
-        return compare(num(p.operation), a === b ? 0 : KILL_DISTANCE, d);
+        return compare(num(p.operation), far, d);
       }
       case "NodeGetTargetBBFloatData": {
         const unit = this.unitOf(this.val(inst, n, "target_id", ctx, depth)) ?? inst.unit;
@@ -1508,7 +1538,8 @@ export class TreeRuntime {
           damage: ev.damage,
           attacker: ev.attacker,
           victim: onObject(ev) ? HIT_OBJECT : ev.victim,
-          hit_pos: null,
+          // the position of the hit: the victim's
+          hit_pos: { at: onObject(ev) ? HIT_OBJECT : ev.victim },
           dis_dam_rate: ev.falloff,
           part_name: ev.weak ? "weak" : "body",
           bone_name: "",

@@ -41,6 +41,18 @@ export interface Condition {
   abs?: boolean;
   /** "state": the event of entering the state (enter_state_checker), not "while in it". */
   enter?: boolean;
+  /** "distance" (NodeDistanceDamage): the distance in m where the change starts (`value`: max_distance). */
+  from?: number;
+  /** "distance": metres per step of `step`. */
+  interval?: number;
+  /** "distance": the value at `from` (`step` per interval on top, up to the effect's value). */
+  base?: number;
+  /** "nearby": the count that the tree compares with `op` (missing: the count is used otherwise). */
+  count?: number;
+  /** "nearby": the comparison must fail (the "False" branch of the check). */
+  negate?: boolean;
+  /** "nearby": camp_type of the AOI node (8: enemy units; 99: any unit, often with a filter). */
+  camp?: number;
 }
 
 export interface AttrEffect {
@@ -223,7 +235,7 @@ function nodeCondition(type: string, p: Obj, selfBuff: number, onTarget = false)
     case "NodeAttrChangeTaskPro":
       return [{ id: p.attr_name === "hp" ? "hp" : "attribute" }];
     case "NodeGetAoiEntity":
-      return [{ id: "nearby", value: num(p.aoi_range) }];
+      return [{ id: "nearby", value: num(p.aoi_range), camp: num(p.camp_type) }];
     case "NodeChecker":
     case "NodeBuffCheckerTask": {
       const list = [
@@ -794,10 +806,21 @@ export class BuffEvaluator {
             break;
           }
           case "NodeDistanceDamage": {
-            // changes with the distance: value + increase per interval m between distance and max_distance
-            const steps = num(p.interval) > 0 ? (num(p.max_distance) - num(p.distance)) / num(p.interval) : 0;
+            // changes with the distance to the target: value + increase per interval m beyond
+            // distance (while the threshold op holds), up to max_distance; the effect's value is
+            // the one at max_distance, the scenario's distance gives its share (distanceShare)
+            const steps = num(p.interval) > 0 ? Math.floor((num(p.max_distance) - num(p.distance)) / num(p.interval) + 1e-9) : 0;
             const v = num(p.value) + num(p.increase) * Math.max(0, steps);
-            push(String(p.attribute), v, 0, 0, dedupe([...here, { id: "distance", value: num(p.max_distance) }]), false);
+            const cond: Condition = {
+              id: "distance",
+              value: num(p.max_distance),
+              from: num(p.distance),
+              op: num(p.op),
+              step: num(p.increase),
+              interval: num(p.interval),
+              base: num(p.value),
+            };
+            push(String(p.attribute), v, 0, 0, dedupe([...here, cond]), false);
             break;
           }
         }
@@ -847,12 +870,22 @@ export class BuffEvaluator {
       const branchShare = randomShares(type, p);
       // time of the outputs: a delay runs them later, a loop first after its interval
       const later = at + delayOf(type, n);
+      // a check of the count of "enemies within n m": the branch says whether it holds
+      const aoi = type === "NodeBuffIfTask" ? aoiCountCheck(tree.nodes, n) : null;
       for (const out in n.event_action ?? {}) {
         // a gate check only opens its "True" branch
         const g = opensGate && out === "False" ? gated : nextGated;
         const s = branchShare?.[out];
+        const branch =
+          aoi && (out === "True" || out === "False")
+            ? here.map((c) =>
+                c.id === "nearby" && c.value === aoi.range && c.count === undefined
+                  ? { ...c, op: aoi.op, count: aoi.count, negate: out === "False" }
+                  : c,
+              )
+            : here;
         for (const next of n.event_action![out] ?? [])
-          walk(next, here, g, s === undefined ? share : share * s, s === undefined ? shareNode : id, later);
+          walk(next, branch, g, s === undefined ? share : share * s, s === undefined ? shareNode : id, later);
       }
     };
 
@@ -955,7 +988,36 @@ function targetCondition(attr: string): Condition | null {
 
 /** A key of a condition with its numbers ("hp/90/3": HP below 90 %). */
 export const conditionKey = (c: Condition): string =>
-  `${c.id}/${c.value ?? ""}${c.op !== undefined ? `/${c.op}` : ""}${c.step !== undefined ? `/s${c.step}` : ""}${c.abs ? "/abs" : ""}${c.enter ? "/enter" : ""}`;
+  `${c.id}/${c.value ?? ""}${c.op !== undefined ? `/${c.op}` : ""}${c.step !== undefined ? `/s${c.step}` : ""}${c.abs ? "/abs" : ""}${c.enter ? "/enter" : ""}` +
+  `${c.from !== undefined ? `/f${c.from}` : ""}${c.interval !== undefined ? `/i${c.interval}` : ""}${c.base !== undefined ? `/b${c.base}` : ""}` +
+  `${c.count !== undefined ? `/c${c.count}` : ""}${c.negate ? "/not" : ""}${c.camp !== undefined ? `/u${c.camp}` : ""}`;
+
+/**
+ * A NodeBuffIfTask whose condition compares the entity count of a NodeGetAoiEntity with a number
+ * (NodeCompareInt: Head-on Conflict "count > 0", Secluded Strike "count ≥ 1" on the False branch):
+ * the range of the AOI node, the operation and the number. Null for other checks.
+ */
+function aoiCountCheck(
+  nodes: Record<string, TreeNode>,
+  n: TreeNode,
+): { range: number; op: number; count: number } | null {
+  const pin = n.in_data_pin?.Condition;
+  if (!Array.isArray(pin) || !pin.length) return null;
+  const cmp = nodes[String(pin[0])];
+  if (cmp?.effect_params?.type !== "NodeCompareInt") return null;
+  const d1 = cmp.in_data_pin?.data1;
+  if (!Array.isArray(d1) || d1.length < 3 || d1[2] !== "entity_count") return null;
+  const aoi = nodes[String(d1[0])];
+  if (aoi?.effect_params?.type !== "NodeGetAoiEntity") return null;
+  let count: number | undefined;
+  const d2 = cmp.in_data_pin?.data2;
+  if (Array.isArray(d2) && d2.length) {
+    const c = nodes[String(d2[0])]?.effect_params;
+    if (c?.type === "NodeConstInt" || c?.type === "NodeConstFloat") count = num(c.params?.value);
+  } else if (typeof cmp.in_data_args?.data2 === "number") count = cmp.in_data_args.data2;
+  if (count === undefined) return null;
+  return { range: num(aoi.effect_params.params?.aoi_range), op: num(cmp.effect_params.params?.operation), count };
+}
 
 function dedupe(conds: Condition[]): Condition[] {
   const seen = new Set<string>();

@@ -294,8 +294,6 @@ export interface Bonuses {
   enemyDmg: string;
   vulnerability: string;
   weakspotHitRate: string;
-  /** Distance to the target in m, empty = no falloff. */
-  distance: string;
   /** More Psi Intensity (flat) besides armor and mods: weapon, character, buffs. */
   psi: string;
   statusDmg: string;
@@ -315,7 +313,6 @@ export const DEFAULT_BONUSES: Bonuses = {
   enemyDmg: "0",
   vulnerability: "0",
   weakspotHitRate: "0",
-  distance: "",
   psi: "0",
   statusDmg: "0",
   elementalDmg: "0",
@@ -598,9 +595,10 @@ export interface BuildData {
   /** Food and drinks (added later: older builds get none). */
   food: FoodState;
   /**
-   * The combat scenario (player HP, time in the air, height, hits from behind; see lib/scenario.ts).
-   * Added later: older builds get the default, the character that the simulation assumed before
-   * (full HP, on the ground).
+   * The combat scenario (player HP and shield, time in the air, height, hits from behind, distance to
+   * the target; see lib/scenario.ts). Added later: older builds get the default, the character that
+   * the simulation assumed before (full HP, on the ground), and their falloff distance
+   * (`bonuses.distance`) as the distance.
    */
   scenario: ScenarioState;
 }
@@ -639,7 +637,8 @@ export function restoreBuild(raw: unknown): BuildData {
   out.deviation = restoreDeviationState(raw.deviation);
   out.calib = restoreCalibState(raw.calib);
   out.food = restoreFoodState(raw.food);
-  out.scenario = restoreScenarioState(raw.scenario);
+  // older builds kept the distance of the falloff among the bonuses: now the scenario's distance
+  out.scenario = restoreScenarioState(raw.scenario, isObject(raw.bonuses) ? raw.bonuses.distance : undefined);
   return out;
 }
 
