@@ -1172,7 +1172,8 @@ Structure in the raw text (parsed by `lib/rich-text.ts`, shown by `game-text.tsx
 
 - `\n` = one paragraph = one bullet in the game's item panel (some texts begin with `▪` or a space).
 - `#[k=b4]40%#l`: number or stat highlight (turquoise); `#[k=b5]…#l`: keyword colour (gold);
-  other `k=bNN`: item quality, element type; `#c2bfba4…#n`: colour (2bfba4 turquoise, d1356a red, c4aa80 sand;
+  other `k=bNN`: plain highlights (words, numbers, element type); rarity styles are `bb30`–`bb35`
+  (`ChatHelper`, not used by any text of the data; see knowledge-base.md 4.3); `#c2bfba4…#n`: colour (2bfba4 turquoise, d1356a red, c4aa80 sand;
   the app shows coloured words in its own highlight colours, see knowledge-base.md 4.3);
   `#7#+5%#7#`, `#12#…#12#`: highlight between two equal marks.
 - `#[u]#[k=b5]#E(KEYWORD:{param})Shrapnel#e#l#[/u]`: keyword (gold, underlined, with an explanation

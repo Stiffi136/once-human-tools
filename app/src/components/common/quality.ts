@@ -1,6 +1,10 @@
 /**
  * Rarity colours of weapons, mods and armor parts, the same in the whole app.
- * The quality numbers come from the game tables and differ per item kind.
+ *
+ * The colours are the game's own (tokens `--color-quality-N` and `--color-quality-frame-N` in
+ * global.css; source and table rows are documented there and in docs/knowledge-base.md,
+ * "Rarity"). N is the game's `Quality` enum: 0 normal, 1 green, 2 blue, 3 purple, 4 gold,
+ * 5 red. The quality numbers come from the game tables and differ per item kind.
  */
 export interface QualityStyle {
   /** Text colour of the item name. */
@@ -11,30 +15,31 @@ export interface QualityStyle {
   border: string;
 }
 
+/** Normal: names stay in the normal text colour (the game shows white), as before. */
 const PLAIN: QualityStyle = {
   text: "text-foreground",
-  dot: "bg-zinc-400",
-  border: "border-l-zinc-500",
+  dot: "bg-quality-0",
+  border: "border-l-quality-frame-0",
 };
 const GREEN: QualityStyle = {
-  text: "text-emerald-400",
-  dot: "bg-emerald-400",
-  border: "border-l-emerald-400",
+  text: "text-quality-1",
+  dot: "bg-quality-1",
+  border: "border-l-quality-frame-1",
 };
 const BLUE: QualityStyle = {
-  text: "text-sky-400",
-  dot: "bg-sky-400",
-  border: "border-l-sky-400",
+  text: "text-quality-2",
+  dot: "bg-quality-2",
+  border: "border-l-quality-frame-2",
 };
 const PURPLE: QualityStyle = {
-  text: "text-violet-400",
-  dot: "bg-violet-400",
-  border: "border-l-violet-400",
+  text: "text-quality-3",
+  dot: "bg-quality-3",
+  border: "border-l-quality-frame-3",
 };
 const GOLD: QualityStyle = {
-  text: "text-amber-400",
-  dot: "bg-amber-400",
-  border: "border-l-amber-400",
+  text: "text-quality-4",
+  dot: "bg-quality-4",
+  border: "border-l-quality-frame-4",
 };
 
 /** Weapons and armor parts (item_data quality): 1 fine, 2 rare, 3 epic, 4 legendary. */

@@ -300,6 +300,8 @@ Each text colour has one meaning. The tokens are in `app/src/global.css`, the cl
 | Warm grey | `game-highlight-note` | a side note in a game text (the game's sand colour) | as above |
 | Gold, underlined | – | a keyword of the game with its explanation | as above |
 | Orange | `primary` | links, heading bars, controls | everywhere |
+| Grey, green, blue, violet, gold, red | `quality-0` … `quality-5` | the rarity of an item, mod or armor part (name, dot) | item names, pickers, lists |
+| (darker, saturated) | `quality-frame-0` … `quality-frame-5` | border of a tile with this rarity | pickers, lists |
 
 Rules:
 
@@ -313,6 +315,32 @@ Rules:
   (`toneOfColor` in `app/src/lib/rich-text.ts`). Numbers that the game marks (`30%`, `+20%`) get
   the same pink as marked words: there is no special case for numbers.
 - A new component that shows a value from the game data uses `DATA_REF_CLASS` and sets the source as `title`.
+
+#### Rarity colours (the game's own)
+
+The rarity colours are the game's values, fixed in `app/src/global.css` (`--color-quality-N`,
+`--color-quality-frame-N`) and used through `app/src/components/common/quality.ts`. Do not use
+Tailwind colours (`emerald-400` …) for a rarity.
+
+- Index N = enum `Quality` of `dcs_extend/const/ui_const.pyc`: 0 normal, 1 green, 2 blue, 3 violet,
+  4 gold, 5 red. Items: `item_data.quality` is the index (1 fine … 4 legendary). Mods: mod quality − 1
+  (`CommonModItemBase.set_mod_part_state` switches the icon to `mod_rarity - 1`; mod quality 1 = normal).
+- Name, dot: `client_data/color_style` row `c5` (tint of the mod icons, node `equipment_module_icon`
+  and `mods_solt_item`): `9c9f9f`, `7e9e7f`, `5f70a8`, `9987b0`, `d7ba5d`, `aa5e64`. Normal names stay
+  in the text colour (the game's `c1[0]` is white).
+- Border: row `c2` (frame lines of cards, switch state "rarity" of `achievement_list_item` …):
+  `828282`, `20783b`, `4352bb`, `9d42d8`, `d8a449`, `ed434c` (row `c1` is the same with white at 0).
+- Other rows, not used here: `c7` (glow, lines and particles of the mod cards, like `c4` a bit darker),
+  `c6` (5 steps `5fbc75`, `4387ed`, `8862b3`, `f6b645`, `f55c48`; meme tab), `c8` (pastel; glow of
+  the lottery cards), `c3` (monster type icons), `c9` (no user found).
+- The rich-text styles for rarity in game texts are `#[k=bb30]` (red) … `#[k=bb35]` (normal), set in
+  `ChatHelper` for item links (`RARITY_2_COLOR`). Their RGB values are not in the extracted data, and no
+  game text of the data uses them. `#[k=b8]`, `#[k=b9]` … are plain highlights (numbers, names, terms),
+  no rarity: they get the `game-highlight` tones.
+- Distance (CIEDE2000) of the rarity green `7e9e7f` to the values' turquoise `data-ref` (teal-300): 22.7
+  (the old emerald-400: 11.6); to `game-highlight` (pink-300): 48.1. Contrast on `background`
+  (zinc-950): 6.7 (green), 4.1 (blue), 6.1 (violet), 10.5 (gold). Do not change the game's colours; if
+  turquoise and green still look too similar, move `data-ref` towards blue (cyan-300: 28.4).
 
 ## 5. Templates
 

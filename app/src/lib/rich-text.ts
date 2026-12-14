@@ -7,7 +7,9 @@
  *  - "\n" starts a new paragraph (the game shows one bullet per paragraph); some texts
  *    begin the paragraph with "▪" or a space
  *  - "#[k=b4]40%#l": number or stat highlight (pink in the app); "#[k=b5]…#l": keyword colour
- *    (gold); "#[k=b8]…#l", "#[k=b66]…#l": other highlights (item quality, element type)
+ *    (gold); "#[k=b8]…#l", "#[k=b66]…#l": other highlights (words, numbers, element type; not the
+ *    item rarity: its styles are "bb30" red … "bb35" normal, see ChatHelper RARITY_2_COLOR, and no
+ *    text of the data uses them. The rarity colours of the app are in quality.ts)
  *  - "#[u]#[k=b5]#E(KEYWORD:{param})Shrapnel#e#l#[/u]": keyword link: gold, underlined, with
  *    an explanation in the game. "{param}" is filled by the game; the keyword is found by its
  *    name here. The tag name is translated ("KEYWORD", "STICHWORT", "SCHLÜSSELWORT" …)
@@ -34,7 +36,7 @@ export type RichSegment =
   | { kind: "term"; text: string }
   /**
    * Other highlight. With `tone`: words that the game colours ("#cRRGGBB"); without: a style
-   * of the game's fonts (item quality, element type), shown as plain emphasis.
+   * of the game's fonts (element type, plain highlight), shown as plain emphasis.
    */
   | { kind: "style"; text: string; tone?: RichTone };
 

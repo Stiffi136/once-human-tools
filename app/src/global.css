@@ -87,6 +87,31 @@
   --color-game-highlight: var(--game-highlight);
   --color-game-highlight-warn: var(--game-highlight-warn);
   --color-game-highlight-note: var(--game-highlight-note);
+  /*
+   * Rarity colours of the game, fixed values (docs/knowledge-base.md "Colours", "Rarity").
+   * Index = the game's Quality enum (dcs_extend/const/ui_const.pyc, class Quality):
+   * 0 normal, 1 green, 2 blue, 3 purple, 4 gold, 5 red. Items: item_data.quality = index;
+   * mods: mod quality - 1 (CommonModItemBase.set_mod_part_state switches to mod_rarity - 1).
+   * quality-N: client_data/color_style.json, row "c5" (the tint of the mod icons, switch state
+   * "mod colour" of the node equipment_module_icon), column N. Names, dots, icon tint.
+   */
+  --color-quality-0: #9c9f9f;
+  --color-quality-1: #7e9e7f;
+  --color-quality-2: #5f70a8;
+  --color-quality-3: #9987b0;
+  --color-quality-4: #d7ba5d;
+  --color-quality-5: #aa5e64;
+  /*
+   * quality-frame-N: color_style.json, row "c2", column N: the frame lines ("pinjie" = grade
+   * frame) of cards in the game (nodes achievement_list_item, season_challenge_list_item_small,
+   * switch state "rarity"). Darker and more saturated than quality-N: borders and tints only.
+   */
+  --color-quality-frame-0: #828282;
+  --color-quality-frame-1: #20783b;
+  --color-quality-frame-2: #4352bb;
+  --color-quality-frame-3: #9d42d8;
+  --color-quality-frame-4: #d8a449;
+  --color-quality-frame-5: #ed434c;
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
