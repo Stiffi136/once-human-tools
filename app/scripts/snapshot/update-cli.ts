@@ -4,8 +4,8 @@
  * Makes the snapshot again and commits it on the branch data-snapshot (an orphan branch: no game
  * data on main), one commit per game version:
  *
- *  1. the snapshot folder ($SNAPSHOT_DIR, else ../snapshot) is a worktree of data-snapshot; it is
- *     made when it is missing (from the local branch, from origin/data-snapshot, or as a new orphan
+ *  1. the snapshot folder ($SNAPSHOT_DIR, else ../snapshot; may be a symlink to the worktree) is a
+ *     worktree of data-snapshot; it is made when it is missing (from the local branch, from origin/data-snapshot, or as a new orphan
  *     branch),
  *  2. `snapshot:build` into it (validation and check of the result; a failure commits nothing),
  *  3. a commit "Snapshot: game version <svn> <package type>" when the content changed,
@@ -23,6 +23,7 @@ import {
   sizeReport,
   SnapshotBuildError,
 } from "./build";
+import { isWorktreeOf } from "./worktree";
 
 const BRANCH = "data-snapshot";
 const argv = process.argv.slice(2);
@@ -48,9 +49,7 @@ const tryGit = (cwd: string, ...args: string[]) => {
 
 function ensureWorktree(): void {
   if (fs.existsSync(dir)) {
-    const branch = tryGit(dir, "rev-parse", "--abbrev-ref", "HEAD");
-    const top = tryGit(dir, "rev-parse", "--show-toplevel");
-    if (branch !== BRANCH || path.resolve(top ?? "") !== dir) {
+    if (!isWorktreeOf(dir, BRANCH)) {
       throw new SnapshotBuildError(
         `${dir} exists but is no worktree of the branch ${BRANCH}`,
       );

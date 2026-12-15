@@ -26,7 +26,7 @@ Fan project. Not affiliated with Starry Studio or NetEase.
 | `wasm/` | Build of the zstd decoder (`zstd.wasm`) from the official zstd source |
 | `docs/` | [Data format](docs/data-format.md), [research notes](docs/research.md), [knowledge base guide](docs/knowledge-base.md), [data snapshot](docs/data-snapshot.md) |
 | `gamefiles/` | Local copy of game files for development (not in git) |
-| `snapshot/` | Worktree of the branch `data-snapshot`: the game data snapshot of the site (not on `main`) |
+| `snapshot/` | Worktree of the branch `data-snapshot`: the game data snapshot of the site (not on `main`). May be a symlink to a worktree outside the repository (`../work/snapshot`); the tools follow it |
 
 ## Web app
 

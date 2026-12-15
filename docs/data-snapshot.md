@@ -39,7 +39,7 @@ Follow it exactly.
 | generator | `app/scripts/snapshot/build.ts` (`npm run snapshot:build`) | extract, validate, select, pack, write, read back and compare |
 | key selection | `app/scripts/snapshot/select.ts` | what the app reads (section 3) |
 | check | `app/scripts/snapshot/verify.ts` | the written snapshot read with the browser's reader = the extraction |
-| update | `app/scripts/snapshot/update-cli.ts` (`npm run snapshot:update`) | worktree, build, commit on `data-snapshot`, `--push` |
+| update | `app/scripts/snapshot/update-cli.ts`, `worktree.ts` (`npm run snapshot:update`) | worktree (a symlink is followed), build, commit on `data-snapshot`, `--push` |
 | site files | `app/scripts/snapshot/site-files.ts`, `app/vite.config.ts` | copy the snapshot to `<base>snapshot/`; dev server |
 | runtime | `app/src/lib/snapshot.ts` | manifest, index and packs in the browser (lazy, page and workers) |
 | choice | `app/src/lib/source-choice.ts` (pure), `app/src/lib/data-source.ts` | own data or snapshot; the backend of `data.ts` |
@@ -141,9 +141,16 @@ collection).
 - `SNAPSHOT_DIR` (absolute path) if set, else `../snapshot` next to `app/` (the worktree). Both the
   generator and `vite.config.ts` use this rule; the game folder is `SNAPSHOT_GAME_DIR` or `--game`,
   else `../gamefiles`.
-- A build in another worktree (a preview of `HEAD`) MUST set `SNAPSHOT_DIR` to the snapshot worktree,
-  for example `SNAPSHOT_DIR=/workspace/projekte/once-human-tools/repo/snapshot`; its own `../snapshot`
-  does not exist.
+- On the agent host the real worktree of `data-snapshot` is `work/snapshot` (next to `repo/`, the
+  worktrees of the agents and `gamefiles/`, outside the git repository); `repo/snapshot` and
+  `gamefiles/` in the other worktrees are symlinks to `work/snapshot` and `work/gamefiles`.
+  `snapshot:update` follows such a symlink (it compares the real paths of the folder and of
+  `git rev-parse --show-toplevel`, `scripts/snapshot/worktree.ts`); `SNAPSHOT_DIR` is no longer
+  needed for it.
+- A build in another worktree (a preview of `HEAD`) without a `snapshot` link MUST set
+  `SNAPSHOT_DIR` to the snapshot worktree, for example
+  `SNAPSHOT_DIR=/workspace/projekte/once-human-tools/work/snapshot`; its own `../snapshot` does not
+  exist then.
 - The client build copies `manifest.json` and the files it lists (with the icon files of the icon
   index, `site-files.ts`) to `dist/<base>/snapshot/`, and sets
   `__OH_SNAPSHOT__` to the id ("" without a snapshot: the app does not ask for a manifest). A missing
@@ -204,6 +211,10 @@ resource archive; a pack of another game version or a damaged one stops it; reso
 missing icons are only reported; the icons of the snapshot load one by one (index, then only the
 asked files; URLs without a read); a full game folder reads such a snapshot incrementally without
 decoding an icon; a changed icon is decoded again, the others come from the own data.
+
+`app/tests/snapshot-worktree.test.ts`: the worktree check with a symlink (temporary git repository).
+`app/tests/icon-tables.test.ts`: a synthetic `script.npk` with a keyword table that the snapshot lacks;
+`unpackIconTables` unpacks it and its icons are wanted.
 
 `app/tests/incremental.test.ts` (about 90 s): incremental = full for the same files, an older state
 (snapshot of `script.npk` only) and a newer one, and a changed patch archive (`game-fixtures.ts`:
@@ -275,6 +286,13 @@ everything again" (every icon decoded) 6.7 s. In the dev server the first readin
 without icons (250 icons decoded) took 3.56 s, the next one (icons from the own data) 2.03 s. In Node
 the 250 icons take about 1.3 s to decode, so 965 icons take about 5–6 s; their reuse about 0.3 s.
 
+Tables that name icons (`ICON_TABLES` in `extract.ts`: weapons, mods, armor, hides, cradle, deviations,
+calibration, food, buffs, keywords) are the exception: `unpackIconTables` unpacks them from the game
+files when the snapshot does not hold them (a snapshot made before the app read the table), so their
+icons are wanted. Before this fix an incremental reading from such a snapshot did not know the
+keyword table, did not want its 9 icons, and the exported icon pack lacked them (the pack says
+`iconsWanted` 1,183 instead of 1,192).
+
 Stumbling blocks: a game update almost always changes a translation file, so the texts are
 unpacked in nearly every real update; a new table that the app starts to read is no reason to keep
 it in an incremental reading (the app does not know it yet): increase `SNAPSHOT_SCHEMA` and build
@@ -317,8 +335,9 @@ Workflow for an agent (the steps in the browser are the person's):
    archives ("Read my own game data"; Chrome or Edge: the folder picker). The section "Icons" shows
    "1,184 of 1,192" or so (before the buff icons: "965 of 973"). Icons stored by an older app have no
    archive entries, and own data read by an app without the buff icons lacks them: then "Read
-   everything again" (a full reading; an incremental reading from a snapshot without the keyword
-   table `client/effect_keyword_tab_config_data` would not want the 9 keyword icons).
+   everything again" (a full reading; the own data of an app without the keyword table
+   `client/effect_keyword_tab_config_data` lacks the 9 keyword icons; the incremental reading now
+   unpacks the tables that name icons itself, but stored own data is only read again on request).
 2. In "Advanced (dev server only)": "Export icon pack". The browser saves `oh-icons-<svn>.tar`.
 3. Put the file into `gamefiles/` next to `script.npk` (the same game version). On a host with
    SELinux give it the label of the other game files:

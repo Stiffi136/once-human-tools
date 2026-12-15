@@ -466,6 +466,22 @@ export async function unpackEntries(
   return { items, failed, sources };
 }
 
+/** The tables whose rows name icons, by the field of `collectIconNames` (cache keys). */
+export const ICON_TABLES = {
+  blueprints: "data/gun_blueprint_data",
+  items: "data/item_data",
+  mods: "data/new_mod_property_data",
+  armorBlueprints: "data/equip_blueprint_data",
+  hideChoices: "data/forge_choice_material_data",
+  cradle: "data/cradle_override_entry_data",
+  deviations: "data/deviation_base_data",
+  deviationConfigs: "data/deviation_combat_config_data",
+  calibPrints: "data/gun_correct_print_data",
+  itemUse: "data/item_use_para_data",
+  buffLevels: "data/buff_level_data",
+  keywordTabs: "client/effect_keyword_tab_config_data",
+} as const;
+
 /** The icon names that the tables reference (weapons, mods, armor, hides, cradle, deviations, buffs, keywords …). */
 export function wantedIcons(get: (key: string) => Uint8Array | undefined): Set<string> {
   const table = (key: string) => {
@@ -476,20 +492,9 @@ export function wantedIcons(get: (key: string) => Uint8Array | undefined): Set<s
       return undefined;
     }
   };
-  return collectIconNames({
-    blueprints: table("data/gun_blueprint_data"),
-    items: table("data/item_data"),
-    mods: table("data/new_mod_property_data"),
-    armorBlueprints: table("data/equip_blueprint_data"),
-    hideChoices: table("data/forge_choice_material_data"),
-    cradle: table("data/cradle_override_entry_data"),
-    deviations: table("data/deviation_base_data"),
-    deviationConfigs: table("data/deviation_combat_config_data"),
-    calibPrints: table("data/gun_correct_print_data"),
-    itemUse: table("data/item_use_para_data"),
-    buffLevels: table("data/buff_level_data"),
-    keywordTabs: table("client/effect_keyword_tab_config_data"),
-  });
+  return collectIconNames(
+    Object.fromEntries(Object.entries(ICON_TABLES).map(([field, key]) => [field, table(key)])),
+  );
 }
 
 /** The sources of located icons (.pvr and .pvr.meta entries) with the keys that were made. */

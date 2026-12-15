@@ -32,6 +32,7 @@ import {
   EXTRACT_SCHEMA,
   ARCHIVES,
   GAME_LANGS,
+  ICON_TABLES,
   metaOf,
   pickEntries,
   readIcons,
@@ -48,6 +49,7 @@ import type { IconCache } from "./icon-cache";
 import { resolveOpcodes } from "./pymodule";
 import type { SnapshotData } from "./snapshot";
 import { textsKey, type SourceEntry } from "./snapshot-format";
+import type { Zstd } from "./zstd";
 import { closeTrees, decodeForScan, treesOfBuffs } from "./tree-closure";
 
 const DICT_SIZE = 0x40000;
@@ -78,6 +80,22 @@ const fromSource = (archives: string[], e: SourceEntry): ItemSource => ({
   flags: e[5],
   keys: e[6],
 });
+
+/**
+ * The tables of `ICON_TABLES` that are neither in `have` nor from the snapshot, unpacked from the
+ * game files. A snapshot keeps only the keys the app read when it was made; without this step an
+ * incremental reading would not know the icons of a table that the app reads since then.
+ */
+export async function unpackIconTables(
+  have: Map<string, Uint8Array>,
+  picks: Map<string, Pick>,
+  zstd: Zstd,
+): ReturnType<typeof unpackEntries> {
+  const missing = Object.values(ICON_TABLES)
+    .filter((k) => !have.has(k) && picks.has(k))
+    .map((k): [string, Pick] => [k, picks.get(k)!]);
+  return unpackEntries(missing, zstd);
+}
 
 export async function extractIncremental({
   getFile,
@@ -163,6 +181,17 @@ export async function extractIncremental({
   for (const [k, b] of unpacked.items) {
     result.set(k, b);
     origin.set(k, "unpacked");
+  }
+  // the tables that name icons: also the ones the snapshot does not hold (a snapshot made before the
+  // app read them, e.g. the keyword table), or their icons would not be wanted
+  if (res.length) {
+    const more = await unpackIconTables(result, picks, zstd);
+    failed.push(...more.failed);
+    itemSources.push(...more.sources);
+    for (const [k, b] of more.items) {
+      result.set(k, b);
+      origin.set(k, "unpacked");
+    }
   }
 
   // 4. the trees that changed data reaches
