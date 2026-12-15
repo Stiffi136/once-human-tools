@@ -28,6 +28,9 @@ data from your own game installation, so the numbers match the game.
   nothing is uploaded. Until then the site uses a built-in snapshot of the game data. English and
   German; made for desktop screens.
 
+The website: a landing page at `/`, the calculator at `/calculator/`, the knowledge base at `/kb/`
+and the game data at `/data/` (German under `/de/`).
+
 ## Quick start (developers)
 
 Needs Node.js 24.

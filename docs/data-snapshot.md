@@ -177,7 +177,9 @@ collection).
   exist then.
 - The client build copies `manifest.json` and the files it lists (with the icon files of the icon
   index, `site-files.ts`) to `dist/<base>/snapshot/`, and sets
-  `__OH_SNAPSHOT__` to the id ("" without a snapshot: the app does not ask for a manifest). A missing
+  `__OH_SNAPSHOT__` to the id ("" without a snapshot: the app does not ask for a manifest) and
+  `__OH_SNAPSHOT_GAME__` to the game version and date of the manifest (`lib/snapshot-info.ts`: the
+  landing page shows them without a request). A missing
   folder, a broken manifest or a missing file: a line in the log, a site without a snapshot.
 - The dev server serves the same files at `<base>snapshot/` (PNG as `image/png`); it reads the file
   list again when `manifest.json` changes, so a new snapshot needs no restart.

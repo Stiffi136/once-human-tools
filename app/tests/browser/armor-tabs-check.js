@@ -4,7 +4,7 @@
  * of the hide of the other slot next to the effects of this slot; Qwik store props of child
  * components kept the first value).
  *
- *   1. Serve a production build, open <base>/ and load the game data (see store-check.js).
+ *   1. Serve a production build, load the game data (see store-check.js) and open <base>/calculator/.
  *   2. Put a hide in the helmet (Dreamy Rabbit Fur) and in the mask (Starfall Cowhide).
  *   3. Run this body in the page; it returns [{ tab, ok, text }].
  */

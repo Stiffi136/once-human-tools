@@ -34,7 +34,7 @@
  * its first view of the slot cannot be stale.
  *
  *   1. Serve a production build, open <base>/data/?devtest and load the game data
- *      (tests/browser/load-game.js), then open <base>/ in the same tab (same origin, own port).
+ *      (tests/browser/load-game.js), then open <base>/calculator/ in the same tab (same origin, own port).
  *   2. Start with an empty build (the check replaces the build in localStorage of the origin).
  *   3. Run this body in the page; the last line calls it and returns [{ name, ok, detail }].
  *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "calib-card", "kill", "plan", "features", "replay", "enemy", "wildcards"), in

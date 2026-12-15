@@ -67,9 +67,44 @@ gets an empty stub instead, so their code is not in the bundle. Render them only
 Stack: [Qwik](https://qwik.dev/) 1.x with the static site adapter, TypeScript,
 [qwik-speak](https://github.com/robisim74/qwik-speak) for i18n, Tailwind CSS v4 and the
 [Qwik UI](https://qwikui.com/) styled kit (shadcn-style components in
-`app/src/components/ui`). Pages: calculator at `/`, knowledge base at `/kb/`, game data at `/data/`;
-German at `/de/...`. The app is made for desktop screens (1024 px and wider): the game runs on a
+`app/src/components/ui`). The app is made for desktop screens (1024 px and wider): the game runs on a
 desktop PC.
+
+### Pages and routes
+
+| Address | Page | Route file (`app/src/routes/[...lang]/`) |
+|---|---|---|
+| `/` | landing page: what the tools are, the ways into them | `index.tsx` (`components/landing/`) |
+| `/calculator/` | damage calculator | `calculator/index.tsx` |
+| `/kb/`, `/kb/<kind>/`, `/kb/<kind>/<slug>/` | knowledge base | `kb/` |
+| `/data/` | game data: reading, versions, changes, table browser | `data/index.tsx` |
+
+German has the same pages under `/de/` (`/de/calculator/` …); on GitHub Pages every address has the
+base path (`BASE_PATH`, `/once-human-tools/`).
+
+- **Links:** take the address of a page from `app/src/site-routes.ts` (`routes.home(lang)`,
+  `routes.calculator(lang)`, `routes.kb(lang)`, `routes.data(lang)`; the pages inside the knowledge
+  base: `components/kb/paths.ts`). Do not write a route as a string in a component. `langPath` of
+  `speak-config.ts` gives the same page in another language.
+- **The landing page stays small.** It is static text and loads no calculator code, no worker and no
+  file of the data snapshot (about 320 kB without compression in 26 requests, the largest script is
+  the Qwik core with 53 kB; the calculator page loads megabytes). For this: its module and the layout
+  import nothing of `components/calculator`, `components/kb`, `components/data-panel` or `lib/`
+  (`tests/routes.test.ts` checks it); the game version of the built-in data is a constant of the
+  build (`lib/snapshot-info.ts`), not a request; its links are plain `<a>` and the header links have
+  `prefetch={false}` there, because a visible Qwik City `<Link>` loads the code of its page at once.
+- **Shared builds with the old address.** The calculator was at `/` before. A link with the fragment
+  of a shared build (`#b=…`) that opens the landing page goes on to the calculator with the same
+  fragment (`/#b=…` to `/calculator/#b=…`, also under `/de/`): a small script in the head of the
+  landing page (`shareRedirectScript`), before the page is shown. Saved builds and the inventory are
+  in `localStorage` of the origin and do not depend on the address.
+- **Footer** (every page, `routes/layout.tsx`, texts in the asset `app`): fan project, "Early
+  version", "Made with AI" (the short form of the notes in the [README](../README.md)) and links to
+  the repository, the license and [in-game checks](in-game-checks.md).
+- **Bundle size of every page:** the translation files are not in the client bundle (the pages have
+  their texts inline; `speak-functions.ts` bundles them for the server and the dev server only), and
+  `vite.config.ts` marks `specificity` and `css-tree` (dependencies of `@qwik-ui/utils` that the app
+  does not use) as free of side effects, so they leave the bundle.
 
 ### Knowledge base
 
@@ -181,6 +216,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `data-diff.ts`, `blob-source.ts`, `diff.worker.ts`, `run-diff.ts` | the changes between two data versions (data page) |
 | `store.ts` | IndexedDB cache with a fingerprint of the game files; two versions (active and previous) in two slots |
 | `snapshot-format.ts`, `snapshot.ts` | the data snapshot of the site: format, schema, lazy loading of its packs in the browser |
+| `snapshot-info.ts` | the game version and date of the site's snapshot as a constant of the build (landing page; no request, no snapshot code) |
 | `source-choice.ts`, `data-source.ts` | own data or snapshot (the newer game version, or the visitor's choice); the backend of `data.ts` |
 | `game-texts.ts` | translation tables: keys of a language, merging, lookup |
 | `versions.ts` | which version becomes active after an update, switching, fallback notices (pure functions) |
@@ -387,7 +423,7 @@ cd .. && python3 -m http.server 5391                            # serves app/dis
 The symlinks in `_testgame` point to `script.npk`, `ONCE_HUMAN.exe`, `package__npk__version__bin`,
 `Documents/script.npk` and `Documents/patch.npk` of `gamefiles/`. Then, in a browser at
 `http://localhost:5391/once-human-tools/data/?devtest`, run `tests/browser/load-game.js` (reads the
-game data), open `http://localhost:5391/once-human-tools/`, and run the check in the page:
+game data), open `http://localhost:5391/once-human-tools/calculator/`, and run the check in the page:
 
 ```js
 const code = await (await fetch("/once-human-tools/_slot-check.js")).text();
@@ -413,6 +449,15 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('newbuild');
 All results must have `ok: true`. A failed result names the panel, the slot and the first text that
 differs. Run it after changes to a slot panel; remove `_testgame` and `_slot-check.js` afterwards.
 `tests/browser/armor-tabs-check.js` is a smaller check for the hide text of the armor panel.
+
+`tests/browser/landing-check.js` checks the landing page, the routes and the footer. It needs no game
+files: serve the build, open `http://localhost:5391/once-human-tools/` in a fresh tab and run the
+body of the file in the page. It returns `[{ name, ok, detail }]`: the landing page loaded no file of
+the data snapshot, no worker and no large script; its actions and cards point to the calculator, the
+knowledge base and the data page; `/#b=…` and `/de/#b=…` go on to the calculator with the fragment
+and another fragment stays; the landing page, the calculator, the knowledge base and the data page
+open in English and German, the header marks their section, and the footer has its notes and links.
+Run it after changes to the routes, the layout or the landing page.
 
 ## Python tools
 
