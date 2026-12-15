@@ -1452,6 +1452,21 @@ kinds; the rule is the same everywhere (`sim-calc.ts` `classify`, `EffectMode`; 
   stacks · 78 % active", for a course the mean value ("Ø +4.4 % / +10.9 % · 100 % active").
   The switch stays: "off" mutes the change nodes of the effect in the simulation
   (`SimInput.muted`, "buff:node|attribute"), the rest of the tree runs on.
+  **Events instead of uptime:** an effect bound to a shot or hit gets its events, because the
+  0.1 s samples do not see it or show a stand-by time (SN700 - Finale, "the last bullet triggers
+  again": set on the last bullet, used up by the next Shrapnel hit, 0 % to 17 % active but +30 %
+  damage on its hits). `EffectStat` also counts, per run, the activations (off → on; a new record
+  of a stacked change at the same moment is the same activation), the stacks and the value at the
+  start, the activations on the last bullet of a magazine (`onLastBullet` of `lastBullets`), the
+  activations that a shot or hit used up (`consumed`) and their mean life. The rule
+  `isEventBound` (`simulation.ts`): the mean life is below 0.5 s, **or** half of the activations
+  or more end by a shot or hit (the tree removed the buff or its weapon hits ran out while a shot
+  ran) and the stacks do not grow after the start (Reverb builds up: lasting). Those effects show
+  "Activations: 2 (on 2 of 6 last bullets), Ø 3 stacks" (`effect-texts.ts`, all rows through
+  `texts.simulated`); the rest keeps "Ø stacks · % active". Buffs that only the clock, a reload, a
+  weapon switch or the end of the fight ends stay lasting. The fight is the same as before (the
+  counting only reads the changes: the damage, the uptime and the stacks of all 99 guns are equal);
+  the damage share of an effect (a run without it) is not shown.
 - **Assumption**: the simulation cannot decide when the effect holds. Paths behind
   `kill_checker` / `NodeKillEvent` (the target does not die; with the melee kill switch a kill
   check that accepts the kill of an ice cube is simulated, see "Melee kill trigger"), `enter_state_checker` (every

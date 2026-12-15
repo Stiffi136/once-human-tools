@@ -65,7 +65,8 @@
  *
  * Weapon features ("features", also in "all" after "plan"): the section "Weapon features" of the three
  * weapon tabs (the keyword title, each paragraph of the trait text, the list "Effects of this
- * mechanic"). It chooses SN700 - Finale, AWS.338 - Bullseye and the Kukri, then changes the main
+ * mechanic"). It chooses SN700 - Finale, AWS.338 - Bullseye and the Kukri (the Finale's "last bullet
+ * triggers again" must show "Activations: x (on x of y last bullets)", not "% active"), then changes the main
  * weapon (KAM - Pioneer, ACS12 - Pyroclasm Starter, KVD - Icebreaker), the secondary weapon (DE.50 -
  * Wildfire) and the kill switch. After each change every section must have rows with a status or a
  * "Text only" reason, and the sections, rows, statuses and texts of all three tabs must equal a fresh
@@ -3389,6 +3390,25 @@ async function slotPanelsCheck(step = "all") {
       "Kukri",
     );
     await compare("SN700 - Finale, AWS.338 - Bullseye, Kukri");
+    // an effect that lasts for one shot or hit (Finale: "the last bullet triggers again") shows its
+    // activations on the last bullets, not "0 % active" (SimResult.effectStats, isEventBound)
+    await weaponTab(0);
+    const finaleRow = await waitFor(
+      () =>
+        document.querySelector(
+          '[data-feature-row="354508020:12|keyword_proc_time_shrap"]',
+        ),
+      "the extra-trigger row of the Finale",
+      15000,
+    );
+    const finaleText = norm(finaleRow.textContent);
+    check(
+      name("the Finale's extra triggers show their activations, not % active"),
+      /(Activations|Aktivierungen): [\d.,]+ \((on|bei) [\d.,]+ (of|von) [\d.,]+ (last bullets|letzten Kugeln)\)/.test(
+        finaleText,
+      ) && !/% (active|aktiv)/.test(finaleText),
+      finaleText.slice(0, 300),
+    );
     for (const w of [
       "KAM - Pioneer",
       "ACS12 - Pyroclasm Starter",
