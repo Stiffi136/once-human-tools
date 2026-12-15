@@ -88,6 +88,12 @@ export interface SimSettings {
  */
 export interface BurstSettings {
   prep: boolean;
+  /**
+   * Seconds after the last shot in which the damage over time of the main weapon's keyword that is
+   * on the target (Burn stacks, Frost Vortex traps) still counts, until it ends. No new shots, no
+   * new procs, no other damage. Missing or 0: the burst ends with the last shot.
+   */
+  tail?: number;
 }
 
 export const DEFAULT_SIM_SETTINGS: SimSettings = {
@@ -818,6 +824,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
   // burst: the fight ends with the last shot of the main weapon's first magazine (SimSettings.burst)
   const burst = !!s.burst;
   let burstEnd = Infinity;
+  const tail = Math.max(0, s.burst?.tail ?? 0);
   // followed effects by source
   const watchBySource = new Map<string, SimWatch[]>();
   for (const w of input.watch ?? []) {
@@ -888,7 +895,11 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       return;
     }
     // burst: only the damage up to the end of the first magazine, not the secondary weapon's
-    if (burst && (now > burstEnd + 1e-9 || arm?.key === "secondary")) return;
+    if (burst && (now > burstEnd + 1e-9 || arm?.key === "secondary")) {
+      // the tail: the damage over time that the magazine started (BurstSettings.tail)
+      if (!(source === "dot" && arm?.key === "main" && now <= burstEnd + tail + 1e-9)) return;
+      out.burstSeconds = Math.max(out.burstSeconds, now);
+    }
     split[source] += dmg;
     timeline[Math.min(bins - 1, Math.floor(now))][source] += dmg;
     out.total += dmg;
@@ -1055,6 +1066,8 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
   const proc = (arm: Arm, holder: Unit) => {
     const kwp = arm.kwp;
     if (!kwp) return;
+    // the tail of a burst: no new procs
+    if (burst && now > burstEnd + 1e-9) return;
     out.procs++;
     const v = values(arm);
     const k = v.other.keyword!;
@@ -1695,10 +1708,13 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
 
   for (let guard = 0; guard < 2_000_000; guard++) {
     const tTimer = timers.peek();
-    const tShot = held && !held.melee && held.reload === 0 ? nextShot : Infinity;
+    // the tail of a burst: no new shots (nor switches); it ends with the damage over time of the main weapon
+    const tailNow = tail > 0 && burstEnd < Infinity;
+    const tShot = held && !held.melee && held.reload === 0 && !tailNow ? nextShot : Infinity;
     const t = Math.min(tTimer, tShot);
     // a small margin: sums of intervals have rounding errors
-    if (!(t < duration - 1e-9) || t > burstEnd + 1e-9) break;
+    if (!(t < duration - 1e-9) || t > burstEnd + tail + 1e-9) break;
+    if (tailNow && t > burstEnd + 1e-9 && main.kwTickNext === Infinity) break;
     now = t;
     if (tTimer <= tShot) timers.pop()!.fn();
     else act();
