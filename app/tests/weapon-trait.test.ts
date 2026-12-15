@@ -25,7 +25,7 @@ import { loadGameContext } from "../src/components/calculator/calc-engine";
 import type { GameContext } from "../src/components/calculator/build-calc";
 import { simOfBuild } from "../src/components/calculator/sim-calc";
 import { OptEngine } from "../src/components/calculator/optimizer-engine";
-import { DEFAULT_OPT_SETTINGS } from "../src/lib/optimizer";
+import { DEFAULT_OPT_SETTINGS, NO_AXES } from "../src/lib/optimizer";
 import { getTable, haveGameData } from "./game-tables";
 
 const BOW_TRAITS = [354702000, 347412000];
@@ -89,6 +89,9 @@ describe.skipIf(!haveGameData)("weapon trait buffs with the game data", () => {
   const engine = (b: BuildData) =>
     OptEngine.create(g, b, {
       ...DEFAULT_OPT_SETTINGS,
+      // phase 1: mods and armor (the axes of phase 2 have tests of their own)
+      axes: NO_AXES,
+      burstTail: 0,
       mode: "sustained",
       assumptions: true,
       pins: {

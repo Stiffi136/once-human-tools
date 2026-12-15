@@ -29,9 +29,13 @@ import {
   type GameContext,
 } from "../src/components/calculator/build-calc";
 import { simOfBuild } from "../src/components/calculator/sim-calc";
-import { OptEngine } from "../src/components/calculator/optimizer-engine";
+import {
+  OptEngine,
+  type OptModOption,
+} from "../src/components/calculator/optimizer-engine";
 import {
   DEFAULT_OPT_SETTINGS,
+  NO_AXES,
   fixKeyGear,
   keyCount,
   meetsSetRule,
@@ -322,6 +326,9 @@ describe.skipIf(!haveGameData)("combat scenario with the game data", () => {
         build([], (x) => (x.bonuses.weakspotHitRate = ws)),
         {
           ...DEFAULT_OPT_SETTINGS,
+          // phase 1: mods and armor (the axes of phase 2 have tests of their own)
+          axes: NO_AXES,
+          burstTail: 0,
           mode: "sustained",
           pins: {
             mods: MOD_SLOTS.filter((s) => s !== ff.slot),
@@ -330,13 +337,15 @@ describe.skipIf(!haveGameData)("combat scenario with the game data", () => {
         },
       );
       const genome = e.currentGenome();
-      genome[i] = e.space.mods[i].findIndex((x) => x.code === ff.code);
+      genome[i] = e.space.options[i].findIndex(
+        (x) => x.kind === "mod" && x.code === ff.code,
+      );
       const [score] = await e.score([genome], "final");
       // a small space: rated completely at the final level
       const r = await searchBuilds(e.space, e, { coarse: "sim" });
       return {
         score,
-        best: e.space.mods[i][r.ranked[0].genome[i]],
+        best: e.space.options[i][r.ranked[0].genome[i]] as OptModOption,
         top: r.ranked[0].final,
       };
     };
@@ -420,6 +429,9 @@ describe.skipIf(!haveGameData)("combat scenario with the game data", () => {
     const rate = async (b: BuildData) => {
       const e = await OptEngine.create(g, b, {
         ...DEFAULT_OPT_SETTINGS,
+        // phase 1: mods and armor (the axes of phase 2 have tests of their own)
+        axes: NO_AXES,
+        burstTail: 0,
         pins: { mods: [...MOD_SLOTS], armor: [...ARMOR_SLOTS] },
       });
       return (await e.score([e.currentGenome()], "final"))[0];
@@ -556,6 +568,9 @@ describe.skipIf(!haveGameData)(
       b.armor.slots.find((x) => x.slot === "top")!.id = FROST_VEST;
       const best = await OptEngine.create(g, b, {
         ...DEFAULT_OPT_SETTINGS,
+        // phase 1: mods and armor (the axes of phase 2 have tests of their own)
+        axes: NO_AXES,
+        burstTail: 0,
         pins: {
           mods: [...MOD_SLOTS],
           armor: ARMOR_SLOTS.filter(
@@ -601,6 +616,9 @@ describe.skipIf(!haveGameData)(
         b,
         {
           ...DEFAULT_OPT_SETTINGS,
+          // phase 1: mods and armor (the axes of phase 2 have tests of their own)
+          axes: NO_AXES,
+          burstTail: 0,
           source: "inventory",
           pins: { mods: [...MOD_SLOTS], armor: [] },
         },

@@ -37,7 +37,7 @@ import {
 } from "../src/components/calculator/build-calc";
 import { simOfBuild } from "../src/components/calculator/sim-calc";
 import { OptEngine } from "../src/components/calculator/optimizer-engine";
-import { DEFAULT_OPT_SETTINGS } from "../src/lib/optimizer";
+import { DEFAULT_OPT_SETTINGS, NO_AXES } from "../src/lib/optimizer";
 import {
   analyzeBuff,
   buffKey,
@@ -194,6 +194,9 @@ describe.skipIf(!haveGameData)("distance with the game data", () => {
   const rate = async (b: BuildData, assumptions = false) => {
     const e = await OptEngine.create(g, b, {
       ...DEFAULT_OPT_SETTINGS,
+      // phase 1: mods and armor (the axes of phase 2 have tests of their own)
+      axes: NO_AXES,
+      burstTail: 0,
       mode: "sustained",
       assumptions,
       pins: { mods: [...MOD_SLOTS], armor: [...ARMOR_SLOTS] },

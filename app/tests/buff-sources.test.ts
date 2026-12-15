@@ -30,7 +30,7 @@ import {
 import { computeArmor } from "../src/components/calculator/armor-view";
 import { simOfBuild } from "../src/components/calculator/sim-calc";
 import { OptEngine } from "../src/components/calculator/optimizer-engine";
-import { DEFAULT_OPT_SETTINGS } from "../src/lib/optimizer";
+import { DEFAULT_OPT_SETTINGS, NO_AXES } from "../src/lib/optimizer";
 import { MOD_SLOTS } from "../src/lib/mods";
 import { ARMOR_SLOTS } from "../src/lib/armor";
 import { getTable, haveGameData, treeKeys } from "./game-tables";
@@ -318,6 +318,9 @@ describe.skipIf(!haveGameData)(
       // the optimizer does not rate the mask with it either (assumptions on, the helmet free)
       const e = await OptEngine.create(g, build(ACS12), {
         ...DEFAULT_OPT_SETTINGS,
+        // phase 1: mods and armor (the axes of phase 2 have tests of their own)
+        axes: NO_AXES,
+        burstTail: 0,
         assumptions: true,
         pins: {
           mods: [...MOD_SLOTS],
@@ -327,8 +330,8 @@ describe.skipIf(!haveGameData)(
       const i = e.space.genes.findIndex(
         (x) => x.kind === "armor" && x.slot === "helmet",
       );
-      const k = e.space.armor[i - MOD_SLOTS.length].findIndex(
-        (o) => o.id === MASK,
+      const k = e.space.options[i].findIndex(
+        (o) => o.kind === "armor" && o.id === MASK,
       );
       const genome = e.space.genes.map((_, j) => (j === i ? k : -1));
       const [rated] = await e.score([genome], "final");

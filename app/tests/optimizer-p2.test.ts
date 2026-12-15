@@ -11,6 +11,8 @@ import { loadGameContext } from "../src/components/calculator/calc-engine";
 import type { GameContext } from "../src/components/calculator/build-calc";
 import { cradleListOf } from "../src/components/calculator/cradle-view";
 import { OptEngine } from "../src/components/calculator/optimizer-engine";
+import { simOfBuild } from "../src/components/calculator/sim-calc";
+import { simulate } from "../src/lib/simulation";
 import {
   foodPlaces,
   partKey,
@@ -610,5 +612,91 @@ describe.skipIf(!haveGameData)("phase 2 axes with the game data", () => {
     const f = g.food!.data.items.filter((x) => x.kind === "food");
     const b = build(PIONEER, (x) => (x.food.items = [f[0].id, f[1].id]));
     expect(foodPlaces(b, g.food!.data).food).toEqual([f[1].id]);
+  });
+});
+
+// ---------------------------------------------------------------- the burst with its damage over time
+
+describe.skipIf(!haveGameData)("burst: the damage over time after the last shot", () => {
+  let g: GameContext;
+  const PYRO = "13234301"; // ACS12 - Pyroclasm Starter (Burn)
+  const PIONEER = "13421201";
+
+  beforeAll(async () => {
+    g = await loadGameContext(getTable, null, async () =>
+      treeKeys("behavior_sco_me"),
+    );
+  });
+
+  const burstOf = async (weapon: string, tail: number | undefined) => {
+    const b = defaultBuild();
+    b.weaponId = weapon;
+    b.bonuses.weakspotHitRate = "30";
+    b.bonuses.psi = "1000";
+    return (await simOfBuild(g, b, (input, s) =>
+      Promise.resolve(
+        simulate(input, {
+          ...s,
+          mode: "expected",
+          runs: 1,
+          duration: 600,
+          burst: { prep: false, ...(tail !== undefined ? { tail } : {}) },
+        }),
+      ),
+    ))!;
+  };
+
+  it("counts the Burn ticks after the magazine, without new shots or procs", async () => {
+    const plain = await burstOf(PYRO, undefined);
+    const zero = await burstOf(PYRO, 0);
+    const ten = await burstOf(PYRO, 10);
+    // 0 is the burst of before
+    expect(zero.total).toBe(plain.total);
+    expect(zero.burst!.seconds).toBe(plain.burst!.seconds);
+    expect(ten.total).toBeGreaterThan(zero.total * 1.02);
+    // no new shots, no new procs: only the damage over time grows
+    expect(ten.shots).toBe(zero.shots);
+    expect(ten.procs).toBe(zero.procs);
+    expect(ten.split.weapon).toBeCloseTo(zero.split.weapon, 6);
+    expect(ten.split.keyword).toBeCloseTo(zero.split.keyword, 6);
+    expect(ten.split.dot).toBeGreaterThan(zero.split.dot);
+    expect(ten.total - zero.total).toBeCloseTo(ten.split.dot - zero.split.dot, 6);
+    // it lasts until the stacks end, at most 10 s after the last shot
+    expect(ten.burst!.seconds).toBeGreaterThan(zero.burst!.seconds);
+    expect(ten.burst!.seconds).toBeLessThanOrEqual(zero.burst!.seconds + 10);
+    // a shorter tail counts less
+    const two = await burstOf(PYRO, 2);
+    expect(two.total).toBeGreaterThan(zero.total);
+    expect(two.total).toBeLessThan(ten.total);
+  });
+
+  it("a weapon without damage over time: the tail changes nothing", async () => {
+    const zero = await burstOf(PIONEER, 0);
+    const ten = await burstOf(PIONEER, 10);
+    expect(ten.total).toBe(zero.total);
+    expect(ten.shots).toBe(zero.shots);
+    expect(ten.burst!.seconds).toBe(zero.burst!.seconds);
+  });
+
+  it("the optimizer: a Burn weapon's burst with the tail is higher; the details tell the tail", async () => {
+    const b = defaultBuild();
+    b.weaponId = PYRO;
+    b.bonuses.weakspotHitRate = "30";
+    b.bonuses.psi = "1000";
+    const s = (burstTail: number): OptSettings => ({
+      ...DEFAULT_OPT_SETTINGS,
+      mode: "burst",
+      prep: false,
+      burstTail,
+      axes: { hides: false, cradle: false, calib: false, food: false, secMod: false },
+    });
+    const off = await OptEngine.create(g, b, s(0));
+    const on = await OptEngine.create(g, b, s(10));
+    const d0 = await off.detail(off.currentGenome());
+    const d1 = await on.detail(on.currentGenome());
+    expect(d0.tail).toBeNull();
+    expect(d1.score).toBeGreaterThan(d0.score);
+    expect(d1.tail!).toBeCloseTo(d1.score - d0.score, 6);
+    expect(d1.seconds).toBeGreaterThan(d0.seconds);
   });
 });

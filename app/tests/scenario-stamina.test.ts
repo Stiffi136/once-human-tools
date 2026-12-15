@@ -38,7 +38,7 @@ import {
 } from "../src/components/calculator/build-calc";
 import { simOfBuild } from "../src/components/calculator/sim-calc";
 import { OptEngine } from "../src/components/calculator/optimizer-engine";
-import { DEFAULT_OPT_SETTINGS, searchBuilds } from "../src/lib/optimizer";
+import { DEFAULT_OPT_SETTINGS, NO_AXES, searchBuilds } from "../src/lib/optimizer";
 import { getTable, haveGameData } from "./game-tables";
 
 const effect = (
@@ -283,6 +283,9 @@ describe.skipIf(!haveGameData)("stamina with the game data", () => {
     const rate = async (b: BuildData, assumptions = false) => {
       const e = await OptEngine.create(g, b, {
         ...DEFAULT_OPT_SETTINGS,
+        // phase 1: mods and armor (the axes of phase 2 have tests of their own)
+        axes: NO_AXES,
+        burstTail: 0,
         assumptions,
         pins: { mods: [...MOD_SLOTS], armor: [...ARMOR_SLOTS] },
       });
@@ -328,6 +331,9 @@ describe.skipIf(!haveGameData)("stamina with the game data", () => {
       });
       const e = await OptEngine.create(g, b, {
         ...DEFAULT_OPT_SETTINGS,
+        // phase 1: mods and armor (the axes of phase 2 have tests of their own)
+        axes: NO_AXES,
+        burstTail: 0,
         assumptions: true,
         pins: {
           mods: MOD_SLOTS.filter((m) => m !== "shoes"),
@@ -382,6 +388,9 @@ describe.skipIf(!haveGameData)("stamina with the game data", () => {
       b,
       {
         ...DEFAULT_OPT_SETTINGS,
+        // phase 1: mods and armor (the axes of phase 2 have tests of their own)
+        axes: NO_AXES,
+        burstTail: 0,
         source: "inventory",
         pins: {
           mods: [...MOD_SLOTS],
@@ -393,9 +402,13 @@ describe.skipIf(!haveGameData)("stamina with the game data", () => {
     const i = e.space.genes.findIndex(
       (x) => x.kind === "armor" && x.slot === "top",
     );
-    const opts = e.space.armor[i - MOD_SLOTS.length];
-    const withHide = opts.findIndex((o) => o.hide === WASTELAND_WOLF);
-    const without = opts.findIndex((o) => o.id === top && !o.hide);
+    const opts = e.space.options[i];
+    const withHide = opts.findIndex(
+      (o) => o.kind === "armor" && o.hide === WASTELAND_WOLF,
+    );
+    const without = opts.findIndex(
+      (o) => o.kind === "armor" && o.id === top && !o.hide,
+    );
     expect(withHide).toBeGreaterThanOrEqual(0);
     expect(without).toBeGreaterThanOrEqual(0);
     const genome = (k: number) =>
