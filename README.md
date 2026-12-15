@@ -246,11 +246,22 @@ Not frozen (the rule is silent):
 | --- | --- | --- |
 | `props.a.b`, `store.a.b`, `sig.value.a`, `computed.value.a.b`, `useXyz().a` | `_fnSignal` | follows its source |
 | `const v = view.value; v.tier` (alias of one member of a reactive source; also `const { o } = store`) | `_fnSignal` (the optimizer inlines the alias) | follows its source |
+| `const w = sel.value; w.tier` where `sel.value` can be `null` | `_fnSignal(p => p.value.tier, [sel])` | follows its source, **but throws when the source becomes `null`**: see below |
 | imports, module constants, globals (`CONFIG.a.b`, `Math.PI`) | constant | never changes |
 | `a?.b`, `a.b?.c`, `a[0]`, `a[i]`, `a.b()`, `fmt(a.b)`, `a.b + 1`, `!!a.b`, `` `${a.b}` ``, `a.b ?? 0`, `[...a.b]`, `Number(a.b)` | normal (mutable) prop | not a bare member: Qwik copies it on each render |
 | `class={x.cls}`, `style={...}` | like any prop | `class` is frozen too: no exception for it |
 | `key`, `ref`, `children`, `onClick$`, `bind:value` | not data props | |
 | a prop of a native element (`<div title={x.a}>`) or of an inline component (a plain function such as `SlotGlyph`, `UpgradeTag`) | | the parent renders them with the current values |
+
+**Nullable alias (`const w = selected.value`).** The optimizer inlines the alias into every prop and
+text of the JSX, so `Number(w.weaponType)` becomes `_fnSignal((p) => Number(p.value.weaponType), [selected])`.
+When `selected.value` turns `null` (a new empty build, a loaded build without a weapon), Qwik evaluates
+these signals before the parent has removed the child; the `TypeError` ("Cannot read properties of null")
+aborts the whole render, and the page stays as it was while the stored build is already empty. Write
+`const w = selected.value ?? null;` for a nullable source: the alias is no longer inlined, the JSX
+reads the current value on each render, and the lint rule reports bare members (`w.tier`), which then get
+a plain copy. `calculator.tsx` does this for `w`, `res`, `secW`, `melW`. The step "newbuild" of the
+browser check covers it.
 
 The `components/ui` components get no exception: the `Switch` (`checked={s.shiny}`) is one of
 the historical bugs. A `key` does not make a member safe either: after a click the child stays
@@ -286,7 +297,7 @@ level, checks the cards of the battle skill and the ultimate (labels, numbers, c
 result, Activity Rating, timing, use switch), the switch "Use deviation", the result row of its own hits and "Remove" (step
 "deviation" runs this alone). The calibrations (step "calib"): a blueprint on the main and the
 secondary weapon, sub-attribute and roll, tab switches, each compared with a fresh page, the
-inventory item and "Remove". Food (step "food"): search, filter, two items, a replaced food, the
+inventory item and "Remove". New build (step "newbuild"): fills every area (mods, armor, cradle, weapons, calibration, deviation, food), clicks "New empty build", loads a saved build, loads it over another filled build and starts a new build again; after each action all sections and the build bar must equal a fresh page with the stored state, and no error may be logged. Food (step "food"): search, filter, two items, a replaced food, the
 Chef switch, "Use food", compared with a fresh page. Melee kill trigger (step "kill"): the Kukri,
 the kill switch, swing times and the ice cube check, the melee tab compared with a fresh page, the kill
 settings of the manual plan, the kills and the kill buff in the result (manual and automatic plan). Then it chooses the main, secondary
@@ -316,6 +327,7 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('deviation')
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('calib');")); // calibrations, about 20 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('food');")); // food and drinks, about 20 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('kill');")); // melee kill trigger, about 30 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('newbuild');")); // new build, load a build, about 3 min
 ```
 
 All results must have `ok: true`. A failed result names the panel, the slot and the first text that

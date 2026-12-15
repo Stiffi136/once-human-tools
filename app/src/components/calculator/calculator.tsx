@@ -1143,9 +1143,12 @@ export const Calculator = component$(() => {
     );
   }
 
-  const w = selected.value;
+  // `?? null` on purpose: without it the optimizer inlines the alias into every prop as a derived
+  // signal over `selected.value`, which throws when the weapon is gone (new empty build, loading a
+  // build without a weapon) and stops the render (README, "Nullable alias")
+  const w = selected.value ?? null;
   const wd = weapons.value;
-  const res = result.value;
+  const res = result.value ?? null;
   // plain copies for the Segmented buttons (an immutable prop would not follow a click)
   const mainTierShown = res ? Number(res.tier) : 0;
   const mainStarShown = res ? Number(res.star) : 0;
@@ -1219,7 +1222,7 @@ export const Calculator = component$(() => {
     .map((x) => ({ ...x, kind: "weapon" }));
 
   // secondary and melee weapon: plain copies for the panels (see "Qwik pitfalls" in the README)
-  const secW = selectedSecondary.value;
+  const secW = selectedSecondary.value ?? null;
   const secCopy = secW ? (JSON.parse(JSON.stringify(secW)) as Weapon) : null;
   const secNames = {
     name: (secW && wd?.names.get(secW.id)) || "",
@@ -1227,7 +1230,7 @@ export const Calculator = component$(() => {
     trait: (secW && wd?.traits.get(secW.id)) || "",
     icons: secW ? iconNames(icons.value[secW.id]) : [],
   };
-  const melW = selectedMelee.value;
+  const melW = selectedMelee.value ?? null;
   const meleeCopy = melW
     ? (JSON.parse(JSON.stringify(melW)) as MeleeWeapon)
     : null;
@@ -1687,9 +1690,9 @@ export const Calculator = component$(() => {
                   <div class="border-t pt-3">
                     <TraitInfo
                       view={traitView.value}
-                      result={res.r.keyword}
-                      override={res.override}
-                      psi={res.psi}
+                      result={res?.r.keyword ?? null}
+                      override={res?.override ?? null}
+                      psi={res?.psi ?? 0}
                     />
                   </div>
                 )}
