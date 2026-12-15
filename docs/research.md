@@ -1285,16 +1285,39 @@ this (editor docs in `sunshine2/Common/LogicEffect/LogicEffectArgs`; the checks 
 What the scripts give a skill hit (bytecode, svn 2464723): the event of a hit is built by
 `be_hit_utility.get_attack_info_common` from the hit info: `weapon_no` = `hit_info.weapon_no` or 0,
 `bullet_hit_source` = `hit_info.bullet_hit_source` or False, `is_final_bullet` True without a shot
-(so `multi_bullet_one_attack` passes). The hit info of the swarm is the missile's (`CompSpellField`
-on the client: target, part, position; `CompSpellFieldServer.on_spell_field_event`) plus
-`buff_utility.get_be_hit_info` (attack level, direction, `formula_attack_type`, …): no `weapon_no`,
-no fallback to the weapon in hand (`NodeAttack` reads `hit_info.weapon_no` only for the element of a
-melee hit). Behaviour effects do set it (`EffectHitTarget`, `EffectOperaDamage`: `weapon_no` =
-`holder.hold_item_no`), but the swarm does not use them. By the scripts the Finale's check would fail.
+(so `multi_bullet_one_attack` passes). The hit info of the swarm starts as the missile's
+(`CompSpellField` on the client: target, part, position; `CompSpellFieldServer.on_spell_field_event`;
+`weapon_no` 0) plus `buff_utility.get_be_hit_info` (attack level, direction, `formula_attack_type`, …).
+**But the weapon in hand is merged in afterwards:** `NodeAttack._handle_non_building_damage`
+(`dcs_extend/command/logic_tree/Effect/NodeAttack.pyc`, offsets 2086–2126) calls
+`be_hit_info.update(attacker_snapshot['base_info'])` after `get_be_hit_info` (offsets 172–204) and
+overwrites the 0. The pin `attacker_snapshot` of the swarm's `NodeAttack` nodes (72, 190, 198, 209, 217 of
+`behavior_player_me01_skill01_shoot`) comes from node 205 `NodeGetTargetInfo` (the player,
+`NodeGetHolderUid`), whose `_do` calls `buff_utility.get_holder_snapshot(player)`; that sets
+`base_info['weapon_no']` = `AttrHandHold.hold_item_no` (and `weapon_id`). The snapshot is read when the node
+runs, i.e. at the hit (probably; not tested in the game), not at the cast. On the target
+`be_hit_utility.get_attack_info_common` reads `hit_info.get('weapon_no')` (offsets 2086–2170);
+`assemble_attack_extra_info` and `multi_bullet_hit_info_convert_decoder` do not reset it. So by the scripts
+the Finale's check (`common_base_attack_checker`: `kwargs['weapon_no']` in 10512301–10512305) passes with
+the Finale in hand; `bullet_hit_source` and `check_hit_source` are off in both of its nodes, `gun_no` stays 0
+(no check needs it). Behaviour effects set it too (`EffectHitTarget`, `EffectOperaDamage`: `weapon_no` =
+`holder.hold_item_no`). Other paths (`CompSpellFieldServer._sim_spell_field_hit_info_imp`,
+`SubCompDetectionBase`) give 0, but the merge overwrites it. An earlier version of this note read only
+`hit_info.weapon_no` and wrongly concluded that the swarm has no item (and no fallback to the weapon in
+hand).
 
-**Rule (observation):** a player observed in the game that Butterfly Swarm triggers the Finale's
-Shrapnel and raises its Reverb stacks. The simulation follows the observation: a skill hit of Weapon
-DMG (`formula_attack_type` 2) carries the item of the weapon in hand (`AttackInfo.weaponNo`); other
+Web (all 2025–2026; player observations agree with the bytecode): the developers' announcement of
+25 December 2025 (Steam, quoted by ConsolePCGaming): "We intended for Deviation skills to trigger Meta's
+firearm Crit Hits and additional Keyword Effects … retain the mechanic" (intent); Anestic (video, 14
+October 2026, 5:51): the battle skill triggers on-hit effects including Shrapnel, every hit guarantees
+Shrapnel and builds Reverb quickly, a one-bullet setup triggers last-bullet effects without a shot;
+WhiteZero (9 October 2026, 1:41): the swarm builds Reverb stacks quickly; allthings.how (October 2026,
+secondary): "every strike as a hit from your equipped weapon". No patch note says it in so many words.
+
+**Rule (bytecode, confirmed by community reports; not yet tested by us):** a skill hit of Weapon
+DMG (`formula_attack_type` 2) carries the item of the weapon in hand **at the moment of the hit**
+(`AttackInfo.weaponNo`, the simulation reads `handArm()` in the hit's timer; test
+`skill-hit-time.test.ts`); other
 attack types have none (`null`). Every skill hit has `AttackInfo.source` "deviation": it fails the
 bullet source check (the scripts set `bullet_hit_source` only on bullets), as do melee hits, ticks
 and the own hits of trees ("tree"). Bullets,
@@ -1302,6 +1325,15 @@ keyword hits and melee heavies carry their weapon's item (`SimInput.weaponNo`, `
 hit whose item is not known (older inputs) passes the item check. Keyword hits pass the source check
 (assumption: their hit info comes from the bullet's hit, `hit_id`). In-game check: see
 in-game-checks.md.
+
+**The ultimate and the swarm.** `non_weak_convert_to_weak_rate` 100 (buff 550000181, `NodeChangeAttr`, node
+47) is an attribute of the player; the damage formula reads it for every hit
+(`[weak] = use_weak × max(is_weak, random < rate)`), whatever the formula, so swarm hits (Weapon DMG) count
+as weakspot hits under the ultimate (`CompBeHitCommon._calc_post_damage_hit_info` sets `weak_attack` from
+`damage_info.is_weak`). Then the Finale's weakspot branch (node 2) fires, so the Shrapnel is sure (not tested
+against the `attack_type` enum). The simulation does it: `skillState().weak` raises `weakNow` for the skill
+hits, too (test `skill-hit-time.test.ts`). The ultimate's Weapon vulnerability (node 44,
+`formula_attack_type` [2], `check_weapon_no` false) also hits every Weapon DMG hit.
 
 **Stacking.** Every swarm hit is checked on its own: the Finale's checks have `cd` 0, no
 `max_effect_times`, `multi_bullet_one_attack` passes (`is_final_bullet` True), the probability task
