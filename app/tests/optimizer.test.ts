@@ -243,8 +243,17 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
     patch(b);
     return b;
   };
+  /** The phase 1 settings: the axes of phase 2 off (they have tests of their own). */
   const settings = (s: Partial<OptSettings>): OptSettings => ({
     ...DEFAULT_OPT_SETTINGS,
+    axes: {
+      hides: false,
+      cradle: false,
+      calib: false,
+      food: false,
+      secMod: false,
+    },
+    burstTail: 0,
     ...s,
   });
   /** Pins on every slot but these. */
