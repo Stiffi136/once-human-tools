@@ -222,8 +222,10 @@ const modKey = `${s.slot}:${v.code}`;
 not copy an immutable prop to the child again: a child that stays in the same place shows the
 value it got first, while the parent's own text is current. The bug shows only after a switch
 (first view: correct), and only in the child (name and title of the same slot are right). A
-`key` that changes with the slot makes a new child. A value from a function call or a local
-variable (`partTier`) is a normal prop, which Qwik updates. Props that a component got itself
+`key` that changes with the slot makes a new child. A value from a function call, an operator
+(`?? ""`, `|| ""`) or a template is a normal prop, which Qwik updates. **A local `const` that only
+copies a bare member (`const secName = names.name`) is not a plain copy:** the optimizer inlines
+it, and the prop is `_wrapProp(names, "name")` again. Props that a component got itself
 (`props.x`) and signals (`sig.value`) are reactive and safe. Items of a list need the item id as
 `key`.
 
@@ -232,6 +234,15 @@ mark), and the core effect text of the mods. Later: the tier and star buttons (`
 secondary and melee weapon did not follow a click (`value={tierRow.tier}`: a member of a const);
 the clicked button only got the hover color, the old one stayed marked. The callers of `Segmented`
 now pass plain copies and a `key`.
+Last: the plan panel of the weapon switches ("Best plan of the simulation") kept the names of the
+first secondary and melee weapon (`secondary={secName}` with `const secName = secNames.name`):
+after a change of the secondary weapon it still said "first the magazine of <old weapon>". The
+numbers, the timeline and the DPS were right (the worker calculates them from the build); only
+the text of the panel was stale. Now `secName` and `meleeName` come from their own expressions.
+The lint rule reports such a copy (message `alias`) unless the element or an ancestor has a `key`
+(a list item, a block per slot). The step "plan" of the browser check compares the plan text, the
+timeline strip and the DPS with a fresh page after changes of the weapons, the mod, the
+calibration, the switches, the kill switch and the deviation.
 
 **When the optimizer freezes a prop** (checked with `transformModules` of `@builder.io/qwik/optimizer`,
 Qwik 1.20; the tests compare the lint rule with this output). A prop of a child `component$`
@@ -243,6 +254,7 @@ object, the result is the `_IMMUTABLE` marker, and on a re-render Qwik skips the
 | --- | --- | --- |
 | `part.tier`, `local.o.z`, `x["tier"]`, `list.length` (root: a `const` that is no store, signal or prop) | `_wrapProp(part, "tier")` | frozen |
 | `tierRow!.tier`, `(x as T).a` | the same (`!` and `as` are removed first) | frozen |
+| `const n = names.name; <C n={n} />` (a const that copies one member; also a chain of copies) | `_wrapProp(names, "name")` | frozen (the rule reports it unless a `key` is on the element or an ancestor) |
 | `it.tier` (loop variable of `.map`), `helper(s).id` (member of a call), `row.a` in a helper function | `_wrapProp` | frozen |
 | `const p = v.parts[i]; p.tier` (alias of two member levels), `store.items[i].v` (plain index `i`) | `_wrapProp` | frozen |
 
@@ -306,7 +318,7 @@ secondary weapon, sub-attribute and roll, tab switches, each compared with a fre
 inventory item and "Remove". New build (step "newbuild"): fills every area (mods, armor, cradle, weapons, calibration, deviation, food), clicks "New empty build", loads a saved build, loads it over another filled build and starts a new build again; after each action all sections and the build bar must equal a fresh page with the stored state, and no error may be logged. Food (step "food"): search, filter, two items, a replaced food, the
 Chef switch, "Use food", compared with a fresh page. Melee kill trigger (step "kill"): the Kukri,
 the kill switch, swing times and the ice cube check, the melee tab compared with a fresh page, the kill
-settings of the manual plan, the kills and the kill buff in the result (manual and automatic plan). Replay (step "replay"): opens the replay of the result, plays, pauses, jumps on the timeline, steps, plays 4 × as fast; the damage at the end is the total damage of the result; a click on a row of the log jumps; one random fight. Then it chooses the main, secondary
+settings of the manual plan, the kills and the kill buff in the result (manual and automatic plan). Plan (step "plan"): changes the secondary, main and melee weapon, the secondary's mod and calibration, its use switch, the kill switch and the deviation, with the automatic and the manual plan; after each change the plan text, the timeline strip, the DPS, the skill plan and the kills must equal a fresh page. Replay (step "replay"): opens the replay of the result, plays, pauses, jumps on the timeline, steps, plays 4 × as fast; the damage at the end is the total damage of the result; a click on a row of the log jumps; one random fight. Then it chooses the main, secondary
 and melee weapon (and the secondary's mod) and compares the weapon tabs with fresh pages. It also clicks the tier and star
 buttons of the weapon tabs and the armor slots and checks that exactly one button of a group is
 marked and that it is the stored value (steps "segmented" and "armor-segmented" run this alone). Start it like this (own port, never 5174):
@@ -333,6 +345,7 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('deviation')
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('calib');")); // calibrations, about 20 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('food');")); // food and drinks, about 20 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('kill');")); // melee kill trigger, about 30 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('plan');")); // plan of the switches in the result, about 2 min
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('replay');")); // replay of the simulation, about 15 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('newbuild');")); // new build, load a build, about 3 min
 ```

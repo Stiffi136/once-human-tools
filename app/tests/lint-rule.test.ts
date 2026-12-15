@@ -31,7 +31,12 @@ const filename = "file.tsx";
 const fixtureFile = fileURLToPath(
   new URL("./lint-fixtures/page.tsx", import.meta.url),
 );
-type Case = { name?: string; code: string; errors?: number | string[] };
+type Case = {
+  name?: string;
+  code: string;
+  errors?: number | string[];
+  messageId?: "member" | "alias";
+};
 const valid = (cases: (Case & { filename?: string })[]) =>
   cases.map((c) => ({
     name: c.name,
@@ -44,7 +49,7 @@ const invalid = (cases: (Case & { filename?: string })[]) =>
     code: c.code,
     filename: c.filename ?? filename,
     errors: Array.from({ length: c.errors as number }, () => ({
-      messageId: "member" as const,
+      messageId: c.messageId ?? ("member" as const),
     })),
   }));
 
@@ -152,8 +157,30 @@ describe("local/no-member-prop-to-component", () => {
       },
       // --- the value is not a bare member access: a normal prop
       {
+        name: "copy of a member, element with a key per slot",
+        code: comp(
+          "const t = local.t;",
+          "<Child key={`slot${sig.value.t}`} value={t} />",
+        ),
+      },
+      {
+        name: "copy of a member, a list item above has a key",
+        code: comp(
+          "const t = local.t;",
+          "<ul><li key={`slot${sig.value.t}`}><span><Child value={t} /></span></li></ul>",
+        ),
+      },
+      {
+        name: "copy of a member with an operator",
+        code: comp("const t = local.t ?? 0;", "<Child value={t} />"),
+      },
+      {
+        name: "copy of a member of a store",
+        code: comp("const t = store.o.z;", "<Child value={t} />"),
+      },
+      {
         name: "plain identifier",
-        code: comp("const t = local.t;", "<Child value={t} />"),
+        code: comp("const t = fmt(local);", "<Child value={t} />"),
       },
       {
         name: "copy with a call",
@@ -326,6 +353,21 @@ const tierShown = tierRow ? Number(tierRow.tier) : 0;`,
 
     invalid: invalid([
       // --- plain objects (the optimizer emits _wrapProp(obj, "prop"): immutable)
+      {
+        name: "local const copy of a member of a local object",
+        code: comp("const t = local.t;", "<Child value={t} />"),
+        errors: 1,
+        messageId: "alias",
+      },
+      {
+        name: "local const copy of a copy (the plan panel names)",
+        code: comp(
+          "const names = { name: fmt(local) }; const n = names.name; const m = n;",
+          "<Child value={m} />",
+        ),
+        errors: 1,
+        messageId: "alias",
+      },
       {
         name: "local object",
         code: comp("", "<Child value={local.t} />"),
@@ -636,6 +678,66 @@ describe("local/no-member-prop-to-component: same verdict as the Qwik optimizer"
       name: "non-null member of a local",
       body: "const row = sig.value.t ? { tier: 3 } : null;",
       jsx: "<Child value={row!.tier} />",
+    },
+    {
+      name: "const copy of a member of a local",
+      body: "const shown = local.t;",
+      jsx: "<Child value={shown} />",
+    },
+    {
+      name: "const copy of a deep member of a local",
+      body: "const shown = local.o.z;",
+      jsx: "<Child value={shown} />",
+    },
+    {
+      name: "const copy of a copy of a member",
+      body: "const shown = local.t; const again = shown;",
+      jsx: "<Child value={again} />",
+    },
+    {
+      name: "const copy of a member of a call result",
+      body: "const shown = fmt(local).t;",
+      jsx: "<Child value={shown} />",
+    },
+    {
+      name: "const copy of a non-null member",
+      body: "const row = sig.value.t ? { tier: 3 } : null; const shown = row!.tier;",
+      jsx: "<Child value={shown} />",
+    },
+    {
+      name: "const copy of a member, used in a template",
+      body: "const shown = local.t;",
+      jsx: "<Child value={`x${shown}`} />",
+    },
+    {
+      name: "const copy of a member, with ??",
+      body: "const shown = local.t ?? 0;",
+      jsx: "<Child value={shown} />",
+    },
+    {
+      name: "const copy of a member, with ||",
+      body: "const shown = local.t || 0;",
+      jsx: "<Child value={shown} />",
+    },
+    {
+      name: "const copy of a member of a store",
+      body: "const shown = store.o.z;",
+      jsx: "<Child value={shown} />",
+    },
+    {
+      name: "const copy of a member of a signal value",
+      body: "const shown = sig.value.t;",
+      jsx: "<Child value={shown} />",
+    },
+    {
+      name: "const copy of a member, in an object",
+      body: "const shown = local.t;",
+      jsx: "<Child value={{ n: shown }} />",
+    },
+    {
+      name: "let copy of a member",
+      body: "let shown = local.t;",
+      jsx: "<Child value={shown} />",
     },
     { name: "props", jsx: "<Child value={props.p.x} />" },
     { name: "store", jsx: "<Child value={store.o.z} />" },

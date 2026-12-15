@@ -17,6 +17,10 @@
  *   - `a?.b`, `a[0]`, `a[i]`, `a.b()`, `fn(a.b)`, `a.b + 1`, `!!a.b`, `` `${a.b}` ``, `a ?? 0`
  *     -> a normal, mutable prop: safe
  *   - imports, module constants, globals       -> constant: safe
+ *   - `const n = names.name;` then `<Child n={n} />`: the optimizer inlines a copy of ONE member
+ *     (and a chain of such copies) -> `_wrapProp(names, "name")`: reported like `names.name`.
+ *     A copy with a call, `??`, `||`, a template or two member levels is not inlined: safe.
+ *     An element or an ancestor with a `key` is not reported for such a copy (list item, key per slot)
  *
  * Only the `_wrapProp` group is reported. Not reported: props named `key`, `ref`, `children`,
  * `*$` (QRL, event handlers) and `ns:name` (`bind:value`), and a member that the `key` of the
@@ -156,6 +160,8 @@ const rule = {
     },
     schema: [],
     messages: {
+      alias:
+        '`{{ name }}` is a local const that copies `{{ code }}`, and it is passed as prop `{{ prop }}` to <{{ component }}>. The Qwik optimizer inlines such a copy, so the prop is as immutable as `{{ code }}` itself: the child keeps the first value when the value changes and the child stays in place. Compute the value with a call or an operator (`String({{ code }})`, `{{ code }} ?? ""`, a function that returns it), or set a `key` per slot or item on the element. See README, "Qwik pitfalls in this project". If it is safe here, add `// eslint-disable-next-line local/no-member-prop-to-component -- reason`.',
       member:
         '`{{ code }}` is passed as prop `{{ prop }}` to <{{ component }}>. The Qwik optimizer can mark a member access like this as an immutable prop: the child then keeps the first value when the slot, tab or item changes. Copy the value to a local const (`const {{ suggestion }} = {{ code }}`) and pass that, and/or set a `key` per slot or item. See README, "Qwik pitfalls in this project". If it is safe here, add `// eslint-disable-next-line local/no-member-prop-to-component -- reason`.',
     },
@@ -312,6 +318,40 @@ const rule = {
       return false; // literals, `this`, ...
     };
 
+    /**
+     * A prop that is a local `const` copy of a bare member (`const name = names.name;` then
+     * `<Child name={name} />`): the optimizer inlines the alias, so the prop is `_wrapProp(names,
+     * "name")` again. Follows a chain of copies (`const b = a`) and returns the member
+     * expression behind it, or null. A copy of a deeper chain (`a.b.c`), of a call, of `a ?? b`
+     * or of a template is not inlined: the prop is a normal one.
+     */
+    const aliasedMember = (/** @type {any} */ expression) => {
+      let node = unwrap(expression);
+      const seen = new Set();
+      while (node?.type === "Identifier" && !seen.has(node.name)) {
+        seen.add(node.name);
+        const def = findVariable(node)?.defs[0];
+        if (
+          !def ||
+          def.type !== "Variable" ||
+          def.node.id.type !== "Identifier"
+        )
+          return null;
+        const kind = def.node.parent?.kind;
+        const top = def.node.parent?.parent?.type;
+        if (
+          kind !== "const" ||
+          top === "Program" ||
+          top === "ExportNamedDeclaration"
+        )
+          return null;
+        node = unwrap(def.node.init);
+      }
+      if (node?.type !== "MemberExpression" || node.optional) return null;
+      if (staticName(node) === null) return null;
+      return unwrap(node.object)?.type === "Identifier" ? node : null;
+    };
+
     /** `<SlotGlyph>`: a plain function declared in this file or in the imported file. */
     const isInlineComponent = (/** @type {any} */ name) => {
       if (name.type !== "JSXIdentifier") return false;
@@ -369,6 +409,23 @@ const rule = {
       );
     };
 
+    /** The element or one of its ancestors has a `key` (a list item, a block per slot). */
+    const hasKey = (/** @type {any} */ opening) => {
+      for (/** @type {any} */ let n = opening.parent; n; n = n.parent) {
+        if (n.type !== "JSXElement") continue;
+        if (
+          n.openingElement.attributes.some(
+            (/** @type {any} */ a) =>
+              a.type === "JSXAttribute" &&
+              a.name.type === "JSXIdentifier" &&
+              a.name.name === "key",
+          )
+        )
+          return true;
+      }
+      return false;
+    };
+
     return {
       JSXOpeningElement(/** @type {any} */ element) {
         if (!isComponentName(element.name)) return;
@@ -380,10 +437,32 @@ const rule = {
           const prop = attr.name.name;
           if (isIgnoredProp(prop)) continue;
           if (attr.value?.type !== "JSXExpressionContainer") continue;
-          const expression = attr.value.expression;
+          const written = attr.value.expression;
+          // a local const that only copies a bare member (`const n = names.name`): inlined by
+          // the optimizer. An element with a `key` is accepted: the practice of this project
+          // is a key per slot or item (the child is a new one when the slot changes)
+          const copied =
+            unwrap(written)?.type === "Identifier"
+              ? aliasedMember(written)
+              : null;
+          if (copied && hasKey(element)) continue;
+          const expression = copied ?? written;
           if (!isFrozenMember(expression)) continue;
           const code = sourceCode.getText(unwrap(expression));
           if (keyHasValue(element, code)) continue;
+          if (copied) {
+            context.report({
+              node: attr,
+              messageId: "alias",
+              data: {
+                name: sourceCode.getText(unwrap(written)),
+                code,
+                prop,
+                component,
+              },
+            });
+            continue;
+          }
           const last = unwrap(expression).property;
           const lastName = last.type === "Identifier" ? last.name : prop;
           context.report({

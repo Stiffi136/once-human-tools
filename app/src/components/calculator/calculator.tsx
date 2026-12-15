@@ -1266,8 +1266,12 @@ export const Calculator = component$(() => {
   // secondary and melee weapon: plain copies for the panels (see "Qwik pitfalls" in the README)
   const secW = selectedSecondary.value ?? null;
   const secCopy = secW ? (JSON.parse(JSON.stringify(secW)) as Weapon) : null;
+  // The names for the plan panel are consts of their own, not `secNames.name`: the optimizer
+  // inlines a const that only copies a member, and the prop would be immutable (the plan text
+  // kept the first secondary and melee weapon)
+  const secName = (secW && wd?.names.get(secW.id)) || "";
   const secNames = {
-    name: (secW && wd?.names.get(secW.id)) || "",
+    name: secName,
     kind: (secW && wd?.kinds.get(secW.id)) || "",
     trait: (secW && wd?.traits.get(secW.id)) || "",
     icons: secW ? iconNames(icons.value[secW.id]) : [],
@@ -1276,17 +1280,15 @@ export const Calculator = component$(() => {
   const meleeCopy = melW
     ? (JSON.parse(JSON.stringify(melW)) as MeleeWeapon)
     : null;
+  const meleeName = (melW && md?.names.get(melW.id)) || "";
   const meleeNames = {
-    name: (melW && md?.names.get(melW.id)) || "",
+    name: meleeName,
     kind: (melW && md?.kinds.get(melW.id)) || "",
     trait: (melW && md?.traits.get(melW.id)) || "",
     icons: melW ? iconNames(icons.value[melW.id]) : [],
     speed: (melW && md?.speed.get(melW.id)) || "",
     reach: (melW && md?.reach.get(melW.id)) || "",
   };
-  // plain copies of the names for the plan panel (an immutable prop would keep the first name)
-  const secName = secNames.name;
-  const meleeName = meleeNames.name;
   const useSecondary = !!build.loadout.secondary.use && !!secW;
   const useMelee = !!build.loadout.melee.use && !!melW;
   const useKill = useMelee && !!build.loadout.melee.kill;
@@ -1575,6 +1577,7 @@ export const Calculator = component$(() => {
                   slot="secondary"
                   labels={bucketLabels(bucketLabel)}
                   scenario={calibScenario}
+                  sim={simView}
                 />
               </div>
             )}
@@ -1728,6 +1731,7 @@ export const Calculator = component$(() => {
                   slot="main"
                   labels={bucketLabels(bucketLabel)}
                   scenario={calibScenario}
+                  sim={simView}
                 />
 
                 {traitView.value && (
