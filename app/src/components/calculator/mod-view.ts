@@ -104,6 +104,8 @@ export interface SlotView {
   shiny: boolean;
   hasShiny: boolean;
   entries: EntryView[];
+  /** Weapon mod family (genre_lib: the keyword status, 301 Burn … 312 Shrapnel), 0 for most armor mods. */
+  genre?: number;
 }
 
 export function modContext(
@@ -215,6 +217,7 @@ export async function slotView(
     shiny,
     hasShiny: !!mod.shinyCode,
     entries,
+    genre: mod.genre,
   };
 }
 

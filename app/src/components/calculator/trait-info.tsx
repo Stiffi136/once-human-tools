@@ -523,30 +523,51 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
       note: string;
     }[] = [];
     const used = new Set<string>();
+    const add = (
+      sv: SlotView,
+      en: SlotView["entries"][number],
+      x: SlotView["entries"][number]["effects"][number],
+    ) => {
+      const id = modEffectKey(sv.slot, x.key, prefix);
+      if (used.has(id)) return;
+      used.add(id);
+      const i = info?.[id];
+      rows.push({
+        key: id,
+        name: en.title || sv.name,
+        e: x,
+        mode: i?.mode,
+        note: i ? texts.simulated(i, x.maxStacks) : "",
+      });
+    };
+    // the weapon mod of this keyword's family: its core effect is a branch of the keyword's tree
+    for (const sv of views)
+      if (
+        sv?.slot === "weapon" &&
+        f.keywordStatus &&
+        sv.genre === f.keywordStatus
+      )
+        for (const en of sv.entries)
+          if (en.key === "core") for (const x of en.effects) add(sv, en, x);
+    // the other branches: the effect of a mod of the build with the same change node
+    let matched = 0;
     for (const k of f.items) {
       const it = f.effects[k].effect;
       const src = new Set(it.sources ?? (it.source ? [it.source] : []));
+      let found = false;
       for (const sv of views) {
         if (!sv) continue;
         for (const en of sv.entries)
           for (const x of en.effects) {
             const xs = x.sources ?? (x.source ? [x.source] : []);
             if (x.attr !== it.attr || !xs.some((y) => src.has(y))) continue;
-            const id = modEffectKey(sv.slot, x.key, prefix);
-            if (used.has(id)) continue;
-            used.add(id);
-            const i = info?.[id];
-            rows.push({
-              key: id,
-              name: en.title || sv.name,
-              e: x,
-              mode: i?.mode,
-              note: i ? texts.simulated(i, x.maxStacks) : "",
-            });
+            found = true;
+            add(sv, en, x);
           }
       }
+      if (found) matched++;
     }
-    const rest = f.items.length - rows.length;
+    const rest = f.items.length - matched;
     return (
       <>
         {rows.map((x) => (

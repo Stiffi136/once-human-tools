@@ -68,6 +68,8 @@ export interface FeatureSection {
 export interface FeatureView {
   arm: ArmKey;
   keyword: KeywordId | null;
+  /** keyword_status_id of the keyword (0: none): weapon mods of this family have their core in its tree. */
+  keywordStatus: number;
   /** The trait's tree runs in the simulation. */
   treeRuns: boolean;
   /** The trait's tree casts the keyword (the simulation triggers it from the tree). */
@@ -302,6 +304,7 @@ export function featureViewOf(x: FeatureInput): FeatureView {
   return {
     arm: x.arm,
     keyword: x.keyword,
+    keywordStatus: x.keywordStatus,
     treeRuns: !!x.support,
     treeTrigger: !!x.support?.castsKeyword,
     header,
