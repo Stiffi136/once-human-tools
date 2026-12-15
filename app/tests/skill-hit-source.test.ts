@@ -1,9 +1,11 @@
 /**
- * Hits of the deviation skills are no hits of a weapon item (docs/research.md, "Combat deviations",
- * "Battle skill and ultimate"): the item check (`check_weapon_no`) and the bullet source check
- * (`check_hit_source` + `bullet_hit_source`) of the trees fail for them. SN700 - Finale triggers
- * Shrapnel only on hits of its own items, so Butterfly Swarm does not trigger it; KAM - Pioneer
- * ("On hit", Weapon DMG only) still does. Real builds need gamefiles/ (else skipped).
+ * Hits of the deviation skills and the weapon's triggers (docs/research.md, "Battle skill and
+ * ultimate"): a skill hit of Weapon DMG counts as a hit of the weapon in hand for the item check
+ * (`check_weapon_no`; observed in the game: Butterfly Swarm triggers the Shrapnel of SN700 - Finale),
+ * but never as a bullet hit (`check_hit_source` + `bullet_hit_source`). The timing of Butterfly Swarm
+ * comes from its trees: the tree starts 0.13 s after the cast, the 5 butterflies start together and
+ * fly to the target (8 m/s, + 8 m/s²), the skill finds no target beyond 40 m. Real builds need
+ * gamefiles/ (else skipped).
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadGameContext } from "../src/components/calculator/calc-engine";
@@ -14,9 +16,11 @@ import {
   defaultDeviationState,
   type BuildData,
 } from "../src/lib/builds";
+import { SKILL_HIT_SPREAD } from "../src/lib/deviations";
 import { type LogHit, type LogProc } from "../src/lib/sim-log";
 import { matchAttack, type AttackInfo } from "../src/lib/sim-tree";
 import {
+  flightTime,
   simulate,
   simulateLog,
   type SimInput,
@@ -46,16 +50,15 @@ describe("item and source checks of a hit", () => {
     weapon_no: [10512301, 10512302, 10512303, 10512304, 10512305],
   };
 
-  it("check_weapon_no: only hits of the listed items; a skill hit (no item) never", () => {
+  it("check_weapon_no: only hits of the listed items; a skill hit has the weapon in hand", () => {
     expect(matchAttack(finale, hit({ weaponNo: 10512305 }))).toBe(true);
     expect(matchAttack(finale, hit({ weaponNo: 10421201 }))).toBe(false);
     expect(matchAttack(finale, hit({ weaponNo: null }))).toBe(false);
+    expect(
+      matchAttack(finale, hit({ weaponNo: 10512305, source: "deviation" })),
+    ).toBe(true);
     // an item that is not known (older inputs): as before
     expect(matchAttack(finale, hit())).toBe(true);
-    // without the check a skill hit of Weapon DMG is a hit
-    expect(
-      matchAttack({ formula_attack_type: [2] }, hit({ weaponNo: null })),
-    ).toBe(true);
   });
 
   it("bullet_hit_source: no skill hit, no melee hit, no tick", () => {
@@ -63,6 +66,9 @@ describe("item and source checks of a hit", () => {
     expect(matchAttack(bullet, hit({ weaponNo: 10512305 }))).toBe(true);
     expect(matchAttack(bullet, hit())).toBe(true);
     expect(matchAttack(bullet, hit({ weaponNo: null }))).toBe(false);
+    expect(
+      matchAttack(bullet, hit({ weaponNo: 10512305, source: "deviation" })),
+    ).toBe(false);
     expect(matchAttack(bullet, hit({ formula: 1, melee: 2 }))).toBe(false);
     expect(
       matchAttack(
@@ -70,6 +76,14 @@ describe("item and source checks of a hit", () => {
         hit({ formula: 4, tick: true }),
       ),
     ).toBe(false);
+  });
+
+  it("flight time: speed × t + acc × t² / 2 = distance", () => {
+    // Butterfly Swarm: 8 m/s, + 8 m/s²; 20 m in 1.45 s, 60 m in 3 s
+    expect(flightTime({ speed: 8, acc: 8 }, 20)).toBeCloseTo(1.4495, 3);
+    expect(flightTime({ speed: 8, acc: 8 }, 60)).toBeCloseTo(3, 9);
+    expect(flightTime({ speed: 30, acc: 0 }, 15)).toBeCloseTo(0.5, 9);
+    expect(flightTime(undefined, 20)).toBe(0);
   });
 });
 
@@ -82,11 +96,12 @@ describe.skipIf(!haveGameData)(
     }, 120_000);
     const FINALE = "13512301";
     const PIONEER = "13421201";
-    const build = (weapon: string, skills = true) => {
+    const build = (weapon: string, distance = "", skills = true) => {
       const b: BuildData = defaultBuild();
       b.weaponId = weapon;
       b.bonuses.weakspotHitRate = "30";
       b.bonuses.psi = "500";
+      b.scenario.distance = distance;
       b.deviation = { ...defaultDeviationState(), id: "99000001", on: true };
       b.deviation.effects["deviation:own"] = {
         on: false,
@@ -94,7 +109,7 @@ describe.skipIf(!haveGameData)(
         uptime: 1,
       };
       b.deviation.skills.battle = { use: skills, timing: "ready" };
-      b.deviation.skills.ultimate = { use: skills, timing: "ready" };
+      b.deviation.skills.ultimate = { use: false, timing: "ready" };
       return b;
     };
     const logOf = async (b: BuildData) => {
@@ -110,32 +125,69 @@ describe.skipIf(!haveGameData)(
         log: simulateLog(c.input, c.settings, view),
       };
     };
-    /** The window of the first Butterfly Swarm's hits (0.5 s after the cast, 5 hits 0.1 s apart). */
-    const swarm = (at: number) => [at + 0.5 - 1e-6, at + 0.9 + 1e-6] as const;
-
-    it("SN700 - Finale: the swarm's hits trigger no Shrapnel (its trigger checks the weapon item)", async () => {
-      const { view, input, log } = await logOf(build(FINALE));
-      expect(input.weaponNo).toBe(10512305);
-      const cast = view.casts.find((x) => x.kind === "battle")!;
-      const [from, to] = swarm(cast.at);
-      const inSwarm = log.events.filter((e) => e.t >= from && e.t <= to);
-      // the hands are busy (the ultimate's cast): no shot in the window, only the skill's hits
-      expect(inSwarm.some((e) => e.k === "shot")).toBe(false);
-      expect(
-        inSwarm.filter((e) => e.k === "hit" && e.src === "skill").length,
-      ).toBe(5);
-      expect(inSwarm.some((e) => e.k === "proc")).toBe(false);
-      // every proc of the fight comes with a shot of the gun at the same moment
+    /** The swarm's hits of each cast and the procs at the moment of a skill hit without a shot. */
+    const swarms = (
+      view: Awaited<ReturnType<typeof logOf>>["view"],
+      log: Awaited<ReturnType<typeof logOf>>["log"],
+    ) => {
+      const key = (t: number) => t.toFixed(6);
       const shots = new Set(
-        log.events.filter((e) => e.k === "shot").map((e) => e.t.toFixed(6)),
+        log.events.filter((e) => e.k === "shot").map((e) => key(e.t)),
+      );
+      const skillHits = log.events.filter(
+        (e): e is LogHit => e.k === "hit" && e.src === "skill",
       );
       const procs = log.events.filter((e): e is LogProc => e.k === "proc");
-      expect(procs.length).toBeGreaterThan(10);
-      for (const p of procs) expect(shots.has(p.t.toFixed(6))).toBe(true);
+      const casts = view.casts.filter((c) => c.kind === "battle");
+      return casts.map((c, i) => {
+        const next = casts[i + 1]?.at ?? Infinity;
+        const hits = skillHits.filter((h) => h.t >= c.at && h.t < next);
+        const times = new Set(hits.map((h) => key(h.t)));
+        return {
+          at: c.at,
+          hits,
+          procs: procs.filter(
+            (p) => times.has(key(p.t)) && !shots.has(key(p.t)),
+          ),
+        };
+      });
+    };
+
+    it("SN700 - Finale at 20 m: the swarm triggers Shrapnel in one burst about 1.6 s after the cast", async () => {
+      const { view, input, log } = await logOf(build(FINALE, "20"));
+      expect(input.weaponNo).toBe(10512305);
+      expect(input.skills![0].hits).toMatchObject({
+        delay: 0.13,
+        flight: { speed: 8, acc: 8 },
+        range: 40,
+      });
+      const all = swarms(view, log).filter((s) => s.hits.length === 5);
+      expect(all.length).toBeGreaterThanOrEqual(3);
+      for (const s of all) {
+        const first = s.hits[0].t - s.at;
+        // the tree's start and the flight over 20 m; the 5 butterflies within SKILL_HIT_SPREAD
+        expect(first).toBeCloseTo(0.13 + 1.4495, 3);
+        expect(s.hits[4].t - s.hits[0].t).toBeCloseTo(SKILL_HIT_SPREAD, 9);
+        // every swarm hit is checked: 30 % weakspot hits (always), else 40 %
+        expect(s.procs.length).toBeGreaterThanOrEqual(1);
+        expect(s.procs.length).toBeLessThanOrEqual(5);
+      }
+      // nothing in the first second after a cast comes from the swarm
+      for (const s of all)
+        expect(s.hits.every((h) => h.t - s.at > 1)).toBe(true);
+    }, 120_000);
+
+    it("SN700 - Finale at 60 m (its automatic distance): the swarm finds no target (40 m)", async () => {
+      const { view, input, log } = await logOf(build(FINALE));
+      expect(input.scenario?.distance).toBe(60);
+      expect(view.casts.some((c) => c.kind === "battle")).toBe(true);
+      expect(log.events.some((e) => e.k === "hit" && e.src === "skill")).toBe(
+        false,
+      );
     }, 120_000);
 
     it("SN700 - Finale: a Shrapnel part deals less than the gun's hit it comes from", async () => {
-      const { log } = await logOf(build(FINALE, false));
+      const { log } = await logOf(build(FINALE, "", false));
       const hits = log.events.filter((e): e is LogHit => e.k === "hit");
       for (const kw of hits.filter((e) => e.src === "keyword" && !e.crit)) {
         const shot = hits.find(
@@ -151,11 +203,9 @@ describe.skipIf(!haveGameData)(
 
     it("KAM - Pioneer ('On hit', Weapon DMG): the swarm's hits can trigger Shrapnel", async () => {
       const { view, log } = await logOf(build(PIONEER));
-      const cast = view.casts.find((x) => x.kind === "battle")!;
-      const [from, to] = swarm(cast.at);
-      const inSwarm = log.events.filter((e) => e.t >= from && e.t <= to);
-      expect(inSwarm.some((e) => e.k === "shot")).toBe(false);
-      expect(inSwarm.some((e) => e.k === "proc")).toBe(true);
+      const all = swarms(view, log).filter((s) => s.hits.length === 5);
+      expect(all.length).toBeGreaterThan(0);
+      expect(all.some((s) => s.procs.length > 0)).toBe(true);
     }, 120_000);
   },
 );

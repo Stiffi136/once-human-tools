@@ -179,8 +179,23 @@ export interface DeviationActive {
   /** Length of the animation (s) and the time from the start in which the player cannot shoot. */
   length: number;
   busy: number;
-  /** Hits on one target: count and attack value per point of Psi Intensity by rating (index rating − 1). */
-  hits: { count: number; perPsi: number[]; attackType: number; element: number; assumed: string[] } | null;
+  /**
+   * Hits on one target: count and attack value per point of Psi Intensity by rating (index rating − 1).
+   * `start`: seconds from the cast to the start of the tree (EffectCreateLogicTree of the behaviour);
+   * `flight`: speed and acceleration of the missiles that carry the hits (NodeMonsterMissile, else
+   * NodeSpellFieldMissile; null: no missile); `range`: metres in which the skill finds a target
+   * (NodeViewTargetCheckTask; missing: any). Missing in older data: the assumed timing.
+   */
+  hits: {
+    count: number;
+    perPsi: number[];
+    attackType: number;
+    element: number;
+    assumed: string[];
+    start?: number;
+    flight?: { speed: number; acc: number } | null;
+    range?: number;
+  } | null;
   /** Share of the magazine that the cast adds (NodeAddAmmunition, 1 = a full magazine). */
   refill: number;
   /** Effects of the buffs on the player (and their debuffs on the hit target) by rating (index rating − 1). */
@@ -377,6 +392,43 @@ type Node = {
 type Nodes = Record<string, Node>;
 
 const nodesOf = (tree: Value | null | undefined): Nodes => obj(obj(tree).node_list) as unknown as Nodes;
+
+/** Seconds from the cast to the start of a skill's tree (`behavior_player_<behaviour>_<tree_name>`): EffectCreateLogicTree. */
+function treeStart(marks: Row[], behavior: string, tree: string, length: number): number {
+  const e = marks.find(
+    (x) => x.type === "EffectCreateLogicTree" && tree === `behavior_player_${behavior}_${str(obj(x.params).tree_name)}`,
+  );
+  return e ? num(e.time_rate) * length : 0;
+}
+
+/** Metres in which a skill's target search (NodeViewTargetCheckTask) finds a target; {} without one. */
+function targetRange(nodes: Nodes): { range?: number } {
+  let range = 0;
+  for (const n of Object.values(nodes)) {
+    if (typeOf(n) !== "NodeViewTargetCheckTask") continue;
+    const args = obj(paramsOf(n).filter_view_args).view_args_list;
+    for (const a of Array.isArray(args) ? args : []) range = Math.max(range, num(obj(a).target_distance));
+  }
+  return range > 0 ? { range } : {};
+}
+
+/** Slower missiles (m/s) are fields that stay, not missiles to the target. */
+const MIN_MISSILE_SPEED = 1;
+
+/**
+ * Speed and acceleration of the missiles that fly to the target: a NodeMonsterMissile that sends its
+ * "trigger" (it carries the hit to the target), else a NodeSpellFieldMissile that does not start at another
+ * missile. null: none (the hits come at once).
+ */
+function missileFlight(nodes: Nodes): { speed: number; acc: number } | null {
+  const all = Object.values(nodes);
+  const monster = all.find((n) => typeOf(n) === "NodeMonsterMissile" && (n.event_action?.trigger ?? []).length > 0);
+  const field = all.find((n) => typeOf(n) === "NodeSpellFieldMissile" && !n.in_data_pin?.init_pos);
+  const info = obj(paramsOf(monster ?? field).info);
+  const speed = num(info.bullet_speed);
+  // a field that stays where it is (Invincible Sun: 0.01 m/s) is no missile to the target
+  return speed >= MIN_MISSILE_SPEED ? { speed, acc: monster ? Math.max(0, num(info.bullet_acc)) : 0 } : null;
+}
 const typeOf = (n: Node | undefined): string => n?.effect_params?.type ?? "";
 const paramsOf = (n: Node | undefined): Row => n?.effect_params?.params ?? {};
 const pinSource = (nodes: Nodes, n: Node | undefined, pin: string): Node | undefined => {
@@ -817,6 +869,9 @@ async function activeSkills(
             attackType: num(paramsOf(first).formula_attack_type),
             element: num(paramsOf(first).element_type),
             assumed: ["factor"],
+            start: treeStart(marks, behavior, name, length),
+            flight: missileFlight(nodes),
+            ...targetRange(nodes),
           };
         else skill.partial = true;
       }
@@ -1260,9 +1315,14 @@ export const DEVIATION_ACTIVITY = [1, 2, 3, 4, 5];
 export const cooldownFactor = (activity: number): number =>
   Math.min(5, Math.max(1, Math.round(activity) || 5)) / 10 + 0.5;
 
-/** Seconds of the first hit of a skill after the cast and between its hits (assumptions: missiles in flight). */
+/** Seconds of the first hit of a skill after the cast and between its hits (assumptions for data without a timing). */
 export const SKILL_HIT_DELAY = 0.5;
 export const SKILL_HIT_SPACING = 0.1;
+/**
+ * Seconds from the first to the last hit of missiles that start together (Butterfly Swarm: 5 butterflies
+ * with a random launch direction for 0.2 s before they track the target; assumption).
+ */
+export const SKILL_HIT_SPREAD = 0.1;
 
 /** A skill as the simulation runs it: cooldown with the Activity Rating, hits, buff window at the rating. */
 export function simSkillOf(
@@ -1311,8 +1371,15 @@ export function simSkillOf(
           attackPerPsi: a.hits.perPsi[Math.min(5, Math.max(1, rating)) - 1],
           attackType: a.hits.attackType,
           element: a.hits.element,
-          delay: SKILL_HIT_DELAY,
-          spacing: SKILL_HIT_SPACING,
+          // the tree's start and the missiles' flight (data); older data: the assumed timing
+          ...(a.hits.start !== undefined
+            ? {
+                delay: a.hits.start,
+                spacing: a.hits.count > 1 ? SKILL_HIT_SPREAD / (a.hits.count - 1) : 0,
+                ...(a.hits.flight ? { flight: a.hits.flight } : {}),
+                ...(a.hits.range ? { range: a.hits.range } : {}),
+              }
+            : { delay: SKILL_HIT_DELAY, spacing: SKILL_HIT_SPACING }),
         }
       : null,
     refill: a.refill,

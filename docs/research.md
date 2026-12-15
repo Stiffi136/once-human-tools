@@ -1222,10 +1222,10 @@ table of the same rating; its use is not known.
   Power bar (the cast uses it all), and free hands. Casts happen at a shot or a reload, never
   while the hands are busy.
 - Busy hands delay the next shot. A refill fills the magazine (a full magazine ends a reload).
-- Hits: attack events of the player (`formula` = the attack type; the trees see them as hits, but
-  not as hits of a weapon item, see "Skill hits and the weapon's triggers" below) with the player's
-  values at that moment; the first hit 0.5 s after the cast, then every 0.1 s (assumption: flight
-  time). Source "Deviation skills" in the result.
+- Hits: attack events of the player (`formula` = the attack type; a hit of Weapon DMG counts as a hit
+  of the weapon in hand, never as a bullet, see "Skill hits and the weapon's triggers" below) with the
+  player's values at that moment, at the time of the skill's trees and missiles (see "Timing of the
+  hits" below). Source "Deviation skills" in the result.
 - Buff window: the buckets of the buff on the player, the weakspot rate (100 %: every hit), the
   target deltas for their own duration.
 - Timing per skill: "as soon as ready", "before the last bullet", "at a reload", or automatic:
@@ -1244,50 +1244,103 @@ table of the same rating; its use is not known.
 Butterfly's Emissary rating 5 without own hits, automatic timing; measured before the game scenarios, with
 the debuff of the automatic attack, which Manibus does not have, see "Game scenarios"): without skills 1,678 DPS; with
 the battle skill 1,946 DPS; with both skills 4,779 DPS (battle skill as soon as ready, ultimate at a
-reload); Activity 1: 4,654 DPS. Before the item check (below): 3,385 / 7,253 / 6,234 DPS.
+reload); Activity 1: 4,654 DPS. Before the item check (below): 3,385 / 7,253 / 6,234 DPS. The
+numbers with the timing of the trees and the weapon in hand: see "Numbers" below.
+
+**Timing of the hits** (`DeviationActive.hits`: `start`, `flight`, `range`; `simSkillOf`,
+`flightTime`). Butterfly Swarm (`behavior/player/me01_skill01`, `behavior_player_me01_skill01_shoot`):
+
+- The behaviour starts the tree at 0.13 of its 1 s animation (`EffectCreateLogicTree`, `time_rate`
+  0.13): `start` = 0.13 s.
+- The tree looks for up to 3 targets within 40 m (`NodeViewTargetCheckTask`, `target_distance` 40):
+  `range` = 40 m. Without a target the cooldown is cut by 80 % (`NodeReduceBehaviorCD`) and the buff
+  550000183 is cast; the simulation then deals no hits (the cooldown cut is not modelled).
+- With a target, its output starts 5 equal `NodeMonsterMissile` at once (a 6th without "trigger" is
+  only a look): a random launch direction (yaw −60°…60°, pitch 0°…45°) for 0.2 s (`track_timing`),
+  then they track the target at 8 m/s + 8 m/s² (`bullet_speed`, `bullet_acc`; Brownian wobble up to
+  0.3 s while farther than 15 m). At the target each sends "trigger": a `NodeSpellFieldMissile`
+  (15 m/s, a 3.2 m box, checked at once) whose `OnMissileHit` runs the `NodeAttack`. So the 5 hits come
+  together, `start` + the flight over the distance: 8 t + 4 t² = distance (`flightTime`; 20 m: 1.45 s,
+  first hit 1.58 s after the cast; 40 m: 2.32 s). The distance is the one of the combat scenario
+  (settable; `SKILL_FLIGHT_DISTANCE` 20 m without one). The random launch spreads them: the 5 hits
+  come within `SKILL_HIT_SPREAD` 0.1 s (assumption, even steps of 0.025 s).
+- Skills of other deviations with hits: Polar Jelly (0.26 s), Snowsprite (0.35 s), Invincible Sun
+  (battle skill 0.27 s, a field that stays; ultimate 0 s + a missile at 30 m/s). Data without these
+  fields (older extractions) keep the assumption 0.5 s, then every 0.1 s.
 
 **Skill hits and the weapon's triggers.** A skill hit is a `NodeAttack` of the skill's behaviour
 (`behavior_player_me01_skill01_shoot`: `formula_attack_type` 2, `keyword` 0, `source_behavior`
 "me01_skill01"), not a bullet of a weapon item. The attack checks of the trees have two fields for
-this (editor docs in `sunshine2/Common/LogicEffect/LogicEffectArgs`):
+this (editor docs in `sunshine2/Common/LogicEffect/LogicEffectArgs`; the checks in
+`buff_utility.common_base_attack_checker` / `common_attack_checker`):
 
-- `check_weapon_no` + `weapon_no` ("check the weapon item id"): only hits of these items. In
-  `ep_runtime/const/be_hit_const` `weapon_no` is a field of a bullet's hit (with `gun_no`, `fire_pos`,
-  `ammo_accessory_no`); the hit info of a `NodeAttack` (`buff_utility`) has no such field. 3 checks
-  of 677 in the buff trees use it, all in the trait of SN700 - Finale (354508000: "When the weapon
-  hits … Shrapnel", items 10512301–10512305 = its 5 tiers).
-- `check_hit_source` + `bullet_hit_source` ("check the source: bullet hit"): 23 checks (traits such
-  as 354204000, 354405000, 354603000, sets, mods).
+- `check_weapon_no` + `weapon_no` ("check the weapon item id"): only hits whose event has one of these
+  items (`kwargs.weapon_no`). 3 checks of 677 in the buff trees use it, all in the trait of SN700 -
+  Finale (354508000: "When the weapon hits … Shrapnel", items 10512301–10512305 = its 5 tiers).
+- `check_hit_source` + `bullet_hit_source` ("check the source: bullet hit"): `kwargs.bullet_hit_source`
+  must equal the flag. 23 checks (traits such as 354204000, 354405000, 354603000, sets, mods).
 
-The simulation gives each hit its item (`AttackInfo.weaponNo`: the item of the tier of the gun or the
-melee weapon, `SimInput.weaponNo` / `SimArm.weaponNo`; bullets, keyword hits, melee heavies); a skill
-hit has none (`null`). `matchAttack`: a hit without an item fails the item check and the source
-check; the source check also fails for melee hits and ticks; a hit whose item is not known (older
-inputs) passes the item check as before. Keyword hits (Shrapnel, Bounce) pass the source check
-(assumption: their hit info comes from the bullet's hit, `hit_id`; no gun changes by it).
+What the scripts give a skill hit (bytecode, svn 2464723): the event of a hit is built by
+`be_hit_utility.get_attack_info_common` from the hit info: `weapon_no` = `hit_info.weapon_no` or 0,
+`bullet_hit_source` = `hit_info.bullet_hit_source` or False, `is_final_bullet` True without a shot
+(so `multi_bullet_one_attack` passes). The hit info of the swarm is the missile's (`CompSpellField`
+on the client: target, part, position; `CompSpellFieldServer.on_spell_field_event`) plus
+`buff_utility.get_be_hit_info` (attack level, direction, `formula_attack_type`, …): no `weapon_no`,
+no fallback to the weapon in hand (`NodeAttack` reads `hit_info.weapon_no` only for the element of a
+melee hit). Behaviour effects do set it (`EffectHitTarget`, `EffectOperaDamage`: `weapon_no` =
+`holder.hold_item_no`), but the swarm does not use them. By the scripts the Finale's check would fail.
 
-Before, the skill hits triggered the Finale's Shrapnel: under the ultimate every hit of Butterfly
-Swarm is a weakspot hit and procced, each proc added a Reverb stack (+1 hit part), so 5 swarm hits
-brought 1 + 2 + 3 + 4 + 5 Shrapnel hits and the Reverb for the last bullet; the mod buff 580103100
-(+1 stack per Shrapnel hit, up to 15) and Deadly Combo (cradle 4015, buff 380011220) followed. Now
-no proc comes from the swarm on the Finale. The damage of a Shrapnel part is 60 % of the gun's hit
-(the same Attack, the keyword's bonuses; Finale without mods: 855 per part of a weakspot shot of
-1,425 in expected values), not of the skill's hit: a part can be larger than a skill hit (1.2 ×
-Psi Intensity).
+**Rule (observation):** a player observed in the game that Butterfly Swarm triggers the Finale's
+Shrapnel and raises its Reverb stacks. The simulation follows the observation: a skill hit of Weapon
+DMG (`formula_attack_type` 2) carries the item of the weapon in hand (`AttackInfo.weaponNo`); other
+attack types have none (`null`). Every skill hit has `AttackInfo.source` "deviation": it fails the
+bullet source check (the scripts set `bullet_hit_source` only on bullets), as do melee hits, ticks
+and the own hits of trees ("tree"). Bullets,
+keyword hits and melee heavies carry their weapon's item (`SimInput.weaponNo`, `SimArm.weaponNo`); a
+hit whose item is not known (older inputs) passes the item check. Keyword hits pass the source check
+(assumption: their hit info comes from the bullet's hit, `hit_id`). In-game check: see
+in-game-checks.md.
 
-Triggers without these checks see a skill hit of Weapon DMG as a hit (the game compares
-`formula_attack_type`): KAM - Pioneer (352401000: "On hit, 30 % chance … Shrapnel",
-`formula_attack_type` [2]) procs from the swarm's hits (unchanged: 1,910 / 2,201 / 3,177 DPS without
-skills / battle skill / both). Chains stay bounded: the Shrapnel triggers leave out keyword hits
-(`keyword` [311, 312] negated), and the runtime stops events after 16 levels (`EMIT_LIMIT`). Other
-hits without a weapon: the deviation's own hits are no hit events; melee heavies carry the melee
-item (`formula_attack_type` 1: no Shrapnel trigger); ticks match only checks that ask for them.
+**Stacking.** Every swarm hit is checked on its own: the Finale's checks have `cd` 0, no
+`max_effect_times`, `multi_bullet_one_attack` passes (`is_final_bullet` True), the probability task
+has no cooldown (`use_expect_rate` is the game's pseudo-random rule, not a limit), and the keyword
+buff deals its hits at each "hit_shrap" event (its 2 s life does not block a second proc). Each proc
+adds a Reverb stack (+1 hit part, up to 4) before the next one. So a swarm brings up to 5 procs in its
+0.1 s (30 % weakspot hits: always; else 40 %; expected about 2.9) and fills Reverb for the last bullet
+(5 triggers × 5 parts). The data have no limit, so the simulation sets none; the player doubts that
+several procs come at once: in-game check. Not followed: the server may merge Shrapnel hits of one
+proc on the same part into one event (`NodeCreateHitInfoEx` `merge_same_part_threshold` 3,
+`merge_attacked_event`, behind the server switches `ENABLE_SHRAP_HIT_MERGE` and
+`_attacked_merge_enabled`, values not in the client): the simulation sends one event per hit part
+(the mod buff 580103100 counts each).
 
-Numbers (Finale as above, both skills, automatic timing): 7,253 → 4,779 DPS (Shrapnel 934 → 512,
-extra hits 4,826 → 2,835 DPS); with the weapon mod 2400003 (580103000: "after triggering Shrapnel,
-Shrapnel crit rate +2 %, 15 stacks") and Deadly Combo 9,499 → 6,906 DPS. Code: `sim-tree.ts`
-(`matchAttack`, `AttackInfo.weaponNo`), `simulation.ts`, `sim-calc.ts` (`itemNoOf`); tests in
-`app/tests/skill-hit-source.test.ts`.
+The damage of a Shrapnel part is 60 % of the gun's hit (the same Attack, the keyword's bonuses; Finale
+without mods: 855 per part of a weakspot shot of 1,425 in expected values), not of the skill's hit: a
+part can be larger than a skill hit (1.2 × Psi Intensity).
+
+Triggers without these checks see a skill hit of Weapon DMG as a hit: KAM - Pioneer (352401000: "On
+hit, 30 % chance … Shrapnel", `formula_attack_type` [2]). Chains stay bounded: the Shrapnel triggers
+leave out keyword hits (`keyword` [311, 312] negated), and the runtime stops events after 16 levels
+(`EMIT_LIMIT`). Other hits without a weapon: the deviation's own hits are no hit events; melee heavies
+carry the melee item (`formula_attack_type` 1: no Shrapnel trigger); ticks match only checks that ask
+for them.
+
+**Numbers** (DPS; Finale and Pioneer as in the example, battle skill and ultimate "auto"; "mod +
+cradle": the weapon mod 2400003, 580103000 "after triggering Shrapnel, Shrapnel crit rate +2 %, 15
+stacks", and Deadly Combo, cradle 4015). "Before": the swarm without an item (no proc on the Finale),
+first hit 0.5 s after the cast, then every 0.1 s, at every distance. The Finale's automatic distance
+is 60 m: beyond the 40 m of the swarm.
+
+| Build | Before | Now |
+|---|---|---|
+| Finale 60 m: battle skill / both / mod + cradle | 1,946 / 4,779 / 6,906 | 1,678 / 4,439 / 6,502 (no target) |
+| Finale 20 m: battle skill / both / mod + cradle | 1,946 / 4,779 / 6,906 | 3,367 / 7,308 / 9,621 |
+| Pioneer 24 m: battle skill / both / mod + cradle | 2,201 / 3,177 / 3,863 | 2,201 / 3,177 / 3,844 |
+
+Code: `sim-tree.ts` (`matchAttack`, `AttackInfo.weaponNo`, `AttackInfo.source`), `simulation.ts`
+(`flightTime`, `SKILL_FLIGHT_DISTANCE`), `deviations.ts` (`treeStart`, `missileFlight`, `targetRange`,
+`SKILL_HIT_SPREAD`), `sim-calc.ts` (`itemNoOf`); tests in `app/tests/skill-hit-source.test.ts`,
+`app/tests/deviation-skills.test.ts`.
 
 ## Keywords and status damage
 

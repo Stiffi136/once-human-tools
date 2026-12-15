@@ -287,8 +287,22 @@ export interface SimSkill {
   energy: { max: number; start: number; perSecond: number } | null;
   /** Seconds after the cast in which the player cannot shoot. */
   busy: number;
-  /** Hits on the target: count, attack value per point of Psi Intensity, attack type, element; first hit and spacing (s). */
-  hits: { count: number; attackPerPsi: number; attackType: number; element: number; delay: number; spacing: number } | null;
+  /**
+   * Hits on the target: count, attack value per point of Psi Intensity, attack type, element; first hit
+   * and spacing (s). `flight`: the missiles fly to the target (m/s, m/s²): the first hit comes `delay` +
+   * the flight time over the distance of the combat scenario (SKILL_FLIGHT_DISTANCE without one).
+   * `range`: the skill finds no target beyond these metres (no hits).
+   */
+  hits: {
+    count: number;
+    attackPerPsi: number;
+    attackType: number;
+    element: number;
+    delay: number;
+    spacing: number;
+    flight?: { speed: number; acc: number };
+    range?: number;
+  } | null;
   /** Share of the magazine that the cast adds (1 = full). */
   refill: number;
   /**
@@ -304,6 +318,17 @@ export interface SimSkill {
   } | null;
   /** "auto": the simulation tries the timings and keeps the best. */
   timing: SkillTiming | "auto";
+}
+
+/** Metres to the target for the flight of a skill's missiles when the combat scenario has no distance. */
+export const SKILL_FLIGHT_DISTANCE = 20;
+
+/** Seconds of a missile's flight over `distance` m: speed × t + acc × t² / 2 = distance (none: 0). */
+export function flightTime(flight: { speed: number; acc: number } | undefined, distance: number): number {
+  if (!flight || !(distance > 0)) return 0;
+  const { speed, acc } = flight;
+  if (acc > 0) return (-Math.max(0, speed) + Math.sqrt(Math.max(0, speed) ** 2 + 2 * acc * distance)) / acc;
+  return speed > 0 ? distance / speed : 0;
 }
 
 /** A cast of a deviation skill in the fight. */
@@ -1756,7 +1781,7 @@ function runOnce(
   }
 
   // ---- deviation skills that the player casts: charges and cooldowns, Deviant Power, busy hands,
-  // hits (attack events of the player without a weapon item: AttackInfo.weaponNo), refill, buff windows
+  // hits (attack events of the player, source "deviation", the weapon in hand), refill, buff windows
   const timings: SkillTiming[] = skills.map((x) => (x.timing === "auto" ? "ready" : x.timing));
   const charges = skills.map((x) => Math.max(1, x.charges));
   const recharging = skills.map(() => false);
@@ -1819,9 +1844,11 @@ function runOnce(
       }
     }
     const h = sk.hits;
-    if (h) {
+    const dist = input.scenario?.distance ?? SKILL_FLIGHT_DISTANCE;
+    if (h && !(h.range && dist > h.range)) {
+      const first = h.delay + flightTime(h.flight, dist);
       for (let k = 0; k < h.count; k++) {
-        timers.add(now + h.delay + k * h.spacing, () => {
+        timers.add(now + first + k * h.spacing, () => {
           const v = values(handArm());
           const r = v.skillHits[i];
           if (!r) return;
@@ -1840,8 +1867,9 @@ function runOnce(
             source: "deviation",
             damage: dmg,
             falloff: 1,
-            // a hit of the skill's behaviour (NodeAttack), not of a weapon item: no item checks
-            weaponNo: null,
+            // a hit of the skill's behaviour (NodeAttack): not a bullet; its Weapon DMG counts as a hit
+            // of the weapon in hand (observed in the game; the scripts give such hits no item)
+            weaponNo: h.attackType === 2 ? handArm().weaponNo : null,
           });
         });
       }

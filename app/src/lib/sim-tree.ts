@@ -1390,16 +1390,18 @@ export interface AttackInfo {
   /** Melee hits: sub_melee_attack_type (melee_type_data: 1 combo, 2 heavy, 3 dash). */
   melee?: number;
   /**
-   * The weapon item (equip item number of the tier) whose bullet or keyword made the hit, for
-   * `check_weapon_no`. null: no weapon (a hit of a deviation skill: a `NodeAttack` of a behaviour);
-   * it fails the item check and the bullet source check. Missing: a weapon hit whose item is not
-   * known (it passes the item check, as before).
+   * The weapon item (equip item number of the tier) of the hit, for `check_weapon_no`: the weapon
+   * whose bullet or keyword made it; a deviation skill's hit of Weapon DMG has the weapon in hand
+   * (observed in the game, see docs/research.md "Battle skill and ultimate"). null: no weapon (it
+   * fails the item check). Missing: a weapon hit whose item is not known (it passes, as before).
    */
   weaponNo?: number | null;
   /**
    * Where the hit comes from (missing: a weapon or a keyword hit, as before). An own hit of a tree
    * ("tree") matches only the checks that ask for it, as a tick; it has no weapon item (`weaponNo`
-   * null: the item check and the bullet source check fail).
+   * null: the item check and the bullet source check fail). A hit of a deviation skill
+   * ("deviation") is never a bullet hit (`bullet_hit_source`); with Weapon DMG it has the weapon in
+   * hand (`weaponNo`).
    */
   source?: HitSource;
 }
@@ -1689,13 +1691,19 @@ export function matchAttack(args: Obj, ev: AttackInfo, targetClass: number = ENE
   if (list(args.hit_part).length) return false;
   if (list(args.unit_species).length && !args.unit_species_negate) return false;
   // the weapon item (check_weapon_no: SN700 - Finale triggers Shrapnel only on hits of its own items)
-  // and the source "bullet hit" (bullet_hit_source): never a hit without a weapon (a deviation skill),
-  // a melee hit or a tick
+  // and the source "bullet hit" (bullet_hit_source): never a hit without a weapon, a hit of a tree, a
+  // status tick or a deviation (its skills: with the weapon in hand, still no bullet), a melee hit
   if (args.check_weapon_no && list(args.weapon_no).length) {
     if (ev.weaponNo === null || (ev.weaponNo !== undefined && !inList("weapon_no", ev.weaponNo))) return false;
   }
-  if (args.check_hit_source && args.bullet_hit_source && (ev.weaponNo === null || ev.tick || ev.formula === 1))
-    return false;
+  const bullet =
+    ev.weaponNo !== null &&
+    !ev.tick &&
+    ev.formula !== 1 &&
+    ev.source !== "tree" &&
+    ev.source !== "status" &&
+    ev.source !== "deviation";
+  if (args.check_hit_source && args.bullet_hit_source && !bullet) return false;
   // melee attack types (combo, heavy, dash): only melee hits of these types
   const melee = list(args.sub_melee_attack_type);
   if (melee.length && !melee.some((x) => num(x) === ev.melee)) return false;

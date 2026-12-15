@@ -243,6 +243,13 @@ describe.skipIf(!haveGameData)(
         element: 0,
       });
       expect(battle.hits!.perPsi[4]).toBeCloseTo(1.2, 9);
+      // the tree starts at 0.13 of the 1 s animation; 5 butterflies (NodeMonsterMissile, 8 m/s + 8 m/s²)
+      // to a target within 40 m (NodeViewTargetCheckTask)
+      expect(battle.hits!.start).toBeCloseTo(0.13, 9);
+      expect(battle.hits).toMatchObject({
+        flight: { speed: 8, acc: 8 },
+        range: 40,
+      });
       expect(ult).toMatchObject({
         kind: "ultimate",
         energy: true,
