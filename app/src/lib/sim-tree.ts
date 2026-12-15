@@ -879,9 +879,12 @@ export function analyzeBuff(
     kills?: readonly AttackInfo[];
     /** Keyword buffs that the fight procs: their linked branches behind a check of the root run too. */
     procs?: readonly number[];
+    /** The target has HP that fall in the fight (an enemy of the game data): its HP checks are simulated. */
+    targetHp?: boolean;
   } = {},
 ): TreeSupport {
   const switching = !!opts.switching;
+  const targetHp = !!opts.targetHp;
   // the kills of the fight (the melee kill cycle; none: the target does not die)
   const kills = opts.kills ?? [];
   const rootId = program.buffs[rootKey]?.id ?? 0;
@@ -1023,7 +1026,9 @@ export function analyzeBuff(
         // outputs of a node the runtime cannot do (the root runs in part, as a weapon trait)
         const killOk = n.type !== "NodeKillEvent" || killFires(n.params.check_args, kills);
         // the node checks the player: its holder on the player, no target_id of another unit
-        const onPlayer = checksUnit(tree, n, onEnemy ? "enemy" : "self") === "self";
+        // an HP check of the player (the scenario's HP), or of the target when it is an enemy of the
+        // game data (its HP falls in the fight: RuntimeHost.targetHp)
+        const onPlayer = checksUnit(tree, n, onEnemy ? "enemy" : "self") === "self" || targetHp;
         const simOut =
           simPath &&
           known &&
@@ -1178,6 +1183,8 @@ export interface RuntimeHost {
   playerHp?: number;
   /** Entity types of the player's summons in the fight (4: the combat deviation of the build); missing: none. */
   summons?: readonly number[];
+  /** The target's HP in % of its maximum now (an enemy of the game data; missing: full HP). */
+  targetHp?: () => number;
   /**
    * The player is in combat (CompBattleInfoServer: from a hit, for out_of_fight_time 6 s after
    * the last one); missing: always in combat. fight_status_checker reads it (state 1 in combat,
@@ -1926,6 +1933,7 @@ export class TreeRuntime {
         let x = CHARACTER_PERCENT[String(p.attribute_l)];
         if (x === undefined) break;
         if (hpChecker(c) && unit === "self") x = this.playerHp();
+        else if (hpChecker(c) && unit === "enemy" && this.host.targetHp) x = this.host.targetHp();
         return compare(num(p.op), x, num(p.value));
       }
       default:

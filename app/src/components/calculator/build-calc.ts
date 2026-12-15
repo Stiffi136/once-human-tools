@@ -81,6 +81,7 @@ import type { CalibrationData } from "../../lib/calibration";
 import { calibName, type CalibContext } from "./calibration-view";
 import { computeFood, foodNames, foodOn, type FoodContext } from "./food-view";
 import { EMPTY_RICH, richLookup, richView, type RichView } from "./rich-view";
+import type { EnemyContext } from "./enemy-view";
 
 /** The keyword of a weapon (plain data, serializable). */
 export interface TraitView {
@@ -183,6 +184,15 @@ export function targetSpecOf(t: TargetState = DEFAULT_TARGET): TargetSpec {
     weakspotDmgReduction: pct(t.weakspotDmgReduction),
     partRate: t.partRate.trim() ? Math.max(0, pct(t.partRate)) : 1,
     statuses: [...t.statuses],
+    // added later (an enemy of the game data); absent for older builds: the same numbers
+    ...(t.weakPartRate?.trim()
+      ? { weakPartRate: Math.max(0, pct(t.weakPartRate)) }
+      : {}),
+    ...(t.enemy && !t.enemy.weakPart ? { weakspot: false } : {}),
+    ...(pct(t.vulnerability ?? "0")
+      ? { vulnerability: pct(t.vulnerability) }
+      : {}),
+    ...(t.immune?.length ? { immune: [...t.immune] } : {}),
   };
 }
 
@@ -426,6 +436,8 @@ export interface GameContext {
   calibration?: CalibContext | null;
   /** Food and drinks (null / missing: not loaded). */
   food?: FoodContext | null;
+  /** The enemies of the game data (null / missing: not loaded; a target enemy then counts as the dummy). */
+  enemies?: EnemyContext | null;
 }
 
 /** A build with its numbers and the names for display (plain data, serializable). */

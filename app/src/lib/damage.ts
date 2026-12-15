@@ -502,7 +502,9 @@ export function falloffFactor(falloff: Falloff | null | undefined, distance: num
 }
 
 export function computeDamage(input: DamageInput): DamageResult {
-  const capped = cappedInput(input);
+  const c0 = cappedInput(input);
+  // a target without a weak part (an enemy of the game data): no hit is a weakspot hit
+  const capped = c0.target?.weakspot === false && c0.weakspotHitRate ? { ...c0, weakspotHitRate: 0 } : c0;
   // misses: no damage, no keyword trigger (the keywords trigger on a hit)
   const hitRate = clamp01(capped.hitRate ?? 1);
   const i =
@@ -695,14 +697,21 @@ function hitBase(i: DamageInput, target: TargetSpec, vulnerability: number, shar
     const anyShare = anyStatusShare(sh);
     const statusStat = (x: StatusStat) =>
       TARGET_STATUSES.reduce((a, s) => a + (sh[s] ?? 0) * (ss[s]?.[x] ?? 0), 0) + anyShare * (ss.all?.[x] ?? 0);
+    const im = target.immune;
     const tv: TargetValues = {
-      vulnerability,
+      vulnerability: vulnerability + (target.vulnerability ?? 0),
       damageReduction: target.damageReduction,
       elementResist: resistOf(target, element),
       attackTypeResist: type === "dot" ? target.statusResist : target.weaponResist,
       critDmgReduction: target.critDmgReduction,
       weakspotDmgReduction: target.weakspotDmgReduction,
       partRate: partHit ? target.partRate : 1,
+      // an enemy's weak part (its own factor) and its immunities
+      ...(partHit && target.weakPartRate !== undefined ? { weakPartRate: target.weakPartRate } : {}),
+      ...(im?.length &&
+      (im.includes("all") || im.includes(element) || im.includes(type === "dot" ? "status" : "weapon"))
+        ? { immune: true }
+        : {}),
     };
     return {
       attack: 0,

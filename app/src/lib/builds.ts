@@ -26,7 +26,16 @@ import { MOD_SLOTS, type ModelBucket, type ModSlot } from "./mods";
 import { calibItemOf, calibKey, defaultCalibState, restoreCalibState, type CalibState } from "./calibration";
 import { defaultFoodState, restoreFoodState, type FoodState } from "./food";
 import { defaultScenarioState, restoreScenarioState, type ScenarioState } from "./scenario";
-import { ENEMY_CLASSES, SPECIES, TARGET_STATUSES, type EnemyClass, type Species, type TargetStatus } from "./target";
+import {
+  ENEMY_CLASSES,
+  RESIST_ELEMENTS,
+  SPECIES,
+  TARGET_STATUSES,
+  type EnemyClass,
+  type ResistElement,
+  type Species,
+  type TargetStatus,
+} from "./target";
 
 // ---------------------------------------------------------------- build data
 
@@ -368,9 +377,14 @@ export function restoreSim(raw: unknown): SimSettingsState {
   return out;
 }
 
-/** Number inputs of the target (percent as typed; partRate: damage of the hit body part in %). */
+/**
+ * Number inputs of the target (percent as typed; partRate: damage of the hit body part in %;
+ * weakPartRate: of the part that weakspot hits hit, empty: the same as partRate; vulnerability: the
+ * target's own, e.g. of an enemy's buff).
+ */
 export type TargetNumber =
   | "damageReduction"
+  | "vulnerability"
   | "physicsResist"
   | "blazeResist"
   | "frostResist"
@@ -380,10 +394,12 @@ export type TargetNumber =
   | "statusResist"
   | "critDmgReduction"
   | "weakspotDmgReduction"
-  | "partRate";
+  | "partRate"
+  | "weakPartRate";
 
 export const TARGET_NUMBERS: TargetNumber[] = [
   "damageReduction",
+  "vulnerability",
   "physicsResist",
   "blazeResist",
   "frostResist",
@@ -394,7 +410,74 @@ export const TARGET_NUMBERS: TargetNumber[] = [
   "critDmgReduction",
   "weakspotDmgReduction",
   "partRate",
+  "weakPartRate",
 ];
+
+/** No damage of a kind (an enemy's buff: attack_type_ignore_dam_remote = 1, …). */
+export type TargetImmunity = "all" | "weapon" | "status" | ResistElement;
+export const TARGET_IMMUNITIES: TargetImmunity[] = ["all", "weapon", "status", ...RESIST_ELEMENTS];
+
+/**
+ * An enemy of the game data as the target (lib/enemies.ts): strings as typed. Choosing one sets the
+ * class, species, reduction, resistances, immunities and body parts of the target (the user can
+ * change them); its HP and immunity phases come from the game data at each calculation.
+ */
+export interface EnemyState {
+  /** Prototype (combat_prototype_data). */
+  id: string;
+  /** "00" novice, "01" solo, "02" squad, "03" base raid. */
+  mode: string;
+  level: string;
+  /** Dungeon grade "1"…"9", "99"; "0": none. */
+  grade: string;
+  /** Players in the open world, "1"…"4". */
+  players: string;
+  /** Scenario difficulty (difficulty_no), "" none. */
+  stage: string;
+  /** Body part of the normal hits and of the weakspot hits ("": none). */
+  part: string;
+  weakPart: string;
+  /** HP as typed ("": from the game data). */
+  hp: string;
+  /** The immunity phases of the game data (HP threshold and duration). */
+  phases: boolean;
+  /** Phases of the enemy's skills (an assumption): count and seconds each, full immunity. */
+  skillPhases: string;
+  skillSeconds: string;
+  skillFull: boolean;
+  /** The fight ends with the kill (at most 600 s); off: the fight runs its duration. */
+  untilKill: boolean;
+}
+
+export const defaultEnemyState = (id: string): EnemyState => ({
+  id,
+  mode: "01",
+  level: "50",
+  grade: "0",
+  players: "1",
+  stage: "",
+  part: "",
+  weakPart: "",
+  hp: "",
+  phases: true,
+  skillPhases: "0",
+  skillSeconds: "",
+  skillFull: false,
+  untilKill: true,
+});
+
+/** Restore an enemy choice (missing or broken: none). */
+export function restoreEnemy(raw: unknown): EnemyState | null {
+  if (!isObject(raw) || typeof raw.id !== "string" || !raw.id) return null;
+  const out = defaultEnemyState(raw.id);
+  for (const k of ["mode", "level", "grade", "players", "stage", "part", "weakPart", "hp", "skillPhases", "skillSeconds"] as const) {
+    const v = raw[k];
+    if (typeof v === "string") out[k] = v;
+    else if (typeof v === "number" && Number.isFinite(v)) out[k] = String(v);
+  }
+  for (const k of ["phases", "skillFull", "untilKill"] as const) if (typeof raw[k] === "boolean") out[k] = raw[k] as boolean;
+  return out;
+}
 
 /** The target of a build (see lib/target.ts). */
 export type TargetState = Record<TargetNumber, string> & {
@@ -403,6 +486,10 @@ export type TargetState = Record<TargetNumber, string> & {
   species: Species;
   /** Statuses that the target always has. */
   statuses: TargetStatus[];
+  /** Kinds of damage that do not hurt the target (added later: none). */
+  immune: TargetImmunity[];
+  /** An enemy of the game data (added later: none, the training dummy of older versions). */
+  enemy: EnemyState | null;
 };
 
 /** The training dummy: class and species not set, no reduction, no resistance, body part 100 %. */
@@ -420,10 +507,14 @@ export const DEFAULT_TARGET: TargetState = {
   critDmgReduction: "0",
   weakspotDmgReduction: "0",
   partRate: "100",
+  weakPartRate: "",
+  vulnerability: "0",
   statuses: [],
+  immune: [],
+  enemy: null,
 };
 
-export const defaultTarget = (): TargetState => ({ ...DEFAULT_TARGET, statuses: [] });
+export const defaultTarget = (): TargetState => ({ ...DEFAULT_TARGET, statuses: [], immune: [] });
 
 /** Restore the target (missing in builds of older versions: the training dummy). */
 export function restoreTarget(raw: unknown): TargetState {
@@ -438,6 +529,8 @@ export function restoreTarget(raw: unknown): TargetState {
   }
   if (Array.isArray(raw.statuses))
     out.statuses = TARGET_STATUSES.filter((s) => (raw.statuses as unknown[]).includes(s));
+  if (Array.isArray(raw.immune)) out.immune = TARGET_IMMUNITIES.filter((s) => (raw.immune as unknown[]).includes(s));
+  out.enemy = restoreEnemy(raw.enemy);
   return out;
 }
 

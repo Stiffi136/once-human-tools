@@ -518,6 +518,10 @@ export interface TargetValues {
   weakspotDmgReduction?: number;
   /** dam_rate of the hit body part (unit_part_weak_dam_rate). */
   partRate: number;
+  /** dam_rate of the part of a weakspot hit (an enemy's weak part); missing: partRate. */
+  weakPartRate?: number;
+  /** The target takes no damage of this hit (an immunity of an enemy). */
+  immune?: boolean;
 }
 
 /** The default target: a training dummy. */
@@ -623,8 +627,11 @@ export interface HitOutcomes {
 
 /** The four outcomes of a hit (crit and weakspot on / off) through a formula. */
 export function hitOutcomes(f: DamageFormula, h: HitSpec): HitOutcomes {
+  if (h.target.immune) return { normal: 0, crit: 0, weakspot: 0, critWeakspot: 0, critRate: 0 };
   const l = hitLeaves(h);
-  const weak = { ...l, is_weak: 1 };
+  // a weakspot hit hits the weak part (its own dam_rate), the other hits the body part
+  const wr = h.target.weakPartRate;
+  const weak = { ...l, is_weak: 1, ...(wr !== undefined ? { unit_part_weak_dam_rate: wr } : {}) };
   const n = f.hit(l, 0);
   const c = f.hit(l, 1);
   return {

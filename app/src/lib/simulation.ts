@@ -195,6 +195,70 @@ export interface SimInput {
    * for the distance checks of the trees (Precision Load; missing: such checks do not run).
    */
   scenario?: { playerHp: number; distance?: number; targetClass?: number; airborne?: number };
+  /**
+   * The enemy of the game data (lib/enemies.ts): its HP as a pool, its immunity phases and the end
+   * of the fight at the kill. Missing: the training dummy of older versions (it does not die).
+   */
+  enemy?: SimEnemy;
+}
+
+/**
+ * An immunity phase of the enemy: when its HP falls to `at` (share of the max), "lock" keeps the HP
+ * at `lock` until `seconds` after that moment (NodeLockHp, the lock exists from the start), and
+ * "invincible" takes no damage for `seconds` (NodeSwitchInvincible). `full`: the hits are not
+ * processed at all (FULL invincibility: no hit events for the trees); else the hits deal 0 and their
+ * triggers run (LOW invincibility, an HP lock). `skill`: a phase of the enemy's skills that the user
+ * set (an assumption).
+ */
+export interface SimPhase {
+  kind: "lock" | "invincible";
+  at: number;
+  lock: number;
+  seconds: number;
+  full?: boolean;
+  skill?: boolean;
+}
+
+/** Seconds that a fight until the kill runs at most (SimEnemy.endOnKill). */
+export const KILL_LIMIT = 600;
+
+/** The enemy of a fight (see SimInput.enemy). */
+export interface SimEnemy {
+  /** Max HP. */
+  hp: number;
+  phases: SimPhase[];
+  /** The HP never falls below this share (a lock without an end: the enemy dies only by a script). */
+  floor?: number;
+  /** The fight ends with the kill (else it runs its duration; damage after the kill does not count). */
+  endOnKill: boolean;
+}
+
+/** A phase of a fight: from, to, kind, a skill phase of the user. */
+export interface SimFoePhase {
+  from: number;
+  to: number;
+  kind: SimPhase["kind"];
+  skill?: boolean;
+}
+
+/** The enemy's side of a fight (SimResult.kill). */
+export interface SimFoe {
+  hp: number;
+  /** Second of the kill (mean of the runs that killed); null: not killed. */
+  at: number | null;
+  /** The kill ended the fight (SimEnemy.endOnKill): `settings.duration` of the result is its time. */
+  ends: boolean;
+  /** Runs that killed (random mode), of all runs. */
+  killed: number;
+  /** HP left at the end of the fight (share of the max, mean). */
+  left: number;
+  /** Damage of the hits that the phases took (0 damage), and the seconds of the phases. */
+  lost: number;
+  immune: number;
+  /** The phases of the first run: from, to, kind, skill. */
+  phases: SimFoePhase[];
+  /** HP share at the end of each second (first run). */
+  course: number[];
 }
 
 /**
@@ -520,6 +584,8 @@ export interface SimResult {
   effectStats: Record<string, EffectStat>;
   /** Burst (SimSettings.burst): seconds from the start to the last shot of the first magazine. */
   burst?: { seconds: number };
+  /** The enemy's HP, the kill and the immunity phases (SimInput.enemy; missing: a training dummy). */
+  kill?: SimFoe;
   /** Milliseconds of computing time. */
   ms: number;
 }
@@ -651,6 +717,15 @@ interface RunOut {
   killTime: Map<number, number>;
   /** Burst: seconds to the end of the first magazine (its last shot and the interval after it). */
   burstSeconds: number;
+  /** The enemy: HP left, the kill, the phases (only with SimInput.enemy). */
+  enemy?: {
+    hp: number;
+    killAt: number | null;
+    lost: number;
+    immune: number;
+    phases: SimFoePhase[];
+    course: number[];
+  };
   /** The event log of the run (only on request: simulateLog). */
   log?: SimLog;
 }
@@ -902,6 +977,62 @@ function runOnce(
   for (const d of input.devDebuffs ?? []) out.effectTime[d.key] = { active: 0, stacks: 0, value: 0 };
   const target = input.target ?? ANY_TARGET;
 
+  // ---- the enemy (SimInput.enemy): HP as a pool, immunity phases, the kill
+  const foe = input.enemy && input.enemy.hp > 0 ? input.enemy : null;
+  const foeMax = foe?.hp ?? 0;
+  let foeHp = foeMax;
+  /** End of the fight: the duration, or the kill (SimEnemy.endOnKill). */
+  let fightEnd = duration;
+  // phases: when each one started (null: not yet), the floor of the HP lock while it lasts
+  const phaseStart: (number | null)[] = (foe?.phases ?? []).map(() => null);
+  if (foe) out.enemy = { hp: foeMax, killAt: null, lost: 0, immune: 0, phases: [], course: [] };
+  /** The HP cannot fall below this now (HP locks that have not ended, the floor). */
+  const foeFloor = () => {
+    let f = (foe?.floor ?? 0) * foeMax;
+    foe?.phases.forEach((p, i) => {
+      if (p.kind !== "lock") return;
+      const st = phaseStart[i];
+      if (st === null || now < st + p.seconds - 1e-9) f = Math.max(f, p.lock * foeMax);
+    });
+    return f;
+  };
+  /** An invincibility runs now (full: also no hit events). */
+  const invincible = (full: boolean) =>
+    !!foe?.phases.some((p, i) => {
+      const st = phaseStart[i];
+      return p.kind === "invincible" && st !== null && now >= st - 1e-9 && now < st + p.seconds - 1e-9 && (!full || !!p.full);
+    });
+  /** The hits of this moment are not processed (FULL invincibility): no hit events for the trees. */
+  const noHits = () => invincible(true);
+  /** Start the phases whose HP threshold the HP reached. */
+  const startPhases = () => {
+    foe?.phases.forEach((p, i) => {
+      if (phaseStart[i] !== null || foeHp > p.at * foeMax + 1e-6) return;
+      phaseStart[i] = now;
+      const ph = { from: Math.max(0, now), to: Math.min(fightEnd, now + p.seconds), kind: p.kind, ...(p.skill ? { skill: true } : {}) };
+      out.enemy!.phases.push(ph);
+    });
+  };
+  /** The part of a hit that the enemy's HP loses (0 in a phase, the rest above an HP lock). */
+  const hurt = (dmg: number): number => {
+    if (!foe) return dmg;
+    if (out.enemy!.killAt !== null) return 0;
+    if (invincible(false)) {
+      out.enemy!.lost += dmg;
+      return 0;
+    }
+    const floor = foeFloor();
+    const eff = Math.max(0, Math.min(dmg, foeHp - floor));
+    out.enemy!.lost += dmg - eff;
+    foeHp -= eff;
+    if (foeHp <= 1e-6 && floor <= 0) {
+      foeHp = 0;
+      out.enemy!.killAt = now;
+      if (foe.endOnKill) fightEnd = Math.max(0, Math.min(fightEnd, now));
+    } else startPhases();
+    return eff;
+  };
+
   // ---- the weapons
   const mkArm = (key: ArmKey, a: SimArm, heavyDamage = 0): Arm => {
     const kwp = a.base.keyword?.params ?? null;
@@ -970,19 +1101,33 @@ function runOnce(
    * Damage of a source; `arm`: the weapon it belongs to (null: the combat deviation). `crit`, `weak`
    * and `parts` (equal parts of the damage: pellets) only describe the hit for the log of the replay.
    */
-  const deal = (source: keyof SourceSplit, dmg: number, arm: Arm | null, crit = false, weak = false, parts = 1) => {
-    if (!(dmg > 0) || now >= duration) return;
+  const deal = (source: keyof SourceSplit, raw: number, arm: Arm | null, crit = false, weak = false, parts = 1) => {
+    if (!(raw > 0) || now >= fightEnd) return;
+    // the enemy is dead (a fight that runs its duration): the hits count no more
+    if (foe && out.enemy!.killAt !== null) return;
+    // FULL invincibility: the hit is not processed (no combat; the replay shows a 0)
+    if (foe && noHits()) {
+      out.enemy!.lost += raw;
+      log?.hit(now, source, arm?.key ?? null, 0, crit, weak, parts, now >= 0);
+      return;
+    }
     fought();
+    // burst: only the damage up to the end of the first magazine, not the secondary weapon's
+    if (now >= 0 && burst && (now > burstEnd + 1e-9 || arm?.key === "secondary")) {
+      // the tail: the damage over time that the magazine started (BurstSettings.tail)
+      if (!(source === "dot" && arm?.key === "main" && now <= burstEnd + tail + 1e-9)) return;
+      out.burstSeconds = Math.max(out.burstSeconds, now);
+    }
+    // the enemy's HP: a phase or the kill takes the damage (the number shows 0)
+    const dmg = hurt(raw);
+    if (!(dmg > 0)) {
+      log?.hit(now, source, arm?.key ?? null, 0, crit, weak, parts, now >= 0);
+      return;
+    }
     if (now < 0) {
       out.preFight += dmg;
       log?.hit(now, source, arm?.key ?? null, dmg, crit, weak, parts, false);
       return;
-    }
-    // burst: only the damage up to the end of the first magazine, not the secondary weapon's
-    if (burst && (now > burstEnd + 1e-9 || arm?.key === "secondary")) {
-      // the tail: the damage over time that the magazine started (BurstSettings.tail)
-      if (!(source === "dot" && arm?.key === "main" && now <= burstEnd + tail + 1e-9)) return;
-      out.burstSeconds = Math.max(out.burstSeconds, now);
     }
     split[source] += dmg;
     timeline[Math.min(bins - 1, Math.floor(now))][source] += dmg;
@@ -993,6 +1138,10 @@ function runOnce(
 
   const handArm = () => held ?? main;
   let rt: TreeRuntime;
+  /** A hit event on the target for the trees; none in a FULL invincibility (the hit is not processed). */
+  const attackEvent = (ev: Parameters<TreeRuntime["emit"]>[0]) => {
+    if (!foe || !noHits()) rt.emit(ev);
+  };
   // ---- combat (CompBattleInfoServer): a hit starts it, out_of_fight_time (6 s) without one ends it
   const outOfFight = input.program.attrInit.out_of_fight_time || OUT_OF_FIGHT_TIME;
   let lastHit = -Infinity;
@@ -1017,7 +1166,14 @@ function runOnce(
     now: () => now,
     chance: (stream, p) => streams.chance(stream, p),
     pick: (stream, w) => streams.pick(stream, w),
-    attr: (unit, attr) => attrValue(input.program, handArm().totals, rt, unit, attr, input.limits),
+    // the enemy's HP (an enemy of the game data): the pool of the fight
+    attr: (unit, attr) =>
+      foe && unit === "enemy" && (attr === "hp" || attr === "max_hp")
+        ? attr === "hp"
+          ? foeHp
+          : foeMax
+        : attrValue(input.program, handArm().totals, rt, unit, attr, input.limits),
+    ...(foe ? { targetHp: () => (foeHp / foeMax) * 100 } : {}),
     property: (name) =>
       name === "cur_clip_left"
         ? handArm().clip
@@ -1126,7 +1282,7 @@ function runOnce(
       ? (Object.fromEntries(kwStatuses.map((x) => [x, statusOn(x) ? 1 : 0])) as Partial<Record<TargetStatus, number>>)
       : undefined;
     const sk = skillState();
-    weakNow = Math.max(s.weakspotRate, sk.weak);
+    weakNow = arm.base.target?.weakspot === false ? 0 : Math.max(s.weakspotRate, sk.weak);
     const withSkills = (d: Partial<Record<ModelBucket, number>>) => {
       if (!skills.length) return d;
       const out = { ...d };
@@ -1233,7 +1389,7 @@ function runOnce(
         const dmg = s.mode === "random" ? keywordHit(k.hit, crit, weak) : k.perTick;
         deal(i < baseHits ? "keyword" : "extra", dmg, arm, crit, weak);
         if (linked && hitEvent && kwp.id === "bounce") rt.emit({ kind: "custom", name: hitEvent, unit: "self", data: null });
-        rt.emit({
+        attackEvent({
           kind: "attack",
           attacker: "self",
           victim: "enemy",
@@ -1301,7 +1457,7 @@ function runOnce(
     if (dmg > 0 && now < duration) {
       const hits = arm.kwp?.id === "burn" ? [{ dmg, crit: parts.some((x) => x.crit) }] : parts;
       for (const h of hits)
-        rt.emit({
+        attackEvent({
           kind: "attack",
           attacker: "self",
           victim: "enemy",
@@ -1330,6 +1486,13 @@ function runOnce(
   const killWindow = new Map<number, SimWindow>();
   const sample = () => {
     const bin = Math.min(bins - 1, Math.floor(now + 1e-9));
+    // the enemy: HP at the end of each second, seconds without HP loss in a phase (or at the floor)
+    if (foe && now < fightEnd) {
+      const e = out.enemy!;
+      e.course[bin] = foeHp / foeMax;
+      const fl = foeFloor();
+      if (e.killAt === null && (invincible(false) || (fl > 0 && foeHp <= fl + 1e-6))) e.immune += sampleStep;
+    }
     input.track.forEach((tr, i) => {
       let v = 0;
       if (tr.key === "kw") {
@@ -1511,7 +1674,7 @@ function runOnce(
           const crit = r.hit.critRate > 0 && streams.chance("skillcrit", r.hit.critRate);
           const dmg = s.mode === "random" ? keywordHit(r.hit, crit, weak) : r.average;
           deal("skill", dmg, null, crit, weak);
-          rt.emit({
+          attackEvent({
             kind: "attack",
             attacker: "self",
             victim: "enemy",
@@ -1758,7 +1921,7 @@ function runOnce(
         dmg = cur.averageShot;
       }
       deal("weapon", dmg, arm, crit, weak, pellets);
-      rt.emit({
+      attackEvent({
         kind: "attack",
         attacker: "self",
         victim: "enemy",
@@ -1993,7 +2156,7 @@ function runOnce(
           const dmg = melee.heavyDamage;
           deal("weapon", dmg, melee);
           rt.emit({ kind: "custom", name: "axe_field", unit: "self", data: null });
-          rt.emit({
+          attackEvent({
             kind: "attack",
             attacker: "self",
             victim: "enemy",
@@ -2024,21 +2187,29 @@ function runOnce(
     const tailNow = tail > 0 && burstEnd < Infinity;
     const tShot = held && !held.melee && held.reload === 0 && !tailNow ? nextShot : Infinity;
     const t = Math.min(tTimer, tShot);
-    // a small margin: sums of intervals have rounding errors
-    if (!(t < duration - 1e-9) || t > burstEnd + tail + 1e-9) break;
+    // a small margin: sums of intervals have rounding errors (the kill can end the fight earlier)
+    if (!(t < fightEnd - 1e-9) || t > burstEnd + tail + 1e-9) break;
     if (tailNow && t > burstEnd + 1e-9 && main.kwTickNext === Infinity) break;
     now = t;
     if (tTimer <= tShot) timers.pop()!.fn();
     else act();
     if (log) logStep(log);
   }
-  now = duration;
-  if (segment) (segment as SimSegment).to = duration;
+  now = fightEnd;
+  if (segment) (segment as SimSegment).to = fightEnd;
   for (const m of rt.missing) out.missing.add(m);
+  if (out.enemy) {
+    for (const p of out.enemy.phases) p.to = Math.min(p.to, fightEnd);
+    for (const w of out.windows) w.to = Math.min(w.to, fightEnd);
+    out.enemy.hp = foeHp;
+  }
   if (log)
     out.log = log.finish({
       start: fightStart,
-      end: burst ? Math.min(duration, out.burstSeconds) : duration,
+      end: burst ? Math.min(duration, out.burstSeconds) : fightEnd,
+      ...(out.enemy
+        ? { enemy: { hp: foeMax, killAt: out.enemy.killAt, phases: out.enemy.phases.map((p) => ({ ...p })) } }
+        : {}),
       swaps: out.swaps,
       casts: out.casts,
       kills: out.kills,
@@ -2148,7 +2319,7 @@ export function* searchPlanSteps(
     const k = planKey(plainPlan(p, kills));
     let v = memo.get(k);
     if (v === undefined) {
-      v = memo.size < PLAN_SEARCH_LIMIT ? runOnce(input, exp, exp.seed, p).total : -Infinity;
+      v = memo.size < PLAN_SEARCH_LIMIT ? scoreOf(runOnce(input, exp, exp.seed, p), exp) : -Infinity;
       memo.set(k, v);
       if (v > -Infinity) {
         const done = [...memo.values()].filter((x) => x > -Infinity).length;
@@ -2220,6 +2391,16 @@ export function* searchPlanSteps(
   return { plan: best, total: bestV, tried: [...memo.values()].filter((v) => v > -Infinity).length };
 }
 
+/**
+ * The score of a run for the searches (plan of the switches, skill timings): its damage; with an enemy
+ * whose kill ends the fight, the damage per second up to the kill (a faster kill is better; the damage
+ * of every killing run is the enemy's HP).
+ */
+function scoreOf(o: RunOut, s: SimSettings): number {
+  if (o.enemy && o.enemy.killAt !== null) return o.total / Math.max(1e-6, o.enemy.killAt);
+  return o.enemy ? o.total / Math.max(1, s.duration) : o.total;
+}
+
 /** Runs of a plan (one run in the expected mode, `runs` runs in the random mode); yields after each run. */
 function* runsOf(
   inp: SimInput,
@@ -2277,9 +2458,11 @@ export function simulateLog(
 function prepare(input: SimInput, settings: SimSettings): { s: SimSettings; inp: SimInput } {
   const s: SimSettings = {
     ...settings,
-    duration: Math.min(600, Math.max(1, settings.duration)),
+    // an enemy whose kill ends the fight: the fight runs until the kill, at most KILL_LIMIT s
+    duration: input.enemy?.endOnKill && !settings.burst ? KILL_LIMIT : Math.min(600, Math.max(1, settings.duration)),
     hitRate: Math.min(1, Math.max(0, settings.hitRate)),
-    weakspotRate: Math.min(1, Math.max(0, settings.weakspotRate)),
+    // a target without a weak part (an enemy of the game data): no weakspot hits
+    weakspotRate: input.base.target?.weakspot === false ? 0 : Math.min(1, Math.max(0, settings.weakspotRate)),
     runs: settings.mode === "random" ? Math.min(1000, Math.max(1, Math.round(settings.runs))) : 1,
   };
   // burst without preparation: a cold start (only the main weapon, no deviation skills)
@@ -2336,7 +2519,7 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
       walk(0, [...fixed]);
       for (const c of combos) {
         const trial: SimInput = { ...inp, skills: inp.skills.map((x, i) => ({ ...x, timing: c[i] })) };
-        const total = runOnce(trial, exp, exp.seed, trialPlan).total;
+        const total = scoreOf(runOnce(trial, exp, exp.seed, trialPlan), exp);
         tried++;
         // a timing must be better by 0.01 % (ties keep the earlier, simpler one: "ready")
         if (total > bestTotal * 1.0001 || bestTotal === -Infinity) {
@@ -2350,8 +2533,15 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
     skillPlan = { kinds: inp.skills.map((x) => x.kind), timings: best, tried };
   }
   const runProgress = { done: 0, total: s.runs * (inp.loadout ? 2 : 1) };
-  // the time of the DPS: the fight, or the first magazine (burst)
-  const secondsOf = (o: RunOut) => (s.burst ? Math.max(1e-6, o.burstSeconds) : s.duration);
+  // the time of the DPS: the fight, the first magazine (burst), or the time to the kill (an enemy
+  // whose kill ends the fight)
+  const killEnds = !s.burst && !!inp.enemy?.endOnKill;
+  const secondsOf = (o: RunOut) =>
+    s.burst
+      ? Math.max(1e-6, o.burstSeconds)
+      : killEnds && o.enemy?.killAt != null
+        ? Math.max(1e-6, o.enemy.killAt)
+        : s.duration;
   if (inp.loadout) {
     const ts = typeof performance !== "undefined" ? performance.now() : Date.now();
     const l = inp.loadout;
@@ -2373,8 +2563,10 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
   }
   const outs = yield* runsOf(inp, s, plan, runProgress);
   const n = outs.length;
-  const bins = outs[0].timeline.length;
   const mean = (f: (o: RunOut) => number) => outs.reduce((a, o) => a + f(o), 0) / n;
+  // the seconds of the fight (shares of time): the kill can end it earlier
+  const span = killEnds ? Math.max(...outs.map(secondsOf)) : s.duration;
+  const bins = killEnds ? Math.max(1, Math.min(outs[0].timeline.length, Math.ceil(span - 1e-9))) : outs[0].timeline.length;
   const dpsList = outs.map((o) => o.total / secondsOf(o));
   const dps = mean((o) => o.total) / mean(secondsOf);
   const variance = n > 1 ? dpsList.reduce((a, x) => a + (x - dps) ** 2, 0) / (n - 1) : 0;
@@ -2383,11 +2575,13 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
   for (const o of outs) {
     for (const k of Object.keys(split) as (keyof SourceSplit)[]) {
       split[k] += o.split[k] / n;
-      o.timeline.forEach((b, i) => (timeline[i][k] += b[k] / n));
+      o.timeline.forEach((b, i) => {
+        if (i < bins) timeline[i][k] += b[k] / n;
+      });
     }
   }
   // the last bin can be shorter than a second
-  const lastLen = s.duration - (bins - 1);
+  const lastLen = span - (bins - 1);
   if (lastLen > 0 && lastLen < 1)
     for (const k of Object.keys(split) as (keyof SourceSplit)[]) timeline[bins - 1][k] /= lastLen;
   const missing = new Set<string>();
@@ -2395,7 +2589,7 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
   const statusShare: Partial<Record<TargetStatus, number>> = {};
   for (const st of TARGET_STATUSES) {
     const tm = outs.reduce((a, o) => a + (o.statusTime[st] ?? 0), 0) / n;
-    if (tm > 0) statusShare[st] = Math.min(1, tm / s.duration);
+    if (tm > 0) statusShare[st] = Math.min(1, tm / span);
   }
   const effectStats: Record<string, EffectStat> = {};
   for (const w of [...(input.watch ?? []), ...(input.devDebuffs ?? []).map((d) => ({ id: d.key }))]) {
@@ -2403,16 +2597,17 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
     const stacks = outs.reduce((a, o) => a + (o.effectTime[w.id]?.stacks ?? 0), 0) / n;
     const value = outs.reduce((a, o) => a + (o.effectTime[w.id]?.value ?? 0), 0) / n;
     effectStats[w.id] = {
-      active: Math.min(1, active / s.duration),
+      active: Math.min(1, active / span),
       stacks: active > 0 ? stacks / active : 0,
-      value: value / s.duration,
+      value: value / span,
     };
   }
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
   const byWeapon: Record<ArmKey, number> = { main: 0, secondary: 0, melee: 0 };
   for (const o of outs) for (const k of Object.keys(byWeapon) as ArmKey[]) byWeapon[k] += o.byWeapon[k] / n;
   return {
-    settings: s,
+    // the fight until the kill: its seconds (the shares of the result are of this time)
+    settings: killEnds ? { ...s, duration: span } : s,
     byWeapon,
     preFight: mean((o) => o.preFight),
     swaps: outs[0].swaps,
@@ -2421,7 +2616,7 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
     kills: outs[0].kills,
     killBuffs: [...new Set(outs.flatMap((o) => [...o.killTime.keys()]))].map((id) => ({
       id,
-      uptime: Math.min(1, outs.reduce((a, o) => a + (o.killTime.get(id) ?? 0), 0) / n / s.duration),
+      uptime: Math.min(1, outs.reduce((a, o) => a + (o.killTime.get(id) ?? 0), 0) / n / span),
     })),
     plan: planResult,
     total: mean((o) => o.total),
@@ -2450,7 +2645,35 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
     statusShare,
     effectStats,
     ...(s.burst ? { burst: { seconds: mean(secondsOf) } } : {}),
+    ...(inp.enemy && outs[0].enemy ? { kill: foeOf(inp.enemy, outs, bins) } : {}),
     ms: t1 - t0,
+  };
+}
+
+/** The enemy's side of the runs (SimResult.kill). */
+function foeOf(foe: SimEnemy, outs: RunOut[], bins: number): SimFoe {
+  const runs = outs.filter((o) => o.enemy);
+  const killed = runs.filter((o) => o.enemy!.killAt !== null);
+  const mean = (list: RunOut[], f: (o: RunOut) => number) => (list.length ? list.reduce((a, o) => a + f(o), 0) / list.length : 0);
+  const first = runs[0].enemy!;
+  // the HP of each second: the last value of the second before carries on (the samples)
+  const course: number[] = [];
+  let last = 1;
+  for (let i = 0; i < bins; i++) {
+    const v = first.course[i];
+    if (v !== undefined) last = v;
+    course.push(Math.round(last * 1e4) / 1e4);
+  }
+  return {
+    hp: foe.hp,
+    ends: foe.endOnKill,
+    at: killed.length ? mean(killed, (o) => o.enemy!.killAt!) : null,
+    killed: killed.length,
+    left: mean(runs, (o) => o.enemy!.hp / Math.max(1, foe.hp)),
+    lost: mean(runs, (o) => o.enemy!.lost),
+    immune: mean(runs, (o) => o.enemy!.immune),
+    phases: first.phases,
+    course,
   };
 }
 

@@ -87,6 +87,7 @@ import {
 } from "../../lib/scenario";
 import { killCheck, meleeInput, simKillOf } from "./kill-calc";
 import { computeFood, type FoodResult, type FoodView } from "./food-view";
+import { simEnemyOf, type EnemyData } from "../../lib/enemy-target";
 import {
   classifyFeatureEffects,
   featureInfoKey,
@@ -265,6 +266,8 @@ export interface SimContext {
   program?: ProgramSource;
   /** Leave out the names of all buffs of the program (SimPlan.buffNames; the optimizer needs none). */
   lean?: boolean;
+  /** The enemies of the game data: the HP and phases of a target enemy (missing: the dummy). */
+  enemies?: EnemyData | null;
 }
 
 /** A program with the trees of the roots (and of what they cast). */
@@ -499,6 +502,8 @@ export async function simPlan(
     b.target?.enemyClass,
   );
   const switching = !!opts.switching;
+  // an enemy of the game data: its HP, immunity phases, the kill (lib/enemy-target.ts)
+  const foe = simEnemyOf(c.enemies, b.target);
   const kills = opts.kills ?? [];
   const prefix = opts.modPrefix ?? MAIN_MODS;
   const kwData = c.keywords.data;
@@ -783,7 +788,7 @@ export async function simPlan(
     const support = analyzeBuff(
       program,
       buffKey(cand.root.buffId, cand.root.level),
-      { switching, kills, procs },
+      { switching, kills, procs, targetHp: !!foe },
     );
     const runs =
       cand.source === "trait"
@@ -832,6 +837,7 @@ export async function simPlan(
       switching,
       kills,
       procs,
+      targetHp: !!foe,
     });
     closureOf.set(r, idsOf(sup));
     for (const a of sup.assumed) assumed.add(a);
@@ -1246,6 +1252,7 @@ export async function simPlan(
       ...(sc.targetClass !== undefined ? { targetClass: sc.targetClass } : {}),
       airborne: sc.airborne,
     },
+    ...(foe ? { enemy: foe } : {}),
   };
   const boundRoots = candidates
     .filter((x) => x.bound && roots.includes(x.root))
@@ -2004,6 +2011,7 @@ export async function simOfBuild(
       keywords: g.keywords,
       mods: g.mods,
       getTable,
+      enemies: g.enemies ?? null,
       deviationTraitBuff: devCtx
         ? (id) => devCtx.data.traitById.get(id)?.buffId ?? 0
         : undefined,

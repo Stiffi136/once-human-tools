@@ -28,6 +28,8 @@ import { evaluateBuild, type GameContext } from "./build-calc";
 import { cradleContext } from "./cradle-view";
 import { calibContext } from "./calibration-view";
 import { foodContext } from "./food-view";
+import { enemyContext } from "./enemy-view";
+import { loadEnemies } from "../../lib/enemy-target";
 import { deviationContext } from "./deviation-view";
 import { modContext } from "./mod-view";
 import {
@@ -79,19 +81,29 @@ export async function loadGameContext(
   const weapons = await loadWeapons(getTable);
   if (weapons.length === 0) throw new Error("the game data has no weapons");
   const optional = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
-  const [melee, keywords, mods, armor, cradle, deviations, calib, food] =
-    await Promise.all([
-      optional(loadMeleeWeapons(getTable)),
-      optional(loadKeywords(getTable)),
-      optional(loadMods(getTable)),
-      optional(loadArmor(getTable, ev)),
-      optional(loadCradle(getTable, ev)),
-      optional(
-        deviationTrees().then((keys) => loadDeviations(getTable, ev, keys)),
-      ),
-      optional(loadCalibrations(getTable, ev)),
-      optional(loadFood(getTable, ev)),
-    ]);
+  const [
+    melee,
+    keywords,
+    mods,
+    armor,
+    cradle,
+    deviations,
+    calib,
+    food,
+    enemies,
+  ] = await Promise.all([
+    optional(loadMeleeWeapons(getTable)),
+    optional(loadKeywords(getTable)),
+    optional(loadMods(getTable)),
+    optional(loadArmor(getTable, ev)),
+    optional(loadCradle(getTable, ev)),
+    optional(
+      deviationTrees().then((keys) => loadDeviations(getTable, ev, keys)),
+    ),
+    optional(loadCalibrations(getTable, ev)),
+    optional(loadFood(getTable, ev)),
+    optional(loadEnemies(getTable)),
+  ]);
   const name = (v: Parameters<typeof gameText>[0]) => gameText(v, tr);
   const traitNames = new Map<string, string>();
   for (const w of weapons)
@@ -109,6 +121,7 @@ export async function loadGameContext(
     deviation: deviations ? deviationContext(deviations, tr, keywords) : null,
     calibration: calib ? calibContext(calib, tr, keywords) : null,
     food: food ? foodContext(food, tr, keywords) : null,
+    enemies: enemies ? enemyContext(enemies, tr) : null,
     melee: new Map((melee ?? []).map((m) => [m.id, m])),
     meleeNames: new Map((melee ?? []).map((m) => [m.id, name(m.name)])),
     getTable,

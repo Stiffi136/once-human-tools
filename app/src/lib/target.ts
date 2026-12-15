@@ -141,6 +141,14 @@ export interface TargetSpec extends TargetKind {
   weakspotDmgReduction: number;
   /** unit_part_weak_dam_rate: damage factor of the body part that is hit. */
   partRate: number;
+  /** The factor of the part that weakspot hits hit (an enemy's weak part); missing: partRate. */
+  weakPartRate?: number;
+  /** false: the target has no weak part (an enemy of the game data): no hit is a weakspot hit. */
+  weakspot?: boolean;
+  /** hurt_deepen_rate of the target itself (an enemy's buff), added to the build's vulnerability. */
+  vulnerability?: number;
+  /** No damage of these kinds (an enemy's buff: "all", weapon or status damage, an element). */
+  immune?: ("all" | "weapon" | "status" | ResistElement)[];
   /** Statuses the target always has (e.g. a team mate keeps it burning). */
   statuses: TargetStatus[];
 }

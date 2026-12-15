@@ -181,6 +181,8 @@ export interface SimLog {
   summary: LogSummary;
   /** The log reached its limit at this second: later events are missing (null: complete). */
   truncatedAt: number | null;
+  /** The enemy (missing: a training dummy that does not die). */
+  enemy?: LogEnemy;
 }
 
 /** At most this many events and steps in a log (a fight of 60 s has a few thousand). */
@@ -221,6 +223,19 @@ export interface LogEnd {
   casts: SimCast[];
   kills: SimKillEvent[];
   summary: LogSummary;
+  /** The enemy of the fight (SimInput.enemy; missing: a training dummy). */
+  enemy?: LogEnemy;
+}
+
+/**
+ * The enemy of a logged fight: max HP, the second of the kill (null: alive at the end) and the
+ * immunity phases. The HP at a moment is the max HP less the hits up to it (the hits of the log are
+ * the damage the HP lost; a hit in a phase has 0).
+ */
+export interface LogEnemy {
+  hp: number;
+  killAt: number | null;
+  phases: { from: number; to: number; kind: "lock" | "invincible"; skill?: boolean }[];
 }
 
 /** Hits of one moment that are the same merge into one event (25 Shrapnel hits: a few events). */
@@ -446,6 +461,7 @@ export class LogSink {
       bonuses: [...this.bonuses.values()],
       summary: end.summary,
       truncatedAt: this.truncatedAt,
+      ...(end.enemy ? { enemy: end.enemy } : {}),
     };
   }
 }
