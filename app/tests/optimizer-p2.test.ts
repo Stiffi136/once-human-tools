@@ -31,6 +31,7 @@ import {
   genomeKey,
   OPT_AXES,
   restoreOptSettings,
+  sourceForAll,
   searchBuilds,
   subsets,
   validGenome,
@@ -43,6 +44,9 @@ import {
 import { ARMOR_SLOTS } from "../src/lib/armor";
 import { MOD_SLOTS } from "../src/lib/mods";
 import { getTable, haveGameData, treeKeys } from "./game-tables";
+
+/** Every category from the inventory (the former "Inventory only"). */
+const INVENTORY_ONLY = sourceForAll("inventory");
 
 // ---------------------------------------------------------------- a made-up space
 
@@ -447,7 +451,7 @@ describe.skipIf(!haveGameData)("phase 2 axes with the game data", () => {
     ];
     const b = build(PIONEER, withSecondary);
     const s = settings(["calib", "secMod"], {
-      source: "inventory",
+      itemSource: INVENTORY_ONLY,
       pins: {
         mods: MOD_SLOTS.filter((x) => x !== "weapon"),
         armor: [...ARMOR_SLOTS],
@@ -513,7 +517,7 @@ describe.skipIf(!haveGameData)("phase 2 axes with the game data", () => {
     const inv = await OptEngine.create(
       g,
       b,
-      settings(["hides"], { ...free, source: "inventory" }),
+      settings(["hides"], { ...free, itemSource: INVENTORY_ONLY }),
     );
     expect(inv.space.genes.some((x) => x.kind === "hide")).toBe(false);
     // the hide sets with conditions (Soaring Leap while airborne, Driftwood while invisible …) are
@@ -589,7 +593,7 @@ describe.skipIf(!haveGameData)("phase 2 axes with the game data", () => {
     const small = await OptEngine.create(
       g,
       b,
-      settings(["calib", "secMod"], { source: "inventory" }),
+      settings(["calib", "secMod"], { itemSource: INVENTORY_ONLY }),
       inventory,
     );
     const all: Genome[] = [];

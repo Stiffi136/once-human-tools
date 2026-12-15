@@ -19,6 +19,7 @@ import {
   genomeKey,
   rankCheck,
   restoreOptSettings,
+  sourceForAll,
   searchBuilds,
   setPieces,
   spearman,
@@ -30,6 +31,9 @@ import {
 import { ARMOR_SLOTS } from "../src/lib/armor";
 import { MOD_SLOTS } from "../src/lib/mods";
 import { getTable, haveGameData, treeKeys } from "./game-tables";
+
+/** Every category from the inventory (the former "Inventory only"). */
+const INVENTORY_ONLY = sourceForAll("inventory");
 
 // ---------------------------------------------------------------- a made-up space
 
@@ -352,7 +356,11 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
       x.armor.slots.find((s) => s.slot === "shoes")!.id =
         g.armor!.data.parts.find((p) => p.slot === "shoes")!.id;
     });
-    const e = await OptEngine.create(g, b, settings({ source: "inventory" }));
+    const e = await OptEngine.create(
+      g,
+      b,
+      settings({ itemSource: INVENTORY_ONLY }),
+    );
     const r = await searchBuilds(e.space, e, { coarse: "sim", restarts: 1 });
     const mods = inventory.filter((x) => x.kind === "mod");
     const armor = inventory.filter((x) => x.kind === "armor");
@@ -538,7 +546,7 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
     ];
     const b = build(FINALE);
     const s = settings({
-      source: "inventory",
+      itemSource: INVENTORY_ONLY,
       pins: pinAllBut(["mask", "gloves"], ["top", "bottoms"]),
     });
     const e = await OptEngine.create(g, b, s, inventory);

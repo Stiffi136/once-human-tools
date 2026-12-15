@@ -52,8 +52,10 @@ import {
 } from "../../lib/builds";
 import { MOD_SLOTS, type ModSlot } from "../../lib/mods";
 import {
+  calibFromInventory,
   MAX_BURST_TAIL,
   OPT_BUDGETS,
+  OPT_CATEGORIES,
   rankCheck,
   restoreOptSettings,
   searchBuilds,
@@ -163,6 +165,8 @@ interface RunInfo {
   base: string;
   assumptions: boolean;
   cradle: boolean;
+  /** The source of the items per category (as searched). */
+  itemSource: OptSettings["itemSource"];
   /** The scenario of the search (the ratings and the current build), as typed. */
   scenario: ScenarioState;
   /** Its distance when the field was empty (the full-damage range of the guns), in m. */
@@ -619,6 +623,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         base: JSON.stringify(base),
         assumptions: s.assumptions,
         cradle: s.cradle,
+        itemSource: { ...s.itemSource },
         scenario: runScenario,
         autoDistance: runAuto,
         autoMaxStamina: runMaxStamina,
@@ -690,6 +695,11 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
     props.build.loadout.secondary.use &&
     !!props.build.loadout.secondary.weaponId;
   const axisOn = (a: OptAxis) => settings.axes[a];
+  const modsBest = settings.itemSource.mods === "best";
+  const armorBest = settings.itemSource.armor === "best";
+  const inventoryAny = !modsBest || !armorBest;
+  /** The calibrations come from the copies of the gun (every category is "inventory"). */
+  const calibInv = calibFromInventory(settings.itemSource);
   /** The icon of an item as in the calculator's panels (a line glyph or letters while it is missing). */
   const itemIcon = (l: ItemLabel, key: string, kind: OptGeneKind) => {
     const drink = key.includes(":food:drink:");
@@ -1112,120 +1122,166 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
             <div class="flex flex-col gap-3">
               <div>
                 <p class={sectionTitle}>{t("opt.source@@Items")}</p>
-                <div
-                  role="radiogroup"
-                  aria-label={t("opt.source@@Items")}
-                  class="bg-background inline-flex rounded-md border p-0.5"
-                >
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={settings.source === "best"}
-                    class={optionBtn(settings.source === "best")}
-                    data-opt-source="best"
-                    onClick$={() => (settings.source = "best")}
-                  >
-                    {t("opt.best@@Best possible")}
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={settings.source === "inventory"}
-                    class={optionBtn(settings.source === "inventory")}
-                    data-opt-source="inventory"
-                    onClick$={() => (settings.source = "inventory")}
-                  >
-                    {t("opt.inventory@@Inventory only")}
-                  </button>
+                <div class="flex flex-col gap-1.5">
+                  {OPT_CATEGORIES.map((cat) => {
+                    const catName =
+                      cat === "armor"
+                        ? t("opt.armor@@Armor")
+                        : t("opt.mods@@Mods");
+                    const fromInv = settings.itemSource[cat] === "inventory";
+                    const catOwn = cat === "armor" ? ownArmor : ownMods;
+                    return (
+                      <div key={`source-${cat}`} class="flex flex-col gap-1">
+                        <div class="flex items-center gap-2">
+                          <span class="text-muted-foreground w-14 text-xs">
+                            {catName}
+                          </span>
+                          <div
+                            role="radiogroup"
+                            aria-label={catName}
+                            class="bg-background inline-flex rounded-md border p-0.5"
+                          >
+                            <button
+                              type="button"
+                              role="radio"
+                              aria-checked={fromInv}
+                              class={optionBtn(fromInv)}
+                              data-opt-source={`${cat}:inventory`}
+                              onClick$={() =>
+                                (settings.itemSource[cat] = "inventory")
+                              }
+                            >
+                              {t("opt.inventoryShort@@Inventory")}
+                            </button>
+                            <button
+                              type="button"
+                              role="radio"
+                              aria-checked={!fromInv}
+                              class={optionBtn(!fromInv)}
+                              data-opt-source={`${cat}:best`}
+                              onClick$={() =>
+                                (settings.itemSource[cat] = "best")
+                              }
+                            >
+                              {t("opt.best@@Best possible")}
+                            </button>
+                          </div>
+                        </div>
+                        {fromInv && catOwn === 0 && (
+                          <p
+                            class="text-[11px] leading-snug text-pretty text-amber-500"
+                            data-opt-inventory-empty={cat}
+                          >
+                            {cat === "armor"
+                              ? t(
+                                  "opt.emptyArmor@@The inventory has no armor parts: the armor slots stay empty.",
+                                )
+                              : t(
+                                  "opt.emptyMods@@The inventory has no mods: the mod slots stay empty.",
+                                )}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-              {settings.source === "best" ? (
+              {(modsBest || armorBest) && (
                 <div class="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 text-xs">
-                  <span class="text-muted-foreground">
-                    {t("calc.mod.level@@Mod level")}
-                  </span>
-                  <select
-                    class={cn(fieldClass, "w-20")}
-                    aria-label={t("calc.mod.level@@Mod level")}
-                    onChange$={(_, el) =>
-                      (settings.caps.modLevel = Number(el.value))
-                    }
-                  >
-                    {Array.from(
-                      { length: MAX_MOD_LEVEL },
-                      (_, i) => MAX_MOD_LEVEL - i,
-                    ).map((n) => (
-                      <option
-                        key={n}
-                        value={n}
-                        selected={n === settings.caps.modLevel}
+                  {modsBest && (
+                    <>
+                      <span class="text-muted-foreground">
+                        {t("calc.mod.level@@Mod level")}
+                      </span>
+                      <select
+                        class={cn(fieldClass, "w-20")}
+                        aria-label={t("calc.mod.level@@Mod level")}
+                        onChange$={(_, el) =>
+                          (settings.caps.modLevel = Number(el.value))
+                        }
                       >
-                        {String(n)}
-                      </option>
-                    ))}
-                  </select>
-                  <span class="text-muted-foreground">
-                    {t("calc.mod.shiny@@Shiny")}
-                  </span>
-                  <Switch
-                    key="opt-shiny"
-                    checked={shinyOn}
-                    aria-label={t("calc.mod.shiny@@Shiny")}
-                    onInput$={(_, el) => (settings.caps.shiny = el.checked)}
-                  />
-                  <span class="text-muted-foreground">
-                    {t("opt.armorTier@@Armor tier")}
-                  </span>
-                  <select
-                    class={cn(fieldClass, "w-20")}
-                    aria-label={t("opt.armorTier@@Armor tier")}
-                    onChange$={(_, el) =>
-                      (settings.caps.armorTier = Number(el.value))
-                    }
-                  >
-                    {[5, 4, 3, 2, 1].map((n) => (
-                      <option
-                        key={n}
-                        value={n}
-                        selected={n === settings.caps.armorTier}
+                        {Array.from(
+                          { length: MAX_MOD_LEVEL },
+                          (_, i) => MAX_MOD_LEVEL - i,
+                        ).map((n) => (
+                          <option
+                            key={n}
+                            value={n}
+                            selected={n === settings.caps.modLevel}
+                          >
+                            {String(n)}
+                          </option>
+                        ))}
+                      </select>
+                      <span class="text-muted-foreground">
+                        {t("calc.mod.shiny@@Shiny")}
+                      </span>
+                      <Switch
+                        key="opt-shiny"
+                        checked={shinyOn}
+                        aria-label={t("calc.mod.shiny@@Shiny")}
+                        onInput$={(_, el) => (settings.caps.shiny = el.checked)}
+                      />
+                    </>
+                  )}
+                  {armorBest && (
+                    <>
+                      <span class="text-muted-foreground">
+                        {t("opt.armorTier@@Armor tier")}
+                      </span>
+                      <select
+                        class={cn(fieldClass, "w-20")}
+                        aria-label={t("opt.armorTier@@Armor tier")}
+                        onChange$={(_, el) =>
+                          (settings.caps.armorTier = Number(el.value))
+                        }
                       >
-                        {`T${n}`}
-                      </option>
-                    ))}
-                  </select>
-                  <span class="text-muted-foreground">
-                    {t("opt.armorStar@@Armor stars")}
-                  </span>
-                  <select
-                    class={cn(fieldClass, "w-20")}
-                    aria-label={t("opt.armorStar@@Armor stars")}
-                    onChange$={(_, el) =>
-                      (settings.caps.armorStar = Number(el.value))
-                    }
-                  >
-                    {[6, 5, 4, 3, 2, 1].map((n) => (
-                      <option
-                        key={n}
-                        value={n}
-                        selected={n === settings.caps.armorStar}
+                        {[5, 4, 3, 2, 1].map((n) => (
+                          <option
+                            key={n}
+                            value={n}
+                            selected={n === settings.caps.armorTier}
+                          >
+                            {`T${n}`}
+                          </option>
+                        ))}
+                      </select>
+                      <span class="text-muted-foreground">
+                        {t("opt.armorStar@@Armor stars")}
+                      </span>
+                      <select
+                        class={cn(fieldClass, "w-20")}
+                        aria-label={t("opt.armorStar@@Armor stars")}
+                        onChange$={(_, el) =>
+                          (settings.caps.armorStar = Number(el.value))
+                        }
                       >
-                        {`★${n}`}
-                      </option>
-                    ))}
-                  </select>
+                        {[6, 5, 4, 3, 2, 1].map((n) => (
+                          <option
+                            key={n}
+                            value={n}
+                            selected={n === settings.caps.armorStar}
+                          >
+                            {`★${n}`}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
                   <p class="text-muted-foreground col-span-2 text-[11px] leading-snug text-pretty">
                     {t(
                       "opt.bestHint2@@Every mod and armor part of the game at these limits. The hide of each slot is optimized as an own choice (switch below), else it stays as in the build (it is crafted into the part).",
                     )}
                   </p>
                 </div>
-              ) : (
+              )}
+              {inventoryAny && (
                 <p
                   class="text-muted-foreground text-[11px] leading-snug text-pretty"
                   data-opt-inventory
                 >
                   {t(
-                    "opt.inventoryHint2@@Only your own mods ({{mods}}), armor parts ({{armor}}) and guns ({{guns}}) with their level, shine, tier, stars, hide and calibration. A slot without an item of the inventory stays empty; a gun without a copy in the inventory keeps its calibration. The cradle and the food are not items: they are chosen freely.",
+                    "opt.inventoryHint3@@Inventory: only your own items with their level, shine, tier, stars and hide ({{mods}} mods, {{armor}} armor parts). A slot without an item of the inventory stays empty; a mod item sits in one place only. The other categories use the best items. The calibrations of the guns come from your copies of the gun ({{guns}}) only when mods and armor are both “Inventory”. The cradle and the food are not items: they are chosen freely.",
                     { mods: ownMods, armor: ownArmor, guns: ownGuns },
                   )}
                 </p>
@@ -1394,15 +1450,14 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   {
                     a: "hides",
                     name: t("opt.axis.hides@@Hides"),
-                    hint:
-                      settings.source === "inventory"
-                        ? t(
-                            "opt.axis.hidesInv@@Inventory: a hide is crafted into its part, it comes with the part.",
-                          )
-                        : t(
-                            "opt.axis.hidesHint@@The hide of each part, with the hide set bonuses (4 hides of a family).",
-                          ),
-                    off: settings.source === "inventory",
+                    hint: !armorBest
+                      ? t(
+                          "opt.axis.hidesInv@@Inventory: a hide is crafted into its part, it comes with the part.",
+                        )
+                      : t(
+                          "opt.axis.hidesHint@@The hide of each part, with the hide set bonuses (4 hides of a family).",
+                        ),
+                    off: !armorBest,
                   },
                   {
                     a: "cradle",
@@ -1417,14 +1472,13 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   {
                     a: "calib",
                     name: t("opt.axis.calib@@Calibrations"),
-                    hint:
-                      settings.source === "inventory"
-                        ? t(
-                            "opt.axis.calibInv@@Inventory: the calibrations of your copies of the gun.",
-                          )
-                        : t(
-                            "opt.axis.calibHint@@Blueprint and sub-attribute of each gun, the rolls at the limit:",
-                          ),
+                    hint: calibInv
+                      ? t(
+                          "opt.axis.calibInv@@Inventory: the calibrations of your copies of the gun.",
+                        )
+                      : t(
+                          "opt.axis.calibHint@@Blueprint and sub-attribute of each gun, the rolls at the limit:",
+                        ),
                     off: false,
                   },
                   {
@@ -1471,7 +1525,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                       <span class="text-muted-foreground block text-[11px] leading-snug text-pretty">
                         {x.hint}
                       </span>
-                      {axis === "calib" && settings.source === "best" && (
+                      {axis === "calib" && !calibInv && (
                         <select
                           class={cn(fieldClass, "mt-1 w-28")}
                           aria-label={t(
@@ -1609,6 +1663,20 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                     ? t("opt.withAssumptions@@assumptions count")
                     : t("opt.noAssumptions@@only simulated effects")}
                   {!inf.cradle && ` · ${t("opt.noCradle@@without the cradle")}`}
+                </p>
+                <p data-opt-run-sources>
+                  {t("opt.runSources@@Items of this search")}:{" "}
+                  {OPT_CATEGORIES.map((cat) => {
+                    const src =
+                      inf.itemSource[cat] === "inventory"
+                        ? t("opt.inventoryShort@@Inventory")
+                        : t("opt.best@@Best possible");
+                    const nm =
+                      cat === "armor"
+                        ? t("opt.armor@@Armor")
+                        : t("opt.mods@@Mods");
+                    return `${nm}: ${src}`;
+                  }).join(" · ")}
                 </p>
                 <p data-opt-run-scenario>
                   {t(

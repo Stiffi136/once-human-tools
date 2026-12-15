@@ -146,7 +146,7 @@ inventory stay in the browser (`localStorage`); they can be exported to a JSON f
 imported from one. "Optimize" (build optimizer) finds the best mods and armor parts for the
 weapon of the build and, each with a switch, the hides, the cradle overrides, the calibrations, the food
 and the secondary weapon's mod: burst (the first magazine with the damage over time it started, with or without preparation) or sustained DPS, with or
-without the cradle, only simulated effects or also the assumptions, the best items (with limits) or
+without the cradle, only simulated effects or also the assumptions, for armor and for mods each: the best items (with limits) or
 only the inventory, pins and a set rule, in a combat scenario of its own (at first the build's, changed in the dialog
 without changing the build; a result keeps it and takes it along) and with at most one piece of Key Gear (as the game); it rates thousands of builds with the simulation in up to six
 workers and shows the best five with the difference to the build, the changes per slot and why they

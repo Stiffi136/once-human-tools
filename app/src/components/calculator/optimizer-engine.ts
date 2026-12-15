@@ -36,6 +36,7 @@ import { foodBonuses, foodLimit, type FoodKind } from "../../lib/food";
 import { foodPlaces } from "./optimizer-axes";
 import { modDetails, MOD_SLOTS, type ModSlot } from "../../lib/mods";
 import { ARMOR_SLOTS, type ArmorSlot } from "../../lib/armor";
+import { calibFromInventory, type OptCategory } from "../../lib/optimizer";
 import type {
   OptGene,
   OptLevel,
@@ -586,7 +587,12 @@ export class OptEngine implements OptScorer {
     const options: OptOption[][] = [];
     const start: number[] = [];
     const before: number[] = [];
-    const inv = s.source === "inventory";
+    // the source of every category on its own (the deviation will be one more, see OptCategory)
+    const invOf = (c: OptCategory) => s.itemSource[c] === "inventory";
+    const invMods = invOf("mods");
+    const invArmor = invOf("armor");
+    // the calibrations: the copies of the gun only in the mode "inventory only" (every category)
+    const invCalib = calibFromInventory(s.itemSource);
     const add = (gene: OptGene, list: OptOption[], st: number, n: number) => {
       genes.push(gene);
       options.push(list);
@@ -603,7 +609,7 @@ export class OptEngine implements OptScorer {
         list = [
           { kind: "mod", code: cur.code, level: cur.level, shiny: cur.shiny },
         ];
-      else if (inv) {
+      else if (invMods) {
         list = inventory
           .filter(
             (x): x is Extract<InventoryItem, { kind: "mod" }> =>
@@ -650,7 +656,7 @@ export class OptEngine implements OptScorer {
       add(
         { key: `mod:${slot}`, kind: "mod", slot, size: list.length },
         list,
-        pinned ? 0 : inv ? this.indexOfMod(list, cur) : -1,
+        pinned ? 0 : invMods ? this.indexOfMod(list, cur) : -1,
         n,
       );
     }
@@ -671,7 +677,7 @@ export class OptEngine implements OptScorer {
             set: setOf(cur.id),
           },
         ];
-      else if (inv) {
+      else if (invArmor) {
         list = inventory
           .filter(
             (x): x is Extract<InventoryItem, { kind: "armor" }> =>
@@ -737,7 +743,7 @@ export class OptEngine implements OptScorer {
         list,
         pinned
           ? 0
-          : inv
+          : invArmor
             ? Math.max(
                 0,
                 list.findIndex(
@@ -753,9 +759,9 @@ export class OptEngine implements OptScorer {
       );
     }
 
-    // ---- phase 2: hides (best items only: in the inventory a hide belongs to its part)
+    // ---- phase 2: hides (armor "best" only: in the inventory a hide belongs to its part)
     const hides = armor.hides;
-    if (s.axes.hides && !inv && hides?.hides.length) {
+    if (s.axes.hides && !invArmor && hides?.hides.length) {
       const useful = new Map(
         (hides.sets ?? [])
           .filter((x) => x.effect.effects.some(inModel))
@@ -900,7 +906,7 @@ export class OptEngine implements OptScorer {
       for (const gun of guns) {
         let list: OptCalibOption[];
         const none = { print: "", attack: null, sub: "", subValue: null };
-        if (inv)
+        if (invCalib)
           list = inventory
             .filter(
               (x): x is Extract<InventoryItem, { kind: "weapon" }> =>
@@ -928,7 +934,7 @@ export class OptEngine implements OptScorer {
               })),
             ),
           ];
-        if (list.length < (inv ? 1 : 2)) continue;
+        if (list.length < (invCalib ? 1 : 2)) continue;
         const curKey = calibKey(gun.state);
         const at = list.findIndex(
           (x) =>
@@ -942,7 +948,7 @@ export class OptEngine implements OptScorer {
             kind: "calib",
             slot: gun.slot,
             size: list.length,
-            ...(inv
+            ...(invCalib
               ? {
                   group: "weaponItem",
                   excl: list.map((x) => x.item ?? null),
@@ -951,7 +957,7 @@ export class OptEngine implements OptScorer {
               : {}),
           },
           list,
-          inv ? Math.max(0, at) : -1,
+          invCalib ? Math.max(0, at) : -1,
           list.length,
         );
       }
@@ -1040,11 +1046,11 @@ export class OptEngine implements OptScorer {
           size: list.length,
         },
         list,
-        inv ? this.indexOfMod(list, cur) : -1,
+        invMods ? this.indexOfMod(list, cur) : -1,
         n,
       );
       // the inventory: one mod item is in one weapon only
-      if (inv) {
+      if (invMods) {
         const main = genes.findIndex((x) => x.key === "mod:weapon");
         const si = genes.length - 1;
         for (const i of [main, si]) {
@@ -1067,7 +1073,7 @@ export class OptEngine implements OptScorer {
       }
     }
     // the inventory: one gun item for one gun
-    if (inv) {
+    if (invCalib) {
       const cg = genes
         .map((x, i) => (x.group === "weaponItem" ? i : -1))
         .filter((i) => i >= 0);

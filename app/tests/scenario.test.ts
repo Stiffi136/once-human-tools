@@ -40,6 +40,7 @@ import {
   keyCount,
   meetsSetRule,
   searchBuilds,
+  sourceForAll,
 } from "../src/lib/optimizer";
 import { computeArmor } from "../src/components/calculator/armor-view";
 import type { InventoryItem } from "../src/lib/builds";
@@ -621,7 +622,7 @@ describe.skipIf(!haveGameData)(
           // phase 1: mods and armor (the axes of phase 2 have tests of their own)
           axes: NO_AXES,
           burstTail: 0,
-          source: "inventory",
+          itemSource: sourceForAll("inventory"),
           pins: { mods: [...MOD_SLOTS], armor: [] },
         },
         inv,

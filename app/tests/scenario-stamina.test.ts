@@ -42,6 +42,7 @@ import {
   DEFAULT_OPT_SETTINGS,
   NO_AXES,
   searchBuilds,
+  sourceForAll,
 } from "../src/lib/optimizer";
 import { getTable, haveGameData } from "./game-tables";
 
@@ -397,7 +398,7 @@ describe.skipIf(!haveGameData)("stamina with the game data", () => {
         // phase 1: mods and armor (the axes of phase 2 have tests of their own)
         axes: NO_AXES,
         burstTail: 0,
-        source: "inventory",
+        itemSource: sourceForAll("inventory"),
         pins: {
           mods: [...MOD_SLOTS],
           armor: ARMOR_SLOTS.filter((s) => s !== "top"),

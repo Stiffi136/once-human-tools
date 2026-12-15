@@ -28,15 +28,31 @@ import { seededRandom } from "./simulation";
  */
 export type OptMode = "burst" | "sustained" | "kill";
 
-/** Where the items come from: the inventory (with their real values) or the best version of every item. */
+/** Where the items of a category come from: the inventory (with their real values) or the best version of every item. */
 export type OptSource = "best" | "inventory";
 
 /**
+ * The categories of items that choose their source on their own (`OptSettings.itemSource`):
+ *  armor  the armor parts (in the inventory with their hide),
+ *  mods   the weapon and armor mods and the mod of the secondary weapon.
+ * A new category (the deviation: it will be an item of the inventory too) is added here, in
+ * `DEFAULT_OPT_SETTINGS.itemSource` and in the engine's `buildSpace`; the dialog lists
+ * `OPT_CATEGORIES`. The calibrations are no category (see `calibFromInventory`).
+ */
+export type OptCategory = "armor" | "mods";
+
+export const OPT_CATEGORIES: OptCategory[] = ["armor", "mods"];
+
+/** One source for every category. */
+export const sourceForAll = (source: OptSource): Record<OptCategory, OptSource> =>
+  Object.fromEntries(OPT_CATEGORIES.map((c) => [c, source])) as Record<OptCategory, OptSource>;
+
+/**
  * The axes of phase 2, each with a switch "optimize too" (off: as in the build):
- *  hides   the hide of each armor part (best items only: in the inventory a hide belongs to its part),
+ *  hides   the hide of each armor part (only with armor "best": in the inventory a hide belongs to its part),
  *  cradle  the 8 overrides of the scenario's list (only with the cradle switch on),
- *  calib   the calibration of each gun (best: every blueprint and sub-attribute at the roll limit;
- *          inventory: the calibrations of the inventory's guns of the same weapon),
+ *  calib   the calibration of each gun (blueprints at the roll limit; with every category "inventory": the
+ *          calibrations of the inventory's guns of the same weapon, see calibFromInventory),
  *  food    one food and one drink (the Chef: two of each), only items with effects of the damage model,
  *  secMod  the weapon mod of the secondary weapon (it counts only when the plan uses the weapon).
  */
@@ -57,7 +73,8 @@ export interface OptSettings {
   assumptions: boolean;
   /** Uptime (0..1) of an assumption without an own setting in the build (never 100 % unless chosen). */
   assumedUptime: number;
-  source: OptSource;
+  /** The source of the items per category (the limits `caps` hold for the categories that are "best"). */
+  itemSource: Record<OptCategory, OptSource>;
   /**
    * Limits of the "best" items. `calibRoll`: the position of the calibration rolls in their range
    * (1 = the maximum, 0 = the minimum).
@@ -86,7 +103,7 @@ export const DEFAULT_OPT_SETTINGS: OptSettings = {
   cradle: true,
   assumptions: false,
   assumedUptime: 0.5,
-  source: "best",
+  itemSource: sourceForAll("best"),
   caps: { modLevel: MAX_MOD_LEVEL, shiny: true, armorTier: 5, armorStar: 6, calibRoll: 1 },
   axes: { hides: true, cradle: true, calib: true, food: true, secMod: true },
   burstTail: 10,
@@ -102,13 +119,47 @@ const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x =
 const clampNum = (x: unknown, min: number, max: number, d: number) =>
   typeof x === "number" && Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : d;
 
+const isSource = (x: unknown): x is OptSource => x === "best" || x === "inventory";
+
+/**
+ * The sources of the categories from stored data. An older version stored one switch for all items
+ * (`source`, also a string in `itemSource`): its value holds for every category that has no value of
+ * its own (a category added later takes it too).
+ */
+function restoreItemSource(raw: Record<string, unknown>, d: Record<OptCategory, OptSource>) {
+  const old = isSource(raw.source) ? raw.source : isSource(raw.itemSource) ? raw.itemSource : null;
+  const own = isObject(raw.itemSource) ? raw.itemSource : {};
+  const out = { ...d };
+  for (const c of OPT_CATEGORIES) {
+    const v = own[c];
+    out[c] = isSource(v) ? v : (old ?? d[c]);
+  }
+  return out;
+}
+
+/**
+ * The calibrations of the guns come from the copies of the gun in the inventory only when every
+ * category is "inventory" (the former "Inventory only"); in any other case the blueprints at the
+ * roll limit are tried, as in the former "Best possible". Decision: a calibration is a part of a
+ * gun's copy (with its tier and stars), no mod or armor part, and it has no switch of its own.
+ */
+export const calibFromInventory = (itemSource: Record<OptCategory, OptSource>): boolean =>
+  OPT_CATEGORIES.every((c) => itemSource[c] === "inventory");
+
 /** Settings from stored data (localStorage `oh-optimizer-v1`); unknown parts get the defaults. */
 export function restoreOptSettings(raw: unknown): OptSettings {
   const d = DEFAULT_OPT_SETTINGS;
-  const out: OptSettings = { ...d, caps: { ...d.caps }, axes: { ...d.axes }, pins: { mods: [], armor: [] }, setMin: null };
+  const out: OptSettings = {
+    ...d,
+    itemSource: { ...d.itemSource },
+    caps: { ...d.caps },
+    axes: { ...d.axes },
+    pins: { mods: [], armor: [] },
+    setMin: null,
+  };
   if (!isObject(raw)) return out;
   if (raw.mode === "burst" || raw.mode === "sustained" || raw.mode === "kill") out.mode = raw.mode;
-  if (raw.source === "best" || raw.source === "inventory") out.source = raw.source;
+  out.itemSource = restoreItemSource(raw, d.itemSource);
   for (const k of ["prep", "cradle", "assumptions"] as const) if (typeof raw[k] === "boolean") out[k] = raw[k] as boolean;
   out.assumedUptime = clampNum(raw.assumedUptime, 0, 1, d.assumedUptime);
   out.budget = Math.round(clampNum(raw.budget, 5, 600, d.budget));

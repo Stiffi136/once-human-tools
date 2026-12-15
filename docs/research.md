@@ -4392,14 +4392,41 @@ it (the user's plan, "auto" searches it).
 
 ### Items
 
-- **Best possible** (default): every mod of the slot at the mod level limit (default 17) and shiny
-  where the mod has a shiny version (switch); every armor part of the slot at the highest tier and star
-  within the limits (default T5, ★6).
-- **Inventory only**: the mods and armor parts of `oh-inventory-v1` with their own level, shine, tier,
-  stars and hide. A slot without an inventory item stays empty (the current item is no option).
+- **Source per category** (`OptSettings.itemSource`, one value per category in `OPT_CATEGORIES`;
+  dialog: a switch "Inventory | Best possible" for each of **Armor** and **Mods**; stored in
+  `oh-optimizer-v1`). Decision: the source is chosen per category because the inventory of a player is
+  often uneven (many mods, few good parts, or the reverse), and a mixed search ("my parts, the best
+  mods") shows what the next mod farm would bring. The engine reads the source of a category where it
+  builds the options (`buildSpace`: `invMods`, `invArmor`); the search itself does not know it (every
+  gene has its own start, -1 or an option).
+  - **Armor**: the 6 parts with their hide. **Mods**: the 6 armor mods, the weapon mod, and the mod of
+    the secondary weapon (axis `secMod`; it follows the mods switch).
+  - **Best possible**: every mod of the slot at the mod level limit (default 17) and shiny where the
+    mod has a shiny version (switch); every armor part of the slot at the highest tier and star within
+    the limits (default T5, ★6). The limits belong to the category that is "best possible": the dialog
+    shows the mod limits only while Mods is "Best possible", the armor limits only while Armor is.
+  - **Inventory**: the mods resp. armor parts of `oh-inventory-v1` with their own level, shine, tier,
+    stars and hide. A slot without an inventory item stays empty (the current item is no option); the
+    dialog says so when a category has no item at all. Rules as before: one mod item sits in one
+    weapon only (group `weaponMod`: the main weapon's and the secondary weapon's mod, only when Mods is
+    "inventory"), one piece of Key Gear.
+  - **Mixed**: the genes of an inventory category start on an inventory item, the others on the
+    build's item (-1); the exclusion groups only exist where the category is the inventory.
+  - **Calibrations** (decision: no category of their own, as before): the copies of the gun (with
+    their tier and stars) are used only when every category is "inventory" (`calibFromInventory`: the
+    former "Inventory only"); otherwise the blueprints at the roll limit are tried (the former "Best
+    possible"). Why: a calibration is a part of a gun's copy, no mod and no armor part; a switch of its
+    own would be a third switch for a thing that the axis switch "Calibrations" already controls.
+  - **Stored settings**: an older `source` (one switch for all) is read as the value of every
+    category without an own value (`restoreOptSettings`); the same for a category that is added later.
+  - **Later: the deviation** is meant to be one more category: add it to `OptCategory` /
+    `OPT_CATEGORIES`, to `DEFAULT_OPT_SETTINGS.itemSource` and read its source in `buildSpace`; the
+    dialog and the summary list `OPT_CATEGORIES`, storage and migration need nothing else. It is not
+    built yet (the deviation stays as in the build).
+  - The results show the sources of the search ("Items of this search: Armor: … · Mods: …").
 - **Hides** (decision): a hide is crafted into its part (`ArmorItem.hide`: the inventory keeps it with
-  the part). Best possible: with the hide axis on, the hide of each part is a gene of its own (phase 2);
-  off, it stays as in the build (the new part is assumed to be crafted with it). Inventory: the part
+  the part). Armor best possible: with the hide axis on, the hide of each part is a gene of its own (phase 2);
+  off, it stays as in the build (the new part is assumed to be crafted with it). Armor inventory: the part
   comes with its own hide, so the hide is no axis of its own; the hide set bonuses follow the chosen
   parts and count.
 - **Pins**: a pinned slot has one option, the item of the build. **Set rule**: "set X with at least N
@@ -4418,6 +4445,10 @@ it (the user's plan, "auto" searches it).
 | calibrations (`calib`) | main weapon; the secondary weapon when it is used | "none" and every blueprint of the gun's weapon type × every sub-attribute, the rolls at the limit `caps.calibRoll` (1 = maximum; 0.75, 0.5, 0.25, 0 = minimum): 45 for snipers, 53 for rifles, 61 for pistols | the calibrations of the inventory's copies of the gun, with their tier and stars (no copy: no gene, the build's calibration stays); one copy for one gun (group `weaponItem`) | the blueprint must fit the weapon type (`printsFor`) |
 | food (`food`) | one food and one drink place; the Chef of the build (`food.chef`): two of each | "none" and the dishes / drinks with an effect of the damage model (prefilter by dominance): 22 food, 4 drinks | the same (food is no inventory item) | a buff once (group `food`, `_unique_check`); "Use food" off: no gene |
 | secondary weapon's mod (`secMod`) | when the secondary weapon is used and the burst is not a cold start | "empty" and every weapon mod (as the main weapon's) | "empty" and the inventory's weapon mods; one item in one weapon (group `weaponMod` with the main weapon's mod) | it counts only when the plan uses the weapon (the build's plan below `final`, the user's or the automatic plan at `final`) |
+
+The column "Inventory" holds when the category of the axis is the inventory: `hides` (none) with Armor,
+`secMod` with Mods, `calib` only with every category (see "Source per category"); `cradle` and `food`
+are no items.
 
 The rules of the assumptions (see Rating) hold for the new items: a new override, dish, calibration
 style or secondary weapon mod gets the uptime of the switch "Count assumptions" (off: 0 for an
