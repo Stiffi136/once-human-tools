@@ -2,7 +2,7 @@
  * Checks of a weapon trait's buff (buff_checker on passive_skill_data.buff_id of a weapon's
  * fixed_skill_code): only the weapons with that trait give the buff, so with another weapon in
  * hand such an effect is off (no assumption). Glide Pants: Fire Rate +300 % after a sidestep, only
- * with the bow traits. The second part needs gamefiles/. See docs/research.md, "Combat scenario".
+ * with the bow traits (their Reload Efficiency +100 % counts for every weapon, an assumption). The second part needs gamefiles/. See docs/research.md, "Combat scenario".
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -25,7 +25,7 @@ import { loadGameContext } from "../src/components/calculator/calc-engine";
 import type { GameContext } from "../src/components/calculator/build-calc";
 import { simOfBuild } from "../src/components/calculator/sim-calc";
 import { OptEngine } from "../src/components/calculator/optimizer-engine";
-import { DEFAULT_OPT_SETTINGS, searchBuilds } from "../src/lib/optimizer";
+import { DEFAULT_OPT_SETTINGS } from "../src/lib/optimizer";
 import { getTable, haveGameData } from "./game-tables";
 
 const BOW_TRAITS = [354702000, 347412000];
@@ -115,28 +115,34 @@ describe.skipIf(!haveGameData)("weapon trait buffs with the game data", () => {
     });
   });
 
-  it("Finale with Glide Pants, assumptions on: no fire rate gain; the optimizer does not pick them", async () => {
-    // before: 1,197 → 2,450 DPS in the calculator, 2,081 in the optimizer (its best bottoms)
+  it("Finale with Glide Pants, assumptions on: no fire rate gain; the Reload Efficiency is an assumption", async () => {
+    // before: 1,197 → 2,450 DPS in the calculator, 2,081 in the optimizer (its best bottoms); then
+    // 1,197 (Reload Efficiency counted 0); now "after sliding, Reload Efficiency +100 %" counts with
+    // its uptime (an assumption, default 100 %: the reload takes 3.6 s / 2 = 1.8 s)
     const plain = (await simOfBuild(g, build(FINALE, false)))!;
     const glide = (await simOfBuild(g, build(FINALE, true)))!;
-    expect(glide.dps).toBeCloseTo(plain.dps, 6);
+    expect(glide.dps).toBeCloseTo(1544.2851666666681, 6);
+    expect(glide.reloadSeconds).toBeCloseTo(3.6 / 2, 9);
     const info = Object.entries(glide.effectInfo).filter(([k]) =>
       k.startsWith("armor:part:bottoms"),
     );
-    expect(info.length).toBeGreaterThan(0);
-    expect(info.every(([, x]) => x.mode === "scenario" && x.active === 0)).toBe(
-      true,
+    expect(info).toEqual([
+      ["armor:part:bottoms:0", { mode: "assumed" }],
+      ["armor:part:bottoms:4", { mode: "scenario", active: 0 }],
+    ]);
+    // without the Reload Efficiency (uptime 0) nothing is left: the Fire Rate is only for bows
+    const off = build(FINALE, true);
+    off.armor.effects["part:bottoms:0"] = { on: true, stacks: 0, uptime: 0 };
+    expect((await simOfBuild(g, off))!.dps).toBeCloseTo(plain.dps, 6);
+    const half = build(FINALE, true);
+    half.armor.effects["part:bottoms:0"] = { on: true, stacks: 0, uptime: 0.5 };
+    expect((await simOfBuild(g, half))!.reloadSeconds).toBeCloseTo(
+      3.6 / 1.5,
+      9,
     );
-    expect(await rate(build(FINALE, true))).toBeCloseTo(
-      await rate(build(FINALE, false)),
-      6,
-    );
-    const e = await engine(build(FINALE, false));
-    const r = await searchBuilds(e.space, e, { coarse: "sim" });
-    const i = ARMOR_SLOTS.indexOf("bottoms");
-    expect(
-      e.space.armor[i][r.ranked[0].genome[MOD_SLOTS.length + i]].id,
-    ).not.toBe(GLIDE);
+    // the optimizer counts the assumption with 50 % (3.6 s / 1.5), the Fire Rate not at all
+    expect(await rate(build(FINALE, true))).toBeCloseTo(1502.9665000000016, 6);
+    expect(await rate(build(FINALE, false))).toBeCloseTo(plain.dps, 6);
   }, 120_000);
 
   it("a bow: the effect counts as an assumption (the sidestep), with its uptime", async () => {
@@ -159,12 +165,15 @@ describe.skipIf(!haveGameData)("weapon trait buffs with the game data", () => {
       b.loadout.secondary.weaponId = second;
       return b;
     };
-    // the Finale in hand: its damage does not change with a bow as the secondary weapon
+    // the Finale in hand: its damage does not change with a bow as the secondary weapon (without the
+    // Reload Efficiency of the pants, which counts for every weapon)
     const f0 = (await simOfBuild(
       g,
       withSecondary(FINALE, RECURVE_BOW, false),
     ))!;
-    const f1 = (await simOfBuild(g, withSecondary(FINALE, RECURVE_BOW, true)))!;
+    const fb = withSecondary(FINALE, RECURVE_BOW, true);
+    fb.armor.effects["part:bottoms:0"] = { on: false, stacks: 0, uptime: 1 };
+    const f1 = (await simOfBuild(g, fb))!;
     expect(f1.byWeapon.main).toBeCloseTo(f0.byWeapon.main, 0);
     // the bow in hand gains, also with the Finale as the secondary weapon
     const b0 = (await simOfBuild(

@@ -327,14 +327,11 @@ export function switchPrint(state: CalibState, print: CalibPrint | null, from: C
 
 /**
  * Attributes of a style that change the weapon's own values (no bucket of the damage model):
- *   weapon_reload_time_reduce   "Reload Efficiency": reload time / (1 + x) (dev blog 2.3.1:
- *                               +15 % takes 3.634 s to 3.16 s)
  *   weapon_range_add_rate, weapon_range  range: the falloff distances × (1 + x) (assumption)
  *   weapon_draw_speed_add_rate / weapon_holster_speed_add_rate: draw / put away time / (1 + x)
  *                               (hand_hold_utility, see "Weapon swap")
  */
-export const WEAPON_STAT_ATTRS: Record<string, "reload" | "range" | "draw" | "holster"> = {
-  weapon_reload_time_reduce: "reload",
+export const WEAPON_STAT_ATTRS: Record<string, "range" | "draw" | "holster"> = {
   weapon_range_add_rate: "range",
   weapon_range: "range",
   weapon_draw_speed_add_rate: "draw",
@@ -347,7 +344,7 @@ export interface CalibEffectInstance {
   key: string;
   effect: AttrEffect;
   setting: EffectSetting;
-  /** Counted: a bucket of the damage model, or a value of the weapon (reload, range, switch). */
+  /** Counted: a bucket of the damage model (Reload Efficiency too), or a value of the weapon (range, switch). */
   inModel: boolean;
   /** Average value with the setting; 0 if not counted. */
   value: number;
@@ -366,7 +363,7 @@ export interface CalibResult {
   /** Bucket values: Attack roll, sub-attribute, the style's bucket effects. */
   bonuses: BucketValue[];
   /** Changes of the weapon's values (sums of the rates). */
-  stats: { reload: number; range: number; draw: number; holster: number };
+  stats: { range: number; draw: number; holster: number };
 }
 
 export const calibEffectKey = (i: number): string => `calib:${i}`;
@@ -382,7 +379,7 @@ export function calibResult(data: CalibrationData, state: CalibState | undefined
     subValue: 0,
     effects: [],
     bonuses: [],
-    stats: { reload: 0, range: 0, draw: 0, holster: 0 },
+    stats: { range: 0, draw: 0, holster: 0 },
   };
   if (!print || !state) return empty;
   if (weaponType && !print.weaponTypes.includes(weaponType)) return { ...empty, otherWeapon: true };
@@ -418,9 +415,10 @@ export type CalibratedWeapon = Weapon & {
 };
 
 /**
- * The weapon with the calibration: reload time, falloff distances and switch times changed, the
- * bucket values (Attack roll, sub-attribute, style) in `calibBonuses`. Without a calibration (or
- * for another weapon type): the weapon itself.
+ * The weapon with the calibration: falloff distances and switch times changed, the bucket values
+ * (Attack roll, sub-attribute, style; Reload Efficiency too: it adds up with the build's, see
+ * damage.ts reloadTime) in `calibBonuses`. Without a calibration (or for another weapon type): the
+ * weapon itself.
  */
 export function calibratedWeapon(w: Weapon, data: CalibrationData | null | undefined, state: CalibState | undefined): CalibratedWeapon {
   if (!data || !state?.print) return w;
@@ -430,7 +428,6 @@ export function calibratedWeapon(w: Weapon, data: CalibrationData | null | undef
   const div = (x: number, rate: number) => (rate > -1 ? x / (1 + rate) : x);
   return {
     ...w,
-    reloadSeconds: div(w.reloadSeconds, s.reload),
     falloff: w.falloff
       ? { ...w.falloff, fullRange: w.falloff.fullRange * (1 + s.range), minRange: w.falloff.minRange * (1 + s.range) }
       : null,

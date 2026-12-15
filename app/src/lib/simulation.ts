@@ -450,6 +450,8 @@ export interface SimResult {
   shots: number;
   hits: number;
   reloads: number;
+  /** Mean seconds of a finished reload (with the Reload Efficiency of its start); 0 without reloads. */
+  reloadSeconds: number;
   procs: number;
   /** Extra keyword hits (beyond the base count per proc). */
   extraHits: number;
@@ -586,6 +588,8 @@ interface RunOut {
   shots: number;
   hits: number;
   reloads: number;
+  /** Seconds of the finished reloads. */
+  reloadTime: number;
   procs: number;
   extraHits: number;
   deviationHits: number;
@@ -692,6 +696,7 @@ function inputWith(
     attackPct: (base.attackPct ?? 0) + g("attackPct"),
     fireRate: (base.fireRate ?? 0) + g("fireRate"),
     magazinePct: (base.magazinePct ?? 0) + g("magazinePct"),
+    reloadEff: (base.reloadEff ?? 0) + g("reloadEff"),
     psiIntensity: (base.psiIntensity ?? 0) + g("psiIntensity"),
     psiPct: (base.psiPct ?? 0) + g("psiPct"),
     statusDmg: (base.statusDmg ?? 0) + g("statusDmg"),
@@ -792,6 +797,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     shots: 0,
     hits: 0,
     reloads: 0,
+    reloadTime: 0,
     procs: 0,
     extraHits: 0,
     deviationHits: 0,
@@ -1361,17 +1367,30 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     }
     const token = ++reloadSeq;
     arm.reload = token;
-    const done = now + delay + Math.max(0, arm.base.reloadSeconds);
-    nextShot = done;
-    timers.add(done, () => {
+    // the reload time counts with the Reload Efficiency of the moment the reload begins (after
+    // the interval of the last shot): a buff that ends before it does not count, one that starts
+    // during the reload does not shorten it
+    const begin = () => {
       if (arm.reload !== token) return; // a switch cancelled the reload
-      arm.reload = 0;
-      out.reloads++;
-      arm.magazine = values(arm).weapon.magazine;
-      arm.clip = arm.magazine;
-      rt.emit({ kind: "reload" });
-      rt.emit({ kind: "property", name: "cur_clip_left" });
-    });
+      const seconds = values(arm).weapon.reloadSeconds;
+      const done = now + seconds;
+      nextShot = done;
+      timers.add(done, () => {
+        if (arm.reload !== token) return; // a switch cancelled the reload
+        arm.reload = 0;
+        out.reloads++;
+        out.reloadTime += seconds;
+        arm.magazine = values(arm).weapon.magazine;
+        arm.clip = arm.magazine;
+        rt.emit({ kind: "reload" });
+        rt.emit({ kind: "property", name: "cur_clip_left" });
+      });
+    };
+    if (delay > 0) {
+      // until it begins: the time with the values of now (a refill that ends the reload early uses it)
+      nextShot = now + delay + values(arm).weapon.reloadSeconds;
+      timers.add(now + delay, begin);
+    } else begin();
   };
 
   // ---- weapon switches
@@ -2035,6 +2054,7 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
     shots: mean((o) => o.shots),
     hits: mean((o) => o.hits),
     reloads: mean((o) => o.reloads),
+    reloadSeconds: mean((o) => (o.reloads ? o.reloadTime / o.reloads : 0)),
     procs: mean((o) => o.procs),
     extraHits: mean((o) => o.extraHits),
     deviationHits: mean((o) => o.deviationHits),

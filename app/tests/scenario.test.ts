@@ -446,7 +446,7 @@ describe.skipIf(!haveGameData)("combat scenario with the game data", () => {
     const dps = async (mods: [string, string][]) =>
       Math.round((await simOfBuild(g, build(mods)))!.dps);
     expect(await dps([])).toBe(1660);
-    expect(await dps([["shoes", SLOW_AND_STEADY]])).toBe(2252); // before 2252: HP > 90 % at full HP
+    expect(await dps([["shoes", SLOW_AND_STEADY]])).toBe(2367); // before 2252: HP > 90 % at full HP; 2367 with the sub-attribute Reload Efficiency +9 %
     expect(await dps([["bottoms", DOWNSTAR_BOTTOMS]])).toBe(1906); // before 1906: height 0 m
     expect(await dps([["gloves", AERO_GLOVES]])).toBe(2014); // before 2097: the aerial extra at 100 %
     expect(
@@ -454,8 +454,8 @@ describe.skipIf(!haveGameData)("combat scenario with the game data", () => {
         ["helmet", LUNAR_HELMET],
         ["shoes", SLOW_AND_STEADY],
       ]),
-    ).toBe(2237); // before 2808
-    expect(await dps([[ffMod().slot, ffMod().code]])).toBe(1755); // before 2019: weakspot hits counted
+    ).toBe(2352); // before 2808; 2237 before Reload Efficiency (sub-attribute +9 %)
+    expect(await dps([[ffMod().slot, ffMod().code]])).toBe(1845); // before 2019: weakspot hits counted; 1755 before Reload Efficiency (sub-attribute +9 %)
   }, 60_000);
 });
 

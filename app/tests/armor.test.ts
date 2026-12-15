@@ -416,11 +416,12 @@ describe.skipIf(!haveGameData)("armor from the game data", () => {
     ).toBe(true);
   });
 
-  it("Renegade Set: Weakspot DMG +10% at 2 pieces, Archer's Focus +4% per stack at 3", async () => {
+  it("Renegade Set: Reload Efficiency +10% at 1 piece, Weakspot DMG +10% at 2, Archer's Focus +4% per stack at 3", async () => {
     const d = await load();
     const s = setOf(d, "Renegade Set");
     const two = armorBonuses(wearSet(d, s, 2), d);
     expect(two.bonuses).toEqual([
+      { bucket: "reloadEff", attr: "weapon_reload_time_reduce", value: 0.1 },
       { bucket: "weakspotDmg", attr: "weak_dam_rate", value: 0.1 },
     ]);
     const three = armorBonuses(wearSet(d, s, 3), d);

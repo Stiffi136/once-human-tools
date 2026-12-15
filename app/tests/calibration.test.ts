@@ -36,6 +36,7 @@ import { simOfBuild } from "../src/components/calculator/sim-calc";
 import { loadKeywords } from "../src/lib/keywords";
 import { emptyArmorResult } from "../src/components/calculator/armor-view";
 import { loadWeapons, type Weapon } from "../src/lib/weapons";
+import { reloadTime } from "../src/lib/damage";
 import { richPlain } from "../src/lib/rich-text";
 import { richView } from "../src/components/calculator/rich-view";
 import { getTable, haveGameData, languageTranslator } from "./game-tables";
@@ -117,7 +118,16 @@ describe.skipIf(!haveGameData)(
       const w = weapon({ weaponType: 3, reloadSeconds: 2.8 });
       const state = { ...defaultCalibState(), print: LIGHT_SMG, sub: "7002" };
       const cw = calibratedWeapon(w, data, state);
-      expect(cw.reloadSeconds).toBeCloseTo(2.8 / 1.4, 6);
+      // a bucket value of the weapon (one sum with the build's Reload Efficiency), not its own time
+      expect(cw.reloadSeconds).toBe(2.8);
+      expect(
+        calibBonusesOf(cw).find((b) => b.attr === "weapon_reload_time_reduce"),
+      ).toEqual({
+        bucket: "reloadEff",
+        attr: "weapon_reload_time_reduce",
+        value: 0.4,
+      });
+      expect(reloadTime(cw.reloadSeconds, 0.4)).toBeCloseTo(2.8 / 1.4, 6);
       // the roll at its maximum, the sub-attribute too
       const bonuses = calibBonusesOf(cw);
       expect(bonuses.find((b) => b.attr === "calib:attack")!.value).toBeCloseTo(
@@ -317,7 +327,7 @@ function synthetic(): CalibrationData {
         },
         {
           attr: "weapon_reload_time_reduce",
-          bucket: "other",
+          bucket: "reloadEff",
           value: 0.1,
           perStack: 0,
           maxStacks: 0,
@@ -354,7 +364,34 @@ describe("a calibration on a weapon", () => {
     expect(b.eff.attack).toBeCloseTo(1000 * 1.45, 6);
     expect(b.totals.fireRate).toBeCloseTo(0.25, 9);
     expect(b.totals.critDmg).toBeCloseTo(0.4, 9);
-    expect(b.input.reloadSeconds).toBeCloseTo(2 / 1.1, 9);
+    expect(b.input.reloadSeconds).toBe(2);
+    expect(b.r.reloadSeconds).toBeCloseTo(2 / 1.1, 9);
+  });
+
+  it("Rapid Shot Style: its Reload Efficiency adds up with the build's (one sum, not two divisions)", () => {
+    const w = calibratedWeapon(weapon(), data, state());
+    // the style +10 %, a set +15 % (Ghost Link Set (2)): 2 s / (1 + 0.25)
+    const b = computeBuild(
+      w,
+      { tier: 5, star: 1, bonuses: defaultBuild().bonuses },
+      null,
+      [{ bucket: "reloadEff", attr: "weapon_reload_time_reduce", value: 0.15 }],
+      emptyArmorResult(),
+      null,
+    );
+    expect(b.totals.reloadEff).toBeCloseTo(0.25, 9);
+    expect(b.r.reloadSeconds).toBeCloseTo(2 / 1.25, 9);
+    expect(b.r.reloadSeconds).not.toBeCloseTo(2 / 1.1 / 1.15, 3);
+    // the same blueprint on a weapon of another type counts nothing
+    const other = computeBuild(
+      calibratedWeapon(weapon({ weaponType: 4 }), data, state()),
+      { tier: 5, star: 1, bonuses: defaultBuild().bonuses },
+      null,
+      [],
+      emptyArmorResult(),
+      null,
+    );
+    expect(other.r.reloadSeconds).toBe(2);
   });
 
   it("rolls are clamped to the range; the default is the maximum", () => {

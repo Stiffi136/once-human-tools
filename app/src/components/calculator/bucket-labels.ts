@@ -66,6 +66,7 @@ export function bucketLabeler(
     attackPct: t("calc.bucket.attackPct@@Attack"),
     fireRate: t("calc.fireRate@@Fire rate"),
     magazinePct: t("calc.magazine@@Magazine"),
+    reloadEff: t("calc.bucket.reloadEff@@Reload Efficiency"),
     psiIntensity: t("calc.kw.psi@@Psi Intensity"),
     psiPct: t("calc.bucket.psiPct@@Psi Intensity %"),
     statusDmg: t("calc.kw.statusDmg@@Status DMG"),

@@ -125,7 +125,10 @@ export interface DamageInput {
   pellets: number;
   rpm: number;
   magazine: number;
+  /** Reload time of the weapon without Reload Efficiency (s). */
   reloadSeconds: number;
+  /** Reload Efficiency (weapon_reload_time_reduce, fraction): the reload takes reloadSeconds / (1 + x). */
+  reloadEff?: number;
   critRate: number;
   critDmg: number;
   weakspotDmg: number;
@@ -276,6 +279,8 @@ export interface DamageResult {
   magazineTime: number;
   /** Magazine + reload. */
   cycleTime: number;
+  /** Reload time with the Reload Efficiency (s). */
+  reloadSeconds: number;
   /** DPS while firing, without reloads. */
   burstDps: number;
   /** DPS over full magazine and reload cycles. */
@@ -298,6 +303,21 @@ export interface DamageResult {
 }
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+
+/** Bounds of Reload Efficiency (char_property_data weapon_reload_time_reduce: min_val, max_val). */
+export const RELOAD_EFF_MIN = -0.9;
+export const RELOAD_EFF_MAX = 10;
+
+/**
+ * The reload time with Reload Efficiency, as the game computes it
+ * (SubCompGunParamsServer._update_reload_loop_time): reload_loop_time_server = (time of the reload
+ * speed) / (1 + weapon_reload_time_reduce). All sources change the one attribute, so they add up;
+ * the sum stays within the bounds of the attribute. Dev blog 2.3.1: +15 % takes 3.634 s to 3.16 s.
+ */
+export function reloadTime(seconds: number, eff = 0): number {
+  const x = Math.min(RELOAD_EFF_MAX, Math.max(RELOAD_EFF_MIN, eff));
+  return Math.max(0, seconds) / (1 + x);
+}
 
 /** Damage factor at a distance: 1 up to fullRange, linear down to minFactor at minRange. */
 export function falloffFactor(falloff: Falloff | null | undefined, distance: number | undefined): number {
@@ -344,7 +364,8 @@ export function computeDamage(input: DamageInput): DamageResult {
 
   const interval = rpm > 0 ? 60 / rpm : 0;
   const magazineTime = magazine * interval;
-  const cycleTime = magazineTime + Math.max(0, i.reloadSeconds);
+  const reloadSeconds = reloadTime(i.reloadSeconds, i.reloadEff);
+  const cycleTime = magazineTime + reloadSeconds;
   const magazineDamage = averageShot * magazine;
   const burstDps = interval > 0 ? averageShot / interval : 0;
   const sustainedDps = cycleTime > 0 ? magazineDamage / cycleTime : 0;
@@ -377,6 +398,7 @@ export function computeDamage(input: DamageInput): DamageResult {
     magazineDamage,
     magazineTime,
     cycleTime,
+    reloadSeconds,
     burstDps,
     sustainedDps,
     magazine,

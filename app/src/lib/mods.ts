@@ -99,6 +99,11 @@ export type GeneralBucket =
   | "attackPct"
   | "fireRate"
   | "magazinePct"
+  /**
+   * Reload Efficiency (weapon_reload_time_reduce, Q24): one sum of all sources; the reload time
+   * is divided by (1 + sum), see damage.ts reloadTime.
+   */
+  | "reloadEff"
   /** Psi Intensity, flat (D4100) and percent (D4101): the base of status damage. */
   | "psiIntensity"
   | "psiPct"
@@ -142,6 +147,7 @@ export const GENERAL_BUCKETS: GeneralBucket[] = [
   "attackPct",
   "fireRate",
   "magazinePct",
+  "reloadEff",
   "psiIntensity",
   "psiPct",
   "statusDmg",
@@ -183,6 +189,7 @@ const BUCKET_BY_ATTR: Record<string, Bucket> = {
   weak_dam_rate: "weakspotDmg", // E03
   hurt_deepen_rate: "vulnerability", // set by The Bull's Eye on the target
   weapon_rpm_add_rate: "fireRate", // Q09
+  weapon_reload_time_reduce: "reloadEff", // Q24 Reload Efficiency
   skill_power: "psiIntensity", // D41 (flat; percent affixes go to psiPct)
   attack_type_dam_add_rate_dot: "statusDmg", // E43
   element_type_dam_add_rate_fire: "blazeDmg", // E32

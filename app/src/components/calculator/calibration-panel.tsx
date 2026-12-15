@@ -109,8 +109,6 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
         : labels?.[kind] || name;
     const statLabel = (attr: string) => {
       switch (WEAPON_STAT_ATTRS[attr]) {
-        case "reload":
-          return t("calib.stat.reload@@Reload efficiency");
         case "range":
           return t("calib.stat.range@@Range");
         case "draw":

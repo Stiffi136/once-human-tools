@@ -276,8 +276,8 @@ describe.skipIf(!haveGameData)("distance with the game data", () => {
     expect(await dps(restoreBuild(old))).toBe(1660);
     // the documented numbers (docs/research.md, "Combat scenario"): before / after
     expect(await dps(build([wild()], ""))).toBe(1788); // before 1,788 (−8 % at 100 % uptime)
-    expect(await dps(build([distant()], ""))).toBe(2010); // before 2,087 (+40 %), now 24 m: +24 %
-    expect(await dps(build([secluded()], ""))).toBe(2162); // before 2,162 (on at 100 %)
+    expect(await dps(build([distant()], ""))).toBe(2113); // before 2,087 (+40 %), now 24 m: +24 % (2,010; 2,113 with its sub-attribute Reload Efficiency +9 %)
+    expect(await dps(build([secluded()], ""))).toBe(2273); // before 2,162 (on at 100 %); 2,273 with its sub-attribute Reload Efficiency +9 %
     // with a distance of the falloff the old build keeps its falloff
     old.bonuses.distance = "40";
     expect(await dps(restoreBuild(old))).toBe(1230);
