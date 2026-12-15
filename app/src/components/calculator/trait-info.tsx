@@ -475,16 +475,17 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
       if (kw && !loadoutRun && kw.values.length) {
         const on = kw.values.filter((x) => x > 0);
         const mean = on.length ? on.reduce((a, b) => a + b, 0) / on.length : 0;
-        const n = n1(mean);
-        const a = n1((on.length / kw.values.length) * 100);
+        const count = n1(mean);
+        const pct = n1((on.length / kw.values.length) * 100);
         if (p.kind === "dot" || p.id === "fastGunner")
           bits.push(
-            t("calc.effect.simStacks@@Ø {{n}} stacks · {{a}} % active", {
-              n: n,
-              a: a,
+            t("calc.effect.simStacks@@Ø {{count}} stacks · {{pct}} % active", {
+              count: count,
+              pct: pct,
             }),
           );
-        else bits.push(t("calc.effect.simActive@@{{a}} % active", { a: a }));
+        else
+          bits.push(t("calc.effect.simActive@@{{pct}} % active", { pct: pct }));
       }
       if (share !== null && share !== undefined) {
         const statusShare = p1(share);

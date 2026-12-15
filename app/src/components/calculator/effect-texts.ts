@@ -46,75 +46,92 @@ export function effectTexts(fn: FormatNumber): EffectTexts {
     course(members, value) {
       const c = courseSummary(members);
       if (!c) return "";
-      const s = n1(c.seconds);
+      const secs = n1(c.seconds);
       const finals = members.map((e, i) => value(e, c.finals[i])).join(" / ");
       if (c.kind === "ends")
-        return t("calc.effect.courseEnds@@ends after {{s}} s", { s: s });
+        return t("calc.effect.courseEnds@@ends after {{secs}} s", {
+          secs: secs,
+        });
       if (c.kind === "steps") {
-        const d = members.map((e, i) => value(e, c.deltas[i])).join(" / ");
-        const n = c.count;
+        const delta = members.map((e, i) => value(e, c.deltas[i])).join(" / ");
+        const count = c.count;
         return t(
-          "calc.effect.courseSteps@@{{d}} every {{s}} s, {{n}}×, to {{f}}",
+          "calc.effect.courseSteps@@{{delta}} every {{secs}} s, {{count}}×, to {{finals}}",
           {
-            d: d,
-            s: s,
-            n: n,
-            f: finals,
+            delta: delta,
+            secs: secs,
+            count: count,
+            finals: finals,
           },
         );
       }
-      return t("calc.effect.courseChanges@@changes within {{s}} s to {{f}}", {
-        s: s,
-        f: finals,
-      });
+      return t(
+        "calc.effect.courseChanges@@changes within {{secs}} s to {{finals}}",
+        {
+          secs: secs,
+          finals: finals,
+        },
+      );
     },
     stackDecay(e) {
       const d = e.stackDecay;
       if (!d) return "";
-      const s = n1(d.every);
+      const secs = n1(d.every);
       if (d.percent > 0) {
-        const p = n1(d.percent * 100);
+        const pct = n1(d.percent * 100);
         return t(
-          "calc.effect.decayPercent@@then −{{p}} % of the stacks every {{s}} s",
-          { p: p, s: s },
+          "calc.effect.decayPercent@@then −{{pct}} % of the stacks every {{secs}} s",
+          { pct: pct, secs: secs },
         );
       }
-      const n = d.stacks;
-      return n === 1
-        ? t("calc.effect.decayOne@@then −1 stack every {{s}} s", { s: s })
-        : t("calc.effect.decayStacks@@then −{{n}} stacks every {{s}} s", {
-            n: n,
-            s: s,
-          });
+      const count = d.stacks;
+      return count === 1
+        ? t("calc.effect.decayOne@@then −1 stack every {{secs}} s", {
+            secs: secs,
+          })
+        : t(
+            "calc.effect.decayStacks@@then −{{count}} stacks every {{secs}} s",
+            {
+              count: count,
+              secs: secs,
+            },
+          );
     },
+    // (the parameters have at least 2 letters: the inlining of one-letter parameters fails when the
+    // minifier gives a variable the same name)
     simulated(info, maxStacks, mean) {
       if (info?.mode === "scenario") {
         const share = info.active ?? 0;
         if (info.stacks !== undefined && share > 0) {
-          const n = n1(Math.min(maxStacks, info.stacks));
-          return t("calc.effect.scenarioStacks@@{{n}} stacks", { n: n });
+          const count = n1(Math.min(maxStacks, info.stacks));
+          return t("calc.effect.scenarioStacks@@{{count}} stacks", {
+            count: count,
+          });
         }
         if (share >= 1 - 1e-9) return t("calc.effect.scenarioOn@@on");
         if (share <= 1e-9) return t("calc.effect.scenarioOff@@off");
-        const a = n1(share * 100);
-        return t("calc.effect.scenarioShare@@{{a}} %", { a: a });
+        const pct = n1(share * 100);
+        return t("calc.effect.scenarioShare@@{{pct}} %", { pct: pct });
       }
       if (!info || info.active === undefined)
         return t("calc.effect.simPending@@from the next run");
-      const a = n1(info.active * 100);
+      const pct = n1(info.active * 100);
       if (mean)
-        return t("calc.effect.simMean@@Ø {{v}} · {{a}} % active", {
-          v: mean,
-          a: a,
+        return t("calc.effect.simMean@@Ø {{mean}} · {{pct}} % active", {
+          mean: mean,
+          pct: pct,
         });
       if (maxStacks > 1 && info.active > 0) {
-        const n = n1(info.stacks ?? 0);
-        return t("calc.effect.simStacks@@Ø {{n}} stacks · {{a}} % active", {
-          n: n,
-          a: a,
-        });
+        const count = n1(info.stacks ?? 0);
+        return t(
+          "calc.effect.simStacks@@Ø {{count}} stacks · {{pct}} % active",
+          {
+            count: count,
+            pct: pct,
+          },
+        );
       }
-      return t("calc.effect.simActive@@{{a}} % active", { a: a });
+      return t("calc.effect.simActive@@{{pct}} % active", { pct: pct });
     },
     extra: t("calc.effect.extra@@additional"),
   };
