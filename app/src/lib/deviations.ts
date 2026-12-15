@@ -1318,11 +1318,6 @@ export const cooldownFactor = (activity: number): number =>
 /** Seconds of the first hit of a skill after the cast and between its hits (assumptions for data without a timing). */
 export const SKILL_HIT_DELAY = 0.5;
 export const SKILL_HIT_SPACING = 0.1;
-/**
- * Seconds from the first to the last hit of missiles that start together (Butterfly Swarm: 5 butterflies
- * with a random launch direction for 0.2 s before they track the target; assumption).
- */
-export const SKILL_HIT_SPREAD = 0.1;
 
 /** A skill as the simulation runs it: cooldown with the Activity Rating, hits, buff window at the rating. */
 export function simSkillOf(
@@ -1371,11 +1366,13 @@ export function simSkillOf(
           attackPerPsi: a.hits.perPsi[Math.min(5, Math.max(1, rating)) - 1],
           attackType: a.hits.attackType,
           element: a.hits.element,
-          // the tree's start and the missiles' flight (data); older data: the assumed timing
+          // the tree's start and the missiles' flight (data): the missiles start together and fly
+          // alike, so their hits come at the same moment (no spread the data do not give); older
+          // data: the assumed timing
           ...(a.hits.start !== undefined
             ? {
                 delay: a.hits.start,
-                spacing: a.hits.count > 1 ? SKILL_HIT_SPREAD / (a.hits.count - 1) : 0,
+                spacing: 0,
                 ...(a.hits.flight ? { flight: a.hits.flight } : {}),
                 ...(a.hits.range ? { range: a.hits.range } : {}),
               }

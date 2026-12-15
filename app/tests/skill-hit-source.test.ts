@@ -16,7 +16,6 @@ import {
   defaultDeviationState,
   type BuildData,
 } from "../src/lib/builds";
-import { SKILL_HIT_SPREAD } from "../src/lib/deviations";
 import { type LogHit, type LogProc } from "../src/lib/sim-log";
 import { matchAttack, type AttackInfo } from "../src/lib/sim-tree";
 import {
@@ -125,6 +124,8 @@ describe.skipIf(!haveGameData)(
         log: simulateLog(c.input, c.settings, view),
       };
     };
+    /** Hits of log entries (an entry joins `n` equal hits of one moment). */
+    const count = (hits: LogHit[]) => hits.reduce((n, h) => n + h.n, 0);
     /** The swarm's hits of each cast and the procs at the moment of a skill hit without a shot. */
     const swarms = (
       view: Awaited<ReturnType<typeof logOf>>["view"],
@@ -161,13 +162,16 @@ describe.skipIf(!haveGameData)(
         flight: { speed: 8, acc: 8 },
         range: 40,
       });
-      const all = swarms(view, log).filter((s) => s.hits.length === 5);
+      const all = swarms(view, log).filter((s) => count(s.hits) === 5);
       expect(all.length).toBeGreaterThanOrEqual(3);
       for (const s of all) {
         const first = s.hits[0].t - s.at;
-        // the tree's start and the flight over 20 m; the 5 butterflies within SKILL_HIT_SPREAD
+        // the tree's start and the flight over 20 m; the 5 butterflies start together: one moment
         expect(first).toBeCloseTo(0.13 + 1.4495, 3);
-        expect(s.hits[4].t - s.hits[0].t).toBeCloseTo(SKILL_HIT_SPREAD, 9);
+        // (the log joins equal hits of one moment: `n` parts)
+        expect(s.hits.every((h) => Math.abs(h.t - s.hits[0].t) < 1e-9)).toBe(
+          true,
+        );
         // every swarm hit is checked: 30 % weakspot hits (always), else 40 %
         expect(s.procs.length).toBeGreaterThanOrEqual(1);
         expect(s.procs.length).toBeLessThanOrEqual(5);
@@ -203,7 +207,7 @@ describe.skipIf(!haveGameData)(
 
     it("KAM - Pioneer ('On hit', Weapon DMG): the swarm's hits can trigger Shrapnel", async () => {
       const { view, log } = await logOf(build(PIONEER));
-      const all = swarms(view, log).filter((s) => s.hits.length === 5);
+      const all = swarms(view, log).filter((s) => count(s.hits) === 5);
       expect(all.length).toBeGreaterThan(0);
       expect(all.some((s) => s.procs.length > 0)).toBe(true);
     }, 120_000);

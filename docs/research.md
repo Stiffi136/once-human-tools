@@ -1262,8 +1262,10 @@ numbers with the timing of the trees and the weapon in hand: see "Numbers" below
   (15 m/s, a 3.2 m box, checked at once) whose `OnMissileHit` runs the `NodeAttack`. So the 5 hits come
   together, `start` + the flight over the distance: 8 t + 4 t² = distance (`flightTime`; 20 m: 1.45 s,
   first hit 1.58 s after the cast; 40 m: 2.32 s). The distance is the one of the combat scenario
-  (settable; `SKILL_FLIGHT_DISTANCE` 20 m without one). The random launch spreads them: the 5 hits
-  come within `SKILL_HIT_SPREAD` 0.1 s (assumption, even steps of 0.025 s).
+  (settable; `SKILL_FLIGHT_DISTANCE` 20 m without one). The 5 missiles start together with the same
+  numbers, so the simulation deals the 5 hits at one moment (spacing 0). The random launch direction
+  and the wobble scatter them in the game by an amount that the data do not give (a few hundredths
+  of a second by the speeds above): no spread is invented; in-game check.
 - Skills of other deviations with hits: Polar Jelly (0.26 s), Snowsprite (0.35 s), Invincible Sun
   (battle skill 0.27 s, a field that stays; ultimate 0 s + a missile at 30 m/s). Data without these
   fields (older extractions) keep the assumption 0.5 s, then every 0.1 s.
@@ -1305,10 +1307,10 @@ in-game-checks.md.
 `max_effect_times`, `multi_bullet_one_attack` passes (`is_final_bullet` True), the probability task
 has no cooldown (`use_expect_rate` is the game's pseudo-random rule, not a limit), and the keyword
 buff deals its hits at each "hit_shrap" event (its 2 s life does not block a second proc). Each proc
-adds a Reverb stack (+1 hit part, up to 4) before the next one. So a swarm brings up to 5 procs in its
-0.1 s (30 % weakspot hits: always; else 40 %; expected about 2.9) and fills Reverb for the last bullet
-(5 triggers × 5 parts). The data have no limit, so the simulation sets none; the player doubts that
-several procs come at once: in-game check. Not followed: the server may merge Shrapnel hits of one
+adds a Reverb stack (+1 hit part, up to 4) before the next one. So a swarm brings up to 5 procs at
+once (30 % weakspot hits: always; else 40 %; expected about 2.9) and fills Reverb for the last bullet
+(5 triggers × 5 parts). The data have no limit, so the simulation sets none; the player finds several
+procs from the 5 butterflies plausible: in-game check of the count. Not followed: the server may merge Shrapnel hits of one
 proc on the same part into one event (`NodeCreateHitInfoEx` `merge_same_part_threshold` 3,
 `merge_attacked_event`, behind the server switches `ENABLE_SHRAP_HIT_MERGE` and
 `_attacked_merge_enabled`, values not in the client): the simulation sends one event per hit part
@@ -1339,7 +1341,7 @@ is 60 m: beyond the 40 m of the swarm.
 
 Code: `sim-tree.ts` (`matchAttack`, `AttackInfo.weaponNo`, `AttackInfo.source`), `simulation.ts`
 (`flightTime`, `SKILL_FLIGHT_DISTANCE`), `deviations.ts` (`treeStart`, `missileFlight`, `targetRange`,
-`SKILL_HIT_SPREAD`), `sim-calc.ts` (`itemNoOf`); tests in `app/tests/skill-hit-source.test.ts`,
+`SKILL_HIT_DELAY` / `SKILL_HIT_SPACING` for data without a timing), `sim-calc.ts` (`itemNoOf`); tests in `app/tests/skill-hit-source.test.ts`,
 `app/tests/deviation-skills.test.ts`.
 
 ## Keywords and status damage
