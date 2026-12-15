@@ -35,7 +35,7 @@
  *      (tests/browser/load-game.js), then open <base>/ in the same tab (same origin, own port).
  *   2. Start with an empty build (the check replaces the build in localStorage of the origin).
  *   3. Run this body in the page; the last line calls it and returns [{ name, ok, detail }].
- *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "kill", "replay"), in
+ *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "kill", "plan", "replay"), in
  *      this order. "weapons" chooses the main, secondary and melee weapon (and the secondary's
  *      mod) and visits the weapon tabs. "cradle" runs the cradle part alone (about 45 s; it
  *      starts with an empty cradle). "deviation" runs the deviation part alone (about 30 s; with
@@ -50,6 +50,15 @@
  * "Trigger the kill effects", the swing times and the ice cube check, the melee tab compared with a
  * fresh page, the kill settings of the manual plan (cycle buttons, interval), the kills and the kill
  * buff in the result (manual and automatic plan), the switch off again.
+ *
+ * Plan of the switches ("plan", also in "all" after "kill"): chooses weapons if the build has none, takes
+ * the automatic plan and changes the secondary weapon (three times), the main weapon, the secondary's
+ * mod and calibration, the use switch of the secondary weapon (off and on), the melee weapon, then the
+ * manual plan (shots, "instead of reloading") with another secondary weapon, the kill switch (manual
+ * and automatic plan, weapons changed under it) and the deviation (skill plan). After each change the
+ * text of the plan ("Best plan of the simulation" / "Your plan"), the timeline strip, the DPS, the
+ * total damage, the skill plan and the kills must equal a fresh page, and the plan must not name
+ * the old weapon. Why: the plan panel got the weapon names as a frozen prop (README, "Qwik pitfalls").
  *
  * Replay ("replay", also in "all" after "kill"): the button "Replay" of the result opens the replay
  * of the simulated fight (chooses a weapon if the build has none); it plays, pauses, jumps with a
@@ -2295,6 +2304,302 @@ async function slotPanelsCheck(step = "all") {
     }
   };
 
+  // ---- the plan of the switches in the result: after a change of a weapon, a mod, a calibration, the
+  // deviation or the switches, the text of the plan, the timeline and the DPS must equal a fresh page
+  const planStored = () =>
+    JSON.parse(localStorage.getItem(KEY) ?? "{}").build ?? {
+      loadout: { secondary: {}, melee: {} },
+    };
+  /** The result of a page: plan text, timeline strip, DPS and total damage, skill plan, kills. */
+  const planSignature = (doc) => {
+    const box = doc.querySelector("[data-swap-plan]");
+    const ol = box?.querySelector("ol");
+    const svg = doc.querySelector('svg[aria-label="Weapons and switches"]');
+    const label = [...doc.querySelectorAll("div")].find(
+      (d) =>
+        d.children.length <= 1 && /^Simulated DPS/.test(d.textContent.trim()),
+    );
+    const text = (el) => (el ? norm(el.textContent) : "");
+    return {
+      heading: text(ol?.previousElementSibling),
+      steps: ol ? [...ol.children].map((x) => norm(x.textContent)) : [],
+      timeline: svg
+        ? [...svg.children].map((x) =>
+            [
+              x.tagName,
+              ...["x", "width", "cx", "class"].map((a) => x.getAttribute(a)),
+              text(x.querySelector("title")),
+            ].join("|"),
+          )
+        : [],
+      dps: text(label?.nextElementSibling),
+      total: text(doc.querySelector('[data-testid="sim-total"]')),
+      skillPlan: text(doc.querySelector("[data-sim-skill-plan]")),
+      kills: text(doc.querySelector("[data-sim-kills]")),
+    };
+  };
+  const planDiff = (a, b) => {
+    const out = [];
+    for (const k of Object.keys(b)) {
+      const x = JSON.stringify(a[k]);
+      const y = JSON.stringify(b[k]);
+      if (x !== y) out.push(`${k}: shown ${x}, expected ${y}`);
+    }
+    return out.join("; ").slice(0, 700);
+  };
+  /** Waits until the result of a page is there and the calculation is done. */
+  const planSettled = async (doc, what) => {
+    await sleep(500);
+    await waitFor(
+      () =>
+        !doc.querySelector("[aria-busy=true]") &&
+        /\d/.test(
+          doc.querySelector('[data-testid="sim-total"]')?.textContent ?? "",
+        ) &&
+        !!doc.querySelector("[data-swap-plan] ol"),
+      `result of ${what}`,
+      40000,
+    );
+    await sleep(400);
+  };
+  /** The result of a fresh page that starts with the stored build (its first view cannot be stale). */
+  const planTruth = async () => {
+    const stored = localStorage.getItem(KEY);
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+    document.body.appendChild(frame);
+    try {
+      await new Promise((r) => {
+        frame.onload = r;
+        frame.src = location.href;
+      });
+      await waitFor(
+        () => weaponTabs(frame.contentDocument).length === 3,
+        "tabs in the fresh page",
+        30000,
+      );
+      await planSettled(frame.contentDocument, "the fresh page");
+      return planSignature(frame.contentDocument);
+    } finally {
+      frame.remove();
+      localStorage.setItem(KEY, stored);
+    }
+  };
+  /** The name of the weapon in a tab ("Secondary weapon" and the name). */
+  const tabWeapon = (i) =>
+    weaponTabs(document)
+      [i].textContent.replace(/^(Main|Secondary|Melee) weapon/, "")
+      .replace(/^(on|off)(?=[A-Z0-9])/, "")
+      .trim();
+  const visitPlan = async (label) => {
+    const name = (x) => `${label}: plan: ${x}`;
+    const w = () => section(document, WEAPONS);
+    const plan = () => w().querySelector("[data-swap-plan]");
+    await waitFor(
+      () => weaponTabs(document).length === 3,
+      "the calculator is loaded",
+      30000,
+    );
+    const b0 = planStored();
+    if (
+      !b0.weaponId ||
+      !b0.loadout.secondary.weaponId ||
+      !b0.loadout.melee.weaponId
+    ) {
+      await setupWeapons(0);
+    }
+    await setUse(true);
+    // the build is stored after a short pause: wait for it, then compare with a fresh page
+    const storedSoon = (fn) =>
+      waitFor(() => fn(planStored()), "stored", 5000).catch(() => false);
+    const compare = async (title, extra) => {
+      await sleep(1200);
+      await planSettled(document, title);
+      const got = planSignature(document);
+      const want = await planTruth();
+      const d = planDiff(got, want);
+      const more = extra ? extra(got) : "";
+      check(name(title), !d && !more && got.steps.length > 0, d || more);
+      return got;
+    };
+    const setAuto = async () => {
+      await weaponTab(0);
+      buttonByText(plan(), /^Automatic \(best\)$/)?.click();
+      await sleep(500);
+      await waitFor(
+        () => /Best plan of the simulation/.test(plan().textContent),
+        "best plan",
+        40000,
+      );
+    };
+    const changeSecondary = async (n) => {
+      await weaponTab(1);
+      await pickIn(w(), /^(Choose a secondary weapon|Change weapon)$/, n);
+      await weaponTab(0);
+    };
+    /** The old name of the secondary weapon must not be in the plan text any more. */
+    const noOld = (old, now) => (got) =>
+      old && old !== now && got.steps.join(" ").includes(old)
+        ? `the plan still names ${old}`
+        : "";
+
+    await setAuto();
+    await compare("automatic plan");
+    // the weapon switch of the report: another secondary weapon, twice
+    for (const n of [14, 3, 20]) {
+      const old = tabWeapon(1);
+      await changeSecondary(n);
+      await storedSoon((b) => b.loadout.secondary.weaponId);
+      const now = tabWeapon(1);
+      await compare(`secondary weapon ${old} -> ${now}`, noOld(old, now));
+    }
+    // another main weapon
+    {
+      const old = tabWeapon(0);
+      await weaponTab(0);
+      await pickIn(w(), /^(Choose a weapon|Change weapon)$/, 12);
+      const now = tabWeapon(0);
+      await compare(`main weapon ${old} -> ${now}`, noOld(old, now));
+    }
+    // the mod and the calibration of the secondary weapon
+    await weaponTab(1);
+    await pickIn(w(), /^(Choose mod|Change)$/, 4);
+    await weaponTab(0);
+    await compare("secondary weapon: another mod");
+    await weaponTab(1);
+    const csel = await waitFor(
+      () =>
+        calibPanel(document, "secondary")?.querySelector(
+          "select[data-calib-select]",
+        ),
+      "calibration select of the secondary weapon",
+    );
+    const copts = [...csel.querySelectorAll("optgroup option")].map(
+      (o) => o.value,
+    );
+    await setSelect(csel, copts[0]);
+    await weaponTab(0);
+    await compare("secondary weapon: a calibration");
+    // the secondary weapon off and on (no switches in the plan), and the melee weapon
+    await weaponTab(1);
+    const useBox = () =>
+      [...w().querySelectorAll("label")]
+        .find((l) => /^Use the secondary weapon$/.test(l.textContent.trim()))
+        ?.querySelector("input");
+    useBox().click();
+    await storedSoon((b) => b.loadout.secondary.use === false);
+    await weaponTab(0);
+    const off = await compare("secondary weapon off", (got) =>
+      got.steps.join(" ").includes(tabWeapon(1)) && tabWeapon(1)
+        ? "the plan still names the secondary weapon"
+        : "",
+    );
+    check(
+      name("secondary weapon off: no switch to it in the plan"),
+      !/magazine of|Start with/.test(off.steps.join(" ")),
+      off.steps.join(" | "),
+    );
+    await weaponTab(1);
+    useBox().click();
+    await storedSoon((b) => b.loadout.secondary.use === true);
+    await weaponTab(0);
+    await compare("secondary weapon on again");
+    {
+      const old = tabWeapon(2);
+      await weaponTab(2);
+      await pickIn(w(), /^(Choose a melee weapon|Change melee weapon)$/, 15);
+      await weaponTab(0);
+      const now = tabWeapon(2);
+      await compare(`melee weapon ${old} -> ${now}`, noOld(old, now));
+    }
+    // the manual plan: its own steps, with another secondary weapon
+    buttonByText(plan(), /^Manual$/)?.click();
+    await sleep(400);
+    for (const [id, v] of [
+      ["plan-open", "2"],
+      ["plan-below", "3"],
+    ]) {
+      const f = plan().querySelector(`#${id}`);
+      f.value = v;
+      f.dispatchEvent(new Event("input", { bubbles: true }));
+      await sleep(200);
+    }
+    const empty = [...plan().querySelectorAll("label")].find((l) =>
+      /instead of reloading/.test(l.textContent),
+    );
+    if (!empty.querySelector("input").checked)
+      empty.querySelector("input").click();
+    await storedSoon((b) => b.loadout.plan.onEmpty === true);
+    await compare("manual plan with the secondary weapon steps");
+    {
+      const old = tabWeapon(1);
+      await changeSecondary(8);
+      const now = tabWeapon(1);
+      const got = await compare(
+        `manual plan: secondary weapon ${old} -> ${now}`,
+        noOld(old, now),
+      );
+      check(
+        name("manual plan names the new secondary weapon"),
+        got.steps.join(" ").includes(now),
+        got.steps.join(" | "),
+      );
+    }
+    // the kill plan: the melee kill switch, automatic and manual; the weapons change under it
+    await weaponTab(2);
+    const killBox = () =>
+      w().querySelector("[data-melee-kill] label input[type=checkbox]");
+    if (!killBox().checked) killBox().click();
+    await storedSoon((b) => b.loadout.melee.kill === true);
+    await weaponTab(0);
+    await compare("kill plan, manual");
+    await setAuto();
+    await compare("kill plan, automatic");
+    {
+      const old = tabWeapon(1);
+      await changeSecondary(5);
+      const now = tabWeapon(1);
+      await compare(
+        `kill plan: secondary weapon ${old} -> ${now}`,
+        noOld(old, now),
+      );
+      const oldM = tabWeapon(2);
+      await weaponTab(2);
+      await pickIn(w(), /^(Choose a melee weapon|Change melee weapon)$/, 3);
+      await weaponTab(0);
+      const nowM = tabWeapon(2);
+      await compare(
+        `kill plan: melee weapon ${oldM} -> ${nowM}`,
+        noOld(oldM, nowM),
+      );
+    }
+    await weaponTab(2);
+    if (killBox().checked) killBox().click();
+    await storedSoon((b) => b.loadout.melee.kill === false);
+    await weaponTab(0);
+    await compare("kill switch off");
+    // the skill plan of the deviation (battle skill and ultimate, automatic timing)
+    await pickDeviation("99000001");
+    await sleep(500);
+    const dev = await compare("deviation skill plan");
+    check(name("the result has a skill plan"), !!dev.skillPlan, dev.skillPlan);
+    await pickDeviation("99000011");
+    await compare("deviation skill plan: another deviation");
+    {
+      const old = tabWeapon(1);
+      await changeSecondary(17);
+      const now = tabWeapon(1);
+      await compare(
+        `deviation skill plan: secondary weapon ${old} -> ${now}`,
+        noOld(old, now),
+      );
+    }
+    devSec(document).querySelector("[data-deviation-remove]")?.click();
+    await sleep(400);
+    await compare("deviation removed");
+  };
+
   try {
     if (step === "deviation" || step === "all")
       await visitDeviation("deviation");
@@ -2332,6 +2637,7 @@ async function slotPanelsCheck(step = "all") {
     if (step === "all" || step === "calib") await visitCalibrations("calib");
     if (step === "all" || step === "food") await visitFood("food");
     if (step === "all" || step === "kill") await visitKill("kill");
+    if (step === "all" || step === "plan") await visitPlan("plan");
     if (step === "all" || step === "replay") await visitReplay("replay");
     if (step === "all" || step === "newbuild") await visitNewBuild("new build");
     if (step === "segmented") await checkSegmented("segmented");
