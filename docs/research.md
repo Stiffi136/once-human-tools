@@ -574,8 +574,9 @@ Crescent, Mirror, Rhythm, Aero.
   not folded.
 - Text and data differ sometimes; the calculator uses the data: Deadshot levels 1–3
   (params 0.8/1.6/2.4 % per crit, text 4 %), Wild sub-attributes (level 5 data: +12 % at
-  ≤ 5 m, −0.8 %/m to 15 m; text: +4 % … +8 %), stack limits set at runtime (Resonance: tree
-  `max_level` 10, text 5).
+  ≤ 5 m, −0.8 %/m to 15 m; text: +4 % … +8 %). Stack limits set at runtime (`NodeSetBuffMaxStack`,
+  Resonance: the level on the mod buff's blackboard) are read from the tree (see "Reload state and
+  elemental hits").
 - Weapon mods: all fit every weapon (`apply_list` = all weapon types). `genre_lib` equals
   the trait's `keyword_status_id`; the picker does not filter by the weapon's keyword yet.
 - Not in the model: effects on allies (Fortress Warfare area buffs). Final DMG and DMG
@@ -1304,8 +1305,9 @@ hits, Power Surge and Unstable Bomber at once; Shrapnel hits = `keyword_proc_tim
 `select_count`). Burn stacks and Frost Vortex traps: each has its own duration (as in the
 average model), ticks every `tick` s with the damage per tick of this moment. Mark, Fortress
 Warfare and Fast Gunner: active while their duration runs (Fast Gunner: stacks). Each keyword
-hit is a hit event with its keyword id (Finale: "removed on the next Shrapnel hit"); DoT ticks
-are not. A proc also sends the keyword event `1000000 + n·1000` (110**n**00000; e.g. 1003000
+hit is a hit event with its keyword id (Finale: "removed on the next Shrapnel hit") and its
+element (Power Surge lightning, Unstable Bomber explosion; Shrapnel and Bounce physical). DoT ticks
+are hit events for the checks that ask for them only (see "Reload state and elemental hits"). A proc also sends the keyword event `1000000 + n·1000` (110**n**00000; e.g. 1003000
 Power Surge) and adds the keyword buff to its holder (checks "target has Burn"). If the trait
 tree cannot cast the keyword on a supported path, or the user typed a trigger chance, the
 procs use the chance per shot of the average model ("average" in the effect list).
@@ -1373,8 +1375,9 @@ Checkers: `attack_checker` and the hit nodes (`check_args`: `keyword` + `keyword
 `unit_prototype_checker`, `target_buff_tag_checker`, `buff_tag_type_checker`, `state_checker`,
 `attr_value_checker` / `attr_percent_comp_checker` (assumed character state, see below);
 `kill_checker` and `NodeKillEvent` fire only for the kills of the melee kill cycle (see "Melee kill
-trigger"; the target does not die), `enter_state_checker` only for the weapon switch (state 45; "leave"
-and `state_checker` of state 45 and `switch_gun_checker` only in a fight with switches).
+trigger"; the target does not die), `enter_state_checker` only for the reload (state 18: enter and
+leave, and `state_checker` of state 18, in every fight) and the weapon switch (state 45; "leave" and
+`state_checker` of state 45 and `switch_gun_checker` only in a fight with switches).
 
 Enums from the scripts: `OpType` (`dcs_extend/checker/common`) GE 0, LE 1, GREATER 2, LESS 3,
 EQUAL 4, NE 5 (Finale: `cur_clip_left` LESS 1 = the last bullet was fired, EQUAL 1 = one
@@ -1438,8 +1441,8 @@ kinds; the rule is the same everywhere (`sim-calc.ts` `classify`, `EffectMode`; 
 - **Assumption**: the simulation cannot decide when the effect holds. Paths behind
   `kill_checker` / `NodeKillEvent` (the target does not die; with the melee kill switch a kill
   check that accepts the kill of an ice cube is simulated, see "Melee kill trigger"), `enter_state_checker` (every
-  state but the weapon switch at the start), `state_checker` with `in_state` (airborne,
-  rolling, aiming, …) and `attr_value_checker` / `attr_percent_comp_checker` (stamina, sanity,
+  state but the reload and the weapon switch), `state_checker` with `in_state` (airborne,
+  rolling, aiming, …; not the reload) and `attr_value_checker` / `attr_percent_comp_checker` (stamina, sanity,
   the target's HP; an HP check of the player runs with the HP of the combat scenario; a stamina
   check is decided by the scenario's stamina, never simulated) are
   assumptions (`analyzeBuff` → `TreeSupport.assumed`); so are all
@@ -1492,6 +1495,98 @@ Bullet Siphon (Weapon DMG per missing rounds, against a formula, 0.1 %); Pyrocla
 (weapon 1 %, Burn 3 % of the average model over 60 full cycles); KAM - Pioneer without special
 mechanics (total within 1 % of the average model over 30 full cycles); 60 s of Finale in less
 than 50 ms (about 5 ms in Node).
+
+### Reload state and elemental hits
+
+Code: `app/src/lib/sim-tree.ts` (`RELOAD_STATE`, `followedState`, `AttackInfo.element` / `tick`,
+`matchAttack`, `NodeSetBuffMaxStack`, `NodeGetTargetBBIntData`), `app/src/lib/simulation.ts`
+(`startReload`, `leaveReload`, `dotTick`, `elementOf`), `app/src/lib/buff-effects.ts`
+(`setMaxStack`); tests in `app/tests/reload-resonance.test.ts`.
+
+**The reload is a state** (`StateAction.RELOAD` 18 of `dcs_extend/const/state_const`). The player
+enters it when a reload begins (after the interval of the last shot, the moment at which the reload
+time is fixed) and leaves it when the magazine is full again (after `NodeReloadSucEvent` and the
+change of `cur_clip_left`), or when a weapon switch or a skill's refill ends the reload.
+`enter_state_checker` (enter and leave) and `state_checker` of state 18 run in every fight; the
+analysis no longer counts them as "never". Before, 72 effects of the items were assumptions behind
+them (at 100 % uptime in the calculator, 50 % or 0 in the optimizer):
+
+| Effect | Text | Before | Now (simulated) |
+|---|---|---|---|
+| Tactical Combo (cradle 4010) | "Weapon DMG +25 % for 4 s after switching weapons or reloading" | +25 % DPS (SN700 - Finale) | +10.1 % (active 33 %); KAM - Pioneer +25 % → +22.3 % (53 %), ACS12 - Pyroclasm Starter +20.6 % → +18.8 % (71 %) |
+| Abnormal Increase (2400061) | "When the magazine is empty, Status DMG +10 % for 12 s, 3 stacks" | +5.1 % (Pyroclasm Starter) | +3.4 % (91 % active: the stacks build up) |
+| Work of Proficiency (2400041) | "When reloading with an empty magazine … Elemental DMG +20 %. Resets with the next reload" | +6.6 % | +6.5 % (95 % active: from the first reload on) |
+| Overflow and its 盈律 variants | "When reloading an empty magazine, Magazine Capacity +30 %" | always | from the first reload on |
+
+The order matters: Abnormal Increase notes an empty reload on "enter" and casts its buff on "leave"
+with `cur_clip_left` > 0, so the state ends after the refill.
+
+Weapon traits: their branches behind the reload ran never before (no assumption either, they counted
+0). Guns without mods (T5 ★1, 30 % weakspot hits, Psi Intensity 550, 60 s), the only changes of the
+99 guns: DB12 - Raining Cash 1,714 → 2,806 DPS ("for every bullet consecutively loaded, final damage
++8 %, up to 10": the bonus of its reload branch), ACS12 - Netherworld 1,633 → 1,927, KVD - Icebreaker
+1,509 → 1,652 ("the first weapon hit after reloading triggers Frost Vortex": one proc per reload),
+R500 - Hammerhead Shark 1,323 → 1,381.
+
+**Elemental hits.** A hit has the element of `element_type_data` (`AttackInfo.element`: 0 physics, 1
+fire, 2 ice, 3 lightning, 6 explode): bullets, melee hits, Shrapnel and Bounce are physical, Power
+Surge lightning, Unstable Bomber explosion. `matchAttack` compares it with `element_type` (before it
+compared 0, so no element check ever held).
+
+**Ticks of damage over time are hits**: each Burn tick is one hit (Burn's stacks add to one
+coefficient; the keyword tree deals it with one `NodeAttack` per loop), each Frost Vortex trap one
+hit per tick; status damage (formula 4) with the element and the keyword id, `tick: true`. The game
+data say that such damage is a normal hit: `NodeAttack` (editor docs in `dcs_extend/command/
+logic_tree/Effect/NodeAttack`) has `is_buff_damage` "buff damage has no hit reaction and no sound".
+Whether the plain "on hit" checks of weapons and mods react to it in the game is not known: ACS12 -
+Pyroclasm Starter ("On hit, 27 % chance to apply Burn", `keyword` [311, 312] negated) would apply Burn
+from its own ticks (+17 % DPS), SKS - Pathfinder +11 %. **Rule (decision):** a tick matches only a
+check that asks for it: an `element_type` list, `formula_attack_type` with 4, or its keyword
+(`keyword` [301]). Plain "on hit" checks get the bullets as before; no gun without mods changes.
+
+**Resonance** (sub-attributes of the suffixes Resonance and Resonant Deviant Energy, lower body and
+gloves; buffs 581701000–581704000, 200 effects of the mods): the mod buff keeps its level on its
+blackboard (`NodeBBSaveIntData` "level": 5 / 6 / 8 at level 5), a hit casts the stack buff, which sets
+its own stack limit (`NodeSetBuffMaxStack` ← `NodeGetTargetBBIntData` of the mod buff on the holder).
+The stack buffs have `multi_buff_limit` = the limit: independent copies of 1 stack each with their own
+6 s (8 s), so the limit holds both ways. `BuffInst.maxStack` keeps the limit of an instance; the
+effect statistics add the stacks of copies that change through the same node.
+
+| Buff | Trigger (`NodeAttackEvent`) | Effect per stack | Limit, duration |
+|---|---|---|---|
+| 581701 | an elemental hit (`element_type` 1, 2, 3, 6) | Crit DMG +4 % | 5, 6 s |
+| 581702 | an elemental hit, one per shot | Weakspot DMG +2 % | 6, 8 s |
+| 581703 | a crit (`attack_type` 2) | Elemental DMG +1 % (4 elements) | 8, 6 s |
+| 581704 | a weakspot hit (`attack_type` 1) | Elemental DMG +1 % | 8, 6 s |
+
+Before, the root did not run (`NodeSetBuffMaxStack`, `NodeGetTargetBBIntData` unknown), the effects
+were assumptions with 100 % uptime, and the static stack limit was wrong (10 for 581701: Crit DMG
++40 % on every gun; 1 for the others). The evaluator reads the limit now (`setMaxStack`: a constant
+or the blackboard value of the buff it names). Numbers (60 s, T5 ★1, 30 % weakspot hits, Psi
+Intensity 550, the mod alone in the bottoms; gain against the mod without these effects):
+
+| Weapon | Resonant Deviant Energy (581701 + 581703) before → now | Resonance (581704 + 581702) before → now |
+|---|---|---|
+| KAM - Pioneer (Shrapnel, physical) | +2.0 % → 0 (1,694 → 1,660 DPS) | +0.5 % → 0 |
+| ACS12 - Pyroclasm Starter (Burn) | +2.6 % → +1.3 % | +0.6 % → +3.0 % |
+| ACS12 - Corrosion (Power Surge) | +2.6 % → +1.3 % | +0.7 % → +3.1 % |
+| KV-SBR - Icy Rain (Frost Vortex) | +2.5 % → +2.6 % | +0.6 % → +4.7 % |
+| DE.50 - Jaws (Unstable Bomber) | +1.8 % → +0.8 % | +0.6 % → +2.5 % |
+
+Simulated: Crit DMG 4.9 of 5 stacks while Burn, Frost Vortex or Power Surge is on the target, Weakspot
+DMG 5.9 of 6; the Elemental DMG of weakspot hits 7.9 of 8 stacks with fast guns, 2.6 with shotguns
+(one hit per shot).
+
+**Assumptions before and after** (every item alone on KAM - Pioneer, T5 ★1, 30 % weakspot hits, 10
+s; mods at level 17 with their shiny effect): mods, armor parts, sets, hides and cradle 538 → 268
+(armor mods 377 → 111, cradle 28 → 24); with hide sets, food, deviation traits and skills and
+calibration styles 634 → 362 (deviation traits 21 → 19). What is left that the fight could decide:
+the weapon mod branches of the keyword trees, calibration styles (their trees do not run),
+deviation debuffs after its hits, roots with one unknown node (Ghost Link Set, Bastille Set).
+
+Limits: the reload of the secondary weapon in the background does not exist (a switch ends the
+reload); `multi_bullet_one_attack` (one hit per shot or per pellet) is not read; deviation hits are
+no hit events; a tick has no weakspot and no falloff.
 
 ### Target and status
 
@@ -1586,8 +1681,9 @@ Back to the setting before takes about 75 ms (the worker's cache).
   each proc, lose one stack per 6 s"; not used, not verified.
 - Shrapnel: all parts × repeats hit (`merge_same_part_threshold` 3 is ignored); the weakspot
   share of the weapon is used for every Shrapnel hit.
-- DoT ticks are not hit events; only the keyword event `100n000` of a proc is sent (Burn has
-  more: 1002002, 1002011).
+- DoT ticks are hit events only for checks with an element, status damage or the keyword (see
+  "Reload state and elemental hits"); the keyword event `100n000` of a proc is sent, not the other
+  keyword events of the trees (Burn has more: 1002002, 1002011).
 - Own damage nodes of trait trees (`NodeAttack`), traps, summons, orbs and keyword sub-buffs
   are not simulated; the effect list shows them.
 - A 60 s fight is not a whole number of magazine cycles: the simulation counts the shots in
