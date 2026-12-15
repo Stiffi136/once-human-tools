@@ -40,6 +40,9 @@ export type OptAxis = "hides" | "cradle" | "calib" | "food" | "secMod";
 
 export const OPT_AXES: OptAxis[] = ["hides", "cradle", "calib", "food", "secMod"];
 
+/** Every axis of phase 2 off: the search of phase 1 (mods and armor parts only). */
+export const NO_AXES: Record<OptAxis, boolean> = { hides: false, cradle: false, calib: false, food: false, secMod: false };
+
 export interface OptSettings {
   mode: OptMode;
   /** Burst: what the simulation does before the fight may run (melee, mark, deviation skills); off: cold start. */

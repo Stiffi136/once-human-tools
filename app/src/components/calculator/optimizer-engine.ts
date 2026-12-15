@@ -1399,7 +1399,11 @@ export class OptEngine implements OptScorer {
     return computeArmor(ctx, b.armor, sc);
   }
 
-  private async simulateBuild(b: BuildData, level: OptLevel): Promise<SimView> {
+  private async simulateBuild(
+    b: BuildData,
+    level: OptLevel,
+    tail?: number,
+  ): Promise<SimView> {
     const g = this.g;
     const views = await this.modsOf(b, true);
     // the guns with the calibrations of this build
@@ -1433,16 +1437,21 @@ export class OptEngine implements OptScorer {
       deviation,
       food,
     );
-    return runPlan(plan, this.settingsOf(b, level));
+    return runPlan(plan, this.settingsOf(b, level, tail));
   }
 
-  private settingsOf(b: BuildData, level: OptLevel): SimSettings {
+  private settingsOf(
+    b: BuildData,
+    level: OptLevel,
+    tail = this.settings.burstTail,
+  ): SimSettings {
     const s = simSettingsOf(b);
     // expected values at every level (reproducible); the random mode of the build is not used
     s.mode = "expected";
     s.runs = 1;
     if (this.settings.mode === "burst") {
-      s.burst = { prep: this.settings.prep };
+      // the damage over time that the magazine started counts up to `tail` s after the last shot
+      s.burst = { prep: this.settings.prep, ...(tail > 0 ? { tail } : {}) };
       s.duration = 600; // the fight ends with the first magazine
     } else if (level === "short") s.duration = shortDuration(s.duration);
     return s;
@@ -1509,6 +1518,13 @@ export class OptEngine implements OptScorer {
     let assumed = 0;
     for (const k in r.effectInfo)
       if (r.effectInfo[k].mode === "assumed") assumed++;
+    // burst: the damage over time after the last shot (the same fight without the tail)
+    let tail: number | null = null;
+    if (this.settings.mode === "burst" && this.settings.burstTail > 0)
+      tail =
+        r.total -
+        (await this.simulateBuild(this.buildOf(genome, "final"), "final", 0))
+          .total;
     let scoreNoAssumptions: number | null = null;
     if (this.settings.assumptions) {
       // the same options (the prefilter does not depend on the assumptions): the same genome
@@ -1526,7 +1542,7 @@ export class OptEngine implements OptScorer {
       dps: r.dps,
       total: r.total,
       seconds: r.burst?.seconds ?? r.settings.duration,
-      tail: null,
+      tail,
       split: r.split,
       eff: fast.numbers.eff,
       assumed,

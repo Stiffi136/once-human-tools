@@ -1580,6 +1580,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                 const diffList = r.diff.join(" · ");
                 const assumed = r.assumed;
                 const same = Math.abs(r.delta) <= Math.abs(inf.current) * 1e-9;
+                const tailText = r.tail !== null ? fn(Math.round(r.tail)) : "";
                 return (
                   <div
                     key={`${r.rank}-${r.score}`}
@@ -1818,7 +1819,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                               >
                                 {t(
                                   "opt.tailResult@@of it damage over time after the last shot: {{d}}",
-                                  { d: fn(Math.round(r.tail)) },
+                                  { d: tailText },
                                 )}
                               </p>
                             )}
