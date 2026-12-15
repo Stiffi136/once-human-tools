@@ -145,7 +145,7 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
   const weakspotCap = p1(res?.input.caps?.weakspotDmg ?? 0);
   // Reload Efficiency of the build: the reload time / (1 + sum), see damage.ts reloadTime
   const reloadEff = `${signed((res?.input.reloadEff ?? 0) * 100, 1)} %`;
-  const reloadBase = n2(res?.input.reloadSeconds ?? 0);
+  const reloadBase = n2(res?.r.reloadBase ?? 0);
   const reloadNow = n2(res?.r.reloadSeconds ?? 0);
 
   const big = (

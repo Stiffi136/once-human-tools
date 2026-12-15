@@ -28,7 +28,7 @@ export const SNAPSHOT_FORMAT = "once-human-tools/data-snapshot";
  * Increase it when the pack layout changes, or when the app needs data that an older snapshot
  * does not have (a new table, a new key prefix), and build the snapshot again.
  */
-export const SNAPSHOT_SCHEMA = 2;
+export const SNAPSHOT_SCHEMA = 3;
 
 export const SNAPSHOT_MANIFEST = "manifest.json";
 

@@ -357,6 +357,21 @@ const conditional = (e: {
   e.perStack !== 0 ||
   !!e.course?.length;
 
+/** The logic tree of a buff puts rounds into the magazine (NodeAddAmmunition). */
+async function addsAmmunition(
+  ev: BuffEvaluator,
+  buffId: number,
+  level: number,
+): Promise<boolean> {
+  const t = await ev.treeOf(buffId, level).catch(() => null);
+  return (
+    !!t &&
+    Object.values(t.nodes).some((n) =>
+      JSON.stringify(n).includes('"NodeAddAmmunition"'),
+    )
+  );
+}
+
 /** "buff:node" of the changes of an effect. */
 const sourcesOf = (e: AttrEffect): string[] =>
   e.sources ?? (e.source ? [e.source] : []);
@@ -463,16 +478,22 @@ export async function simPlan(
       const need = (s?.affix_need_num_list as number[] | undefined) ?? [];
       const buffs = (s?.buff_info_list as number[][] | undefined) ?? [];
       for (const bonus of set.bonuses) {
-        if (
-          !bonus.active ||
-          !bonus.effects.some((x) => x.inModel && conditional(x.effect))
-        )
-          continue;
+        if (!bonus.active) continue;
         const i = need.findIndex(
           (p, j) => p === bonus.pieces && (buffs[j]?.[0] ?? 0) > 0,
         );
         if (i < 0) continue;
         const [buffId, level = 1] = buffs[i];
+        // a bonus without an effect of the damage model runs when its tree puts rounds into the
+        // magazine (Renegade Set (4): extra rounds after a reload)
+        const ammo =
+          !bonus.effects.some((x) => x.inModel && conditional(x.effect)) &&
+          (await addsAmmunition(c.keywords.ev, buffId, level || 1));
+        if (
+          !ammo &&
+          !bonus.effects.some((x) => x.inModel && conditional(x.effect))
+        )
+          continue;
         // one root object: the modes and the closure of the root are kept by it
         const root = { buffId, level: level || 1 };
         armorEntries.push({ source: bonus.source, root });
@@ -480,7 +501,9 @@ export async function simPlan(
           root,
           source: "armor",
           name: `${set.name} (${bonus.pieces})`,
-          skip: () => bonus.effects.every((x) => !x.setting.on),
+          skip: () =>
+            bonus.effects.length > 0 &&
+            bonus.effects.every((x) => !x.setting.on),
         });
       }
     }

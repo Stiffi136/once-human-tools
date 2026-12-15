@@ -241,7 +241,8 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
   it("KAM - Pioneer: the same numbers", async () => {
     const e = await evalOf(PIONEER);
     expect(e.numbers.r.averageHit).toBeCloseTo(215.306, 6);
-    expect(e.numbers.r.totalSustainedDps).toBeCloseTo(1631.2595764705882, 6);
+    // the reload of the template: 2.792 s (the table: 2.8 s, 1,631.26)
+    expect(e.numbers.r.totalSustainedDps).toBeCloseTo(1633.0847888816913, 6);
     expect(e.sim!.dps).toBeCloseTo(1660.4398719999854, 6);
     expect(e.sim!.total).toBeCloseTo(99626.39231999913, 4);
     expect(e.sim!.plan).toBeNull();
@@ -275,19 +276,22 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
     expect(seen.at(-1)).toBe("runs:2/2");
     const e = await evalOf(FINALE);
     expect(e.numbers.r.averageHit).toBeCloseTo(1239.56, 6);
-    expect(e.numbers.r.totalSustainedDps).toBeCloseTo(692.3668468468468, 6);
+    // the reload of the template: 3.682 s (the table: 3.6 s, 692.37)
+    expect(e.numbers.r.totalSustainedDps).toBeCloseTo(687.289572527276, 6);
   });
 
   it("ACS12 - Pyroclasm Starter with a mod and armor: the same numbers and effect modes", async () => {
     const e = await evalOf(PYRO);
     expect(e.numbers.r.averageHit).toBeCloseTo(287.2637040000001, 6);
-    // Bastille Set (2): Reload Efficiency +15 % (before Reload Efficiency counted 0: 2,790.57 / 2,803.05)
-    expect(e.numbers.r.totalSustainedDps).toBeCloseTo(2974.336291222989, 6);
+    // Bastille Set (2): Reload Efficiency +15 % (before Reload Efficiency counted 0: 2,790.57 / 2,803.05);
+    // the reload of the template 2.57945 s, not the table's 2.4 s (2,974.34 / 3,028.62), and the Lonewolf
+    // Set (1): Magazine Capacity +10 %, 8 → 9 rounds
+    expect(e.numbers.r.totalSustainedDps).toBeCloseTo(3033.803778291782, 6);
     // before 3,018.67 DPS: the Bastille Set (1) bonus ran in the simulation and counted in the static
     // values too (the root of a set bonus was two objects: its closure was not found)
-    expect(e.sim!.dps).toBeCloseTo(3028.6186968128004, 6);
-    expect(e.sim!.total).toBeCloseTo(181717.12180876802, 4);
-    expect(e.sim!.reloadSeconds).toBeCloseTo(2.4 / 1.15, 9);
+    expect(e.sim!.dps).toBeCloseTo(3082.4190569536, 6);
+    expect(e.sim!.total).toBeCloseTo(184945.143417216, 4);
+    expect(e.sim!.reloadSeconds).toBeCloseTo(2.57945 / 1.15, 9);
     expect(e.sim!.effectInfo["armor:set:1012:1:0"]).toMatchObject({
       mode: "simulated",
     });

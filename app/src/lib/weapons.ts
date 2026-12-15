@@ -9,11 +9,13 @@
  *   gun_blueprint_attr_data[(bp, star)]-> crit rate/DMG, weakspot DMG, preset_attack_radio, trait
  *   passive_skill_data[trait]          -> name, buff_id, keyword_status_id, keyword_buff_id
  *   gun_base_params_data[gun_no]       -> fire rate, magazine, reload, range, falloff, pellets pattern
+ *   gun_reload_formula_template_data[reload_loop_template_no] -> a, b, c of the reload time
  *   client: bullet_pattern_data        -> pellets per shot (shotguns)
  *   item_data[item]                    -> name, quality
  */
 import type { Value } from "./bindict";
 import { isCall } from "./bindict";
+import { reloadTimeOf, type ReloadSpec } from "./damage";
 
 type Row = Record<string, Value>;
 type Table = Record<string, Row>;
@@ -54,8 +56,14 @@ export interface Weapon {
   stars: WeaponStar[];
   rpm: number;
   magazine: number;
+  /**
+   * Seconds of a reload of an empty magazine without Reload Efficiency, as the game times it (see
+   * reloadSpecOf); the table's reload_loop_time (the weapon card of the game) only without the template.
+   */
   reloadSeconds: number;
   reloadStat: number;
+  /** The parts of the reload (damage.ts reloadTimeOf); missing in hand-made weapons. */
+  reload?: ReloadSpec | null;
   range: number;
   falloff: Falloff | null;
   pellets: number;
@@ -163,8 +171,32 @@ function readTiers(bp: string, b: Row, equip: Table, origin: Table): WeaponTier[
   return tiers.sort((a, c) => a.tier - c.tier);
 }
 
+/**
+ * The reload of a gun as the game times it (dcs_extend/component/shoot/SubCompGunParamsServer
+ * _update_reload_loop_time): the loop is a·v² + b·v + c of the template
+ * (gun_reload_formula_template_data[reload_loop_template_no]) with the reload speed v
+ * (weapon_reload_speed = reload_loop_affix_value, SubCompGunAttr). The table's reload_loop_time is
+ * what the weapon card of the game shows (GunCoreHelper.get_weapon_other_attr: front + loop + back);
+ * it is used only when the template is missing.
+ */
+export function reloadSpecOf(g: Row, templates: Table): ReloadSpec {
+  const t = templates[str(g.reload_loop_template_no)];
+  const v = num(g.reload_loop_affix_value);
+  const formula =
+    t && v > 0
+      ? num(t.reload_loop_time_a) * v * v + num(t.reload_loop_time_b) * v + num(t.reload_loop_time_c)
+      : 0;
+  return {
+    loop: formula > 0 ? formula : num(g.reload_loop_time),
+    front: num(g.reload_front_swing_time),
+    back: num(g.reload_back_swing_time),
+    emptyRate: num(g.reload_time_rate_empty, 1) || 1,
+    perRound: num(g.clip_reload_mode, 1) === 2,
+  };
+}
+
 export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
-  const [blueprints, equip, origin, bpAttr, gunBase, items, prototypes, skills, patterns] = (await Promise.all(
+  const [blueprints, equip, origin, bpAttr, gunBase, items, prototypes, skills, patterns, templates] = (await Promise.all(
     [
       "data/gun_blueprint_data",
       "data/equip_data",
@@ -175,6 +207,7 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
       "data/weapon_prototype_data",
       "data/passive_skill_data",
       "client/bullet_pattern_data",
+      "data/gun_reload_formula_template_data",
     ].map((n) => getTable(n).catch(() => ({}))),
   )) as Table[];
 
@@ -200,6 +233,8 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
     const stars = (starsOf.get(bp) ?? []).sort((a, c) => a.star - c.star);
     const pattern = patterns[str(g.bullet_pattern_no)];
     const trait = traitOfCode(traitOf.get(bp), skills);
+    const magazine = num(g.weapon_magazine_size_affix_value);
+    const reload = reloadSpecOf(g, templates);
 
     weapons.push({
       id: bp,
@@ -211,9 +246,10 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
       tiers,
       stars: stars.length ? stars : [ONE_STAR],
       rpm: num(g.weapon_rpm_affix_value) || Math.round(60 / num(g.auto_time_interval, 1)),
-      magazine: num(g.weapon_magazine_size_affix_value),
-      reloadSeconds: num(g.reload_loop_time),
+      magazine,
+      reloadSeconds: reloadTimeOf(reload, 0, magazine),
       reloadStat: num(g.reload_loop_affix_value),
+      reload,
       range: num(g.weapon_range_affix_value),
       falloff: falloffOf(g),
       pellets: Math.max(1, num(pattern?.bullet_num, 1)),

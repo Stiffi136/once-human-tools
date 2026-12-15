@@ -125,8 +125,10 @@ export interface DamageInput {
   pellets: number;
   rpm: number;
   magazine: number;
-  /** Reload time of the weapon without Reload Efficiency (s). */
+  /** Reload time of the weapon without Reload Efficiency (s); used when `reload` is missing. */
   reloadSeconds: number;
+  /** The parts of the reload as the game times them (weapons.ts reloadSpecOf); missing: `reloadSeconds`. */
+  reload?: ReloadSpec | null;
   /** Reload Efficiency (weapon_reload_time_reduce, fraction): the reload takes reloadSeconds / (1 + x). */
   reloadEff?: number;
   critRate: number;
@@ -281,6 +283,8 @@ export interface DamageResult {
   cycleTime: number;
   /** Reload time with the Reload Efficiency (s). */
   reloadSeconds: number;
+  /** Reload time without the Reload Efficiency (s; one-by-one: for this magazine). */
+  reloadBase: number;
   /** DPS while firing, without reloads. */
   burstDps: number;
   /** DPS over full magazine and reload cycles. */
@@ -315,8 +319,63 @@ export const RELOAD_EFF_MAX = 10;
  * the sum stays within the bounds of the attribute. Dev blog 2.3.1: +15 % takes 3.634 s to 3.16 s.
  */
 export function reloadTime(seconds: number, eff = 0): number {
+  return Math.max(0, seconds) / (1 + reloadEffOf(eff));
+}
+
+/**
+ * The value of the attribute: within its bounds, rounded to 3 decimals (AffixUtils.adjust_attr_val,
+ * the last step of every attribute: a rate is round(x, 3)).
+ */
+function reloadEffOf(eff: number): number {
   const x = Math.min(RELOAD_EFF_MAX, Math.max(RELOAD_EFF_MIN, eff));
-  return Math.max(0, seconds) / (1 + x);
+  return Math.round(x * 1000) / 1000;
+}
+
+/**
+ * The parts of a reload of an empty magazine (gun_base_params_data, see docs/research.md, "Reload
+ * time"):
+ *   loop   reload_loop_time_server without Reload Efficiency: a·v² + b·v + c of the weapon's template
+ *          (gun_reload_formula_template_data) with v = reload_loop_affix_value
+ *   front, back   reload_front_swing_time, reload_back_swing_time
+ *   emptyRate     reload_time_rate_empty: the loop of an empty magazine is longer (client
+ *                 SubCompReloadPlayer._start_reload_normal)
+ *   perRound      clip_reload_mode 2 (one by one: shotguns with a pump, grenade launchers): a loop
+ *                 per round
+ */
+export interface ReloadSpec {
+  loop: number;
+  front: number;
+  back: number;
+  emptyRate: number;
+  perRound: boolean;
+}
+
+/**
+ * The time of a reload of an empty magazine with `rounds` rounds and Reload Efficiency x, as the game
+ * computes its parts (SubCompGunParamsServer): loop / (1 + x); the front swing × r / (1 + x) and the
+ * back swing × r × (1 − x), with r = the loop's share of its time without x (1 / (1 + x)).
+ * A full reload: front + loop × reload_time_rate_empty + back; one by one: front + rounds × loop + back.
+ */
+export function reloadTimeOf(spec: ReloadSpec, eff: number, rounds: number): number {
+  const x = reloadEffOf(eff);
+  const r = 1 / (1 + x);
+  const loop = Math.max(0, spec.loop) * r;
+  const front = Math.max(0, spec.front) * r * r;
+  const back = Math.max(0, spec.back * r * (1 - x));
+  const body = spec.perRound ? Math.max(1, rounds) * loop : loop * (spec.emptyRate || 1);
+  return front + body + back;
+}
+
+/**
+ * Python's round() of a positive number: halves go to the even neighbour (12.5 → 12, 13.5 → 14).
+ * The game rounds absolute attributes so (AffixUtils.adjust_attr_val: int(round(x))).
+ */
+export function roundHalfEven(x: number): number {
+  const f = Math.floor(x);
+  const d = x - f;
+  if (d > 0.5) return f + 1;
+  if (d < 0.5) return f;
+  return f % 2 === 0 ? f : f + 1;
 }
 
 /** Damage factor at a distance: 1 up to fullRange, linear down to minFactor at minRange. */
@@ -330,7 +389,9 @@ export function falloffFactor(falloff: Falloff | null | undefined, distance: num
 export function computeDamage(input: DamageInput): DamageResult {
   const i = cappedInput(input);
   const f = falloffFactor(i.falloff, i.distance);
-  const magazine = Math.max(1, Math.round(i.magazine * (1 + (i.magazinePct ?? 0))));
+  // the attribute: base × (1 + Magazine %), within 1 … 9999, int(round()) with Python's round
+  // (CompPropertyFormula._calc_attr_by_base_formula, AffixUtils.adjust_attr_val)
+  const magazine = Math.min(9999, Math.max(1, roundHalfEven(i.magazine * (1 + (i.magazinePct ?? 0)))));
   const baseRpm = i.rpm * Math.max(0, 1 + (i.fireRate ?? 0));
 
   // buff keywords (mark, Fortress Warfare, Fast Gunner) change the weapon values first;
@@ -364,7 +425,10 @@ export function computeDamage(input: DamageInput): DamageResult {
 
   const interval = rpm > 0 ? 60 / rpm : 0;
   const magazineTime = magazine * interval;
-  const reloadSeconds = reloadTime(i.reloadSeconds, i.reloadEff);
+  const reloadSeconds = i.reload
+    ? reloadTimeOf(i.reload, i.reloadEff ?? 0, magazine)
+    : reloadTime(i.reloadSeconds, i.reloadEff);
+  const reloadBase = i.reload ? reloadTimeOf(i.reload, 0, magazine) : Math.max(0, i.reloadSeconds);
   const cycleTime = magazineTime + reloadSeconds;
   const magazineDamage = averageShot * magazine;
   const burstDps = interval > 0 ? averageShot / interval : 0;
@@ -399,6 +463,7 @@ export function computeDamage(input: DamageInput): DamageResult {
     magazineTime,
     cycleTime,
     reloadSeconds,
+    reloadBase,
     burstDps,
     sustainedDps,
     magazine,

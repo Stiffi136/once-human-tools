@@ -922,9 +922,12 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
         : name === "weapon_magazine_size" || name === "magazine"
           ? handArm().magazine
           : undefined,
-    addAmmo: (n, ignoreLimit) => {
+    addAmmo: (value, ignoreLimit) => {
       const a = handArm();
       const before = a.clip;
+      // whole rounds: a value from a calculation (Renegade Set: magazine × 0.6 × weakspot share) is cut
+      // off (int(); an assumption, the code of NodeAddAmmunition is not in the scripts)
+      const n = Math.trunc(value);
       a.clip = Math.max(0, ignoreLimit ? a.clip + n : Math.min(a.magazine, a.clip + n));
       if (a.clip !== before) rt.emit({ kind: "property", name: "cur_clip_left" });
     },

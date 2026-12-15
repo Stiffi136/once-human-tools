@@ -171,7 +171,8 @@ const weaponKind: KbKindDef<KbWeapon> = {
     },
     rpm: gunField((g) => g.rpm, "number", "weapon_rpm_affix_value"),
     magazine: gunField((g) => g.magazine, "number", "weapon_magazine_size_affix_value"),
-    reload: gunField((g) => g.reloadSeconds, "s", "reload_loop_time"),
+    // the reload time as the game times it (weapons.ts reloadSpecOf: the template of the reload speed)
+    reload: gunField((g) => g.reloadSeconds, "s", "reload_loop_affix_value"),
     range: gunField((g) => g.range, "m", "weapon_range_affix_value"),
     pellets: gunField((g) => g.pellets, "number"),
     falloffFull: gunField((g) => g.falloff?.fullRange ?? null, "m", "dis_damage_value1"),

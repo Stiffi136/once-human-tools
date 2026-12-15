@@ -386,14 +386,16 @@ describe.skipIf(!haveGameData)("armor from the game data", () => {
     expect(sum).toBeGreaterThan(300);
   });
 
-  it("Lonewolf Set: crit rate at 2 pieces, Lone Shadow at 3, reload crit rate at 4", async () => {
+  it("Lonewolf Set: Magazine +10% at 1 piece, crit rate at 2 pieces, Lone Shadow at 3, reload crit rate at 4", async () => {
     const d = await load();
     const s = setOf(d, "Lonewolf Set");
     expect(s.bonuses.map((b) => b.pieces)).toEqual([1, 2, 3, 4]);
     expect(text(s.bonuses[1])).toBe("Crit Rate +5%");
     expect(text(s.bonuses[2])).toMatch(/Lone Shadow: Crit DMG \+6% for 20s/);
     const two = armorBonuses(wearSet(d, s, 2), d);
+    // the 1-piece bonus: affix Q1101 (type 2, percent of the base magazine)
     expect(two.bonuses).toEqual([
+      { bucket: "magazinePct", attr: "weapon_magazine_size", value: 0.1 },
       { bucket: "critRate", attr: "crit_rate", value: 0.05 },
     ]);
     const three = armorBonuses(wearSet(d, s, 3), d);

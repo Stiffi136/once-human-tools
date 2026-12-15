@@ -312,6 +312,7 @@ export function computeBuild(
     rpm: w.rpm,
     magazine: w.magazine,
     reloadSeconds: w.reloadSeconds,
+    reload: w.reload ?? null,
     // Reload Efficiency of the build and the weapon's calibration: one sum (damage.ts reloadTime)
     reloadEff: m.reloadEff,
     critRate: starRow.critRate + pct(bonuses.critRate) + m.critRate,

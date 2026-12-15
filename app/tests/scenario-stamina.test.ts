@@ -441,7 +441,7 @@ describe.skipIf(!haveGameData)("stamina with the game data", () => {
     const dps = async (patch: (b: BuildData) => void) =>
       Math.round((await simOfBuild(g, build(patch)))!.dps);
     expect(await dps(() => {})).toBe(1660);
-    expect(await dps(pos)).toBe(2179); // before 2430: the extra at all 10 levels; 2073 before Reload Efficiency (sub-attribute +9 %)
+    expect(await dps(pos)).toBe(2184); // before 2430: the extra at all 10 levels; 2073 before Reload Efficiency (sub-attribute +9 %), 2179 before the reload of the template
     expect(await dps(falcon)).toBe(1731); // before 1731: over 90 at full stamina
     expect(await dps((b) => hide(b, "mask", JUNGLE_WOLF))).toBe(1660); // before 1760: below 60
     expect(await dps((b) => hide(b, "mask", WASTELAND_WOLF))).toBe(1686); // before 1686

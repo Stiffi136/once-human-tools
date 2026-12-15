@@ -43,7 +43,18 @@ describe.skipIf(!have)("weapons", () => {
     expect(rawText(w.name)).toBe("M82A1");
     expect(w.tiers.map((t) => t.attack)).toEqual([152, 234, 374, 584, 888]);
     expect([w.rpm, w.magazine, w.range, w.reloadStat]).toEqual([85, 8, 55, 24]);
-    expect(w.reloadSeconds).toBe(4);
+    // the reload of the template reload_sr with reload_loop_affix_value 24 (the table: 4 s)
+    expect(w.reloadSeconds).toBeCloseTo(
+      0.00012 * 24 * 24 - 0.034 * 24 + 4.85,
+      9,
+    );
+    expect(w.reload).toEqual({
+      loop: w.reloadSeconds,
+      front: 0,
+      back: 0,
+      emptyRate: 1,
+      perRound: false,
+    });
     expect(w.falloff).toEqual({
       fullRange: 55,
       minRange: 100.1,

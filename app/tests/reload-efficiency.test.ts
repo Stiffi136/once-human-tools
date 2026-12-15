@@ -255,7 +255,9 @@ describe.skipIf(!haveGameData)("Reload Efficiency of real items", () => {
   beforeAll(async () => {
     g = await loadGameContext(getTable, null, async () => []);
   });
-  const FINALE = "13512301"; // SN700 - Finale: a sniper rifle, reload 3.6 s
+  const FINALE = "13512301"; // SN700 - Finale: a sniper rifle, reload 3.682 s (the template; the table: 3.6 s)
+  /** The Finale's reload time without Reload Efficiency. */
+  const T = () => g.weapons.get(FINALE)!.reloadSeconds;
   const RAPID_SNIPER = "30399160"; // Calibration Blueprint - Rapid Sniper (legendary): Reload Efficiency +15 %
   const GHOST_LINK = 1039; // Ghost Link Set (2): Reload Efficiency +15 %
   const build = (patch: (b: BuildData) => void = () => {}) => {
@@ -274,15 +276,16 @@ describe.skipIf(!haveGameData)("Reload Efficiency of real items", () => {
     choosePrint(b.calib, g.calibration!.data.byId.get(RAPID_SNIPER)!);
 
   it("a set bonus shortens the reload in the calculator and in the simulation", async () => {
+    expect(T()).toBeCloseTo(3.682, 9);
     const plain = (await evaluateBuild(g, build()))!;
     const set = (await evaluateBuild(g, build(ghostLink)))!;
-    expect(plain.numbers.r.reloadSeconds).toBeCloseTo(3.6, 9);
+    expect(plain.numbers.r.reloadSeconds).toBeCloseTo(T(), 9);
     expect(set.numbers.input.reloadEff).toBeCloseTo(0.15, 9);
-    expect(set.numbers.r.reloadSeconds).toBeCloseTo(3.6 / 1.15, 9);
+    expect(set.numbers.r.reloadSeconds).toBeCloseTo(T() / 1.15, 9);
     const s0 = (await simOfBuild(g, build()))!;
     const s1 = (await simOfBuild(g, build(ghostLink)))!;
-    expect(s0.reloadSeconds).toBeCloseTo(3.6, 9);
-    expect(s1.reloadSeconds).toBeCloseTo(3.6 / 1.15, 9);
+    expect(s0.reloadSeconds).toBeCloseTo(T(), 9);
+    expect(s1.reloadSeconds).toBeCloseTo(T() / 1.15, 9);
     expect(s1.shots).toBeGreaterThan(s0.shots);
     expect(s1.dps).toBeGreaterThan(s0.dps * 1.05);
   }, 60_000);
@@ -290,18 +293,18 @@ describe.skipIf(!haveGameData)("Reload Efficiency of real items", () => {
   it("Rapid Shot Style: +15 % in the calculator and in the simulation, one sum with a set", async () => {
     const c = (await evaluateBuild(g, build(rapid)))!;
     expect(c.numbers.input.reloadEff).toBeCloseTo(0.15, 9);
-    expect(c.numbers.r.reloadSeconds).toBeCloseTo(3.6 / 1.15, 9);
+    expect(c.numbers.r.reloadSeconds).toBeCloseTo(T() / 1.15, 9);
     const s = (await simOfBuild(g, build(rapid)))!;
-    expect(s.reloadSeconds).toBeCloseTo(3.6 / 1.15, 9);
+    expect(s.reloadSeconds).toBeCloseTo(T() / 1.15, 9);
     // with the Ghost Link Set: +30 % (not / 1.15 / 1.15)
     const both = (b: BuildData) => {
       rapid(b);
       ghostLink(b);
     };
     const cb = (await evaluateBuild(g, build(both)))!;
-    expect(cb.numbers.r.reloadSeconds).toBeCloseTo(3.6 / 1.3, 9);
+    expect(cb.numbers.r.reloadSeconds).toBeCloseTo(T() / 1.3, 9);
     const sb = (await simOfBuild(g, build(both)))!;
-    expect(sb.reloadSeconds).toBeCloseTo(3.6 / 1.3, 9);
+    expect(sb.reloadSeconds).toBeCloseTo(T() / 1.3, 9);
   }, 60_000);
 
   it("the secondary weapon: its own calibration, the build's sum", async () => {
@@ -309,9 +312,9 @@ describe.skipIf(!haveGameData)("Reload Efficiency of real items", () => {
     b.loadout.secondary.use = true;
     b.loadout.secondary.weaponId = FINALE;
     rapid(b);
-    // the main weapon has the calibration, the secondary one not: its reloads take 3.6 / 1.15
+    // the main weapon has the calibration, the secondary one not: its reloads take T() / 1.15
     const s = (await simOfBuild(g, b))!;
-    expect(s.reloadSeconds).toBeGreaterThan(3.6 / 1.3 - 1e-9);
-    expect(s.reloadSeconds).toBeLessThan(3.6 / 1.15 + 1e-9);
+    expect(s.reloadSeconds).toBeGreaterThan(T() / 1.3 - 1e-9);
+    expect(s.reloadSeconds).toBeLessThan(T() / 1.15 + 1e-9);
   }, 60_000);
 });

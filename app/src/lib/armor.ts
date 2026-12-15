@@ -35,7 +35,8 @@ import type { Scenario } from "./scenario";
 
 export { dedupeAlternatives };
 import { countHideFamilies, EMPTY_HIDES, HIDE_STAT_AFFIXES, type HideData, loadHides } from "./hides";
-import { type BucketValue, type ModSlot, bucketOf, formatDesc } from "./mods";
+import { type BucketValue, type ModSlot, bucketOf,
+  bucketOfBase, formatDesc } from "./mods";
 import type { GameText, GetTable } from "./weapons";
 
 type Row = Record<string, Value>;
@@ -217,7 +218,9 @@ export async function loadArmor(getTable: GetTable, ev: BuffEvaluator = new Buff
   const affixAttr = (affix: string, value: number) => {
     const a = affixes[affix];
     const attr = attrById.get(str(a?.attr_id)) ?? affix;
-    return { attr, bucket: bucketOf(attr), value, percentOfBase: num(a?.type) === 2 };
+    // affix type 2: percent of the base value (Magazine Capacity +10 %: Q1101), as the mod affixes
+    const percentOfBase = num(a?.type) === 2;
+    return { attr, bucket: percentOfBase ? bucketOfBase(attr) : bucketOf(attr), value, percentOfBase };
   };
 
   /** Text template and values of a buff level (fallback description). */
