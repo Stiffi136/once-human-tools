@@ -1,0 +1,63 @@
+{
+  "home": {
+    "ai": {
+      "repo": "Source code and reports on GitHub",
+      "text": "Most of the code, the documentation and the knowledge base texts were written with AI assistants, guided and tested by a human. Expect mistakes; reports are welcome.",
+      "title": "Made with AI"
+    },
+    "calc": {
+      "enemies": "Enemies",
+      "enemiesText": "The enemies of the game as the target: HP, body parts, immunity phases and the time to kill.",
+      "optimizer": "Build optimizer",
+      "optimizerText": "Finds the best mods and armor parts for your weapon, rated by the simulation.",
+      "replay": "Replay",
+      "replayText": "Plays the simulated fight in real time: damage numbers, buffs and an event log.",
+      "simulation": "Combat simulation",
+      "simulationText": "A fight shot by shot with the game's own effect logic: DPS over time and the damage by source.",
+      "text": "Put a build together (weapons, mods, armor, cradle, food, combat deviation) and see what it does in a fight.",
+      "title": "Damage calculator"
+    },
+    "data": {
+      "builtin": "Built-in data to start with",
+      "builtinText": "Until you read your own data, the site uses a built-in copy of the game data; the newer game version wins.",
+      "changes": "Changes of a game update",
+      "changesText": "Which values and game texts differ between two versions of the data.",
+      "folder": "Your own game folder",
+      "folderText": "Choose the folder of your installation: the app reads the game files in your browser. Nothing is uploaded.",
+      "tables": "Table browser",
+      "tablesText": "Look into the tables of the game, the source of every number of the tools.",
+      "text": "The tools work with the data of the game itself. This page reads it, shows it and keeps its versions.",
+      "title": "Game data",
+      "version": "Built-in game data: game version {{svn}} ({{date}}).",
+      "versionNoDate": "Built-in game data: game version {{svn}}."
+    },
+    "early": {
+      "checks": "Numbers that only the game can confirm",
+      "text": "The tools do not cover the whole game yet. Some effects are only shown as text or rest on assumptions, and some numbers were never checked in the game. Treat the results as a guide, not as the truth.",
+      "title": "Early version"
+    },
+    "eyebrow": "Unofficial fan project for Once Human",
+    "facts": "Runs in the browser on a desktop PC (Chrome, Edge, Firefox). No account; nothing is uploaded.",
+    "head": {
+      "description": "Unofficial fan tools for Once Human: a damage calculator with a combat simulation, a knowledge base and the game data, read from your own game installation.",
+      "title": "Once Human Tools – Calculator, Knowledge Base, Game Data"
+    },
+    "kb": {
+      "articles": "Articles",
+      "articlesText": "The mechanics explained. Their values and quotes come from the game data too, so they follow the game.",
+      "pages": "A page for everything",
+      "pagesText": "Every weapon, mod, armor part, set, buff, item and enemy, with its values and game texts.",
+      "search": "Search",
+      "searchText": "One search over all names and articles, and lists with filters for each kind.",
+      "text": "The reference for the game's items and mechanics, made in your browser from the game data.",
+      "title": "Knowledge base"
+    },
+    "lead": "A damage calculator with a combat simulation, a knowledge base and a browser for the game tables. The numbers come from the game files, not from lists made by hand: after a game update, read your game folder again and the tools are current.",
+    "notes": "Good to know",
+    "title": "Tools for Once Human, built on the real game data",
+    "toCalculator": "Open the calculator",
+    "toData": "Read your game data",
+    "toKb": "Open the knowledge base",
+    "tools": "Tools"
+  }
+}

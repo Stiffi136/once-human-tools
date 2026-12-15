@@ -1,0 +1,63 @@
+{
+  "home": {
+    "ai": {
+      "repo": "Quellcode und Meldungen auf GitHub",
+      "text": "Der größte Teil des Codes, der Dokumentation und der Texte der Wissensdatenbank wurde mit KI-Assistenten geschrieben, von einem Menschen angeleitet und getestet. Rechne mit Fehlern; Meldungen sind willkommen.",
+      "title": "Mit KI erstellt"
+    },
+    "calc": {
+      "enemies": "Gegner",
+      "enemiesText": "Die Gegner des Spiels als Ziel: LP, Körperteile, Immunitätsphasen und die Zeit bis zum Kill.",
+      "optimizer": "Build-Optimierer",
+      "optimizerText": "Findet die besten Mods und Rüstungsteile für deine Waffe, bewertet mit der Simulation.",
+      "replay": "Replay",
+      "replayText": "Spielt den simulierten Kampf in Echtzeit ab: Schadenszahlen, Buffs und ein Ereignisprotokoll.",
+      "simulation": "Kampfsimulation",
+      "simulationText": "Ein Kampf Schuss für Schuss mit der Effektlogik des Spiels: DPS im Zeitverlauf und der Schaden nach Quelle.",
+      "text": "Stelle einen Build zusammen (Waffen, Mods, Rüstung, Wiege, Essen, Kampfabweichung) und sieh, was er im Kampf leistet.",
+      "title": "Schadensrechner"
+    },
+    "data": {
+      "builtin": "Eingebaute Daten für den Start",
+      "builtinText": "Bis du deine eigenen Daten einliest, nutzt die Seite einen eingebauten Stand der Spieldaten; die neuere Spielversion gewinnt.",
+      "changes": "Änderungen eines Spiel-Updates",
+      "changesText": "Welche Werte und Spieltexte sich zwischen zwei Datenversionen unterscheiden.",
+      "folder": "Dein eigener Spielordner",
+      "folderText": "Wähle den Ordner deiner Installation: Die App liest die Spieldateien in deinem Browser. Nichts wird hochgeladen.",
+      "tables": "Tabellen-Browser",
+      "tablesText": "Sieh in die Tabellen des Spiels, die Quelle jeder Zahl der Tools.",
+      "text": "Die Tools arbeiten mit den Daten des Spiels selbst. Diese Seite liest sie ein, zeigt sie und verwaltet ihre Versionen.",
+      "title": "Spieldaten",
+      "version": "Eingebaute Spieldaten: Spielversion {{svn}} ({{date}}).",
+      "versionNoDate": "Eingebaute Spieldaten: Spielversion {{svn}}."
+    },
+    "early": {
+      "checks": "Zahlen, die nur das Spiel bestätigen kann (englisch)",
+      "text": "Die Tools decken noch nicht das ganze Spiel ab. Manche Effekte werden nur als Text gezeigt oder beruhen auf Annahmen, und manche Zahlen wurden nie im Spiel geprüft. Nimm die Ergebnisse als Orientierung, nicht als Wahrheit.",
+      "title": "Frühe Version"
+    },
+    "eyebrow": "Inoffizielles Fan-Projekt für Once Human",
+    "facts": "Läuft im Browser auf einem Desktop-PC (Chrome, Edge, Firefox). Kein Konto; nichts wird hochgeladen.",
+    "head": {
+      "description": "Inoffizielle Fan-Tools für Once Human: ein Schadensrechner mit Kampfsimulation, eine Wissensdatenbank und die Spieldaten, gelesen aus deiner eigenen Spielinstallation.",
+      "title": "Once Human Tools – Rechner, Wissensdatenbank, Spieldaten"
+    },
+    "kb": {
+      "articles": "Artikel",
+      "articlesText": "Die Mechaniken erklärt. Auch ihre Werte und Zitate stammen aus den Spieldaten und folgen so dem Spiel.",
+      "pages": "Eine Seite für alles",
+      "pagesText": "Jede Waffe, jeder Mod, jedes Rüstungsteil, Set, jeder Buff, Gegenstand und Gegner, mit den Werten und Spieltexten.",
+      "search": "Suche",
+      "searchText": "Eine Suche über alle Namen und Artikel, dazu Listen mit Filtern für jede Art.",
+      "text": "Das Nachschlagewerk zu den Gegenständen und Mechaniken des Spiels, in deinem Browser aus den Spieldaten erzeugt.",
+      "title": "Wissensdatenbank"
+    },
+    "lead": "Ein Schadensrechner mit Kampfsimulation, eine Wissensdatenbank und ein Browser für die Spieltabellen. Die Zahlen stammen aus den Spieldateien, nicht aus von Hand gepflegten Listen: Lies nach einem Spiel-Update deinen Spielordner erneut ein, und die Tools sind aktuell.",
+    "notes": "Gut zu wissen",
+    "title": "Tools für Once Human, aufgebaut auf den echten Spieldaten",
+    "toCalculator": "Zum Rechner",
+    "toData": "Spieldaten einlesen",
+    "toKb": "Wissensdatenbank öffnen",
+    "tools": "Werkzeuge"
+  }
+}

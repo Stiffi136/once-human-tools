@@ -7,9 +7,10 @@
  */
 import { docOfEntity, type KbDocKind } from "../../content/kb";
 import type { KbKind, KbRef } from "../../lib/kb/types";
+import { routes } from "../../site-routes";
 import { routePath } from "../../speak-config";
 
-export const kbHome = (lang: string): string => routePath(lang, "/kb/");
+export const kbHome = (lang: string): string => routes.kb(lang);
 
 export const kbListPath = (lang: string, kind: KbDocKind): string =>
   routePath(lang, `/kb/${kind}/`);

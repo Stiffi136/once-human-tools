@@ -53,7 +53,7 @@ import {
   switchDataVersion,
 } from "../../lib/run-extract";
 import { updateAction } from "../../lib/versions";
-import { routePath } from "../../speak-config";
+import { routes } from "../../site-routes";
 import { EmptyState } from "../common/empty-state";
 import { Section } from "../common/section";
 import { Alert, Button, Progress, Skeleton, buttonVariants } from "../ui";
@@ -100,7 +100,7 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
     const fd = useFormatDate();
     const fn = useFormatNumber();
     const locale = useSpeakLocale();
-    const calcPath = routePath(locale.lang, "/");
+    const calcPath = routes.calculator(locale.lang);
 
     const status = useSignal<Status>({ kind: "loading" });
     const progress = useSignal<ExtractProgress | null>(null);

@@ -5,7 +5,7 @@ import { LuAlertTriangle } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatDate, useSpeakLocale } from "qwik-speak";
 import type { SourceNotice } from "../../lib/source-choice";
 import type { NoticeKind } from "../../lib/versions";
-import { routePath } from "../../speak-config";
+import { routes } from "../../site-routes";
 import { buttonVariants } from "../ui";
 
 /**
@@ -37,7 +37,7 @@ export const DataNotice = component$<{
   const t = inlineTranslate();
   const fd = useFormatDate();
   const locale = useSpeakLocale();
-  const dataPath = routePath(locale.lang, "/data/");
+  const dataPath = routes.data(locale.lang);
 
   const svn = notice?.svn ?? "?";
   const otherSvn = notice?.otherSvn ?? "?";

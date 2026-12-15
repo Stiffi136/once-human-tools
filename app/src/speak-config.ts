@@ -9,6 +9,7 @@ export const config: SpeakConfig = {
   // translations available in the whole app
   assets: [
     "app",
+    "home",
     "calc",
     "data",
     "tables",
@@ -38,6 +39,7 @@ export const gameLang = (lang: string): string => (lang === "de" ? "de" : "en");
 /**
  * Path of an app route in a language, with the base path: ("de", "/data/") -> "/base/de/data/".
  * (qwik-speak's localizePath does not add the base path to plain routes.)
+ * The pages of the site have helpers in site-routes.ts (`routes.calculator(lang)`): use them.
  */
 export const routePath = (lang: string, route: string): string =>
   `${basePath}${lang === config.defaultLocale.lang ? "" : `/${lang}`}${route}`;

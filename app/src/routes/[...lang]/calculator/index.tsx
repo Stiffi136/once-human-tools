@@ -4,14 +4,14 @@ import type {
   StaticGenerateHandler,
 } from "@builder.io/qwik-city";
 import { inlineTranslate } from "qwik-speak";
-import { config } from "../../speak-config";
-import { Calculator } from "../../components/calculator/calculator";
+import { config } from "../../../speak-config";
+import { Calculator } from "../../../components/calculator/calculator";
 
 export default component$(() => {
   return <Calculator />;
 });
 
-/** One static page per language: "/" (English) and "/de/". */
+/** One static page per language: "/calculator/" (English) and "/de/calculator/". */
 export const onStaticGenerate: StaticGenerateHandler = () => {
   return {
     params: config.supportedLocales.map((locale) => ({

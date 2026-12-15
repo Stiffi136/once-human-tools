@@ -1,6 +1,14 @@
 {
   "app": {
     "footer": "Fan project. Not affiliated with Starry Studio or NetEase.",
+    "footerAi": "Most of the code and the texts were written with AI assistants, guided and tested by a human. Expect mistakes.",
+    "footerAiTitle": "Made with AI.",
+    "footerChecks": "Numbers still to check in the game",
+    "footerEarly": "The tools do not cover the whole game yet; some effects are text only or rest on assumptions, and not all numbers were checked in the game.",
+    "footerEarlyTitle": "Early version.",
+    "footerLicense": "MIT license",
+    "footerLinks": "About this project",
+    "footerRepo": "Source code on GitHub",
     "head": {
       "description": "Reads Once Human game data from your own installation.",
       "title": "Once Human – Game Data"

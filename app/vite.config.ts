@@ -23,7 +23,8 @@ function basePath(): string {
 
 /**
  * The data snapshot as static files under <base>snapshot/ (client build and dev server). The app
- * learns from __OH_SNAPSHOT__ whether the build has one ("" : no request for the manifest).
+ * learns from __OH_SNAPSHOT__ whether the build has one ("" : no request for the manifest), and from
+ * __OH_SNAPSHOT_GAME__ its game version and date (the landing page shows them without a request).
  */
 function dataSnapshot(): Plugin {
   const dir = path.resolve(process.env.SNAPSHOT_DIR ?? path.join(__dirname, "../snapshot"));
@@ -32,7 +33,12 @@ function dataSnapshot(): Plugin {
   let ssr = false;
   return {
     name: "oh-data-snapshot",
-    config: () => ({ define: { __OH_SNAPSHOT__: JSON.stringify(snap?.id ?? "") } }),
+    config: () => ({
+      define: {
+        __OH_SNAPSHOT__: JSON.stringify(snap?.id ?? ""),
+        __OH_SNAPSHOT_GAME__: JSON.stringify(snap?.svn !== undefined ? { svn: snap.svn, createdAt: snap.createdAt ?? "" } : null),
+      },
+    }),
     configResolved(c) {
       outDir = path.resolve(c.root, c.build.outDir);
       ssr = !!c.build.ssr;

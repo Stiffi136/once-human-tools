@@ -7,16 +7,25 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 
-/** The files of the data snapshot in `dir` (manifest first), or null without a usable one. */
-export function snapshotFiles(
-  dir: string,
-): { id: string; schema: unknown; files: string[] } | null {
+/**
+ * The files of the data snapshot in `dir` (manifest first), or null without a usable one; with the
+ * game version (`svn`) and the date of the snapshot, when the manifest has them.
+ */
+export function snapshotFiles(dir: string): {
+  id: string;
+  schema: unknown;
+  files: string[];
+  svn?: number;
+  createdAt?: string;
+} | null {
   const manifest = path.join(dir, "manifest.json");
   if (!fs.existsSync(manifest)) return null;
   let m: {
     format?: string;
     id?: string;
     schema?: unknown;
+    createdAt?: unknown;
+    game?: { svn?: unknown };
     index?: { file: string };
     sources?: { file: string };
     packs?: { file: string }[];
@@ -72,5 +81,12 @@ export function snapshotFiles(
     );
     return null;
   }
-  return { id: m.id, schema: m.schema, files };
+  const svn = m.game?.svn;
+  return {
+    id: m.id,
+    schema: m.schema,
+    files,
+    ...(typeof svn === "number" ? { svn } : {}),
+    ...(typeof m.createdAt === "string" ? { createdAt: m.createdAt } : {}),
+  };
 }

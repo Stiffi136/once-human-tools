@@ -4,7 +4,7 @@ import { cn } from "@qwik-ui/utils";
 import { LuDatabase } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatDate, useSpeakLocale } from "qwik-speak";
 import type { KbSourceInfo } from "../../lib/kb/source";
-import { routePath } from "../../speak-config";
+import { routes } from "../../site-routes";
 import { buttonVariants } from "../ui";
 import { KB_SOURCE } from "./kb-client";
 
@@ -88,7 +88,7 @@ export const KbDataBanner = component$(() => {
   const t = inlineTranslate();
   const fd = useFormatDate();
   const locale = useSpeakLocale();
-  const dataPath = routePath(locale.lang, "/data/");
+  const dataPath = routes.data(locale.lang);
   const info = useSignal<KbSourceInfo | null | undefined>(undefined);
 
   // eslint-disable-next-line qwik/no-use-visible-task -- IndexedDB: browser only
