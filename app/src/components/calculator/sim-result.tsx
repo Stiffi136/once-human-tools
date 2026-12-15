@@ -206,7 +206,23 @@ export const SimResult = component$<SimResultProps>((props) => {
   const reloadTime = sim
     ? fn(sim.reloadSeconds ?? 0, { maximumFractionDigits: 2 })
     : "";
-  const secs = sim ? n0(sim.settings.duration) : "";
+  const secs = sim
+    ? sim.kill?.ends
+      ? n1(sim.settings.duration)
+      : n0(sim.settings.duration)
+    : "";
+  // the enemy of the target (lib/enemies.ts): time to kill, HP left, the phases
+  const kill = sim?.kill ?? null;
+  const killAt = kill && kill.at !== null ? n1(kill.at) : "";
+  const killHp = kill ? n0(kill.hp) : "";
+  const killLeft = kill ? `${n1(kill.left * 100)} %` : "";
+  const killLimit = sim ? n0(sim.settings.duration) : "";
+  const killImmune = kill ? n1(kill.immune) : "";
+  const killLost = kill ? n0(kill.lost) : "";
+  const killPhases = kill ? kill.phases.length : 0;
+  const killB = o?.kill?.at ?? null;
+  const killBText = killB !== null ? n1(killB) : "";
+  const killed = kill ? kill.killed : 0;
   const missingList = sim ? notes(sim.missing) : "";
 
   // ---- chart
@@ -407,6 +423,64 @@ export const SimResult = component$<SimResultProps>((props) => {
             )}
           </div>
         </div>
+
+        {/* the enemy: time to kill */}
+        {sim && kill && (
+          <div
+            class="bg-background rounded-md border px-3 py-2"
+            data-testid="sim-kill"
+          >
+            <div class="text-muted-foreground flex items-center gap-1.5 text-xs">
+              {t("calc.sim.killTime@@Time to kill")}
+              <Hint
+                text={t(
+                  "calc.sim.killHint@@The enemy of the target section has the HP of the game data: the fight takes its HP hit by hit (its immunity phases take none) until the kill. With “The fight ends with the kill” the DPS is the damage up to the kill per second.",
+                )}
+              />
+            </div>
+            <div class="flex items-baseline gap-3">
+              <div class="text-[1.7rem] leading-9 font-semibold tracking-tight tabular-nums">
+                {kill.at !== null
+                  ? `${killAt} s`
+                  : t("calc.sim.notKilled@@not killed")}
+              </div>
+              {o?.kill && (
+                <span
+                  class={cn(
+                    "text-xs tabular-nums",
+                    killB === kill.at
+                      ? "text-muted-foreground"
+                      : kill.at !== null && (killB === null || kill.at < killB)
+                        ? "text-emerald-400"
+                        : "text-red-400",
+                  )}
+                >
+                  {killB !== null
+                    ? t("calc.sim.killB@@B: {{killBText}} s", {
+                        killBText: killBText,
+                      })
+                    : t("calc.sim.killBNone@@B: not killed")}
+                </span>
+              )}
+            </div>
+            <div class="text-muted-foreground text-[11px] tabular-nums">
+              {kill.at !== null
+                ? t("calc.sim.killHp@@HP {{killHp}}", { killHp: killHp })
+                : t(
+                    "calc.sim.killLeft@@HP {{killHp}}: {{killLeft}} left after {{killLimit}} s (raise the duration or let the fight end with the kill)",
+                    {
+                      killHp: killHp,
+                      killLeft: killLeft,
+                      killLimit: killLimit,
+                    },
+                  )}
+              {killPhases > 0 &&
+                ` · ${t("calc.sim.killPhases@@{{killImmune}} s in immunity phases, {{killLost}} damage without effect", { killImmune: killImmune, killLost: killLost })}`}
+              {runs > 1 &&
+                ` · ${t("calc.sim.killRuns@@killed in {{killed}} of {{runs}} runs", { killed: killed, runs: runs })}`}
+            </div>
+          </div>
+        )}
 
         {/* chart: DPS per second */}
         {sim && (

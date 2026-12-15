@@ -164,6 +164,8 @@ import {
 } from "../../lib/scenario";
 import { ResultPanel } from "./result-panel";
 import { TargetPanel } from "./target-panel";
+import { enemyContext, type EnemyContext } from "./enemy-view";
+import { loadEnemies } from "../../lib/enemy-target";
 import { ScenarioPanel } from "./scenario-panel";
 import { STATUS_OF_KEYWORD } from "../../lib/target";
 import type { BuildEvalSim, SimView } from "./sim-calc";
@@ -348,6 +350,8 @@ export const Calculator = component$(() => {
   const calibCtx = useSignal<NoSerialize<CalibContext>>();
   const calibStatus = useSignal<"loading" | "ready" | "error">("loading");
   const foodCtx = useSignal<NoSerialize<FoodContext>>();
+  // the enemies of the game data (lib/enemies.ts): optional, the target works without them
+  const enemyCtx = useSignal<NoSerialize<EnemyContext>>();
   const foodStatus = useSignal<"loading" | "ready" | "error">("loading");
   const foodResult = useSignal<FoodResult>(emptyFoodResult());
   const kwCtx = useSignal<NoSerialize<KeywordContext>>();
@@ -561,6 +565,11 @@ export const Calculator = component$(() => {
           void markUnreadable("food");
         }
       })();
+      void loadEnemies(getTable)
+        .then((d) => {
+          if (d) enemyCtx.value = noSerialize(enemyContext(d, tr));
+        })
+        .catch(() => {});
       void (async () => {
         try {
           const [data, keywords] = await Promise.all([
@@ -1880,6 +1889,7 @@ export const Calculator = component$(() => {
             target={build.target}
             summary={targetSummary}
             keywordStatus={keywordStatusText}
+            enemies={enemyCtx}
           />
 
           {/* the combat scenario: shared by the result, the simulation and the optimizer */}

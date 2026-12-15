@@ -1,4 +1,4 @@
-import { $, component$ } from "@builder.io/qwik";
+import { $, component$, type NoSerialize, type Signal } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
 import { LuRotateCcw } from "@qwikest/icons/lucide";
 import { inlineTranslate } from "qwik-speak";
@@ -23,6 +23,8 @@ import { Section } from "../common/section";
 import { Button } from "../ui";
 import { fieldClass } from "./effect-controls";
 import { targetLabeler } from "./target-labels";
+import { EnemySection } from "./enemy-panel";
+import type { EnemyContext } from "./enemy-view";
 
 export interface TargetPanelProps {
   /** The target of the build (a store: the inputs change it). */
@@ -31,6 +33,8 @@ export interface TargetPanelProps {
   summary: string;
   /** Share of time with the status of the weapon's keyword, as text ("" without one). */
   keywordStatus: string;
+  /** The enemies of the game data (undefined while they load or when the data has none). */
+  enemies: Signal<NoSerialize<EnemyContext> | undefined>;
 }
 
 /** One percent input of the target. */
@@ -89,6 +93,8 @@ export const TargetPanel = component$<TargetPanelProps>((props) => {
   const statusName = names.status;
   const label: Record<TargetNumber, string> = {
     damageReduction: t("calc.target.damageReduction@@DMG reduction"),
+    vulnerability: t("calc.target.vulnerability@@Vulnerability (own)"),
+    weakPartRate: t("calc.target.weakPartRate@@Weakspot part"),
     physicsResist: t("calc.target.physicsResist@@Physical resistance"),
     blazeResist: t("calc.target.blazeResist@@Blaze resistance"),
     frostResist: t("calc.target.frostResist@@Frost resistance"),
@@ -118,15 +124,25 @@ export const TargetPanel = component$<TargetPanelProps>((props) => {
     partRate: t(
       "calc.target.partRateHint@@Damage factor of the body part you hit (100 % = normal). Counts for bullets, Shrapnel and Bounce.",
     ),
+    weakPartRate: t(
+      "calc.target.weakPartRateHint@@Damage factor of the part that your weakspot hits hit (an enemy's weak part); empty: the same as “Body part”.",
+    ),
+    vulnerability: t(
+      "calc.target.vulnerabilityHint@@The target's own Vulnerability (hurt_deepen_rate of an enemy's buff): added to your Vulnerability.",
+    ),
   };
 
   const isPreset = (p: TargetPreset) =>
+    !tg.enemy &&
     tg.enemyClass === PRESET_CLASS[p] &&
     (p !== "dummy" || tg.species === "any");
 
   const applyPreset = $((p: TargetPreset) => {
     tg.enemyClass = PRESET_CLASS[p];
     for (const k of TARGET_NUMBERS) tg[k] = DEFAULT_TARGET[k];
+    // a preset replaces an enemy of the game data
+    tg.enemy = null;
+    tg.immune = [];
     if (p === "dummy") {
       tg.species = "any";
       tg.statuses = [];
@@ -134,6 +150,17 @@ export const TargetPanel = component$<TargetPanelProps>((props) => {
   });
 
   const selectClass = cn(fieldClass, "text-foreground h-8 w-full");
+  const immuneName: Record<string, string> = {
+    all: t("calc.target.immuneAll@@all damage"),
+    weapon: t("calc.target.immuneWeapon@@weapon damage"),
+    status: t("calc.target.immuneStatus@@status damage"),
+    physics: t("calc.target.immunePhysics@@physical damage"),
+    blaze: t("calc.target.immuneBlaze@@Blaze damage"),
+    frost: t("calc.target.immuneFrost@@Frost damage"),
+    shock: t("calc.target.immuneShock@@Shock damage"),
+    blast: t("calc.target.immuneBlast@@Blast damage"),
+  };
+  const immuneList = tg.immune.map((x) => immuneName[x]).join(", ");
 
   return (
     <Section
@@ -192,6 +219,26 @@ export const TargetPanel = component$<TargetPanelProps>((props) => {
           )}
         </p>
       </div>
+
+      {/* an enemy of the game data */}
+      <fieldset class="flex flex-col gap-2">
+        <legend class="flex items-center gap-1.5 pb-2 text-xs font-semibold tracking-wide uppercase">
+          {t("calc.enemy.heading@@Enemy of the game data")}
+          <Hint
+            text={t(
+              "calc.enemy.hint@@An enemy sets the class, species, DMG reduction, resistances and body parts of its game data (you can change them below), its HP and its immunity phases. The result shows the time to kill. Without an enemy the target is the training dummy of older versions.",
+            )}
+          />
+        </legend>
+        <EnemySection target={tg} enemies={props.enemies} />
+        {tg.immune.length > 0 && (
+          <p class="text-muted-foreground text-[11px]" data-target-immune>
+            {t("calc.target.immune@@Immune to: {{list}}", {
+              list: immuneList,
+            })}
+          </p>
+        )}
+      </fieldset>
 
       {/* class and species */}
       <div class="grid grid-cols-2 gap-x-3 gap-y-2.5">
