@@ -59,6 +59,7 @@ import {
 } from "./sim-tree";
 import { ANY_TARGET, countsAgainst, DUMMY_TARGET, STATUS_OF_KEYWORD, TARGET_STATUSES, type TargetKind, type TargetStatus } from "./target";
 import { targetWith, type TargetDelta } from "./deviations";
+import { LogSink, type LogBuffState, type SimLog } from "./sim-log";
 
 export type SimMode = "expected" | "random";
 
@@ -618,6 +619,8 @@ interface RunOut {
   killTime: Map<number, number>;
   /** Burst: seconds to the end of the first magazine (its last shot and the interval after it). */
   burstSeconds: number;
+  /** The event log of the run (only on request: simulateLog). */
+  log?: SimLog;
 }
 
 /** Value of a change as a fraction of its bucket (as AttrEffect.value: percent units / 100). */
@@ -790,7 +793,13 @@ interface Phase {
 
 const keyOf = (r: SimRoot) => buffKey(r.buffId, r.level);
 
-function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan | null): RunOut {
+function runOnce(
+  input: SimInput,
+  s: SimSettings,
+  seed: number,
+  plan: SwapPlan | null,
+  log: LogSink | null = null,
+): RunOut {
   const duration = Math.max(1, s.duration);
   const bins = Math.ceil(duration);
   const timeline = Array.from({ length: bins }, emptySplit);
@@ -900,11 +909,15 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
   const fixed = new Set(input.base.target?.statuses ?? []);
   let kwVersion = 0;
 
-  /** Damage of a source; `arm`: the weapon it belongs to (null: the combat deviation). */
-  const deal = (source: keyof SourceSplit, dmg: number, arm: Arm | null) => {
+  /**
+   * Damage of a source; `arm`: the weapon it belongs to (null: the combat deviation). `crit`, `weak`
+   * and `parts` (equal parts of the damage: pellets) only describe the hit for the log of the replay.
+   */
+  const deal = (source: keyof SourceSplit, dmg: number, arm: Arm | null, crit = false, weak = false, parts = 1) => {
     if (!(dmg > 0) || now >= duration) return;
     if (now < 0) {
       out.preFight += dmg;
+      log?.hit(now, source, arm?.key ?? null, dmg, crit, weak, parts, false);
       return;
     }
     // burst: only the damage up to the end of the first magazine, not the secondary weapon's
@@ -917,6 +930,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     timeline[Math.min(bins - 1, Math.floor(now))][source] += dmg;
     out.total += dmg;
     if (arm) out.byWeapon[arm.key] += dmg;
+    log?.hit(now, source, arm?.key ?? null, dmg, crit, weak, parts, true);
   };
 
   const handArm = () => held ?? main;
@@ -1117,11 +1131,12 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
         Object.assign(ph, { hits, count, parts, uncapped: Math.max(1, Math.floor(raw)), cap: cap ?? 0, at: now });
       }
       const baseHits = Math.min(hits, baseCount);
+      log?.proc(now, arm.key, hits, count, parts);
       for (let i = 0; i < hits; i++) {
         const crit = k.hit.critRate > 0 && streams.chance("kwcrit", k.hit.critRate);
         const weak = kwp.kind === "hit" && streams.chance("kwweak", weakNow);
         const dmg = s.mode === "random" ? keywordHit(k.hit, crit, weak) : k.perTick;
-        deal(i < baseHits ? "keyword" : "extra", dmg, arm);
+        deal(i < baseHits ? "keyword" : "extra", dmg, arm, crit, weak);
         rt.emit({
           kind: "attack",
           attacker: "self",
@@ -1136,6 +1151,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       }
       if (hits > baseHits) out.extraHits += hits - baseHits;
     } else if (kwp.kind === "dot") {
+      log?.proc(now, arm.key, count, count, 1);
       // stacks / traps with their own duration; at the limit the oldest one is replaced
       for (let i = 0; i < count; i++) {
         arm.kwStacks = arm.kwStacks.filter((t) => t > now);
@@ -1147,6 +1163,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
         timers.add(arm.kwTickNext, () => dotTick(arm));
       }
     } else {
+      log?.proc(now, arm.key, count, count, 1);
       if (kwp.id === "fastGunner") {
         for (let i = 0; i < count; i++) {
           arm.kwStacks = arm.kwStacks.filter((t) => t > now);
@@ -1275,7 +1292,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       if (r) {
         out.deviationHits++;
         const crit = s.mode === "random" && r.hit.critRate > 0 && streams.chance("devcrit", r.hit.critRate);
-        deal("deviation", s.mode === "random" ? keywordHit(r.hit, crit, false) : r.average, null);
+        deal("deviation", s.mode === "random" ? keywordHit(r.hit, crit, false) : r.average, null, crit);
       }
       if (now + dev.interval < duration) timers.add(now + dev.interval, devHit);
     };
@@ -1352,7 +1369,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
           const weak = streams.chance("skillweak", weakNow);
           const crit = r.hit.critRate > 0 && streams.chance("skillcrit", r.hit.critRate);
           const dmg = s.mode === "random" ? keywordHit(r.hit, crit, weak) : r.average;
-          deal("skill", dmg, null);
+          deal("skill", dmg, null, crit, weak);
           rt.emit({
             kind: "attack",
             attacker: "self",
@@ -1404,6 +1421,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       const seconds = values(arm).weapon.reloadSeconds;
       const done = now + seconds;
       nextShot = done;
+      log?.reload(now, arm.key, done);
       timers.add(done, () => {
         if (arm.reload !== token) return; // a switch cancelled the reload
         arm.reload = 0;
@@ -1537,6 +1555,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     rt.emit({ kind: "property", name: "cur_clip_left" });
     rt.emit({ kind: "shoot" });
     const hit = streams.chance("hit", s.hitRate);
+    log?.shot(now, arm.key, arm.clip, arm.magazine, hit);
     if (hit) {
       out.hits++;
       const cur = values(arm).weapon; // the shot events may have changed values
@@ -1555,7 +1574,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
         crit = streams.chance("crit", critRate);
         dmg = cur.averageShot;
       }
-      deal("weapon", dmg, arm);
+      deal("weapon", dmg, arm, crit, weak, pellets);
       rt.emit({
         kind: "attack",
         attacker: "self",
@@ -1646,6 +1665,87 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     else startReload(arm, 0);
   };
 
+  // ---- the log of the replay (only on request): the state after each step of the fight
+  let fightStart = 0;
+  const rootIds = log ? new Set([...input.roots, ...arms.flatMap((a) => a.roots)].map((r) => r.buffId)) : null;
+  const logStep = (sink: LogSink) => {
+    const buffs: LogBuffState[] = [];
+    for (const unit of ["self", "enemy"] as const) {
+      // one entry per buff (copies of it: the stacks add up, the longest duration)
+      const byId = new Map<number, LogBuffState>();
+      for (const b of rt.buffsOf(unit)) {
+        // not the keyword buffs (the keyword entries below show them) and not the buffs that only
+        // carry the effects of an item (permanent, no stacks)
+        if (b.def.keyword || b.def.keywordSub) continue;
+        if (rootIds!.has(b.def.id) && b.expires === Infinity && b.def.maxStack <= 1) continue;
+        const e = byId.get(b.def.id);
+        if (e) {
+          e.stacks += b.stacks;
+          e.until = Math.max(e.until, b.expires);
+        } else
+          byId.set(b.def.id, {
+            key: `b:${unit}:${b.def.id}`,
+            unit,
+            kind: "buff",
+            id: b.def.id,
+            stacks: b.stacks,
+            until: b.expires,
+          });
+      }
+      buffs.push(...byId.values());
+    }
+    // the keywords of the weapons: stacks and traps, the mark, Fortress Warfare
+    const shown = new Set<TargetStatus>();
+    for (const a of arms) {
+      const p = a.kwp;
+      if (!p) continue;
+      let stacks = 0;
+      let until = -Infinity;
+      if (p.kind === "dot" || p.id === "fastGunner") {
+        for (const x of a.kwStacks)
+          if (x > now) {
+            stacks++;
+            until = Math.max(until, x);
+          }
+      } else if (p.kind === "buff" && a.kwBuffUntil > now) {
+        stacks = 1;
+        until = a.kwBuffUntil;
+      }
+      if (!stacks) continue;
+      const unit = p.id === "fastGunner" || p.id === "fortress" ? "self" : "enemy";
+      buffs.push({ key: `kw:${a.key}`, unit, kind: "keyword", arm: a.key, keyword: p.id, stacks, until });
+      if (a.kwStatus) shown.add(a.kwStatus);
+    }
+    // the other statuses of the target (Power Surge, a status of the target section or of a tree)
+    for (const st of TARGET_STATUSES) {
+      if (shown.has(st)) continue;
+      const until = statusUntil.get(st) ?? -Infinity;
+      if (fixed.has(st)) buffs.push({ key: `st:${st}`, unit: "enemy", kind: "status", status: st, stacks: 1, until: Infinity });
+      else if (kwStatuses.includes(st) && statusOn(st))
+        buffs.push({ key: `st:${st}`, unit: "enemy", kind: "status", status: st, stacks: 1, until: until > now ? until : Infinity });
+    }
+    skills.forEach((sk, i) => {
+      if (sk.window && skillUntil[i] > now)
+        buffs.push({ key: `skill:${i}`, unit: "self", kind: "skill", skill: i, stacks: 1, until: skillUntil[i] });
+    });
+    const a = held;
+    sink.step(now, {
+      hand: a ? a.key : "switch",
+      clip: a ? a.clip : 0,
+      mag: a && !a.melee ? a.magazine : 0,
+      reloading: !!a && a.reload !== 0,
+      buffs,
+      version: `${rt.version}/${skillVersion}`,
+      // what the effects of the trees and the skill buffs add to the buckets of the damage model
+      bonuses: () => {
+        const d: Record<string, number> = { ...bucketDeltas(rt, input.program.attrInit, true, target) };
+        const sk = skillState().buckets;
+        for (const b in sk) d[b] = (d[b] ?? 0) + (sk[b as ModelBucket] ?? 0);
+        return d;
+      },
+    });
+  };
+
   // ---- start
   for (const a of arms) {
     if (a.melee) continue;
@@ -1683,6 +1783,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
       const lastHit = -sw;
       const start = lastHit - t;
       now = start;
+      fightStart = start;
       for (const r of commonRoots) {
         const def = rt.def(r.buffId, r.level);
         if (def) rt.addBuff(def, "self", "self", 1, def.life);
@@ -1722,6 +1823,7 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     }
   }
 
+  if (log) logStep(log);
   for (let guard = 0; guard < 2_000_000; guard++) {
     const tTimer = timers.peek();
     // the tail of a burst: no new shots (nor switches); it ends with the damage over time of the main weapon
@@ -1734,10 +1836,30 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
     now = t;
     if (tTimer <= tShot) timers.pop()!.fn();
     else act();
+    if (log) logStep(log);
   }
   now = duration;
   if (segment) (segment as SimSegment).to = duration;
   for (const m of rt.missing) out.missing.add(m);
+  if (log)
+    out.log = log.finish({
+      start: fightStart,
+      end: burst ? Math.min(duration, out.burstSeconds) : duration,
+      swaps: out.swaps,
+      casts: out.casts,
+      kills: out.kills,
+      summary: {
+        total: out.total,
+        split: out.split,
+        byWeapon: out.byWeapon,
+        preFight: out.preFight,
+        shots: out.shots,
+        hits: out.hits,
+        reloads: out.reloads,
+        procs: out.procs,
+        extraHits: out.extraHits,
+      },
+    });
   return out;
 }
 
@@ -1931,6 +2053,34 @@ export function simulate(input: SimInput, settings: SimSettings): SimResult {
  */
 export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps<SimResult> {
   const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const { s, inp } = prepare(input, settings);
+  return yield* preparedSteps(input, s, inp, t0);
+}
+
+/**
+ * One run of the fight with its event log, for the replay (see sim-log.ts). The plan of the weapon
+ * switches and the timings of the deviation skills are those of a result (`of`); nothing is searched.
+ * Expected mode: the run of the result (the same numbers). Random mode: its first run.
+ */
+export function simulateLog(
+  input: SimInput,
+  settings: SimSettings,
+  of: Pick<SimResult, "plan" | "skillPlan">,
+  limit?: number,
+): SimLog {
+  const { s, inp } = prepare(input, settings);
+  if (inp.skills?.length)
+    inp.skills = inp.skills.map((x, i) => ({
+      ...x,
+      timing: of.skillPlan?.timings[i] ?? (x.timing === "auto" ? "ready" : x.timing),
+    }));
+  const l = inp.loadout;
+  const plan = l ? (of.plan?.plan ?? (l.plan.mode === "manual" ? cleanPlan(l.plan.plan) : MAIN_ONLY)) : null;
+  return runOnce(inp, s, s.seed, plan, new LogSink(s.mode, limit)).log!;
+}
+
+/** The settings within their limits, and the input with the weakspot rate of the settings (a cold burst: one weapon). */
+function prepare(input: SimInput, settings: SimSettings): { s: SimSettings; inp: SimInput } {
   const s: SimSettings = {
     ...settings,
     duration: Math.min(600, Math.max(1, settings.duration)),
@@ -1958,6 +2108,11 @@ export function* simulateSteps(input: SimInput, settings: SimSettings): SimSteps
       : {}),
     ...(cold ? { skills: undefined } : {}),
   };
+  return { s, inp };
+}
+
+/** simulateSteps after `prepare`. */
+function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: number): SimSteps<SimResult> {
   let plan: SwapPlan | null = null;
   let planResult: SimPlanResult | null = null;
   // the deviation skills: try the timings of the "auto" ones (expected values, one run each) with the

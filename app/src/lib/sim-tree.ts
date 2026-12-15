@@ -1067,6 +1067,11 @@ export class TreeRuntime {
     return this.units[unit].map((b) => ({ id: b.def.id, stacks: b.stacks }));
   }
 
+  /** The buffs on a unit as they are now (the log of the replay reads them; see sim-log.ts). */
+  buffsOf(unit: Unit): readonly BuffInst[] {
+    return this.units[unit];
+  }
+
   removeBuff(inst: BuffInst): void {
     if (!inst.alive) return;
     inst.alive = false;
