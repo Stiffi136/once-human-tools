@@ -2267,7 +2267,7 @@ one buff for all mods of its suffix).
 | player HP scaling ("the lower your HP") | 9 (6 / 1 / 0 / 2 / 0 …) | scenario: player HP |
 | HP change event | 3 (Against All Odds, Savior Set, MPS5 - Primal Rage) | stays an assumption |
 | target HP | 4 (MPS5 - Primal Rage, keyword trees: Break Bounce in the Bounce tree); `NodeBuffIfTask` with `NodeCompareFloat` of hp / max_hp: 10 effects (320000301, Overclock: Power Surge, in the Power Surge tree of 8 traits, 2 calibrations and the Yellow Painted Mask) | stays an assumption, start uptime = the share of the HP range ("below 30 %": 30 %; see "Checks of other buffs") |
-| airborne (states, jump, `on_air_dist_trigger`, `check_avatar_is_ground`) | 46 (4 / 1 / 0 / 26 / 4 / 3 / 8 / 0 / 0) | scenario: time in the air |
+| airborne (states, jump, `on_air_dist_trigger`, `check_avatar_is_ground`) | 46 (4 / 1 / 0 / 26 / 4 / 3 / 8 / 0 / 0) | scenario: time in the air; metres in the air (Gravity Tide Set) and stacks of the time in the air (cradle Tactical Leap): see "Combat and metres in the air" |
 | height (Downstar) | 4 mod buffs (582100000–582103000) | scenario: height |
 | from behind (Mirror) | 4 mod buffs | scenario: hits from behind |
 | weapon switch (state 45) | 18 | simulation |
@@ -2277,7 +2277,7 @@ one buff for all mods of its suffix).
 | kill | 13 | assumption (melee kill switch: simulation) |
 | shield of the player (`field_value_checker`, sum_field, field, temp_field) | 23 (8 / 2 / 0 / 2 / 4 / 1 / 5 / 0 / 1): Crescent and Crescent Deviant Energy sub-attributes, Ardent Shield, Enduring Shield, Rejuvenating, Savior Set, Shield Protection, Advantage Barrier, Deviant Energy Defense, Starry Bubble Tea, Shield Charge … (damage effects: only Crescent; the others are defensive) | scenario: shield |
 | shield of the target | 1 (Shield Breaker) | stays an assumption |
-| combat state (`fight_status_checker`) | 20 (mostly hides) | assumption (could be "always in combat") |
+| combat state (`fight_status_checker`) | 20: 19 "out of combat" (2 mods, Scout Set, 14 hides, 1 cradle override, 1 food; 6 effects in the damage model: Scout Set (3), Starfall Fox Skin ×2, 3 more hide masks), 1 "in combat" (a hide) | simulated: combat from the first hit, out after 6 s without one; static values: in combat always, out of combat never (see "Combat and metres in the air") |
 | stamina: a state (threshold in points or %, levels per stamina lost, a share of the stamina) | 16 (1 / 1 / 0 / 13 / 0 / 0 / 0 / 1 / 0): Power of Striving, Falcon Set, 12 hides, the hide set Impacter, Wrench | scenario: stamina (see "Stamina"); Impacter and Wrench: text only |
 | stamina: an event (sprinting, rolling / vaulting, a sidestep, a dash) | 14 (0 / 1 / 1 / 6 / 2 / 1 / 2 / 1 / 0) | assumption (see "Stamina") |
 | sanity, temperature, food / water, carry weight | 12, 17, 11, 6 | assumption |
@@ -2497,6 +2497,70 @@ of the result, the code before and after this change):
 The numbers differ from the table "Assumptions before and after" above (1,610 → 739): that one was
 counted at the version of the combat scenario; the effects of later changes (weapon trait buffs,
 armor bonuses that ran twice) and the hides (not in that table) change the base.
+
+### Combat and metres in the air
+
+**Combat** (`fight_status_checker`, `state` 1 in combat, 2 out of combat; `util_const`
+FIGHT_STATUS_IN_FIGHT / FIGHT_STATUS_OUT_OF_FIGHT). The game (`CompBattleInfoServer`): every hit
+(`update_attack_info`, attacker and victim) calls `on_enter_fight_status` and restarts
+`start_exit_fight_status`, which ends combat after `out_of_fight_time` seconds without one
+(`char_property_data` init 6, polled every 0.5 s); for a player also the aggro of an enemy and a
+skill of the deviation. So "out of combat" holds until the first hit and again 6 s after the last
+one. The simulation follows it: the interpreter supports `fight_status_checker`
+(`RuntimeHost.inFight`, event "fight" on each change), every damage of the fight (also the
+preparation before t = 0: the melee weapon's heavy attacks and kills, opening shots of the secondary
+weapon, the deviation's hits) is a hit. The first shot is computed before its hit lands, so it is out
+of combat; the next ones are in combat (the fight has no pause of 6 s). Burst: with a cold start the
+magazine's first shot gets it; with preparation the first hit of the preparation (not part of the
+burst), and the search of the plan takes the better of both (decision: the game's rule, no special
+case). Static values and the average model: "in combat" always, "out of combat" never (rule
+"combat"); an effect whose tree does not run (Starfall Fox Skin's doubling "while airborne": the
+airborne checks are assumptions) is off. The training dummy does not attack: no aggro.
+
+Effects: 20 buffs with the check (above); 6 effects in the damage model, all "out of combat":
+Starfall Fox Skin (mask: Crit Rate +10 %, doubled in the air), Scout Set (3) ("Weapon and Tactical
+Item DMG +20 % when not spotted": the data checks the fight status), three more hide masks. Before:
+assumptions at 100 %. KAM - Pioneer (as below): a plain mask 1,660; with Starfall Fox Skin 1,703 →
+1,661 (1,724 → 1,661 at 50 % in the air); Scout Set (6) 2,125 → 1,794.
+
+**Metres in the air** (Gravity Tide Set (3): `NodeSetAirDistParam` min_dist 5 → `on_air_dist_trigger`
+casts a stack of Upper Hand 370163100, +2 % Weapon and Status DMG per stack, at most 12; a loop
+removes one every 5 s; (4): +15 % above 8 stacks, 370164100). The interpreter supports the node and
+the checkers: every `min_dist` metres it sends "airDist". Metres per second = the scenario's time in
+the air × the run speed (`char_property_data` run_speed, 3.75 m/s; decision: no field of its own,
+the scenario's share is the only quantity of the time in the air, and the run speed is the
+horizontal speed of a jump while moving; gliding is faster, a limit). 0 % in the air: no stacks.
+Air phases: the scenario has a share of time, no phases; after each step the simulation sends a
+landing (`check_avatar_is_ground`), so the 4-piece "stop decaying after 30 m in one stay in the air"
+never holds (assumption, the low side). The 4-piece buff 370164000 has an empty tree: the plan now
+puts such marks of the build on the player (`isMarker`), so the 3-piece tree finds it. Static values
+and the average model: an assumption with uptime × (share > 0), as before.
+
+Equilibrium (KAM - Pioneer, T5 ★1, 30 % weakspot hits, 60 s; stacks while active):
+
+| Time in the air | m/s | (3) stacks | (3) DPS | (4) DPS |
+|---|---|---|---|---|
+| 0 % | 0 | 0 | 1,742 | 1,742 |
+| 25 % | 0.94 | ≤ 1 (a stack every 5.3 s, one lost every 5 s) | 1,761 | 1,761 |
+| 50 % | 1.9 | 5.5 | 1,919 | 1,964 |
+| 100 % | 3.75 | 10 | 2,073 | 2,264 |
+
+Before: 2,422 at every share (12 stacks at 100 % uptime; the 4-piece bonus was not counted).
+
+**Stacks of the time in the air** (cradle 5021 Tactical Leap: +3 stacks per second in an airborne
+state, −1 per second on the ground, DMG against Rosetta, Vultures and Deviants +20 % while there are
+stacks). The effect hangs on "the buff has stacks" (`buff_stack_checker`), the evaluator saw no
+condition: static, always on. Now `airStackRatio` finds the loops (gained / lost per second, 3) and
+the effect gets the airborne condition with `linger` 3: the stacks last (1 + 3) × the time in the air,
+share min(1, 4 × time in the air), decided; not simulated (the fight has no air phases). KAM - Pioneer:
+1,993 at every share before; now 1,660 at 0 %, 1,793 at 10 %, 1,993 from 25 %.
+
+Other movement: "while moving" (state 1, 6 buffs), sprinting (`sprint_checker`, 4), landing (3) have
+no effect of the damage model that the scenario could decide; they stay assumptions. A check of the
+other scenario quantities in other forms (stack builders instead of states, readings of hp, sp,
+shields, distances in the trees of the items with an effect of the damage model): only Tactical Leap
+was missed; Against All Odds (HP lost, an event) and Ferocious Charge (a kill's distance) stay as
+documented.
 
 ### Checks of other buffs, the class and the HP of the target
 
