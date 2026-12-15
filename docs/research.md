@@ -1225,7 +1225,9 @@ table of the same rating; its use is not known.
 - Hits: attack events of the player (`formula` = the attack type; a hit of Weapon DMG counts as a hit
   of the weapon in hand, never as a bullet, see "Skill hits and the weapon's triggers" below) with the
   player's values at that moment, at the time of the skill's trees and missiles (see "Timing of the
-  hits" below). Source "Deviation skills" in the result.
+  hits" below). Source "Deviation skills" in the result. Each hit is a weakspot hit with the simulation's
+  weakspot rate (the swarm's position to the target), always under a skill buff that forces it (the ultimate);
+  only the weakspot hits of Butterfly Swarm fire weapon triggers (see "Stacking").
 - Buff window: the buckets of the buff on the player, the weakspot rate (100 %: every hit), the
   target deltas for their own duration.
 - Timing per skill: "as soon as ready", "before the last bullet", "at a reload", or automatic:
@@ -1314,7 +1316,7 @@ Shrapnel and builds Reverb quickly, a one-bullet setup triggers last-bullet effe
 WhiteZero (9 October 2026, 1:41): the swarm builds Reverb stacks quickly; allthings.how (October 2026,
 secondary): "every strike as a hit from your equipped weapon". No patch note says it in so many words.
 
-**Rule (bytecode, confirmed by community reports; not yet tested by us):** a skill hit of Weapon
+**Rule (bytecode, community reports and our own test of 2026-12-15):** a skill hit of Weapon
 DMG (`formula_attack_type` 2) carries the item of the weapon in hand **at the moment of the hit**
 (`AttackInfo.weaponNo`, the simulation reads `handArm()` in the hit's timer; test
 `skill-hit-time.test.ts`); other
@@ -1331,18 +1333,102 @@ in-game-checks.md.
 (`[weak] = use_weak × max(is_weak, random < rate)`), whatever the formula, so swarm hits (Weapon DMG) count
 as weakspot hits under the ultimate (`CompBeHitCommon._calc_post_damage_hit_info` sets `weak_attack` from
 `damage_info.is_weak`). Then the Finale's weakspot branch (node 2) fires, so the Shrapnel is sure (not tested
-against the `attack_type` enum). The simulation does it: `skillState().weak` raises `weakNow` for the skill
-hits, too (test `skill-hit-time.test.ts`). The ultimate's Weapon vulnerability (node 44,
+against the `attack_type` enum). The simulation does it: `skillState().weak` is the weakspot share of the skill
+hits (`skillWeakNow`; tests `skill-hit-source.test.ts`). The ultimate's Weapon vulnerability (node 44,
 `formula_attack_type` [2], `check_weapon_no` false) also hits every Weapon DMG hit.
 
-**Stacking.** Every swarm hit is checked on its own: the Finale's checks have `cd` 0, no
-`max_effect_times`, `multi_bullet_one_attack` passes (`is_final_bullet` True), the probability task
-has no cooldown (`use_expect_rate` is the game's pseudo-random rule, not a limit), and the keyword
-buff deals its hits at each "hit_shrap" event (its 2 s life does not block a second proc). Each proc
-adds a Reverb stack (+1 hit part, up to 4) before the next one. So a swarm brings up to 5 procs at
-once (30 % weakspot hits: always; else 40 %; expected about 2.9) and fills Reverb for the last bullet
-(5 triggers × 5 parts). The data have no limit, so the simulation sets none; the player finds several
-procs from the 5 butterflies plausible: in-game check of the count. Not followed: the server may merge Shrapnel hits of one
+**Stacking (what the scripts show, and the observed rule).** The tree
+(`behavior_player_me01_skill01_shoot`): `NodeViewTargetCheckTask` (180, `max_target_cnt` 3, `max_effect_times` 1)
+sends its `output` once per target to 5 `NodeMonsterMissile` with a trigger (81, 188, 196, 211, 216; the 6th,
+296, has none: a look) and each missile to its own `NodeSpellFieldMissile` → `NodeAttack` (72, 190, 198, 209,
+217). So the "5 instances of damage to each enemy" are 5 missiles with 5 attacks, not 5 damage packets of one
+attack. Each field hits a target once (`multi_hit_target` false; `max_count_once_check` 5; the hit part is the
+first one that the native sweep returns, one hit per target: `CompSpellField._handle_client_sim_spell_field_hits`
+and `_spell_field_sweep_attack_check_imp`), and each `NodeAttack` pushes one `BE_HIT` with `damage_amount` 1.
+Checked in the scripts, and nothing in them merges or limits the 5 hit events on the way to the Finale's trigger:
+
+- `multi_bullet_hit_info_convert_decoder`: `shoot_id` 0 and `target_num` 0 (no shot): no accumulation of several
+  hits, `is_final_bullet` True for every hit (so `multi_bullet_one_attack` passes each time);
+- `common_base_attack_checker`, `check_all_hit_same_one` of the Finale's nodes: `total_hit` (0) equals
+  `total_shoot_num` (0): passes; `hit_uid` (the tree's `event_ack_uid`) is not read by any check;
+- the "same attack" locks: `CompAttackBoxServer.check_and_modify_attack_box_group_id` (a group id per attack
+  box and target: the swarm's hit info has `group_id` None, so it passes; `CmdBeHit` is the client's
+  prediction path), `check_hit_info_not_in_last_hits` (`logic_id` of attack boxes, not of these hits);
+- `CompBeHitServer._try_merge_be_hit_event` returns at once without `bullet_hit_source` (the swarm has none),
+  `merge_attacked_event` is false, `damage_amount` 1: `_event_trigger` emits one `on_attacked` per hit;
+- the task framework: `CompLogicTreeSupport._trigger_pre_check` has only `cd` (0 in the Finale's nodes) and
+  `max_effect_times` (0); the task merge conditions (`register_task_merge_condition`) are not registered by
+  `NodeAttackEvent`; `register_children_limit` 20 is above the 5 hits; the probability node 14 has no cooldown
+  (its code is native, `NodeBuffProbabilityTask` has only `process` and `finish`); the keyword buff deals its
+  hits at each "hit_shrap" event (its 2 s life does not block a second proc); Reverb (354508010) stacks up to
+  `buff_max_stack` 4 with `multi_buff_limit` 1.
+
+So by the scripts 5 events per target reach the trigger, each swarm hit is its own event. Player tests
+(2026-12-15, game version 2464723, training dummy, no shots):
+
+- **Ultimate, then at once the battle skill: 4 Reverb stacks (the maximum) and 10 stacks of Invincible
+  Strike.** Under the ultimate every hit is a weakspot hit and fires the Finale's weakspot branch (node 2:
+  Shrapnel and Reverb per event, no probability); the 5th is wasted at 4 stacks. Invincible Strike (cradle, buff
+  380071000 → stack buff 380071010: `NodeAttackEvent` 27 with `attack_type` WEAK and no other filter, so every
+  weakspot hit event of any source: bullet, swarm hit, Shrapnel part; one cast = one stack (`refresh_buff_stack`
+  1), max 10, 6 s) needs 10 weakspot events: the 5 swarm hits and the Shrapnel parts of the procs (under the
+  ultimate every part is a weakspot hit too: proc k has k parts, with the Cage Helmet twice as many hits) give 20
+  (35 with the helmet) in the model, 11 from 2 procs with the helmet. So the 10 stacks show "at least 2 procs",
+  not the number of swarm hits (5 per target from the tree).
+- **Cage Helmet** (buff 361003000, passive AS21001): `keyword_proc_time_shrap` +1, "when triggering Shrapnel,
+  triggers 1 more time": each proc deals its hits twice (`count` 2); it changes neither the Reverb gain (1 per
+  event, node 33) nor the stack gain or maximum of Invincible Strike. The calculator has it (`countAttr`
+  `keyword_proc_time_shrap`; checked: with the helmet the 5th proc deals 10 hits instead of 5).
+- **Without the ultimate: always exactly 1 Reverb stack per cast on level ground, 4 stacks from a raised
+  position.** The player's own reading: on level ground 1 of the 5 butterflies hit the head (a weakspot hit), the
+  4 others the body; raised, several hit the head. So the butterflies' part depends on the position to the target,
+  not on aiming, and **the body hits gave no Shrapnel and no Reverb at all** (4 body hits, 0 procs, every time).
+
+What the tree 354508000 says about that: the two NodeAttackEvents (node 1: not a weakspot hit, node 2: a weakspot
+hit) have **identical checks** (`attack_negate` is the only difference of their parameters: both `check_weapon_no`
+with the five items, `formula_attack_type` [2], no keyword hit, `bullet_hit_source` and `check_hit_source` false,
+`cd` 0, `max_effect_times` 0), and after them the same nodes (cast of the Shrapnel buff, the custom events, the
+Reverb cast, the aim hints; only the probability node 14 sits in front of the body branch). So a hypothesis
+"the 40 % branch checks the bullet source, the weakspot branch only the item" is **not in the tree**: a body hit of
+the swarm reaches node 14 as well. There 4 checks of 40 % would give no proc in 13 % (plain chances) and 15–74 % (the
+pseudo-random rule below, by its state); "never" in several casts is more than that, but the state of that native
+node is unknown. A cause in native code (the dispatch of the events, the probability node) cannot be excluded.
+
+**Rule (observation, `OBSERVED_SKILL_PROCS` in `deviations.ts`): every swarm hit is an event and deals its damage;
+only its weakspot hits fire the Finale (and any other keyword trigger of the weapon); the body hits cause no
+proc** (`SimSkill.hits.procs` 0: procs of non-weakspot hits are dropped in `proc()`, `skillProcCap`). The weakspot
+share of the swarm's hits (below) decides how many fire: under the ultimate all 5 (Reverb at 4, the 5th wasted),
+otherwise `weakspotRate` of the simulation per hit (30 % by default: 1.5 of 5 hits, so 1.5 procs per cast).
+Limits: KAM - Pioneer ("On hit", 30 %, the same kind of probability node) gets the same rule though it is not
+tested; other skills have no limit; the model has one target. Tests: `skill-hit-source.test.ts` (30 %, 20 % =
+1 of 5, 80 % = 4 of 5, ultimate).
+
+**Weakspot share of a skill hit (assumption).** A skill hit is not aimed: the missile flies to the target's aim
+bone (`throw_aim_bone_type` 1 = `BASE_ON_TABLE`: the first valid bone of the target's `aim_bone_list`,
+`CompModelFly._cal_aim_bone_name`), its field of 3.2 m returns the parts it touches and the script takes the
+first part per target. The damage formula makes a hit a weakspot hit when its part has the body type Weak
+(`_calc_damage`: `part_name` in `part_info`) or a buff converts it (`non_weak_convert_to_weak_rate`). Which part
+is the first is in the native sweep and, by the player's test, **depends on the position to the target** (level
+ground with the training dummy: 1 of 5; raised: 4 of 5). The calculator has no own value for it: it takes the
+simulation's weakspot rate (the player's weakspot hit rate by default, 30 %) for each hit, 100 % under the
+ultimate; set the weakspot rate of the simulation (20 % level, 80 % raised in the tests) to follow a position.
+(An earlier version of this section took 0 % without the ultimate; the 4 stacks from a raised position
+disprove it.) The Finale's 40 % is the body branch (node 14, `probability` 40 ×
+(1 + `keyword_proc_chance_add_rate_shrap`)).
+
+**Pseudo-random chance (not modelled).** `NodeBuffProbabilityTask` has `use_expect_rate` and `speed_factor` 0.8
+(the node's code is native; the Finale uses both). The scripts have the rule for crits:
+`utility.common_crit_calc` draws `random < get_expect_rate(rate, dis_count, 0.8)` and then
+`dis_count += rate − (1 if hit else 0)`; `get_expect_rate` (`game_common/utility`) with `A = 1 / rate`: for
+`dis_count` < 1 `(1 − s) / (A − s · dis_count)` (0.08 … 0.12 at rate 0.4), from 1 up
+`(1 + s (d − 1)) / (A + s (d − A))` (0.77 and more). The long-run rate is exactly the rate (0.4), but hits come
+in a regular rhythm (about every 2.5th check), so a few checks in a row give a count that depends on the state
+(5 checks: from `dis_count` −0.2 … 0.2 exactly 1 in 81–86 %, 0.4 … 1: 2 in 76–88 %, stationary: 2 in 77 %; 4
+checks: no proc in 71–74 % from −1 … −0.6, 15 % from 0, 3 % from 0.4). If the probability node uses the same rule
+(not shown), the state would have to be low at every cast to explain "no proc from 4 body hits" every time; the
+scripts cannot confirm that. The calculator draws plain chances (the mean is the same; the spread is wider than the
+game's).
+Not followed: the server may merge Shrapnel hits of one
 proc on the same part into one event (`NodeCreateHitInfoEx` `merge_same_part_threshold` 3,
 `merge_attacked_event`, behind the server switches `ENABLE_SHRAP_HIT_MERGE` and
 `_attacked_merge_enabled`, values not in the client): the simulation sends one event per hit part
@@ -1359,17 +1445,23 @@ leave out keyword hits (`keyword` [311, 312] negated), and the runtime stops eve
 carry the melee item (`formula_attack_type` 1: no Shrapnel trigger); ticks match only checks that ask
 for them.
 
-**Numbers** (DPS; Finale and Pioneer as in the example, battle skill and ultimate "auto"; "mod +
-cradle": the weapon mod 2400003, 580103000 "after triggering Shrapnel, Shrapnel crit rate +2 %, 15
-stacks", and Deadly Combo, cradle 4015). "Before": the swarm without an item (no proc on the Finale),
-first hit 0.5 s after the cast, then every 0.1 s, at every distance. The Finale's automatic distance
-is 60 m: beyond the 40 m of the swarm.
+**Numbers** (DPS, expected mode, 60 s, weakspot rate 30 %, Psi Intensity 500, Finale and Pioneer T5 ★1;
+battle skill alone / battle skill + ultimate "ready" / the same with the weapon mod 2400003 (580103000: "after
+triggering Shrapnel, Shrapnel crit rate +2 %, 15 stacks") and Deadly Combo, cradle 4015 in slot 1). Three
+states: "Before" = every swarm hit a check and the player's weakspot rate (30 %) for the skill hits; "Weakspot"
+= only the ultimate makes a skill hit a weakspot hit (an intermediate state, dropped again); "Now" = the weakspot
+share of the player's rate again, but only weakspot hits of the swarm fire the Finale (body hits: no proc). (The
+table of the first version of this section, with the swarm without an item, is dropped: 1,946 / 4,779 / 6,906
+for all.) The Finale's automatic distance is 60 m: beyond the 40 m of the swarm (no hit).
 
-| Build | Before | Now |
-|---|---|---|
-| Finale 60 m: battle skill / both / mod + cradle | 1,946 / 4,779 / 6,906 | 1,678 / 4,439 / 6,502 (no target) |
-| Finale 20 m: battle skill / both / mod + cradle | 1,946 / 4,779 / 6,906 | 3,367 / 7,308 / 9,621 |
-| Pioneer 24 m: battle skill / both / mod + cradle | 2,201 / 3,177 / 3,863 | 2,201 / 3,177 / 3,844 |
+| Build | Before | Weakspot | Now |
+|---|---|---|---|
+| Finale 60 m (no target for the swarm) | 1,678 / 4,123 / 5,671 | the same | the same |
+| Finale 20 m | 3,367 / 7,308 / 9,013 | 3,297 / 6,947 / 8,802 | 3,064 / 7,248 / 8,852 |
+| Pioneer 24 m | 2,201 / 3,177 / 3,752 | 2,163 / 3,158 / 3,731 | 2,185 / 3,173 / 3,741 |
+
+On the Finale at 20 m the swarm now causes 1.5 procs per cast without the ultimate (the weakspot hits among
+5 at 30 %; Before 3.0 per cast) and 5 under it; without any skill 1,678.
 
 Code: `sim-tree.ts` (`matchAttack`, `AttackInfo.weaponNo`, `AttackInfo.source`), `simulation.ts`
 (`flightTime`, `SKILL_FLIGHT_DISTANCE`), `deviations.ts` (`treeStart`, `missileFlight`, `targetRange`,

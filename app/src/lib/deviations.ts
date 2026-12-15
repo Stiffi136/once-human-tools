@@ -1317,6 +1317,15 @@ export const cooldownFactor = (activity: number): number =>
 
 /** Seconds of the first hit of a skill after the cast and between its hits (assumptions for data without a timing). */
 export const SKILL_HIT_DELAY = 0.5;
+/**
+ * Keyword procs that the hits of one cast can cause on one target at most, by behaviour, counted for the
+ * hits that are not weakspot hits (all hits deal damage and are events; a proc beyond the limit does not
+ * happen). OBSERVED in the game, not found in the scripts (docs/research.md, "Stacking";
+ * docs/in-game-checks.md): the body hits of Butterfly Swarm (`me01_skill01`, 5 butterflies per target) never
+ * triggered the Shrapnel of SN700 - Finale (a cast with 1 head hit and 4 body hits: exactly 1 Reverb stack,
+ * several casts; 4 head hits: 4 stacks), so 0 for them. A behaviour that is not listed has no limit.
+ */
+export const OBSERVED_SKILL_PROCS: Record<string, number> = { me01_skill01: 0 };
 export const SKILL_HIT_SPACING = 0.1;
 
 /** A skill as the simulation runs it: cooldown with the Activity Rating, hits, buff window at the rating. */
@@ -1366,6 +1375,7 @@ export function simSkillOf(
           attackPerPsi: a.hits.perPsi[Math.min(5, Math.max(1, rating)) - 1],
           attackType: a.hits.attackType,
           element: a.hits.element,
+          ...(OBSERVED_SKILL_PROCS[a.behavior] !== undefined ? { procs: OBSERVED_SKILL_PROCS[a.behavior] } : {}),
           // the tree's start and the missiles' flight (data): the missiles start together and fly
           // alike, so their hits come at the same moment (no spread the data do not give); older
           // data: the assumed timing

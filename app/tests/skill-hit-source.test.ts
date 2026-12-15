@@ -172,13 +172,90 @@ describe.skipIf(!haveGameData)(
         expect(s.hits.every((h) => Math.abs(h.t - s.hits[0].t) < 1e-9)).toBe(
           true,
         );
-        // every swarm hit is checked: 30 % weakspot hits (always), else 40 %
-        expect(s.procs.length).toBeGreaterThanOrEqual(1);
-        expect(s.procs.length).toBeLessThanOrEqual(5);
+        // a weakspot hit of the swarm fires the Finale, a body hit does not (observed; see below)
+        expect(s.procs.length).toBe(weakHits(s.hits));
       }
       // nothing in the first second after a cast comes from the swarm
       for (const s of all)
         expect(s.hits.every((h) => h.t - s.at > 1)).toBe(true);
+    }, 120_000);
+
+    /** Weakspot hits among the hits of a cast (the log joins equal hits of one moment: `n` parts). */
+    const weakHits = (hits: LogHit[]) =>
+      hits.reduce((n, h) => n + (h.weak ? h.n : 0), 0);
+
+    it("SN700 - Finale: only the swarm's weakspot hits fire the Finale; the damage of all 5 hits stays", async () => {
+      // observed in the game (2026-12-15, training dummy): the body hits of the swarm gave no Shrapnel
+      // and no Reverb. The Finale's tree has the same checks on both branches (only the 40 % node
+      // differs), so this is the observation, OBSERVED_SKILL_PROCS (docs/research.md, "Stacking")
+      const { view, input, log } = await logOf(build(FINALE, "20"));
+      expect(input.skills![0].hits).toMatchObject({ count: 5, procs: 0 });
+      const all = swarms(view, log).filter((s) => count(s.hits) === 5);
+      expect(all.length).toBeGreaterThanOrEqual(3);
+      // the weakspot share of skill hits is the simulation's weakspot rate (30 %): 1.5 of 5 on average
+      const weak = all.reduce((n, s) => n + weakHits(s.hits), 0);
+      expect(weak / all.length).toBeGreaterThan(1);
+      expect(weak / all.length).toBeLessThan(2);
+      for (const s of all) expect(count(s.hits)).toBe(5);
+    }, 120_000);
+
+    it("SN700 - Finale: on level ground 1 of 5 butterflies hits the head: 1 Reverb stack per cast, every time", async () => {
+      // observed in the game (2026-12-15): always exactly 1 Reverb stack (1 head hit, 4 body hits)
+      const b = build(FINALE, "20");
+      b.sim.weakspotRate = "20";
+      const { view, log } = await logOf(b);
+      const all = swarms(view, log).filter((s) => count(s.hits) === 5);
+      expect(all.length).toBeGreaterThanOrEqual(3);
+      for (const s of all) {
+        expect(weakHits(s.hits)).toBe(1);
+        // 1 proc, 1 Reverb stack more
+        expect(s.procs).toHaveLength(1);
+      }
+    }, 120_000);
+
+    it("SN700 - Finale: from a raised position 4 of 5 butterflies hit the head: 4 Reverb stacks", async () => {
+      // observed in the game (2026-12-15): standing a little higher: 4 Reverb stacks
+      const b = build(FINALE, "20");
+      b.sim.weakspotRate = "80";
+      const { view, log } = await logOf(b);
+      const all = swarms(view, log).filter((s) => count(s.hits) === 5);
+      expect(all.length).toBeGreaterThanOrEqual(3);
+      for (const s of all) {
+        expect(weakHits(s.hits)).toBe(4);
+        // 4 procs, each +1 Reverb stack (the parts of a proc: stacks + 1): 4 stacks more, or the maximum
+        expect(s.procs).toHaveLength(4);
+        const parts = s.procs.map((p) => p.parts);
+        for (let i = 1; i < parts.length; i++)
+          expect(parts[i]).toBe(Math.min(5, parts[i - 1] + 1));
+      }
+    }, 120_000);
+
+    it("SN700 - Finale: with the ultimate first, every swarm hit is a weakspot hit and fires: 5 procs, Reverb at 4, 10+ weakspot events", async () => {
+      // observed in the game (2026-12-15): ultimate, then battle skill, no shots: 4 Reverb stacks (the
+      // maximum) and 10 stacks of Invincible Strike (cradle; one stack per weakspot hit event). The
+      // weakspot branch has no limit per cast
+      const b = build(FINALE, "20");
+      b.deviation.skills.ultimate = { use: true, timing: "ready" };
+      const { view, log } = await logOf(b);
+      const ult = view.casts.find((c) => c.kind === "ultimate")!;
+      expect(ult).toBeDefined();
+      const inWindow = swarms(view, log).filter(
+        (s) => count(s.hits) === 5 && s.at >= ult.at && s.at < ult.until,
+      );
+      expect(inWindow.length).toBeGreaterThan(0);
+      for (const s of inWindow) {
+        expect(s.hits.every((h) => h.weak)).toBe(true);
+        expect(s.procs.length).toBe(5);
+        // 5 parts = 4 Reverb stacks + 1: the maximum
+        expect(Math.max(...s.procs.map((p) => p.parts))).toBe(5);
+        // weakspot hit events of the cast: the 5 butterflies and the parts of the Shrapnel procs
+        // (Invincible Strike: 1 stack each, at most 10)
+        const t0 = s.hits[0].t;
+        const weakEvents = log.events
+          .filter((e): e is LogHit => e.k === "hit" && e.t === t0 && !!e.weak)
+          .reduce((n, h) => n + h.n, 0);
+        expect(weakEvents).toBeGreaterThanOrEqual(10);
+      }
     }, 120_000);
 
     it("SN700 - Finale at 60 m (its automatic distance): the swarm finds no target (40 m)", async () => {
@@ -205,8 +282,11 @@ describe.skipIf(!haveGameData)(
       }
     }, 120_000);
 
-    it("KAM - Pioneer ('On hit', Weapon DMG): the swarm's hits can trigger Shrapnel", async () => {
-      const { view, log } = await logOf(build(PIONEER));
+    it("KAM - Pioneer ('On hit', Weapon DMG): the swarm's hit event can trigger Shrapnel", async () => {
+      // the cast causes at most 1 proc (OBSERVED_SKILL_PROCS, observed with the Finale; 30 % per hit)
+      const b = build(PIONEER);
+      b.sim.duration = "600";
+      const { view, log } = await logOf(b);
       const all = swarms(view, log).filter((s) => count(s.hits) === 5);
       expect(all.length).toBeGreaterThan(0);
       expect(all.some((s) => s.procs.length > 0)).toBe(true);

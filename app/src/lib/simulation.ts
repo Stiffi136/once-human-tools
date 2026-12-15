@@ -298,6 +298,12 @@ export interface SimSkill {
     attackPerPsi: number;
     attackType: number;
     element: number;
+    /**
+     * Keyword procs that the hits of one cast on the target can cause at most, counted for the hits that are
+     * not weakspot hits (all `count` hits deal damage and are events; the first ones whose trigger succeeds
+     * count). Missing: no limit (observed rule of a behaviour, see OBSERVED_SKILL_PROCS in deviations.ts).
+     */
+    procs?: number;
     delay: number;
     spacing: number;
     flight?: { speed: number; acc: number };
@@ -1438,6 +1444,8 @@ function runOnce(
   };
   /** Weakspot share of the hits at this moment (a skill can make every hit a weakspot hit). */
   let weakNow = s.weakspotRate;
+  /** While a hit of a skill cast that is no weakspot hit sends its event: the procs left that the cast may cause (OBSERVED_SKILL_PROCS). */
+  let skillProcCap: { left: number } | null = null;
 
   // damage values: recomputed when the trees, the keywords, the statuses or the skill buffs change something
   const valueMemo = new Map<string, NonNullable<Arm["cache"]>>();
@@ -1515,6 +1523,11 @@ function runOnce(
   const proc = (arm: Arm, holder: Unit) => {
     const kwp = arm.kwp;
     if (!kwp) return;
+    // procs of the hits of one skill cast: at most the observed number
+    if (skillProcCap) {
+      if (skillProcCap.left < 1) return;
+      skillProcCap.left--;
+    }
     // the tail of a burst: no new procs
     if (burst && now > burstEnd + 1e-9) return;
     out.procs++;
@@ -1847,6 +1860,8 @@ function runOnce(
     const dist = input.scenario?.distance ?? SKILL_FLIGHT_DISTANCE;
     if (h && !(h.range && dist > h.range)) {
       const first = h.delay + flightTime(h.flight, dist);
+      // the procs that the hits of this cast can cause (one target)
+      const cap = { left: h.procs ?? Infinity };
       for (let k = 0; k < h.count; k++) {
         timers.add(now + first + k * h.spacing, () => {
           const v = values(handArm());
@@ -1856,6 +1871,9 @@ function runOnce(
           const crit = r.hit.critRate > 0 && streams.chance("skillcrit", r.hit.critRate);
           const dmg = s.mode === "random" ? keywordHit(r.hit, crit, weak) : r.average;
           deal("skill", dmg, null, crit, weak);
+          // the procs of a hit that is not a weakspot hit count for the cast's limit (observed: Butterfly
+          // Swarm, 0: only its weakspot hits trigger the Finale); a weakspot hit has none
+          skillProcCap = weak ? null : cap;
           attackEvent({
             kind: "attack",
             attacker: "self",
@@ -1871,6 +1889,7 @@ function runOnce(
             // of the weapon in hand (observed in the game; the scripts give such hits no item)
             weaponNo: h.attackType === 2 ? handArm().weaponNo : null,
           });
+          skillProcCap = null;
         });
       }
     }
