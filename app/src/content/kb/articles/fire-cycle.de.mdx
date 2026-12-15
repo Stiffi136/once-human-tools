@@ -102,6 +102,9 @@ Spieler feuern mit Repetiergewehren schneller, wenn sie die Animation direkt nac
 - Verlässt du das Zielen, die Schulterperspektive, den Schuss-Zustand oder einen Sprint, während ein Repetieren ansteht, startet das Spiel das Repetieren sofort. Der Rest des Schuss-Schritts (die Nachschussverzögerung) fällt weg.
 - Das Repetieren selbst lässt sich nicht überspringen. Unterbricht es etwas, ein Waffenwechsel oder ein Sprint, beginnt es beim Zurückkehren von vorn. Ein Waffenwechsel spart also nichts.
 - Das Intervall seit dem letzten Schuss gilt weiter.
+- Eine Rolle beendet den Schuss-Zustand und das Zielfernrohr und löst damit dasselbe Überspringen aus. Das Loslassen des Zielens und erneutes Anvisieren wirkt genauso.
+- Die Einstellung „Sprint to Interrupt Gun Cocking“ ist dafür nicht nötig. Ist sie an, unterbricht ein Sprint zusätzlich ein laufendes Repetieren.
+- Ein Sprung ist kein Abbruch. Er beendet weder das Zielen noch den Schuss-Zustand und unterbricht kein Repetieren. In der Luft kannst du zielen und schießen.
 
 Die Grenze ist also: Zeit pro Schuss = max(I, P). Sie hängt nicht von der Verkürzung der Nachschussverzögerung ab.
 
@@ -114,16 +117,24 @@ Die Grenze ist also: Zeit pro Schuss = max(I, P). Sie hängt nicht von der Verk�
 <Callout kind="assumption">
   Die Grenze setzt einen Abbruch genau im Moment des Schusses voraus. Ein echter
   Spieler braucht etwas Reaktionszeit, die echte Feuerrate liegt also zwischen
-  dem normalen Wert und der Grenze. Welchen Zustand ein kurzer Tipp auf eine
-  Bewegungstaste beendet und wie das Spiel auf hohe Latenz reagiert, geht aus
-  den Skripten nicht hervor.
+  dem normalen Wert und der Grenze. Wie das Spiel auf hohe Latenz reagiert, geht
+  aus den Skripten nicht hervor.
+</Callout>
+
+<Callout kind="assumption">
+  Die Skripte zeigen nicht, warum ein kurzer Tipp auf eine Bewegungstaste oder
+  ein Wechsel des Duckens die Animation abbricht: beides beendet weder das
+  Zielen noch den Schuss-Zustand. Spieler berichten beides, die Ursache liegt
+  also vermutlich in der Engine und nicht in den Skripten. Dass auch ein Sprung
+  abbricht, ist weder belegt noch von Spielern berichtet, und niemand hat es im
+  Spiel getestet.
 </Callout>
 
 ## Community-Beobachtungen
 
 Das sind Berichte von Spielern und Entwicklern, keine Werte der Spieldaten.
 
-- Technik: direkt nach dem Schuss kurz eine Bewegungstaste tippen, oder aus dem Zielen gehen und wieder zielen, oder Ducken aus- und wieder einschalten. Das klappt mit den Repetier-Scharfschützengewehren und den doppelläufigen Pump-Shotguns. Spieler nennen es „easily 2x the fire speed“ ([Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fdixwn/reload_speed_testing_heavy_vs_lightweight), [Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fjfo4l/any_way_to_animation_cancel_while_sniping), [Reddit, 2024-10](https://reddit.com/r/OnceHumanOfficial/comments/1gem5tz/hard_treant_bingo_build_new_player_so_i_have_no)). Damals hatte der Scharfschützen-Stil noch keine Verkürzung der Nachschussverzögerung. Das passt zur Grenze oben: Der Abbruch übersprang den ganzen Schuss-Schritt.
+- Technik (von den Skripten nicht gezeigt, siehe die Annahme oben): direkt nach dem Schuss kurz eine Bewegungstaste tippen, oder aus dem Zielen gehen und wieder zielen, oder Ducken aus- und wieder einschalten. Das klappt mit den Repetier-Scharfschützengewehren und den doppelläufigen Pump-Shotguns. Spieler nennen es „easily 2x the fire speed“ ([Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fdixwn/reload_speed_testing_heavy_vs_lightweight), [Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fjfo4l/any_way_to_animation_cancel_while_sniping), [Reddit, 2024-10](https://reddit.com/r/OnceHumanOfficial/comments/1gem5tz/hard_treant_bingo_build_new_player_so_i_have_no)). Damals hatte der Scharfschützen-Stil noch keine Verkürzung der Nachschussverzögerung. Das passt zur Grenze oben: Der Abbruch übersprang den ganzen Schuss-Schritt.
 - Die Einstellung, mit der ein Sprint das Repetieren unterbricht, ändert, welcher Abbruch funktioniert ([Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fr2rc2/small_issue_with_sprint_to_interrupt_gun_cocking), [Video, 2024-09-27](https://www.youtube.com/watch?v=dhCoTc41bt0)).
 - Die Entwickler haben dem Scharfschützen-Stil mit dem Update vom 2025-06-19 die Nachschussverzögerung hinzugefügt: „Post-Fire Delay refers to the length of the animation between firing and cocking a bolt-action sniper rifle“ ([Devs Talk, 2025-06](https://reddit.com/r/OnceHumanOfficial/comments/1le6yia/devs_talk_balance_adjustments_and_starfall)).
 - Guides von 2026-09 zeigen den Abbruch mit Bewegung und Zoom weiterhin, er ist also nicht gepatcht ([Video, 2026-09-25](https://youtube.com/watch?v=zsfu8RxnlcQ), [Video](https://youtube.com/watch?v=zJzOWld3hQI)). Die Entwickler haben ihn nicht als Exploit bezeichnet; unter Spielern ist das umstritten.

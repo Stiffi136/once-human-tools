@@ -102,6 +102,9 @@ Players fire faster with bolt-action rifles when they cancel the animation right
 - When you leave the aim, the over-the-shoulder view, the shooting state or a sprint while a bolt pull is due, the game starts the bolt pull at once. The rest of the fire step (the Post-Fire Delay) is skipped.
 - The bolt pull itself cannot be skipped. If something interrupts it, a switch of weapons or a sprint, the game starts it again from the beginning when you come back. A weapon switch therefore saves nothing.
 - The interval since the last shot still applies.
+- A roll ends the shooting state and the scope, so it triggers the same skip. A release of the aim followed by a new aim does the same.
+- The setting "Sprint to Interrupt Gun Cocking" is not needed for any of this. If it is on, a sprint also interrupts a bolt pull that is running.
+- A jump is not a cancel. It ends neither the aim nor the shooting state, and it does not interrupt a bolt pull. You can aim and shoot in the air.
 
 So the limit is: time per shot = max(I, P). It does not depend on the Post-Fire Delay reduction.
 
@@ -114,15 +117,23 @@ So the limit is: time per shot = max(I, P). It does not depend on the Post-Fire 
 <Callout kind="assumption">
   The limit needs a cancel at the very moment of the shot. A real player needs
   some time to react, so the real fire rate lies between the normal value and
-  the limit. Which state a short tap of a movement key ends, and how the game
-  reacts to a high latency, is not clear from the scripts.
+  the limit. How the game reacts to a high latency is not clear from the
+  scripts.
+</Callout>
+
+<Callout kind="assumption">
+  The scripts do not show why a short tap of a movement key or a switch of
+  crouch cancels the animation: neither ends the aim or the shooting state.
+  Players report both, so the cause probably lies in the engine and not in the
+  scripts. That a jump cancels too is neither shown nor reported by players, and
+  nobody has tested it in the game.
 </Callout>
 
 ## Community observations
 
 These are reports of players and of the developers, not values of the game data.
 
-- Technique: tap a movement key right after the shot, or leave the aim and aim again, or switch crouch off and on. It works with the bolt-action snipers and with double-barrel pump shotguns. Players say it is "easily 2x the fire speed" ([Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fdixwn/reload_speed_testing_heavy_vs_lightweight), [Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fjfo4l/any_way_to_animation_cancel_while_sniping), [Reddit, 2024-10](https://reddit.com/r/OnceHumanOfficial/comments/1gem5tz/hard_treant_bingo_build_new_player_so_i_have_no)). At that time the sniper style had no Post-Fire Delay reduction yet. That fits the limit above: the cancel skipped the whole fire step.
+- Technique (not shown by the scripts, see the assumption above): tap a movement key right after the shot, or leave the aim and aim again, or switch crouch off and on. It works with the bolt-action snipers and with double-barrel pump shotguns. Players say it is "easily 2x the fire speed" ([Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fdixwn/reload_speed_testing_heavy_vs_lightweight), [Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fjfo4l/any_way_to_animation_cancel_while_sniping), [Reddit, 2024-10](https://reddit.com/r/OnceHumanOfficial/comments/1gem5tz/hard_treant_bingo_build_new_player_so_i_have_no)). At that time the sniper style had no Post-Fire Delay reduction yet. That fits the limit above: the cancel skipped the whole fire step.
 - The setting that lets a sprint interrupt the bolt pull changes which cancel works ([Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fr2rc2/small_issue_with_sprint_to_interrupt_gun_cocking), [video, 2024-09-27](https://www.youtube.com/watch?v=dhCoTc41bt0)).
 - The developers added the Post-Fire Delay to the sniper style in the update of 2025-06-19: "Post-Fire Delay refers to the length of the animation between firing and cocking a bolt-action sniper rifle" ([Devs Talk, 2025-06](https://reddit.com/r/OnceHumanOfficial/comments/1le6yia/devs_talk_balance_adjustments_and_starfall)).
 - Guides of 2026-09 still show the cancel with movement and zoom, so it is not patched ([video, 2026-09-25](https://youtube.com/watch?v=zsfu8RxnlcQ), [video](https://youtube.com/watch?v=zJzOWld3hQI)). The developers have not called it an exploit; players disagree whether it is one.
