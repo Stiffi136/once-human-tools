@@ -170,7 +170,7 @@ export interface SimInput {
    * checks of the trees (missing: full HP, as in older versions); the distance to the target in m
    * for the distance checks of the trees (Precision Load; missing: such checks do not run).
    */
-  scenario?: { playerHp: number; distance?: number; targetClass?: number };
+  scenario?: { playerHp: number; distance?: number; targetClass?: number; airborne?: number };
 }
 
 /**
@@ -332,6 +332,14 @@ export const MELEE_HEAVY_INTERVAL = 1.5;
 export const MELEE_WINDUP = 1;
 /** Seconds without a new refresh after a phase that did not put the status on the target. */
 export const REFRESH_RETRY = 3;
+
+/**
+ * Seconds without a hit until the player is out of combat (char_property_data out_of_fight_time,
+ * init 6; CompBattleInfoServer.start_exit_fight_status), the default when the program has none.
+ */
+export const OUT_OF_FIGHT_TIME = 6;
+/** Run speed in m/s (char_property_data run_speed, init 3.75): the speed in the air, the default. */
+export const RUN_SPEED = 3.75;
 
 export type ArmKey = "main" | "secondary" | "melee";
 
@@ -915,6 +923,7 @@ function runOnce(
    */
   const deal = (source: keyof SourceSplit, dmg: number, arm: Arm | null, crit = false, weak = false, parts = 1) => {
     if (!(dmg > 0) || now >= duration) return;
+    fought();
     if (now < 0) {
       out.preFight += dmg;
       log?.hit(now, source, arm?.key ?? null, dmg, crit, weak, parts, false);
@@ -935,10 +944,26 @@ function runOnce(
 
   const handArm = () => held ?? main;
   let rt: TreeRuntime;
+  // ---- combat (CompBattleInfoServer): a hit starts it, out_of_fight_time (6 s) without one ends it
+  const outOfFight = input.program.attrInit.out_of_fight_time || OUT_OF_FIGHT_TIME;
+  let lastHit = -Infinity;
+  const inFight = () => now - lastHit < outOfFight - 1e-9;
+  const fought = () => {
+    const was = inFight();
+    lastHit = now;
+    if (!was) rt.emit({ kind: "fight" });
+    const at = now + outOfFight;
+    timers.add(at, () => {
+      if (lastHit + outOfFight <= at + 1e-9) rt.emit({ kind: "fight" });
+    });
+  };
   const host: RuntimeHost = {
     ...(input.scenario ? { playerHp: input.scenario.playerHp } : {}),
     ...(input.scenario?.distance !== undefined ? { distance: input.scenario.distance } : {}),
     ...(input.scenario?.targetClass !== undefined ? { targetClass: input.scenario.targetClass } : {}),
+    // metres in the air per second: the time in the air × the run speed (char_property_data run_speed)
+    airSpeed: (input.scenario?.airborne ?? 0) * (input.program.attrInit.run_speed || RUN_SPEED),
+    inFight,
     now: () => now,
     chance: (stream, p) => streams.chance(stream, p),
     pick: (stream, w) => streams.pick(stream, w),

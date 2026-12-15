@@ -140,6 +140,7 @@ const EFFECT = new Set([
   "NodeTriggerCustomEvent",
   "NodeTriggerKeywordEvent",
   "NodeAddAmmunition",
+  "NodeSetAirDistParam",
 ]);
 
 /** Utility nodes (values through data pins). */
@@ -233,10 +234,13 @@ const EVENT_CHECKERS = new Set([
   "custom_event_checker",
   "enter_state_checker",
   "switch_gun_checker",
+  "on_air_dist_trigger",
+  "check_avatar_is_ground",
 ]);
 
 const SUPPORTED_CHECKERS = new Set([
   ...EVENT_CHECKERS,
+  "fight_status_checker",
   "attr_value_checker",
   "attr_percent_comp_checker",
   "define_property_value_checker",
@@ -462,6 +466,13 @@ export async function loadSimProgram(
         // a trap with a keyword buff (Fortress Warfare area of the Long Axe)
         if (n.type === "NodeBuffCreateTrap" && keywordBuffs.has(num(n.params.buff_id)))
           queue.push([num(n.params.buff_id), 1]);
+        // the speed in the air (NodeSetAirDistParam) and the time until out of combat (fight checks)
+        if (n.type === "NodeSetAirDistParam" && !("run_speed" in attrs)) attrs.run_speed = attrInit("run_speed");
+        if (
+          list(n.params.trigger_checker).some((c) => objOf(c).type === "fight_status_checker") &&
+          !("out_of_fight_time" in attrs)
+        )
+          attrs.out_of_fight_time = attrInit("out_of_fight_time");
         if (READS_ATTR.has(n.type)) {
           const a = String(n.params.attr_name ?? "");
           if (a && !(a in attrs)) attrs[a] = attrInit(a);
@@ -726,7 +737,13 @@ export type SimEvent =
   | { kind: "keyword"; id: number; unit: Unit }
   | { kind: "buff"; id: number; unit: Unit; added: boolean | null; tags: number[] }
   | { kind: "stack"; inst: BuffInst }
-  | { kind: "bb"; inst: BuffInst; key: string };
+  | { kind: "bb"; inst: BuffInst; key: string }
+  /** The player enters or leaves combat (on_fight_status_changed, see RuntimeHost.inFight). */
+  | { kind: "fight" }
+  /** The player moved `min_dist` metres in the air (on_air_dist_trigger, NodeSetAirDistParam). */
+  | { kind: "airDist" }
+  /** The player lands (on_is_ground_changed: check_avatar_is_ground). */
+  | { kind: "ground" };
 
 /** What the interpreter needs from the combat simulation. */
 export interface RuntimeHost {
@@ -757,6 +774,17 @@ export interface RuntimeHost {
   trapKeyword?(keyword: string, source: string): void;
   /** The player's HP in % of the maximum (the combat scenario; missing: 100, full HP). */
   playerHp?: number;
+  /**
+   * The player is in combat (CompBattleInfoServer: from a hit, for out_of_fight_time 6 s after
+   * the last one); missing: always in combat. fight_status_checker reads it (state 1 in combat,
+   * 2 out of combat); the host sends a "fight" event when it changes.
+   */
+  inFight?(): boolean;
+  /**
+   * Metres the player moves in the air per second (the combat scenario's time in the air × the
+   * speed in the air); missing or 0: none. NodeSetAirDistParam sends "airDist" every min_dist m.
+   */
+  airSpeed?: number;
   /** Distance to the target in m (the combat scenario; missing: not known). */
   distance?: number;
   /**
@@ -1421,6 +1449,15 @@ export class TreeRuntime {
         return ev?.kind === "keyword" && list(p.keyword_event_list).some((x) => num(x) === ev.id);
       case "custom_event_checker":
         return ev?.kind === "custom" && ev.unit === unit && ev.name === String(p.custom_event_name ?? "");
+      case "fight_status_checker": {
+        // FIGHT_STATUS_IN_FIGHT 1, FIGHT_STATUS_OUT_OF_FIGHT 2 (dcs_extend/const/util_const)
+        const fighting = this.host.inFight ? this.host.inFight() : true;
+        return num(p.state) === 2 ? !fighting : fighting;
+      }
+      case "on_air_dist_trigger":
+        return ev?.kind === "airDist";
+      case "check_avatar_is_ground":
+        return ev?.kind === "ground";
       case "target_buff_tag_checker":
       case "buff_tag_type_checker": {
         const who = type === "target_buff_tag_checker" ? (ev?.kind === "attack" ? ev.victim : "enemy") : unit;
@@ -1490,6 +1527,12 @@ export class TreeRuntime {
         return ev.kind === "keyword";
       case "custom_event_checker":
         return ev.kind === "custom";
+      case "fight_status_checker":
+        return ev.kind === "fight";
+      case "on_air_dist_trigger":
+        return ev.kind === "airDist";
+      case "check_avatar_is_ground":
+        return ev.kind === "ground";
       case "target_buff_tag_checker":
         return ev.kind === "attack" || (ev.kind === "buff" && ev.tags.includes(num(p.check_buff_tag)));
       case "buff_tag_type_checker":
@@ -1785,6 +1828,23 @@ export class TreeRuntime {
             if (pin.startsWith("arg_")) bb.set(pin.slice(4), this.val(inst, n, pin, ctx) ?? null);
           const created = this.addBuff(def, target, caster, stacks ?? 1, life, bb);
           if (p.reset) this.record(ctx, inst, { kind: "cast", inst: created });
+          return;
+        }
+        case "NodeSetAirDistParam": {
+          // every min_dist metres in the air: "airDist", then a landing ("ground"): the fight has
+          // no phases in the air (the scenario has a share of time), so a counter of the metres
+          // of one stay in the air never grows beyond one step (assumption, the low side)
+          const speed = this.host.airSpeed ?? 0;
+          const dist = num(p.min_dist, 5);
+          if (p.is_open === false || !(speed > 0) || !(dist > 0)) return;
+          const every = dist / speed;
+          const tick = () => {
+            if (!inst.alive) return;
+            this.emit({ kind: "airDist" });
+            this.emit({ kind: "ground" });
+            this.host.schedule(this.host.now() + every, tick);
+          };
+          this.host.schedule(now + every, tick);
           return;
         }
         case "NodeDispelBuff": {

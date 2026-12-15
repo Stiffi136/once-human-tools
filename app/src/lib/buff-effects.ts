@@ -73,6 +73,11 @@ export interface Condition {
    */
   classes?: number[];
   self?: boolean;
+  /**
+   * "state" (airborne): stacks that the time in the air builds (`linger` stacks per second in the
+   * air for each one lost per second on the ground): the effect lasts (1 + linger) × as long.
+   */
+  linger?: number;
 }
 
 /** The buff of a weapon trait (passive_skill_data.buff_id of a fixed_skill_code) → the blueprints that have it. */
@@ -222,7 +227,8 @@ function checkerCondition(
         return num(p.op) === 0 && num(p.value) <= 0 ? null : { id: "stamina", value: num(p.value), op: num(p.op), abs: true };
       return { id: [p.attr_name, p.attribute, p.attr, p.attribute_l].includes("hp") ? "hp" : "attribute" };
     case "fight_status_checker":
-      return { id: "combat" };
+      // FIGHT_STATUS_IN_FIGHT 1, FIGHT_STATUS_OUT_OF_FIGHT 2 (dcs_extend/const/util_const)
+      return num(p.state) ? { id: "combat", value: num(p.state) } : { id: "combat" };
     case "enter_state_checker":
     case "state_checker": {
       // state ids of dcs_extend/const/state_const StateAction (45 weapon switch, 40 falling, ...);
@@ -692,6 +698,7 @@ export class BuffEvaluator {
       }
       return null;
     };
+    const airLinger = airStackRatio(tree.nodes);
     const bp = (info?.buff_params ?? {}) as Obj;
     const life = num(bp.life_time, -1);
     const duration = life > 0 ? life : 0;
@@ -923,6 +930,9 @@ export class BuffEvaluator {
       // the unit of a check: its target_id pin, else the holder
       const unit = n.in_data_pin?.target_id ? castTarget(n, "target_id") : target;
       let own = nodeCondition(type, p, buffId, onTarget, traits, unit, tagBuffs);
+      // "has stacks" of a buff whose stacks the time in the air builds (cradle Tactical Leap)
+      if (airLinger && type === "NodeChecker" && hasOwnStacks(p))
+        own = [...(own ?? []), { id: "state", value: AIR_STATE, linger: airLinger }];
       if (opensGate && own) own = own.filter((c) => c.id !== "buff");
       const here = own ? dedupe([...conds, ...own]) : conds;
 
@@ -1280,7 +1290,66 @@ export const conditionKey = (c: Condition): string =>
   `${c.from !== undefined ? `/f${c.from}` : ""}${c.interval !== undefined ? `/i${c.interval}` : ""}${c.base !== undefined ? `/b${c.base}` : ""}` +
   `${c.count !== undefined ? `/c${c.count}` : ""}${c.negate ? "/not" : ""}${c.camp !== undefined ? `/u${c.camp}` : ""}` +
   `${c.traits ? `/t${c.traits.join(",")}` : ""}${c.buffs ? `/b${c.buffs.join(",")}` : ""}` +
-  `${c.classes ? `/p${c.classes.join(",")}` : ""}${c.self ? "/self" : ""}${c.status ? `/s${c.status}` : ""}`;
+  `${c.classes ? `/p${c.classes.join(",")}` : ""}${c.self ? "/self" : ""}${c.status ? `/s${c.status}` : ""}` +
+  `${c.linger ? `/l${c.linger}` : ""}`;
+
+/** Falling (StateAction 40): one of the airborne states, for conditions that stand for all of them. */
+const AIR_STATE = 40;
+const AIR_STATE_IDS = new Set([2, 29, 40, 83, 95, 110, 111]);
+
+/** A NodeChecker whose trigger is "the buff has stacks" (buff_stack_checker > 0 or ≥ 1). */
+function hasOwnStacks(p: Obj): boolean {
+  const list = (p.trigger_checker as Obj[] | undefined) ?? [];
+  return (
+    list.length > 0 &&
+    list.every((c) => {
+      const q = (c.params ?? {}) as Obj;
+      return c.type === "buff_stack_checker" && ((num(q.op) === 2 && num(q.value) === 0) || (num(q.op) === 0 && num(q.value) === 1));
+    })
+  );
+}
+
+/**
+ * Stacks that the time in the air builds: a loop behind "in an airborne state" adds stacks
+ * (NodeChangeBuffStack operation 0), a loop behind "not in it" removes them (operation 2):
+ * cradle Tactical Leap, +3 per second in the air, −1 per second on the ground. Returns gained /
+ * lost per second (3), 0 for other trees.
+ */
+function airStackRatio(nodes: Record<string, TreeNode>): number {
+  const rate = (inAir: boolean, op: number): number => {
+    for (const id in nodes) {
+      const n = nodes[id];
+      if (n.effect_params?.type !== "NodeChecker") continue;
+      const list = ((n.effect_params.params?.trigger_checker as Obj[] | undefined) ?? []).map((c) => [c.type, (c.params ?? {}) as Obj] as const);
+      // the airborne states (and "has stacks" for the loss)
+      const states = list.filter(([t]) => t === "state_checker");
+      if (
+        !states.length ||
+        !states.every(([, q]) => AIR_STATE_IDS.has(num(q.state)) && (q.in_state !== false) === inAir) ||
+        !list.every(([t]) => t === "state_checker" || t === "buff_stack_checker")
+      )
+        continue;
+      for (const l of n.event_action?.trigger ?? []) {
+        const loop = nodes[String(l)];
+        if (loop?.effect_params?.type !== "NodeBuffLoopTask") continue;
+        const every = num(loop.effect_params.params?.loop_time, 1) || 1;
+        for (const c of loop.event_action?.loop_trigger ?? []) {
+          const ch = nodes[String(c)];
+          if (ch?.effect_params?.type !== "NodeChangeBuffStack" || num(ch.effect_params.params?.operation) !== op) continue;
+          const v = ch.in_data_pin?.data;
+          const src = Array.isArray(v) && v.length ? nodes[String(v[0])]?.effect_params : undefined;
+          const amount =
+            src?.type === "NodeConstInt" || src?.type === "NodeConstFloat" ? num(src.params?.value) : num(ch.in_data_args?.data, 1);
+          return amount / every;
+        }
+      }
+    }
+    return 0;
+  };
+  const gain = rate(true, 0);
+  const loss = rate(false, 2);
+  return gain > 0 && loss > 0 ? gain / loss : 0;
+}
 
 /** The opposite comparison (OpType: GE 0, LE 1, GREATER 2, LESS 3, EQUAL 4, NE 5). */
 export function invertOp(op: number): number {

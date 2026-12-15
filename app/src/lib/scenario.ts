@@ -297,7 +297,8 @@ export type ScenarioAxis =
   | "stamina"
   | "target"
   | "status"
-  | "keyword";
+  | "keyword"
+  | "combat";
 
 export function scenarioAxis(c: Condition): ScenarioAxis | null {
   switch (c.id) {
@@ -307,6 +308,11 @@ export function scenarioAxis(c: Condition): ScenarioAxis | null {
       return c.step !== undefined && c.value ? "playerHp" : null;
     case "state":
       return c.value !== undefined && AIR_STATES.has(c.value) ? "airborne" : null;
+    case "on_air_dist_trigger":
+      // every few metres moved in the air (Gravity Tide Set): only with time in the air
+      return "airborne";
+    case "combat":
+      return c.value === 1 || c.value === 2 ? "combat" : null;
     case "height":
       return "height";
     case "behind":
@@ -424,8 +430,12 @@ export function conditionRule(
         decided: true,
       };
     case "airborne":
-      // "after a jump" (enter): no jump without time in the air; else an assumption
-      if (c.enter) return { share: sc.airborne > 0 ? 1 : 0, decided: false };
+      // "after a jump" (enter), metres in the air: none without time in the air; else an
+      // assumption (the simulation runs the trees of the metres in the air: Gravity Tide Set)
+      if (c.enter || c.id === "on_air_dist_trigger") return { share: sc.airborne > 0 ? 1 : 0, decided: false };
+      // stacks that the time in the air builds and the ground takes (cradle Tactical Leap: +3 per
+      // second in the air, −1 on the ground): they last (1 + linger) × the time in the air
+      if (c.linger) return { share: Math.min(1, sc.airborne * (1 + c.linger)), decided: true };
       return { share: sc.airborne, decided: true };
     case "stamina": {
       // a level per `value` % of lost stamina (Power of Striving: +2 % per 10 %, the effect's stacks)
@@ -444,6 +454,11 @@ export function conditionRule(
     case "distance":
       if (c.id === "nearby") return nearbyRule(c, sc.distance);
       return { share: distanceShare(c, sc.distance), decided: true };
+    case "combat":
+      // the fight is one long combat: a hit starts it, 6 s without one end it (the simulation
+      // follows it: only the hits before the first one are out of combat); the static values and
+      // the average model count "in combat" always and "out of combat" never
+      return { share: c.value === 1 ? 1 : 0, decided: true };
     case "keyword": {
       // the keyword of the weapon in hand gives its buffs (the simulation runs them); without it no
       // item of the build gives them (a limit: a calibration style or a mod that casts a keyword

@@ -379,6 +379,26 @@ async function addsAmmunition(
   );
 }
 
+/** A buff whose tree does nothing (only its entry node, no outputs): a mark that other trees check. */
+async function isMarker(
+  ev: BuffEvaluator,
+  buffId: number,
+  level: number,
+): Promise<boolean> {
+  const t = await ev.treeOf(buffId, level).catch(() => null);
+  if (!t) return false;
+  return Object.values(t.nodes).every((n) => {
+    const x = n as {
+      effect_params?: { type?: string };
+      event_action?: Record<string, number[]>;
+    };
+    return (
+      x.effect_params?.type === "NodeBuffNone" &&
+      Object.values(x.event_action ?? {}).every((o) => !o.length)
+    );
+  });
+}
+
 /** "buff:node" of the changes of an effect. */
 const sourcesOf = (e: AttrEffect): string[] =>
   e.sources ?? (e.source ? [e.source] : []);
@@ -427,6 +447,8 @@ export async function simPlan(
   const candidates: Candidate[] = [];
   /** Roots that run only for their rounds (NodeAddAmmunition), without an effect of the damage model. */
   const ammoRoots = new Set<SimRoot>();
+  /** Buffs of the build with an empty tree (marks that other trees check): on the player from the start. */
+  const markerRoots: SimRoot[] = [];
   if (w.trait?.buffId) {
     candidates.push({
       root: { buffId: w.trait.buffId, level: 1 },
@@ -501,8 +523,13 @@ export async function simPlan(
         if (
           !ammo &&
           !bonus.effects.some((x) => x.inModel && conditional(x.effect))
-        )
+        ) {
+          // a bonus whose buff only marks the pieces (an empty tree, Gravity Tide Set (4)): on
+          // the player, so that the trees of the other bonuses find it
+          if (await isMarker(c.keywords.ev, buffId, level || 1))
+            markerRoots.push({ buffId, level: level || 1 });
           continue;
+        }
         // one root object: the modes and the closure of the root are kept by it
         const root = { buffId, level: level || 1 };
         if (ammo) ammoRoots.add(root);
@@ -641,7 +668,11 @@ export async function simPlan(
 
   // buffs of active effects that cap an attribute (NodeLimitAttr), also the static ones
   const limitRoots = await limitRootsOf(getTable, c, b, views, armor, cradle);
-  const allRoots = [...candidates.map((x) => x.root), ...limitRoots];
+  const allRoots = [
+    ...candidates.map((x) => x.root),
+    ...limitRoots,
+    ...markerRoots,
+  ];
   const program = c.program
     ? await c.program(allRoots, keywordBuffs)
     : await programOf(c.keywords.ev, allRoots, keywordBuffs, getTable);
@@ -690,6 +721,9 @@ export async function simPlan(
       if (cand.source !== "trait" && !cand.skip()) entryOf.set(cand.root, eff);
     }
   }
+
+  // the marks of the build run with the roots (empty trees: they only exist on the player)
+  roots.push(...markerRoots);
 
   // ---- every effect of the calculator: simulated (the trees decide) or an assumption (uptime)
   const traitRuns = roots.some((r) => r.buffId === w.trait?.buffId);
@@ -758,7 +792,8 @@ export async function simPlan(
     const simulated =
       !!ids &&
       sources.length > 0 &&
-      !e.conditions.some((c) => NOT_IN_FIGHT.has(c.id)) &&
+      // (stacks of the time in the air: the fight has no phases in the air, the scenario's share)
+      !e.conditions.some((c) => NOT_IN_FIGHT.has(c.id) || !!c.linger) &&
       sources.every((x) => ids.has(sourceBuff(x)) && !assumed.has(x));
     if (simulated) {
       modes[key] = "simulated";
@@ -1046,6 +1081,7 @@ export async function simPlan(
       playerHp: sc.playerHp,
       distance: sc.distance,
       ...(sc.targetClass !== undefined ? { targetClass: sc.targetClass } : {}),
+      airborne: sc.airborne,
     },
   };
   const boundRoots = candidates
