@@ -1532,6 +1532,11 @@ effects come from `BuffEvaluator.evaluate` of the trait buff (the trait's trees 
   cradle or event buff) or of another weapon's trait. With the mod in the build, the header shows the
   mod's row with the mod's status (`effectInfo` of its key); the rest is one line ("n more branches …").
 
+The panel analyses the trait's tree as the plan of the fight does (`traitSupportOf`: weapon switches
+with a secondary or melee weapon, the kills of the kill switch, and for a gun its keyword buff as a
+proc, so the keyword's branches behind a check of the trait run); a followed effect shows the mode of
+the last run (test: the panel and the plan agree for every gun).
+
 Keyword rows: the trigger (Simulated when the trait's tree casts the keyword; Calculated with the
 chance of the game data; an Assumption with a slider for the chance per shot when the trait triggers
 outside the tree: counters, cooldowns; the slider writes "Trigger chance per shot" of the bonuses),
@@ -1564,7 +1569,7 @@ Numbers (svn 2464723; main weapon, no loadout; a section can have rows of severa
 | weapons / with a trait text | 99 / 59 | 22 / 19 |
 | sections (titles and paragraphs) | 250 | 48 |
 | sections with a simulated / calculated / assumed / text-only row | 128 / 80 / 8 / 50 | 11 / 5 / 0 / 16 |
-| sections without a row: see the list / not run / no value / no formula | 31 / 32 / 16 / 0 | 8 / 12 / 2 / 5 |
+| sections without a row: see the list / not run / no value / no formula | 31 / 34 / 14 / 0 | 8 / 12 / 2 / 5 |
 | effect rows in sections: simulated / calculated / undecided / text only | 26 / 32 / 17 / 55 | 5 / 0 / 6 / 14 |
 | effects in the list of the mechanic (weapons with a list) | 50 (18) | 7 (5) |
 | traits with undecided branches ("silent zeros") | 15 of 59 | 4 of 19 |
