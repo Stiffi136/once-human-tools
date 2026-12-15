@@ -245,11 +245,16 @@ export const conditionLabels = (
  * component (inlineTranslate).
  */
 export function unavailableNoter(): (
-  e: Pick<AttrEffect, "unavailable">,
+  e: Pick<AttrEffect, "unavailable" | "facility">,
 ) => string {
   const t = inlineTranslate();
   const event = t("armor.eventBuff@@event buff");
   const none = t("armor.unavailableBuff@@not available in the build");
+  const facility = t("armor.facility@@applies to turrets and facilities");
   return (e) =>
-    e.unavailable ? ` (${e.unavailable.event ? event : none})` : "";
+    e.unavailable
+      ? ` (${e.unavailable.event ? event : none})`
+      : e.facility
+        ? ` (${facility})`
+        : "";
 }

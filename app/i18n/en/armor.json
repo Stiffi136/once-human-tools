@@ -73,6 +73,7 @@
     "emptyNamed": "No part in the slot “{{slot}}”.",
     "emptySlot": "Empty",
     "eventBuff": "event buff",
+    "facility": "applies to turrets and facilities",
     "family": {
       "bear": "Bear",
       "cow": "Cow",

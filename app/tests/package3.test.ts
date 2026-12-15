@@ -1,0 +1,82 @@
+/**
+ * Package 3 of the assumptions: effects on a turret (Facilities DMG) are text only, effects that
+ * only depend on the weapon type, the Viper Mask, Gravity Tide in the average model, the weapon
+ * traits' branches that never run in the fight. Needs gamefiles/ (else skipped).
+ */
+import { beforeAll, describe, expect, it } from "vitest";
+import { loadGameContext } from "../src/components/calculator/calc-engine";
+import {
+  evaluateBuild,
+  type GameContext,
+} from "../src/components/calculator/build-calc";
+import { simOfBuild } from "../src/components/calculator/sim-calc";
+import { BuffEvaluator } from "../src/lib/buff-effects";
+import { defaultBuild, type BuildData } from "../src/lib/builds";
+import { getTable, haveGameData } from "./game-tables";
+
+describe.skipIf(!haveGameData)("package 3 with the game data", () => {
+  let g: GameContext;
+  const PIONEER = "13421201";
+  // Turret Enhancement (General), gloves: core "Facilities DMG +10 %", shiny "+2 %"
+  const TURRET = "2400835";
+
+  beforeAll(async () => {
+    g = await loadGameContext(getTable, null, async () => []);
+  });
+  const build = (weapon: string, patch: (b: BuildData) => void = () => {}) => {
+    const b = defaultBuild();
+    b.weaponId = weapon;
+    b.bonuses.weakspotHitRate = "30";
+    patch(b);
+    return b;
+  };
+
+  it("Turret Enhancement: the buff goes on the turret (NodeGetHolderTurretUid), never into the player's damage", async () => {
+    const ev = new BuffEvaluator(getTable);
+    for (const [id, level] of [
+      [589520000, 5],
+      [589838000, 1],
+    ]) {
+      const e = await ev.evaluate(id, level);
+      expect(e.kind).toBe("text");
+      expect(e.effects.length).toBeGreaterThan(0);
+      for (const x of e.effects) {
+        expect(x.bucket).toBe("other");
+        expect(x.facility).toBe(true);
+      }
+    }
+    // the calculator (static values with every assumption at 100 %) and the simulation: as without
+    // the core and shiny effects
+    const mod = (on: boolean) => (b: BuildData) => {
+      const s = b.mods.find((x) => x.slot === "gloves")!;
+      s.code = TURRET;
+      s.shiny = true;
+      if (!on)
+        for (const k of [
+          "core:0",
+          "core:1",
+          "core:2",
+          "shiny:0",
+          "shiny:1",
+          "shiny:2",
+        ])
+          s.effects[k] = { on: false, stacks: 0, uptime: 1 };
+    };
+    const on = (await evaluateBuild(g, build(PIONEER, mod(true))))!;
+    const off = (await evaluateBuild(g, build(PIONEER, mod(false))))!;
+    expect(on.numbers.r.totalSustainedDps).toBeCloseTo(
+      off.numbers.r.totalSustainedDps,
+      9,
+    );
+    const v = (await simOfBuild(g, build(PIONEER, mod(true))))!;
+    expect(
+      Object.keys(v.effectInfo).filter(
+        (k) => k.includes(":core:") || k.includes(":shiny:"),
+      ),
+    ).toEqual([]);
+    expect(v.dps).toBeCloseTo(
+      (await simOfBuild(g, build(PIONEER, mod(false))))!.dps,
+      9,
+    );
+  });
+});

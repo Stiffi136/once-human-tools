@@ -122,6 +122,11 @@ export interface AttrEffect {
    * or a buff of no item. It is text only (bucket "other"), never an assumption.
    */
   unavailable?: { buff: number; event: boolean };
+  /**
+   * The change is on a turret that the player controls ("Facilities DMG": the buff is cast on
+   * NodeGetHolderTurretUid), not on the player: text only, never in the player's damage.
+   */
+  facility?: boolean;
 }
 
 /** One step of a course: `at` seconds after the start the value changes by `delta`. */
@@ -841,7 +846,7 @@ export class BuffEvaluator {
       if (!Array.isArray(l) || !l.length) return target;
       const src = tree.nodes[String(l[0])]?.effect_params?.type ?? "";
       const field = String(l[l.length - 1]);
-      if (src === "NodeGetHolderUid" || src === "NodeGetHolderTurretUid") return target;
+      if (src === "NodeGetHolderUid") return target;
       if (src === "NodeGetCasterID") return caster;
       const victimEvent = src === "NodeBeHitEvent" || src === "NodeBeKilledEvent";
       const isSelf = victimEvent ? field === "target" : field === "attacker" || field === "caster_uid";
@@ -1080,7 +1085,12 @@ export class BuffEvaluator {
         // or per-level values like Quick Toss), otherwise at the given buff_lv
         const given = num(p.buff_lv, 1) || 1;
         const lv = p.mapping_buff || levels[`(${sub}, ${level})`] ? level : given;
-        const t = castTarget(n);
+        // a cast on the turret that the player controls (Turret Enhancement: "Facilities DMG"): its
+        // changes are the turret's, text only (the turret's own unit; the holder for the walk)
+        const tl = n.in_data_pin?.target_uid;
+        const onTurret =
+          Array.isArray(tl) && !!tl.length && tree.nodes[String(tl[0])]?.effect_params?.type === "NodeGetHolderTurretUid";
+        const t = onTurret ? target : castTarget(n);
         // caster of the sub-buff: the caster_uid pin, else this buff's holder
         const cl = n.in_data_pin?.caster_uid;
         const csrc = Array.isArray(cl) && cl.length ? (tree.nodes[String(cl[0])]?.effect_params?.type ?? "") : "";
@@ -1097,7 +1107,9 @@ export class BuffEvaluator {
                 r = await this.collect(sub, given, here, t, depth + 1, seen, subLink, subCaster, degree);
               }
               effects.push(
-                ...r.effects.map((e) =>
+                ...r.effects
+                  .map((e): AttrEffect => (onTurret ? { ...e, bucket: "other", facility: true } : e))
+                  .map((e) =>
                   share < 1
                     ? {
                         ...e,

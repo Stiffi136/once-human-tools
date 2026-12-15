@@ -73,6 +73,7 @@
     "emptyNamed": "Kein Teil im Platz „{{slot}}“.",
     "emptySlot": "Leer",
     "eventBuff": "Event-Buff",
+    "facility": "gilt für Geschütztürme und Anlagen",
     "family": {
       "bear": "Bär",
       "cow": "Rind",

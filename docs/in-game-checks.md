@@ -40,6 +40,7 @@ Status of all rows below: `open` (game version 2464723).
 | Gravity Tide set | stacks per 5 m in the air; the 4-piece "no decay after 30 m" never applies in the model | research.md "Combat scenario" |
 | Starfall Fox Skin and other "not in combat" effects | only the first shot; combat ends 6 s after the last hit | research.md "Combat scenario" |
 | Glide Pants | Reload efficiency +100 % for 2 s after a slide, with every weapon | research.md "Reload efficiency" |
+| Turret Enhancement (gloves, "Facilities DMG +10 %") | no change of the gun's damage; only the turret that the player controls gets the Attack | research.md "Turrets, weapon type, hit events" (package 3) |
 
 ## Deviations and melee
 
