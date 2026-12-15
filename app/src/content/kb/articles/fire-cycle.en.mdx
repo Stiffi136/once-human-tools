@@ -93,7 +93,11 @@ With the formula above (rare, epic, legendary):
 
 Example: the legendary sniper style takes the SN700 - Finale from <V of="weapon:13512301" field="shotCycle" /> to <V of="weapon:13512301" field="rapidCycle" level={3} /> per shot. On a pump shotgun the Fire Rate shortens only the fire step, so the gain is much smaller than the percentage. On a semi-automatic sniper like the M82A1 the sniper style changes nothing in the cycle: it has no bolt pull, so only the Reload Efficiency and the Attack malus remain.
 
-The Attack malus of the style is a change of the Attack by a share of its base value, like the Attack roll of the blueprint and the Attack bonuses of mods. These changes add up to one sum, so the malus weighs less when a build has a lot of Attack bonus.
+The Attack roll of the blueprint raises the weapon's own Attack: the weapon card shows it in its DMG. The Attack malus of the style is a change of the Attack by a share of its base value, like the Attack bonus of the bullet and the Attack bonuses of mods. These changes add up to one sum, and the sum multiplies the weapon's Attack with the roll. So the malus weighs less when a build has a lot of Attack bonus, and it takes its share of the roll too: with the malus of the sniper style, the Attack is the card's DMG minus that share.
+
+<Callout kind="assumption">
+The game scripts of the character attributes put the roll and the other Attack bonuses on two levels. Only the style's malus was checked in the game (the Attack of the character against the card's DMG). That the bullet and the mods are in the same sum as the style comes from the scripts alone.
+</Callout>
 
 ## Animation canceling
 

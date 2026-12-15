@@ -93,7 +93,11 @@ Mit der Formel oben (selten, episch, legendär):
 
 Beispiel: Der legendäre Scharfschützen-Stil bringt die SN700 - Finale von <V of="weapon:13512301" field="shotCycle" /> auf <V of="weapon:13512301" field="rapidCycle" level={3} /> pro Schuss. Bei einer Pump-Shotgun kürzt die Feuerrate nur den Schuss-Schritt, der Gewinn ist also viel kleiner als die Prozentzahl. Bei einem halbautomatischen Scharfschützengewehr wie dem M82A1 ändert der Scharfschützen-Stil am Zyklus nichts: Es repetiert nicht, also bleiben nur die Nachladeeffizienz und der Angriffs-Malus.
 
-Der Angriffs-Malus des Stils ändert den Angriff um einen Anteil seines Grundwerts, genau wie der Angriffswurf des Bauplans und die Angriffsboni von Mods. Diese Änderungen bilden eine Summe. Der Malus wiegt also weniger, wenn ein Build viel Angriffsbonus hat.
+Der Angriffswurf des Bauplans erhöht den eigenen Angriff der Waffe: Die Waffenkarte zeigt ihn in ihrem SDN. Der Angriffs-Malus des Stils ändert den Angriff um einen Anteil seines Grundwerts, genau wie der Angriffsbonus der Munition und die Angriffsboni von Mods. Diese Änderungen bilden eine Summe, und die Summe multipliziert den Angriff der Waffe samt Wurf. Der Malus wiegt also weniger, wenn ein Build viel Angriffsbonus hat, und er nimmt auch seinen Anteil vom Wurf: Mit dem Malus des Scharfschützen-Stils ist der Angriff das SDN der Karte minus diesen Anteil.
+
+<Callout kind="assumption">
+Die Spielskripte der Charakterwerte legen den Wurf und die anderen Angriffsboni auf zwei Ebenen. Nur der Malus des Stils wurde im Spiel geprüft (der Angriff des Charakters gegen das SDN der Karte). Dass Munition und Mods in derselben Summe stehen wie der Stil, stammt allein aus den Skripten.
+</Callout>
 
 ## Animation Canceling
 

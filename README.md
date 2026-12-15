@@ -339,7 +339,8 @@ Preserve": the reverse, compared with a fresh page; step "deviation" runs this a
 secondary weapon, sub-attribute and roll, tab switches, each compared with a fresh page, the
 inventory item and "Remove". The card fields of the calibration (step "calib-card"): SN700 - Finale T5 ★6
 with Copper Ammo and the legendary Rapid Shot Style, "DMG on card" 1883 sets the roll to 41.6 % and "Crit rate on
-card" 23,3 the sub-attribute to 13.3 %; a value outside the range sets the bound with a note; another star and
+card" 23,3 the sub-attribute to 13.3 %; the Attack line shows 1,330 × (1 + 41.6 %) = 1,883 and 1,883 × (1 − 10 %) =
+1,695, and the result's row "Attack" (`data-eff="attack"`) is 1,695, as in the game; a value outside the range sets the bound with a note; another star and
 another weapon keep the roll and show their own card value; the secondary weapon's field; each compared with a
 fresh page. The ammunition (step "ammo"): the best bullet by default, the lowest one on
 the main weapon (a lower DPS), another one on the secondary weapon, tab switches, each compared with a fresh

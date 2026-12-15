@@ -1770,6 +1770,31 @@ async function slotPanelsCheck(step = "all") {
       `${JSON.stringify(st)} field ${field("main", "sub").value}`,
     );
     await compareFresh(0, "main", "Finale 1883 / 23.3 %");
+    // the Attack in two levels: 1,330 × 1.416 = 1,883, the style's −10 % on top: 1,695 (as in the game)
+    const levels =
+      panel().querySelector("[data-calib-attack-sum]")?.textContent ?? "";
+    check(
+      name(
+        "the Attack line: 1,330 × (1 + 41.6 % roll) = 1,883, × (1 − 10 %) = 1,695",
+      ),
+      /1,330 × \(1 \+ 41\.6 % roll\) = 1,883/.test(levels) &&
+        /1,883 × \(1 − 10 %\) = 1,695/.test(levels),
+      levels,
+    );
+    const effAttack = () =>
+      document
+        .querySelector('[data-eff="attack"] dd > span:last-child')
+        ?.textContent.trim() ?? "";
+    await waitFor(
+      () => effAttack() === "1,695",
+      "the result's Attack 1,695",
+      30000,
+    ).catch(() => null);
+    check(
+      name("the result's Attack is 1,695 (the game's Attack with Rapid Shot)"),
+      effAttack() === "1,695",
+      effAttack(),
+    );
     // outside the range: the maximum and a note
     await typeInto(field("main", "dmg"), "2100");
     st = calibState("main");

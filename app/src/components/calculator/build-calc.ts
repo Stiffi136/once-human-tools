@@ -76,7 +76,11 @@ import type { AttrEffect } from "../../lib/buff-effects";
 import type { ArmorData } from "../../lib/armor";
 import { activeFood, type FoodData } from "../../lib/food";
 import { validTraits, type DeviationData } from "../../lib/deviations";
-import { calibBonusesOf, calibratedWeapon } from "../../lib/calibration";
+import {
+  calibBonusesOf,
+  calibratedWeapon,
+  weaponAttackOf,
+} from "../../lib/calibration";
 import type { CalibrationData } from "../../lib/calibration";
 import { calibName, type CalibContext } from "./calibration-view";
 import { ammoBonusesOf, withAmmo } from "../../lib/ammo";
@@ -200,7 +204,11 @@ export function targetSpecOf(t: TargetState = DEFAULT_TARGET): TargetSpec {
 
 /** The values that go into the damage model: weapon + mods + armor + trait + manual bonuses. */
 export interface EffectiveValues {
-  /** Damage per bullet after tier, stars and Attack %. */
+  /**
+   * The player's Attack with the weapon in hand, as the game's attributes show it: the weapon's own
+   * Attack × (1 + Σ Attack %) (the game rounds it to an integer). The damage per bullet before the
+   * other buckets.
+   */
   attack: number;
   weaponDmg: number;
   critRate: number;
@@ -228,7 +236,10 @@ export interface EffectiveValues {
 
 /** The numbers of a build (plain data, serializable). */
 export interface BuildNumbers {
-  /** Damage per bullet after tier and stars (without Attack %). */
+  /**
+   * The weapon's own Attack: tier × star × (1 + the calibration's Attack roll), without the other
+   * Attack % (see lib/calibration.ts weaponAttackOf).
+   */
   attack: number;
   tier: number;
   star: number;
@@ -276,7 +287,9 @@ export function computeBuild(
   const tierRow =
     w.tiers.find((x) => x.tier === b.tier) ?? w.tiers[w.tiers.length - 1];
   const starRow = w.stars.find((x) => x.star === b.star) ?? w.stars[0];
-  const attack = tierRow.attack * starRow.attackRatio;
+  // the weapon's own Attack: tier × star × (1 + calibration roll); the other Attack % multiply it
+  // as one sum (lib/calibration.ts weaponAttackOf)
+  const attack = weaponAttackOf(tierRow.attack * starRow.attackRatio, w);
   // the scenario's distance to the target (see lib/scenario.ts; resolveDistance fills an empty one)
   const distance = b.distance ?? scenarioOf(b.scenario).distance;
   // mods, armor and the weapon's own trait: one sum (DMG vs enemy class and species: only
@@ -287,7 +300,8 @@ export function computeBuild(
       ...bonusValues,
       ...armor.bonuses,
       ...(tv?.bonuses ?? []),
-      // the weapon's calibration (lib/calibration.ts calibratedWeapon): only for this weapon
+      // the weapon's calibration (lib/calibration.ts calibratedWeapon): only for this weapon (its
+      // Attack roll is in `attack`)
       ...calibBonusesOf(w),
       // the gun's ammunition (lib/ammo.ts ammoWeapon): only for this weapon
       ...ammoBonusesOf(w),

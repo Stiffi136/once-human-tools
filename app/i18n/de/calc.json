@@ -1,5 +1,6 @@
 {
   "calc": {
+    "attackStat": "Angriff",
     "average": "Durchschnitt",
     "avg": {
       "heading": "Ohne Sondermechaniken",
@@ -492,7 +493,7 @@
       "total": "Alle Mods:",
       "totalNone": "noch keine Boni"
     },
-    "model2": "Treffer = Angriffswert × (1 + Waffen-SDN oder Status-SDN) × (1 + Stichwort-SDN) × Körperteil × (1 + Krit. SDN + Schwachstellen-SDN) × (1 + Elementar-SDN) × (1 + SDN gegen das Ziel: Gegnerklasse, Spezies, Status) × Schadensabfall × (1 + finaler SDN) × (1 + Verwundbarkeit − SDN-Verringerung) × (1 − Resistenz des Elements) × (1 − Resistenz der Angriffsart) × (1 − Krit.-/Schwachstellen-SDN-Verringerung). Krit. und Schwachstelle addieren sich; Verwundbarkeit ist ein eigener Faktor. Kugeln: Schaden × (1 + Angriff %), mit Waffen-SDN. Mods, Rüstung, Felle, die Wiege und das Stichwort der Waffeneigenschaft sind enthalten.",
+    "model2": "Treffer = Angriffswert × (1 + Waffen-SDN oder Status-SDN) × (1 + Stichwort-SDN) × Körperteil × (1 + Krit. SDN + Schwachstellen-SDN) × (1 + Elementar-SDN) × (1 + SDN gegen das Ziel: Gegnerklasse, Spezies, Status) × Schadensabfall × (1 + finaler SDN) × (1 + Verwundbarkeit − SDN-Verringerung) × (1 − Resistenz des Elements) × (1 − Resistenz der Angriffsart) × (1 − Krit.-/Schwachstellen-SDN-Verringerung). Krit. und Schwachstelle addieren sich; Verwundbarkeit ist ein eigener Faktor. Kugeln: Schaden × (1 + Wurf der Kalibrierung) × (1 + Angriff %), mit Waffen-SDN; die Angriff-% von Munition, Stil, Mods, Sets, Wiege und Essen sind eine Summe. Mods, Rüstung, Felle, die Wiege und das Stichwort der Waffeneigenschaft sind enthalten.",
     "modelHeading": "So wird gerechnet",
     "noData": "Lies sie einmal aus deinem Spielordner ein. Danach funktioniert der Rechner in diesem Browser, auch ohne den Ordner.",
     "noDataNote": "Das dauert ein paar Sekunden. Nichts wird hochgeladen: Die Daten bleiben in deinem Browser.",

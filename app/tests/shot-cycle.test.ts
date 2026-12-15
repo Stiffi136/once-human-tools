@@ -401,8 +401,13 @@ describe.skipIf(!haveGameData)("builds with real items", () => {
       plain.numbers.r.reloadSeconds / 1.15,
       9,
     );
+    // the roll (+50 %) multiplies the weapon's Attack, the style's −10 % is one of the Attack %
+    expect(rapid.numbers.input.attack).toBeCloseTo(
+      plain.numbers.input.attack * 1.5,
+      9,
+    );
     expect(rapid.numbers.input.attackPct).toBeCloseTo(
-      plain.numbers.input.attackPct + 0.5 - 0.1,
+      plain.numbers.input.attackPct - 0.1,
       9,
     );
   }, 60_000);

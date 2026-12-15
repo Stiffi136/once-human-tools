@@ -4,7 +4,8 @@
  * Since game version 2.3.1 (January 2026) a calibration blueprint is added when the weapon is
  * crafted: one blueprint per weapon, it cannot be changed later. A blueprint has
  *   - a style (the main effect, a buff, e.g. Rapid Shot Style: Fire Rate +25 %, Attack -15 %),
- *   - an Attack roll ("Weapon DMG Bonus", affix D0102: Attack +x % of the base value),
+ *   - an Attack roll ("Weapon DMG Bonus", affix D0102 "current weapon Attack +x %": it multiplies
+ *     the weapon's own Attack, see weaponAttackOf),
  *   - one sub-attribute from a pool (Crit Rate, Crit DMG, Elemental DMG or Weakspot DMG).
  *
  * Table chain:
@@ -46,7 +47,11 @@ type Table = Record<string, Row>;
 const num = (v: Value | undefined, d = 0): number => (typeof v === "number" ? v : Number(v ?? d) || d);
 const str = (v: Value | undefined): string => (v === null || v === undefined ? "" : String(v));
 
-/** Affix of the Attack roll of a blueprint ("Weapon DMG Bonus": Attack +x % of the base value). */
+/**
+ * Affix of the Attack roll of a blueprint ("Weapon DMG Bonus", game name "current weapon Attack
+ * bonus"): `effect_range` 2 (AP_EFFECT_EQUIP), so AffixUtils.add_effect_equip_ability_change turns it
+ * into an absolute change: the weapon's own Attack × roll (see weaponAttackOf).
+ */
 export const CALIB_ATTACK_AFFIX = "D0102";
 
 /** One option of the sub-attribute pool (gun_correct_common_terms_data). */
@@ -364,7 +369,10 @@ export interface CalibResult {
   sub: CalibSub | null;
   subValue: number;
   effects: CalibEffectInstance[];
-  /** Bucket values: Attack roll, sub-attribute, the style's bucket effects. */
+  /**
+   * Bucket values: sub-attribute, the style's bucket effects. The Attack roll is no bucket value: it
+   * multiplies the weapon's own Attack (`attack`, see weaponAttackOf).
+   */
   bonuses: BucketValue[];
   /** Changes of the weapon's values (sums of the rates). */
   stats: { range: number; draw: number; holster: number };
@@ -394,10 +402,7 @@ export function calibResult(
   if (!print || !state) return empty;
   if (weaponType && !print.weaponTypes.includes(weaponType)) return { ...empty, otherWeapon: true };
   const out = empty;
-  if (print.attack) {
-    out.attack = clamp(state.attack ?? print.attack.max, print.attack.min, print.attack.max);
-    out.bonuses.push({ bucket: "attackPct", attr: "calib:attack", value: out.attack });
-  }
+  if (print.attack) out.attack = clamp(state.attack ?? print.attack.max, print.attack.min, print.attack.max);
   const sub = print.subs.find((s) => s.id === state.sub) ?? null;
   if (sub) {
     out.sub = sub;
@@ -426,6 +431,8 @@ export function calibResult(
 export type CalibratedWeapon = Weapon & {
   /** Bucket values of the calibration (they count only for this weapon; computeBuild adds them). */
   calibBonuses?: BucketValue[];
+  /** The Attack roll (fraction): the weapon's own Attack × (1 + roll), see weaponAttackOf. */
+  calibAttack?: number;
   /**
    * The style buff of the calibration and its effects (the simulation runs its tree: Frugal Style
    * after a miss), with the index of each effect's value in calibBonuses.
@@ -434,10 +441,10 @@ export type CalibratedWeapon = Weapon & {
 };
 
 /**
- * The weapon with the calibration: falloff distances and switch times changed, the bucket values
- * (Attack roll, sub-attribute, style; Reload Efficiency too: it adds up with the build's, see
- * damage.ts reloadTime) in `calibBonuses`. Without a calibration (or for another weapon type): the
- * weapon itself.
+ * The weapon with the calibration: falloff distances and switch times changed, the Attack roll in
+ * `calibAttack` (a factor of the weapon's own Attack), the bucket values (sub-attribute, style;
+ * Reload Efficiency too: it adds up with the build's, see damage.ts reloadTime) in `calibBonuses`.
+ * Without a calibration (or for another weapon type): the weapon itself.
  */
 export function calibratedWeapon(
   w: Weapon,
@@ -459,6 +466,7 @@ export function calibratedWeapon(
     equipTime: div(w.equipTime, s.draw),
     unequipTime: div(w.unequipTime, s.holster),
     calibBonuses: r.bonuses,
+    ...(r.attack ? { calibAttack: r.attack } : {}),
     ...(r.print.buffId
       ? { calibStyle: { buffId: r.print.buffId, level: r.print.level || 1, name: r.print.style, effects: r.effects } }
       : {}),
@@ -467,6 +475,20 @@ export function calibratedWeapon(
 
 /** Bucket values of a calibrated weapon (none for a plain weapon). */
 export const calibBonusesOf = (w: Weapon): BucketValue[] => (w as CalibratedWeapon).calibBonuses ?? [];
+
+/** The Attack roll of a calibrated weapon (0 for a plain weapon). */
+export const calibAttackOf = (w: Weapon): number => (w as CalibratedWeapon).calibAttack ?? 0;
+
+/**
+ * The weapon's own Attack (docs/research.md, "Calibrations", "Attack: two levels"): the absolute
+ * Attack of the gun core × (1 + the calibration's Attack roll),
+ *   base × (1 + roll),  base = gun_preset_attack (tier) × preset_attack_radio (star).
+ * The roll (D0102, effect range "equip") becomes an absolute change of the same source; every
+ * other Attack % (bullet, style, mods, sets, cradle, food, traits) is a rate change of the player's
+ * attribute: Attack = round(base × (1 + roll) × (1 + Σ Attack %)) (CompPropertyFormula
+ * _calc_attr_by_base_formula, AffixUtils.adjust_attr_val).
+ */
+export const weaponAttackOf = (base: number, w: Weapon): number => base * (1 + calibAttackOf(w));
 
 // ---------------------------------------------------------------- weapon card
 

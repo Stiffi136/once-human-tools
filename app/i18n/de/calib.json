@@ -1,7 +1,8 @@
 {
   "calib": {
     "attack": "Angriff (Waffen-SDN-Bonus)",
-    "attackSum": "Angriff der Kalibrierung: {{roll}} (Wurf) {{style}} (Stil) = {{sum}}. Angriffsboni addieren sich mit den anderen Angriff-% des Builds (eine Summe in der Formel).",
+    "attackLevels": "Angriff der Waffe: {{base}} × (1 + {{roll}} Wurf) = {{weapon}}. Der Stil mit {{style}} und die Munition mit {{ammo}} addieren sich mit den anderen Angriff-% des Builds (Mods, Sets, Wiege, Essen); die Summe multipliziert den Angriff der Waffe: {{weapon}} × (1 {{sum}}) = {{attack}} vor den anderen Angriff-%.",
+    "attackLevelsShort": "Angriff der Waffe: × (1 + {{roll}} Wurf). Der Stil mit {{style}} addiert sich mit den anderen Angriff-% des Builds (Munition, Mods, Sets, Wiege, Essen); die Summe multipliziert den Angriff der Waffe.",
     "cardDmg": "SDN laut Karte",
     "cardHelp": "Wert von der Waffenkarte im Spiel. Die Karte zeigt SDN = Basis aus Stufe und Sternen × (1 + Wurf) × (1 + Angriff-% der geladenen Munition); der Angriff des Stils, Mods und Rüstung stehen nicht darauf. Der Regler wird aus dem Wert gesetzt (Schritte von 0,1 %).",
     "cardInexact": "Kein Wurf ergibt genau {{card}}: auf den nächsten Wurf gesetzt, {{roll}}. Prüfe Stufe, Sterne und Munition.",

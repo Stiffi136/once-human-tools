@@ -1,7 +1,8 @@
 {
   "calib": {
     "attack": "Attack (Weapon DMG bonus)",
-    "attackSum": "Attack of the calibration: {{roll}} (roll) {{style}} (style) = {{sum}}. Attack bonuses add up with the other Attack % of the build (one sum in the formula).",
+    "attackLevels": "Attack of the weapon: {{base}} × (1 + {{roll}} roll) = {{weapon}}. The style's {{style}} and the bullet's {{ammo}} add up with the other Attack % of the build (mods, sets, cradle, food); the sum multiplies the weapon's Attack: {{weapon}} × (1 {{sum}}) = {{attack}} before the other Attack %.",
+    "attackLevelsShort": "Attack of the weapon: × (1 + {{roll}} roll). The style's {{style}} adds up with the other Attack % of the build (bullet, mods, sets, cradle, food); the sum multiplies the weapon's Attack.",
     "cardDmg": "DMG on card",
     "cardHelp": "Value from the weapon card in the game. The card shows DMG = base of tier and stars × (1 + roll) × (1 + Attack % of the loaded bullet); the style's Attack, mods and armor are not on it. The slider is set from the value (steps of 0.1 %).",
     "cardInexact": "No roll gives exactly {{card}}: set to the nearest roll, {{roll}}. Check the tier, the stars and the ammunition.",

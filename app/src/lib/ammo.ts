@@ -21,7 +21,10 @@
  * The server adds the affixes of the slot to the gun's attributes (`_add_accessory_affix_imp`,
  * source: the gun's item id) and casts the passive buff (level 1) while the gun is the gun in hand
  * (`on_shoot_gun_add` / `on_shoot_gun_remove`). The Attack affix D0101 is attribute D01 `attack` of
- * type 2: one more share of the base value, so it adds up with every other Attack % (attackPct); the
+ * type 2 with the effect range "all": a rate change of the player's attribute (source GUN_ACCESSORY, not
+ * an equipment source), so it adds up with every other Attack % (attackPct: style, mods, sets, cradle,
+ * food); the sum multiplies the weapon's own Attack with its calibration roll (calibration.ts
+ * weaponAttackOf). The weapon card instead shows × (1 + bullet) on its DMG. The
  * Psi Intensity affix D4101 (D41 `skill_power`, type 2) adds up with the Psi Intensity % (psiPct).
  */
 import type { Value } from "./bindict";

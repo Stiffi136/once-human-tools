@@ -139,6 +139,8 @@ The attack nodes of the keyword trees (`NodeAttack` / `NodeDurativeAttack` param
 ```
 final_attack = max(0, attack × A × I × BB.pvp_adjust_factor)
 
+attack = round((base × (1 + roll)) × (1 + Σ Attack %))   the player's attribute (see "Calibrations")
+
 A = use_final_dam_add_rate ? Π : 1
 Π = (1 + BB.bound_attack_type_dam_add_rate)         Weapon DMG (remote) / Status DMG (dot)
   × (1 + [keyword] × BB.keyword_proc_dam_add_rate   keyword DMG
@@ -188,7 +190,7 @@ final DMG, Vulnerability − damage reduction, every resistance.
 
 | Leaf | `char_property_data` attribute (attr_id) | Bucket (`mods.ts` `bucketOf`) |
 |---|---|---|
-| `attack` | `attack` D01 (bullet damage × (1 + Attack %)); status: `skill_power` D41 × keyword base | damage, `attackPct`; `psiIntensity`, `psiPct`, `kw.<id>.base` |
+| `attack` | `attack` D01 = round(weapon Attack × (1 + calibration roll) × (1 + Σ Attack %)), see "Calibrations", "Attack: two levels"; status: `skill_power` D41 × keyword base | damage × (1 + roll), `attackPct`; `psiIntensity`, `psiPct`, `kw.<id>.base` |
 | `BB.bound_attack_type_dam_add_rate` | `attack_type_dam_add_rate_remote` E42 / `_dot` E43 / `_melee` E41 … | `weaponDmg` / `statusDmg` |
 | `BB.bound_element_type_dam_add_rate` | `element_type_dam_add_rate_physics` E31, `_fire` E32, `_ice` E33, `_lightning` E34, `_explode` E38 | — / `blazeDmg`, `frostDmg`, `shockDmg`, `blastDmg` |
 | `BB.keyword_proc_dam_add_rate`, `_crit_enable`, `_crit_rate_add_rate`, `_crit_dam_add_rate`, `_weak_dam_add_rate` | `keyword_proc_*_<shrap, proj, scorch, surge, vortex, blast …>` (e.g. J12, E111, J41, J51, J61, J81) | `kw.<id>.dmg`, `critEnable`, `critRate`, `critDmg`, `weakspotDmg` |
@@ -2972,7 +2974,7 @@ the fight. Ferocious Charge (shoes) with the switch: simulated, active about 78 
 
 ## Calibrations
 
-Code: `app/src/lib/calibration.ts` (data, state, `calibResult`, `calibratedWeapon`),
+Code: `app/src/lib/calibration.ts` (data, state, `calibResult`, `calibratedWeapon`, `weaponAttackOf`),
 `app/src/components/calculator/calibration-view.ts` (blueprints of a weapon type, view, names),
 `calibration-panel.tsx` (the panel in the tabs "Main weapon" and "Secondary weapon"), state
 `build.calib` and `build.loadout.secondary.calib` in `lib/builds.ts`, tests in
@@ -3011,21 +3013,73 @@ Examples (legendary): Rapid Shot Style for pistols (30399109, buff 303100200 lev
 Reload Efficiency +10 %, Attack −10 %; Lightweight Style for SMGs (30399136) Reload Efficiency
 +40 %, Magazine −25 %.
 
-### Attack bonuses add up
+### Attack: two levels
 
-Players say that the Attack bonuses of a build add up, e.g. a calibration's "Attack −10 %" and an
-"Attack +x %" from elsewhere. The data agrees: the style changes `attack` with `value_type` 2
-(percent of the base value), the roll is affix D0102 (type 2), the Attack bonuses of mods are D0101
-(type 2) or `value_type` 2 too. All of them change the one attribute `attack` by a share of its base
-value, so they are one sum: attack = base × (1 + Σ Attack %). The leaf `attack` of the damage formula
-is this value (see "Leaves, attributes, buckets"); the calculator's bucket `attackPct` is the sum.
-Example: roll +50 %, Rapid Shot −10 %, a mod +10 %: × 1.50, not × 1.5 × 0.9 × 1.1.
+The player's attribute `attack` (the "Attack" of the character attributes) has two levels. The roll of the
+calibration is on the first, all other Attack % are one sum on the second:
+
+```
+attack = round(W × (1 + Σ Attack %))
+W      = base × (1 + roll)          base = gun_preset_attack (tier) × preset_attack_radio (star)
+Σ      = bullet (D0101) + style + mods, sets, hides, cradle, food, deviation and weapon traits (value_type 2)
+```
+
+Evidence (svn 2464723, bytecode read with `tools/pymarshal.py` and `opcode-map.json`):
+
+- `dcs_extend/component/CompPropertyFormula._calc_attr_default` / `_calc_attr_by_base_formula`: an
+  attribute is `(c_init + abs_other) × (1 + rate_other)`, with `c_init = (init_val + abs_init) × (1 +
+  rate_init)` (`calc_attr_init_val`). Then `AffixUtils.adjust_attr_val`: clamp to `min_val` / `max_val`,
+  `int(round(x))` for an absolute attribute (`val_type` 1 = `ATTR_VAL_ABS`: `attack`), `round(x, 3)` for a
+  rate (Python's round: halves to the even neighbour).
+- `CompPropertyChangeSources.add_source_change` / `_change_attr_changed_values`: a change goes to the
+  "init" level only if its source type is in `attr_const.INIT_SOURCE_TYPE_LIST` (INIT, EQUIP, SUMMON,
+  TRANS, DUNGEON, SEASON_STAGE_ADJUST, DEVIATION_AGE_INIT, DUNGEON_MULTI_SCRIPT); all others (BUFF 4,
+  GUN_CORE 13, GUN_ACCESSORY, MOD 26, CRADLE …) go to the "other" level. `calc_type` 1 = absolute, 2 = rate
+  (`AP_CALC_TYPE_ABS` / `_RATE`).
+- `AffixUtils.convert_affix_infos_to_ability_change` / `sum_ability_change_by_affix_prototype`: an affix of
+  effect range 1 (`AP_EFFECT_ALL`) is a plain change (type 2: a rate); an affix of effect range 2
+  (`AP_EFFECT_EQUIP`) multiplies the absolute value of the same affix set
+  (`add_effect_equip_ability_change`: `inc_abs = abs × Σ val`) and becomes an absolute change. The roll D0102
+  ("current weapon Attack bonus", `affix_prototype_data`: `effect_range` 2) is such an affix; the bullet's
+  D0101 ("Attack bonus") has `effect_range` 1.
+- `ui/data_tools/ItemDataTools.get_gun_calc_affix_add` (the preview of the character attributes for
+  another gun): source GUN_CORE gets D0100 = base × `attack_radio`, `attack_radio` = 1 + the item's rolls
+  D0101 / D0102; the bullet's affixes stay a rate of GUN_CORE. The server code of the gun core is not in
+  the client scripts; the bullet's own server code (`SubCompGunAccessoryServer._add_accessory_affix_imp`)
+  adds its affixes with source GUN_ACCESSORY: a rate on the "other" level.
+- Buffs: the attribute changes of the logic trees have source BUFF (`CompLogicTreeLibrary._handle_relate_attr_change`:
+  `add_source_change(SOURCE_TYPE_BUFF, …, calc_type)`; `NodeChangeAttr` is native, `value_type` 2 is the
+  rate). The style is a buff (`gun_correct_affix_skill`), so are the Attack % of mods (no mod sub-attribute
+  has an Attack affix: `mod_entry_data`), sets, hides, the cradle, food and traits. The only Attack affixes
+  of the tables are the bullets' D0101 (`gun_accessory_attr_data`) and the roll.
+
+Which source of "Attack +x %" is on which level:
+
+| Source | Change | Level |
+|---|---|---|
+| base of tier and star (`gun_preset_attack` × `preset_attack_radio`) | absolute (D0100) | W |
+| calibration roll (D0102) | × base, absolute | W: × (1 + roll) |
+| bullet (D0101, GUN_ACCESSORY) | rate | Σ |
+| calibration style (buff, `value_type` 2) | rate | Σ |
+| mods, sets, hides, cradle, food, deviation traits, weapon traits, keyword buffs (Fast Gunner) | rate (BUFF) | Σ |
+
+Check in the game (2026-12-15, svn 2464723): SN700 - Finale T5 ★6, legendary Rapid Shot Style (Attack
+−10 %), Copper Ammo, card DMG 1883 (roll 41.6 %, see "The weapon card"): the character shows Attack 1695 =
+1,330 × 1.416 × 0.9 = 1,694.95. The earlier model (one sum: 1,330 × (1 + 0.416 − 0.1)) gave 1,750. The
+weapon card is a UI number: base × (1 + roll) × (1 + bullet) (`convert_affix_infos_to_affix_change_with_base`
+turns the bullet's rate into a flat change), so with AP Ammo the card shows 2,166 but the attribute is
+1,883.28 × (1 + 0.15 − 0.1) = 1,977 (expected, not seen in the game).
+
+Consequences: the roll multiplies everything else (also the malus of a style); the other Attack % add up,
+e.g. a style's −10 % and a mod's +15 % are × 1.05. Builds without a calibration do not change.
 
 ### In the calculator
 
-- `calibratedWeapon(w, data, state)` gives the weapon with its calibration: the bucket values
-  (roll in `attackPct`, sub-attribute, the style's bucket effects) in `calibBonuses`, which
-  `computeBuild` adds to the sum of the build (the style's Reload Efficiency too: one sum with the
+- `calibratedWeapon(w, data, state)` gives the weapon with its calibration: the roll in
+  `calibAttack` (`weaponAttackOf`: `computeBuild` takes the weapon's Attack as tier × star × (1 + roll),
+  `BuildNumbers.attack`; see "Attack: two levels"), the bucket values (sub-attribute, the style's
+  bucket effects, its Attack in `attackPct`) in `calibBonuses`, which `computeBuild` adds to the sum of
+  the build (the style's Reload Efficiency too: one sum with the
   build's, see "Reload efficiency"); and the weapon's own values: the falloff distances × (1 + `weapon_range_add_rate` / `weapon_range`), draw and holster times
   / (1 + `weapon_draw_speed_add_rate` / `weapon_holster_speed_add_rate`) (see "Weapon swap").
 - The calibration belongs to its weapon: the main weapon's in `build.calib`, the secondary
@@ -3041,9 +3095,36 @@ Example: roll +50 %, Rapid Shot −10 %, a mod +10 %: × 1.50, not × 1.5 × 0.9
 - Inventory: a weapon item has its calibration (`WeaponItem.calib`); another roll is another item.
   Choosing a weapon from the inventory takes its calibration.
 
-Example (KAM - Pioneer, T5 ★1, no mods or armor, 30 % weakspot hits, 60 s, expected values):
-1,660 DPS; with Rapid Shot Style (rifle, legendary, roll +50 %, Crit DMG +40 %): Attack % 0.40,
-fire rate +20 %, 2,732 DPS (roll at its minimum, 34 %: 2,420 DPS).
+- The result shows the player's Attack ("Values in the calculation", row "Attack"): W × (1 + Σ Attack %)
+  of the average model, the number of the character attributes (the game rounds it; the model does not).
+  The panel's line under the rolls shows both levels with the card's base: "1,330 × (1 + 41.6 % roll) =
+  1,883 … 1,883 × (1 − 10 %) = 1,695".
+- Every Attack of the player follows: the bullets, the keyword hits (Shrapnel = Attack × base) and the
+  own hits of the trees (`playerStat("attack")`). The melee weapon takes no roll (D0102 is the current
+  weapon's) but, as before, the build's Attack %.
+
+Example (KAM - Pioneer, T5 ★1, Copper Ammo, no mods or armor, 30 % weakspot hits, 60 s, simulation):
+1,660 DPS; with Rapid Shot Style (rifle, legendary, roll +50 %, Crit DMG +40 %): Attack 182 × 1.5 × 0.9,
+fire rate +20 %, 2,645 DPS (roll at its minimum, 34 %: 2,362 DPS). Before "Attack: two levels" (one sum
+1 + 0.5 − 0.1): 2,743 and 2,429 DPS.
+
+Numbers before / after "Attack: two levels" (svn 2464723, T5, 30 % weakspot hits, 60 s, no armor; the
+average model's Attack and the simulation's DPS):
+
+| Build | Attack before → after | DPS before → after |
+|---|---|---|
+| SN700 - Finale ★6, Rapid Shot 41.6 %, Copper Ammo | 1,750 → 1,695 | 3,385 → 3,330 (−1.6 %) |
+| SN700 - Finale ★6, Rapid Shot 41.6 %, AP Ammo | 1,950 → 1,977 | 3,758 → 3,858 (+2.7 %) |
+| KAM - Pioneer ★1, Rapid Shot 50 %, Crit DMG 40 %, Copper Ammo | 254.8 → 245.7 | 2,743 → 2,645 (−3.6 %) |
+| KAM - Pioneer ★1, Rapid Shot 50 %, Crit DMG 40 %, AP Ammo | 282.1 → 286.7 | 3,036 → 3,085 (+1.6 %) |
+| KAM - Pioneer ★1, Rapid Shot 34 %, AP Ammo | 253.0 → 256.1 | 2,723 → 2,756 (+1.2 %) |
+| DE.50 - Wildfire ★1, Rapid Shot (pistol, −15 %) 50 %, AP Ammo | 1,012.5 → 1,012.5 | 4,005 → 4,113 (+2.7 %: the Attack buffs of the simulated fight now × 1.5) |
+| AWS.338 - Black Panther ★6, Rapid Shot 41.6 %, Light Cannon mask, Copper Ammo | 2,438 → 2,473 | 2,743 → 2,657 (−3.2 %: Light Cannon only with Fortress Warfare) |
+| AWS.338 - Black Panther ★6, the same, AP Ammo | 2,687 → 2,826 | 3,056 → 3,099 (+1.4 %) |
+| builds without a calibration | unchanged | unchanged |
+
+The roll now multiplies the other Attack %: a build with Σ > 0 (AP Ammo +15 %, mods, sets) gains, a build
+whose Σ is the style's malus alone (Copper Ammo) loses. The change is at most a few percent.
 
 ### The weapon card
 
@@ -3094,8 +3175,12 @@ card value. The inventory keeps the calibration as before.
 - Range: the falloff distances grow with the range rate (assumption; the game's use of
   `weapon_range_add_rate` was not decoded). Mobility, stability, accuracy, aiming speed, building DMG:
   text only. Bolt-pulling Speed and Reduced Post-Fire Delay (Rapid Sniper) count (see "Shot cycle").
-- The roll D0102 is taken as `attackPct` of the weapon (its UI name is "Weapon DMG Bonus", but its
-  attribute is D01 `attack` with type 2, not E42 Weapon DMG). Not checked in the game.
+- The roll D0102 multiplies the weapon's own Attack (its UI name is "Weapon DMG Bonus", its attribute is D01
+  `attack` with type 2 and effect range "equip", not E42 Weapon DMG). Checked with one weapon (the Finale,
+  1695). The levels of the bullet, the mods and the other buffs come from the scripts (the server code of
+  the gun core is not in the client): in-game-checks.md.
+- Rounding: the game rounds the attribute to an integer at every change; the calculator keeps the exact
+  value (at most 0.5 Attack, below 0.05 % at T5).
 - The melee styles (Hard-striker, Light-striker) are not offered: the calculator has no calibration
   for the melee weapon.
 
@@ -3159,12 +3244,17 @@ Smart AP buff too, and no tree checks the buffs of the current bullets.
 
 ### Formula
 
-The Attack affix D0101 is attribute D01 `attack` of type 2 (a share of the base value), like the
-calibration roll (D0102) and the Attack of the mods: one sum, attack = base × (1 + Σ Attack %) (see
-"Attack bonuses add up"); the calculator's bucket `attackPct`. The Psi Intensity affix D4101 is D41
+The Attack affix D0101 is attribute D01 `attack` of type 2 with effect range 1 ("all"): a rate change of
+the player's attribute with source GUN_ACCESSORY, on the same level as the style and the Attack of the
+mods and other buffs: one sum, attack = W × (1 + Σ Attack %), W = base × (1 + calibration roll) (see
+"Calibrations", "Attack: two levels"); the calculator's bucket `attackPct`. Only the roll (D0102, effect
+range "equip") multiplies the base. The Psi Intensity affix D4101 is D41
 `skill_power` of type 2: the bucket `psiPct`, one sum with the build's Psi Intensity %. Both count only for
 the gun that loads the bullet (`ammoBonuses`, added by `computeBuild` like `calibBonuses`). Example: a
-calibration roll of +50 % with AP Ammo: × 1.65, not × 1.5 × 1.15. Static effects of the passive buff on
+calibration roll of +50 % with AP Ammo: × 1.5 × 1.15 (the roll multiplies); with Rapid Shot (−10 %) too:
+× 1.5 × (1 + 0.15 − 0.1) = × 1.575, not × 1.5 × 1.15 × 0.9 (until "Attack: two levels" the calculator
+took × (1 + 0.5 + 0.15 − 0.1)). The weapon card shows × (1 + bullet) on its DMG (a UI number), the
+attribute has the bullet in the sum. Static effects of the passive buff on
 the player would count too (`ammoEffectInModel`); the bullets of the guns have none.
 
 ### In the calculator
@@ -3198,7 +3288,8 @@ section 10); until then the panel shows its glyph.
 
 Before, the calculator counted no ammunition (as Copper Ammo). Older builds get the best bullet now (AP
 Ammo, Attack and Psi Intensity +15 %); the numbers rise by 15 % when the build has no other Attack %, less
-with other Attack % (one sum). Simulation, 30 % weakspot hits, no mods or armor (Copper → AP):
+with other Attack % (one sum). (Since "Attack: two levels" the calibration roll is no part of that sum: the
+bullet's +15 % weighs × (1 + roll) more; see "Calibrations".) Simulation, 30 % weakspot hits, no mods or armor (Copper → AP):
 
 | Weapon | DPS before | DPS now |
 |---|---|---|
@@ -3217,7 +3308,8 @@ The tests of other features that compare fixed numbers (`calc-jobs`, `scenario*`
 
 - The weapon's base damage (`gun_preset_attack`) is taken without a bullet: the bonus comes from the
   loaded bullet. The weapon card itself shows the damage with the bullet: × (1 + its Attack %), see
-  "Calibrations", "The weapon card" (in-game-checks.md).
+  "Calibrations", "The weapon card"; the attribute has it in the sum with the style and the buffs (SN700 -
+  Finale with Rapid Shot and AP Ammo: Attack 1,977, card 2,166; in-game-checks.md).
 - The Psi Intensity of the bullet counts for the gun in hand only, like the calibration: the deviation's own
   hits get it too while the gun is in hand (the attribute is the player's).
 - The passive buffs (shield DMG, structure DMG, the plunger's slow) are text only. Bullets are not

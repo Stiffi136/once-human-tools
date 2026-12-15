@@ -101,8 +101,13 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
     fmt: (x: number) => string,
     b?: number,
     strong = false,
+    /** Mark of the row for the browser check (`data-eff`). */
+    mark?: string,
   ) => (
-    <div class="flex items-baseline justify-between gap-3 py-[3px]">
+    <div
+      class="flex items-baseline justify-between gap-3 py-[3px]"
+      data-eff={mark}
+    >
       <dt class="text-muted-foreground text-xs">{label}</dt>
       <dd class="flex items-baseline gap-2">
         {delta(a, b, fmt)}
@@ -595,10 +600,12 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                 </summary>
                 <dl class="divide-border/60 flex flex-col divide-y pb-2">
                   {row(
-                    t("calc.damage@@Damage"),
+                    t("calc.attackStat@@Attack"),
                     res.eff.attack,
                     n0,
                     o?.eff.attack,
+                    false,
+                    "attack",
                   )}
                   {row(
                     t("calc.weaponDmg@@Weapon DMG"),
@@ -711,7 +718,7 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                   </p>
                   <p>
                     {t(
-                      "calc.model2@@Hit = attack value × (1 + Weapon DMG or Status DMG) × (1 + keyword DMG) × body part × (1 + Crit DMG + Weakspot DMG) × (1 + Elemental DMG) × (1 + DMG vs the target: enemy class, species, status) × falloff × (1 + Final DMG) × (1 + Vulnerability − DMG reduction) × (1 − resistance of the element) × (1 − resistance of the attack type) × (1 − crit / weakspot DMG reduction). Crit and weakspot are additive; Vulnerability is a factor of its own. Bullets: Damage × (1 + Attack %), with Weapon DMG. Mods, armor, hides, the cradle and the weapon trait's keyword are included.",
+                      "calc.model2@@Hit = attack value × (1 + Weapon DMG or Status DMG) × (1 + keyword DMG) × body part × (1 + Crit DMG + Weakspot DMG) × (1 + Elemental DMG) × (1 + DMG vs the target: enemy class, species, status) × falloff × (1 + Final DMG) × (1 + Vulnerability − DMG reduction) × (1 − resistance of the element) × (1 − resistance of the attack type) × (1 − crit / weakspot DMG reduction). Crit and weakspot are additive; Vulnerability is a factor of its own. Bullets: Damage × (1 + calibration roll) × (1 + Attack %), with Weapon DMG; the Attack % of the bullet, the style, mods, sets, cradle and food are one sum. Mods, armor, hides, the cradle and the weapon trait's keyword are included.",
                     )}
                   </p>
                   <p>

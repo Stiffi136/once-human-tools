@@ -10,7 +10,7 @@ Rules for agents:
 - One row per check: what to do in the game, what the calculator expects, where it comes from.
 - Do not delete a row; set its status (`open`, `confirmed`, `wrong: …`) and add the date and the game version.
 
-Status of all rows below: `open` (game version 2464723).
+Status of all rows below: `open` (game version 2464723), unless a row says otherwise.
 
 ## Weapons and the shot cycle
 
@@ -47,7 +47,11 @@ Status of all rows below: `open` (game version 2464723).
 
 | Check | Expected | Source |
 |---|---|---|
-| Calibration roll "Weapon DMG bonus" | counts as Attack % (one sum with other Attack %) | research.md "Calibrations" |
+| Calibration roll "Weapon DMG bonus" | counts as Attack % (one sum with other Attack %). **Status: wrong: 2026-12-15 (game version 2464723): the roll multiplies the weapon's Attack, the style's Attack is a factor on top (see the row "Attack with Rapid Shot")** | research.md "Calibrations" |
+| Attack with Rapid Shot: SN700 - Finale T5 ★6, legendary Rapid Shot Style (Attack −10 %), Copper Ammo, card DMG 1883 (roll 41.6 %); read the character's Attack with the gun in hand | 1883 × 0.9 = 1695: Attack = base × (1 + roll) × (1 + Σ Attack %), the roll on the weapon's own Attack, the style in the sum (before: 1,330 × (1 + 0.416 − 0.1) = 1,750). **Status: confirmed 2026-12-15 (player test, game version 2464723): Attack 1695** | research.md "Calibrations" ("Attack: two levels") |
+| Level of the bullet's Attack: the same Finale with AP Ammo (card 2,166), the character's Attack | 1,883.28 × (1 + 0.15 − 0.1) = 1,977 (the bullet in the sum with the style, source GUN_ACCESSORY); if 2,166 × 0.9 = 1,949, the bullet is a factor of its own like on the card | research.md "Calibrations" ("Attack: two levels"), "Ammunition" |
+| Level of a mod's Attack %: AWS.338 - Black Panther (Fortress Warfare), Light Cannon mask (Attack +15 % while Fortress Warfare is on), Rapid Shot, Copper Ammo; the character's Attack with and without Fortress Warfare | with it × (1 − 0.1 + 0.15) = × 1.05 of the weapon's Attack, without it × 0.9 (the mod's buff in the same sum as the style); a factor of its own would give × 0.9 × 1.15 = × 1.035 | research.md "Calibrations" ("Attack: two levels") |
+| Level of other Attack % buffs (a set bonus, the cradle, food such as an Attack drink) with a calibrated weapon | one sum with the style and the bullet: Attack = weapon Attack × (1 + Σ); the roll is not in it | research.md "Calibrations" ("Attack: two levels") |
 | Weapon card DMG and the calibration fields "on card": check with 2 more weapons (another tier or star, another style), read DMG, Crit Rate (or the sub-attribute's row) and the roll shown while crafting | DMG = round(gun_preset_attack × preset_attack_radio × (1 + roll) × (1 + bullet Attack %)); no style, mods or armor on the card; sub rows = base of the star + sub-attribute. SN700 - Finale T5 ★6, Rapid Shot (legendary), Copper Ammo: 1883 = 1,330 × 1.416, Crit Rate 23.3 % = 10 % + 13.3 % (player screenshot 2026-12-15); open: the same weapon with AP Ammo (expected 2,166) | research.md "Calibrations" (the weapon card) |
 | Three shiny mods with "Magazine Capacity" | +0.05 rounds in the data, so probably no effect | research.md "Reload efficiency" |
 | Fortune's Favor | weakspot hits deal normal damage; weakspot triggers still fire | research.md "Combat scenario" |
@@ -63,7 +67,7 @@ Status of all rows below: `open` (game version 2464723).
 | Explosive Shrapnel: does the counter reset? | no reset at a reload or a weapon switch (a Shrapnel secondary weapon counts into the same counter); it ends only after 60 s without a Shrapnel trigger. Test: count 19 triggers, reload or switch, then 1 more: it should explode | research.md "Keyword counters of the mask mods" |
 | Precision Bounce (mask mod 2400087) with MPS5 - Blue Tiger | +125 % Bounce coefficient on the next bullet's Bounce after 6 Bounce triggers; the calculator reaches it after 3 Bounce hits (a cast of the counter 589614100 adds a stack and the tree adds 1 more; `refresh_buff_stack` 0 suggests that the game adds only 1), +5.6 % DPS (before: text only). Count the Bounces until the big one | research.md "Keyword counters of the mask mods" |
 | Most Wanted (mask mod 2400401, "each mark: Attack +5 %, 3 stacks, 8 s") | an assumption at 100 % now (before text only): DE.50 - Wildfire +20 % DPS; the simulation does not run the branch of the mark | research.md "Keyword counters of the mask mods" |
-| Ammunition: KAM - Pioneer without mods, AP Ammo against Copper Ammo | damage per hit × 1.15 (Attack +15 %, one sum with the other Attack %); 1,660 → 1,910 DPS; Steel-Core × 1.08 | research.md "Ammunition" |
+| Ammunition: KAM - Pioneer without mods, AP Ammo against Copper Ammo | damage per hit × 1.15 (Attack +15 %, one sum with the other Attack %, not with the calibration roll: it multiplies the weapon's Attack); 1,660 → 1,910 DPS; Steel-Core × 1.08 | research.md "Ammunition" |
 | Ammunition: a keyword weapon (e.g. Burn) with AP Ammo | the keyword's damage × 1.15 (Psi Intensity +15 % of the gun in hand) | research.md "Ammunition" |
 | Ammunition: weapon card damage | the card shows the damage without the bullet's bonus (the bonus comes from the loaded bullet). **Update 2026-12-15: the UI scripts say the opposite: the card shows base × (1 + roll) × (1 + the bullet's Attack %), e.g. SN700 - Finale T5 ★6, roll 41.6 %: Copper 1,883, AP 2,166; see the row "Weapon card DMG".** | research.md "Ammunition", "Calibrations" (the weapon card) |
 

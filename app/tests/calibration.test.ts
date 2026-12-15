@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { BuffEvaluator } from "../src/lib/buff-effects";
 import {
+  calibAttackOf,
   calibBonusesOf,
   calibItemOf,
   calibKey,
@@ -42,7 +43,7 @@ import { simOfBuild } from "../src/components/calculator/sim-calc";
 import { loadKeywords } from "../src/lib/keywords";
 import { emptyArmorResult } from "../src/components/calculator/armor-view";
 import { loadWeapons, type Weapon } from "../src/lib/weapons";
-import { reloadTime } from "../src/lib/damage";
+import { reloadTime, roundHalfEven } from "../src/lib/damage";
 import { richPlain } from "../src/lib/rich-text";
 import { richView } from "../src/components/calculator/rich-view";
 import { getTable, haveGameData, languageTranslator } from "./game-tables";
@@ -134,12 +135,11 @@ describe.skipIf(!haveGameData)(
         value: 0.4,
       });
       expect(reloadTime(cw.reloadSeconds, 0.4)).toBeCloseTo(2.8 / 1.4, 6);
-      // the roll at its maximum, the sub-attribute too
+      // the roll at its maximum (a factor of the weapon's own Attack, no bucket value), the
+      // sub-attribute too
       const bonuses = calibBonusesOf(cw);
-      expect(bonuses.find((b) => b.attr === "calib:attack")!.value).toBeCloseTo(
-        0.5,
-        6,
-      );
+      expect(calibAttackOf(cw)).toBeCloseTo(0.5, 6);
+      expect(bonuses.find((b) => b.bucket === "attackPct")).toBeUndefined();
       expect(bonuses.find((b) => b.bucket === "critRate")!.value).toBeCloseTo(
         0.16,
         6,
@@ -250,7 +250,12 @@ describe.skipIf(!haveGameData)(
       const main = build();
       choosePrint(main.calib, g.calibration!.data.byId.get("30399147")!);
       const e = (await evaluateBuild(g, main))!;
-      expect(e.numbers.totals.attackPct).toBeCloseTo(0.5 - 0.1, 6);
+      // the roll multiplies the weapon's own Attack, the style's −10 % is in the Attack % sum
+      expect(e.numbers.totals.attackPct).toBeCloseTo(-0.1, 6);
+      expect(e.numbers.attack).toBeCloseTo(
+        (await evaluateBuild(g, build()))!.numbers.attack * 1.5,
+        6,
+      );
       expect(e.numbers.totals.fireRate).toBeCloseTo(0.2, 6);
       expect(e.calib).toBeTruthy();
       const s3 = (await simOfBuild(g, main))!;
@@ -383,9 +388,9 @@ describe("a calibration on a weapon", () => {
     return s;
   };
 
-  it("Attack: the roll and the style's Attack add up with the other Attack % (one sum)", () => {
+  it("Attack: the roll multiplies the weapon's Attack; the style's Attack adds up with the other Attack % (one sum)", () => {
     const w = calibratedWeapon(weapon(), data, state());
-    // +50 % roll, -15 % style, +10 % from a mod: attack × (1 + 0.5 − 0.15 + 0.1)
+    // +50 % roll, -15 % style, +10 % from a mod: attack × (1 + 0.5) × (1 − 0.15 + 0.1)
     const b = computeBuild(
       w,
       { tier: 5, star: 1, bonuses: defaultBuild().bonuses },
@@ -394,8 +399,10 @@ describe("a calibration on a weapon", () => {
       emptyArmorResult(),
       null,
     );
-    expect(b.totals.attackPct).toBeCloseTo(0.45, 9);
-    expect(b.eff.attack).toBeCloseTo(1000 * 1.45, 6);
+    expect(b.attack).toBeCloseTo(1000 * 1.5, 9);
+    expect(b.totals.attackPct).toBeCloseTo(-0.05, 9);
+    expect(b.eff.attack).toBeCloseTo(1000 * 1.5 * 0.95, 6);
+    expect(b.eff.attack).not.toBeCloseTo(1000 * 1.45, 0);
     expect(b.totals.fireRate).toBeCloseTo(0.25, 9);
     expect(b.totals.critDmg).toBeCloseTo(0.4, 9);
     expect(b.input.reloadSeconds).toBe(2);
@@ -454,7 +461,8 @@ describe("a calibration on a weapon", () => {
     s.effects["calib:0"] = { on: false, stacks: 0, uptime: 1 };
     const r = calibResult(data, s, 1);
     expect(r.bonuses.find((x) => x.attr === "attack")).toBeUndefined();
-    expect(r.bonuses.find((x) => x.attr === "calib:attack")!.value).toBe(0.5);
+    expect(r.attack).toBe(0.5);
+    expect(calibAttackOf(calibratedWeapon(weapon(), data, s))).toBe(0.5);
   });
 });
 
@@ -648,6 +656,37 @@ describe("calibration from the weapon card", () => {
       rollFromCard(1883, { ...base, attack: base.attack * 0.9 }, legendary)
         ?.status,
     ).toBe("above");
+  });
+
+  it("Finale T5 ★ 6, Rapid Shot (Attack -10 %), Copper Ammo: Attack 1695 in the game = card 1883 × 0.9 (two levels)", () => {
+    // the synthetic blueprint with the sniper style's Attack -10 % (rifles and snipers, legendary)
+    const data = synthetic();
+    const p = data.prints[0];
+    p.effect.effects[0] = { ...p.effect.effects[0], value: -0.1 };
+    const s = defaultCalibState();
+    choosePrint(s, p);
+    s.attack = 0.416;
+    const w = calibratedWeapon(weapon(finale), data, s);
+    const b = computeBuild(
+      w,
+      { tier: 5, star: 6, bonuses: defaultBuild().bonuses },
+      null,
+      [],
+      emptyArmorResult(),
+      null,
+    );
+    // the weapon's own Attack: 1,330 × 1.416 = 1,883.28 (the card without a bullet)
+    expect(b.attack).toBeCloseTo(1330 * 1.416, 9);
+    expect(cardDamage(cardBaseOf(finale, 5, 6, 0)!, 0.416)).toBe(1883);
+    // the style is a rate of the attribute: × (1 − 0.1); the game rounds to an integer
+    expect(b.totals.attackPct).toBeCloseTo(-0.1, 9);
+    expect(roundHalfEven(b.eff.attack)).toBe(1695);
+    expect(b.input.attack * (1 + (b.input.attackPct ?? 0))).toBeCloseTo(
+      b.eff.attack,
+      9,
+    );
+    // the old model (one sum 1 + 0.416 − 0.1) gave 1,750
+    expect(roundHalfEven(1330 * (1 + 0.416 - 0.1))).toBe(1750);
   });
 
   it("Finale: Crit Rate 23.3 % on the card is the star's 10 % + 13.3 % (legendary 12–16 %)", () => {

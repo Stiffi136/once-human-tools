@@ -544,7 +544,7 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
               {row(t("calc.cmp.rpm@@Fire rate (RPM)"), a?.r.rpm, b?.r.rpm)}
 
               {group(t("calc.effHeading@@Values in the calculation"))}
-              {row(t("calc.damage@@Damage"), a?.eff.attack, b?.eff.attack)}
+              {row(t("calc.attackStat@@Attack"), a?.eff.attack, b?.eff.attack)}
               {row(
                 t("calc.weaponDmg@@Weapon DMG"),
                 a?.eff.weaponDmg,

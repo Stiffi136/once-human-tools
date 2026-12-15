@@ -1,7 +1,8 @@
 /**
  * Ammunition (lib/ammo.ts): the state and the choice of a bullet (synthetic data, always), and with
  * the game data: the calibers of the guns, the bullets and their values, the bonus in the formula
- * (Attack % and Psi Intensity % as one sum with the build's), older builds (the best bullet), the
+ * (Attack % and Psi Intensity % as one sum with the build's; the calibration roll multiplies the
+ * weapon's own Attack: the Attack of SN700 - Finale with Rapid Shot), older builds (the best bullet), the
  * secondary weapon, Smart AP Ammo (no gun loads it), and the optimizer (the build's bullet is fixed).
  * See docs/research.md, section "Ammunition".
  */
@@ -30,6 +31,8 @@ import {
   type GameContext,
 } from "../src/components/calculator/build-calc";
 import { simOfBuild } from "../src/components/calculator/sim-calc";
+import { cardBaseOf, cardDamage } from "../src/lib/calibration";
+import { roundHalfEven } from "../src/lib/damage";
 import { OptEngine } from "../src/components/calculator/optimizer-engine";
 import { DEFAULT_OPT_SETTINGS, type OptSettings } from "../src/lib/optimizer";
 import { ammoView } from "../src/components/calculator/ammo-view";
@@ -298,7 +301,8 @@ describe.skipIf(!haveGameData)("ammunition with the game data", () => {
       1.15,
       6,
     );
-    // with a calibration roll of +50 %: one sum, 1.65 / 1.50 (not 1.5 × 1.15)
+    // with a calibration roll of +50 %: the roll multiplies the weapon's Attack, the bullet is in the
+    // Attack % sum (with the style's Attack): (1 + sum + 0.15) / (1 + sum)
     const calibrated = (b: BuildData) => {
       const print = g.calibration!.data.prints.find(
         (p) => p.weaponTypes.includes(4) && p.attack?.max === 0.5,
@@ -311,6 +315,8 @@ describe.skipIf(!haveGameData)("ammunition with the game data", () => {
     ))!;
     const apC = (await evaluateBuild(g, build(PIONEER, calibrated)))!;
     const sum = cuC.numbers.input.attackPct;
+    expect(cuC.numbers.attack).toBeCloseTo(cu.numbers.attack * 1.5, 9);
+    expect(apC.numbers.attack).toBeCloseTo(cuC.numbers.attack, 9);
     expect(apC.numbers.eff.attack / cuC.numbers.eff.attack).toBeCloseTo(
       (1 + sum + 0.15) / (1 + sum),
       9,
@@ -337,6 +343,77 @@ describe.skipIf(!haveGameData)("ammunition with the game data", () => {
       build(PIONEER, (b) => (b.ammo.item = bullet(PIONEER, "Steel-Core"))),
     ))!;
     expect(steel.dps / none.dps).toBeCloseTo(1.08, 3);
+  });
+
+  /** SN700 - Finale T5 ★ 6, legendary Rapid Shot (sniper), roll 41.6 %, Crit Rate 13.3 %. */
+  const finale = (ammo: string, patch: (b: BuildData) => void = () => {}) =>
+    build(FINALE, (b) => {
+      b.star = 6;
+      const p = g.calibration!.data.prints.find(
+        (x) =>
+          x.weaponTypes.includes(g.weapons.get(FINALE)!.weaponType) &&
+          x.styleId === 2 &&
+          x.quality === 4,
+      )!;
+      b.calib.print = p.id;
+      b.calib.attack = 0.416;
+      b.calib.sub = p.subs.find((s) => s.kind === "critRate")!.id;
+      b.calib.subValue = 0.133;
+      b.ammo.item = bullet(FINALE, ammo);
+      patch(b);
+    });
+
+  it("Attack in two levels: SN700 - Finale with Rapid Shot and Copper Ammo has Attack 1695 (card 1883 × 0.9), with AP Ammo 1977", async () => {
+    const cu = (await evaluateBuild(g, finale("Copper")))!;
+    // the weapon's own Attack: base × (1 + roll); the card shows it with the bullet's factor
+    expect(cu.numbers.attack).toBeCloseTo(1330 * 1.416, 6);
+    const w = g.weapons.get(FINALE)!;
+    expect(cardDamage(cardBaseOf(w, 5, 6, 0)!, 0.416)).toBe(1883);
+    // the style's Attack -10 % multiplies it (observed in the game: 1695, 2026-12-15)
+    expect(cu.numbers.totals.attackPct).toBeCloseTo(-0.1, 9);
+    expect(roundHalfEven(cu.numbers.eff.attack)).toBe(1695);
+    // AP Ammo: its +15 % is in the same sum as the style: 1,883.28 × (1 + 0.15 − 0.1), not the card's
+    // 2,166 × 0.9 (expectation, in-game-checks.md)
+    const ap = (await evaluateBuild(g, finale("AP")))!;
+    expect(ap.numbers.attack).toBeCloseTo(cu.numbers.attack, 9);
+    expect(cardDamage(cardBaseOf(w, 5, 6, 0.15)!, 0.416)).toBe(2166);
+    expect(roundHalfEven(ap.numbers.eff.attack)).toBe(1977);
+  });
+
+  it("Attack in two levels: a mod's Attack % (Light Cannon, a buff) adds up with the style and the bullet", async () => {
+    // AWS.338 - Black Panther (Fortress Warfare) with the Light Cannon mask: Attack +15 % (buff
+    // 589619000) while Fortress Warfare is on; Rapid Shot -10 %, the roll 41.6 %
+    const PANTHER = "13521301";
+    const panther = (ammo: string, mask: boolean) =>
+      build(PANTHER, (b) => {
+        b.star = 6;
+        const p = g.calibration!.data.prints.find(
+          (x) =>
+            x.weaponTypes.includes(g.weapons.get(PANTHER)!.weaponType) &&
+            x.styleId === 2 &&
+            x.quality === 4,
+        )!;
+        b.calib.print = p.id;
+        b.calib.attack = 0.416;
+        b.ammo.item = bullet(PANTHER, ammo);
+        if (mask) b.mods.find((s) => s.slot === "mask")!.code = "2400092";
+      });
+    const plain = (await evaluateBuild(g, panther("Copper", false)))!;
+    const lc = (await evaluateBuild(g, panther("Copper", true)))!;
+    const lcAp = (await evaluateBuild(g, panther("AP", true)))!;
+    const own = plain.numbers.attack;
+    expect(lc.numbers.attack).toBeCloseTo(own, 9);
+    expect(lc.numbers.totals.attackPct).toBeCloseTo(-0.1 + 0.15, 9);
+    expect(lc.numbers.eff.attack).toBeCloseTo(own * (1 - 0.1 + 0.15), 6);
+    expect(lcAp.numbers.eff.attack).toBeCloseTo(
+      own * (1 - 0.1 + 0.15 + 0.15),
+      6,
+    );
+    // not a factor of its own: × 1.05, not × 0.9 × 1.15
+    expect(lc.numbers.eff.attack / plain.numbers.eff.attack).toBeCloseTo(
+      1.05 / 0.9,
+      9,
+    );
   });
 
   it("the secondary weapon has its own bullet", async () => {

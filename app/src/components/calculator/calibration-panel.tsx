@@ -252,7 +252,9 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
     const icons = v ? [...v.icons] : [];
     const kind = v ? (v.kind === "auto" ? "auto" : "text") : "text";
     const quality = v ? Number(v.quality) : 0;
-    // Attack from the calibration: the roll and the style's Attack add up (one Attack % sum)
+    // Attack of the calibration (docs/research.md, "Calibrations", "Attack: two levels"): the roll
+    // multiplies the weapon's own Attack; the style's Attack is one of the build's Attack % (one sum
+    // with the bullet, mods, sets, cradle and food) that multiplies it
     const styleAttack = counted
       .filter((e) => e.effect.bucket === "attackPct" && e.setting.on)
       .reduce((a, e) => a + e.value, 0);
@@ -380,9 +382,17 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
         hi: r.raw,
       };
     });
-    const rollText = p1(attackRoll);
+    const rollText = p1(attackRoll, false);
     const styleText = p1(styleAttack);
-    const sumText = p1(attackRoll + styleAttack);
+    // with the card's base values: the weapon's Attack and the Attack with the style and the bullet
+    const weaponAttack = base ? base.attack * (1 + attackRoll) : 0;
+    const ammoText = base ? p1(base.ammoAttack) : "";
+    const sumShare = styleAttack + (base?.ammoAttack ?? 0);
+    const sumText = `${sumShare < 0 ? "−" : "+"} ${p1(Math.abs(sumShare), false)}`;
+    const n0 = (x: number) => fn(Math.round(x));
+    const baseText = base ? n0(base.attack) : "";
+    const weaponText = n0(weaponAttack);
+    const attackText = n0(weaponAttack * (1 + sumShare));
 
     return (
       <div
@@ -690,10 +700,23 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
                   class="text-muted-foreground text-xs"
                   data-calib-attack-sum={slot}
                 >
-                  {t(
-                    "calib.attackSum@@Attack of the calibration: {{roll}} (roll) {{style}} (style) = {{sum}}. Attack bonuses add up with the other Attack % of the build (one sum in the formula).",
-                    { roll: rollText, style: styleText, sum: sumText },
-                  )}
+                  {base
+                    ? t(
+                        "calib.attackLevels@@Attack of the weapon: {{base}} × (1 + {{roll}} roll) = {{weapon}}. The style's {{style}} and the bullet's {{ammo}} add up with the other Attack % of the build (mods, sets, cradle, food); the sum multiplies the weapon's Attack: {{weapon}} × (1 {{sum}}) = {{attack}} before the other Attack %.",
+                        {
+                          base: baseText,
+                          roll: rollText,
+                          weapon: weaponText,
+                          style: styleText,
+                          ammo: ammoText,
+                          sum: sumText,
+                          attack: attackText,
+                        },
+                      )
+                    : t(
+                        "calib.attackLevelsShort@@Attack of the weapon: × (1 + {{roll}} roll). The style's {{style}} adds up with the other Attack % of the build (bullet, mods, sets, cradle, food); the sum multiplies the weapon's Attack.",
+                        { roll: rollText, style: styleText },
+                      )}
                 </p>
               )}
             </div>

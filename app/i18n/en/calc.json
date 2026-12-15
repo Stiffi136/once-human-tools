@@ -1,5 +1,6 @@
 {
   "calc": {
+    "attackStat": "Attack",
     "average": "Average",
     "avg": {
       "heading": "Without special mechanics",
@@ -492,7 +493,7 @@
       "total": "All mods:",
       "totalNone": "no bonuses yet"
     },
-    "model2": "Hit = attack value × (1 + Weapon DMG or Status DMG) × (1 + keyword DMG) × body part × (1 + Crit DMG + Weakspot DMG) × (1 + Elemental DMG) × (1 + DMG vs the target: enemy class, species, status) × falloff × (1 + Final DMG) × (1 + Vulnerability − DMG reduction) × (1 − resistance of the element) × (1 − resistance of the attack type) × (1 − crit / weakspot DMG reduction). Crit and weakspot are additive; Vulnerability is a factor of its own. Bullets: Damage × (1 + Attack %), with Weapon DMG. Mods, armor, hides, the cradle and the weapon trait's keyword are included.",
+    "model2": "Hit = attack value × (1 + Weapon DMG or Status DMG) × (1 + keyword DMG) × body part × (1 + Crit DMG + Weakspot DMG) × (1 + Elemental DMG) × (1 + DMG vs the target: enemy class, species, status) × falloff × (1 + Final DMG) × (1 + Vulnerability − DMG reduction) × (1 − resistance of the element) × (1 − resistance of the attack type) × (1 − crit / weakspot DMG reduction). Crit and weakspot are additive; Vulnerability is a factor of its own. Bullets: Damage × (1 + calibration roll) × (1 + Attack %), with Weapon DMG; the Attack % of the bullet, the style, mods, sets, cradle and food are one sum. Mods, armor, hides, the cradle and the weapon trait's keyword are included.",
     "modelHeading": "How it is calculated",
     "noData": "Read it once from your game folder. After that the calculator works in this browser, also without the folder.",
     "noDataNote": "It takes a few seconds. Nothing is uploaded: the data stays in your browser.",
