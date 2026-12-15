@@ -157,6 +157,13 @@ const EFFECT = new Set([
   "NodeSetBuffMaxStack",
   // a box that selects the units in an area (no damage itself): the target is in it (one target)
   "NodeAttackBox",
+  // an own hit of a tree (RuntimeHost.ownHit; on the player: no damage)
+  "NodeAttack",
+  // a homing missile to the target ("trigger" when it arrives) and a field of hits on the target
+  "NodeMonsterMissile",
+  "NodeSpellFieldMissile",
+  // a snapshot of a unit's attributes for a later hit (the hit reads the values of its moment)
+  "NodeSaveTargetSnapshot",
 ]);
 
 /** Utility nodes (values through data pins). */
@@ -190,6 +197,10 @@ const UTILITY = new Set([
   "NodePackParams",
   "NodeUnpackParams",
   "NodeBreakHitInfo",
+  "NodeGetTargetSnapshot",
+  "NodeGetSnapshotProperty",
+  // a value of a formula of its own (customFormula)
+  "NodeCustomCalculate",
   // a length of the difference of two positions: their distance (vecLenDistance)
   "NodeCalcVecLen",
   // a random number for a position (the spot of an explosion): the mean
@@ -506,6 +517,75 @@ function vecLenKnown(tree: SimTree, n: SimNode): boolean {
   return pos("data1") && pos("data2");
 }
 
+/**
+ * The value of the formula of a NodeCustomCalculate ("8 + 8 * (t * t / (t * t + 30))" of QBJ97: the
+ * missile chance after t s of fire): numbers, its variables, + − × ÷, brackets, min, max, abs,
+ * floor, ceil, sqrt, pow. Undefined: another formula or an unknown name (never run as code).
+ */
+export function customFormula(src: string, vars: Record<string, number>): number | undefined {
+  const tokens = src.match(/\d+(?:\.\d+)?|[A-Za-z_]\w*|[-+*/(),]/g);
+  if (!tokens || tokens.join("") !== src.replace(/\s+/g, "")) return undefined;
+  let i = 0;
+  const FN: Record<string, (...a: number[]) => number> = {
+    min: Math.min,
+    max: Math.max,
+    abs: Math.abs,
+    floor: Math.floor,
+    ceil: Math.ceil,
+    sqrt: Math.sqrt,
+    pow: Math.pow,
+  };
+  const fail = (): never => {
+    throw new Error("formula");
+  };
+  const atom = (): number => {
+    const t = tokens[i++] ?? fail();
+    if (t === "-") return -atom();
+    if (t === "+") return atom();
+    if (t === "(") {
+      const v = sum();
+      if (tokens[i++] !== ")") fail();
+      return v;
+    }
+    if (/^\d/.test(t)) return Number(t);
+    if (tokens[i] === "(" && t in FN) {
+      i++;
+      const args = [sum()];
+      while (tokens[i] === ",") {
+        i++;
+        args.push(sum());
+      }
+      if (tokens[i++] !== ")") fail();
+      return FN[t](...args);
+    }
+    return t in vars ? vars[t] : fail();
+  };
+  const product = (): number => {
+    let v = atom();
+    while (tokens[i] === "*" || tokens[i] === "/") {
+      const op = tokens[i++];
+      const r = atom();
+      v = op === "*" ? v * r : Math.abs(r) < 1e-12 ? 0 : v / r;
+    }
+    return v;
+  };
+  const sum = (): number => {
+    let v = product();
+    while (tokens[i] === "+" || tokens[i] === "-") {
+      const op = tokens[i++];
+      const r = product();
+      v = op === "+" ? v + r : v - r;
+    }
+    return v;
+  };
+  try {
+    const v = sum();
+    return i === tokens.length && Number.isFinite(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** label_camp_rule of a NodeAttackBox (0: the attacker's enemies; the others are not known). */
 const boxCamp = (n: SimNode): number =>
   num(objOf(objOf(objOf(objOf(n.params.box_data).attack_group).label_camp)).label_camp_rule);
@@ -531,7 +611,7 @@ function simNode(raw: Obj): SimNode {
 export const DESTROY_ON_SWITCH = 9;
 
 /** Attributes the nodes read, by node type. */
-const READS_ATTR = new Set(["NodeGetFloatAttr", "NodeGetIntAttr", "NodeGetTargetFloatAttr"]);
+const READS_ATTR = new Set(["NodeGetFloatAttr", "NodeGetIntAttr", "NodeGetTargetFloatAttr", "NodeGetSnapshotProperty"]);
 
 /**
  * The buff that the area of a keyword gives the players inside (Fortress Warfare 110600000: 110600100
@@ -540,6 +620,23 @@ const READS_ATTR = new Set(["NodeGetFloatAttr", "NodeGetIntAttr", "NodeGetTarget
  * state hold ("In Fortress Warfare state, Crit Rate +30 %").
  */
 export const KEYWORD_AREA_STATE: Partial<Record<string, number>> = { fortress: 110600100 };
+
+/**
+ * The tree of a sub-buff of a keyword that an item's tree casts (not the keyword's own logic), when the
+ * interpreter can run it as a whole: it deals an own hit (NodeAttack: 110300400, the Shock DMG of R500
+ * - Hammerhead Shark on the main target) or changes no value (a picture: 110300100). Null: a sub-buff
+ * with changes or casts of its own (the states of a keyword: the damage model has them).
+ */
+async function ownSubTree(ev: BuffEvaluator, id: number, level: number): Promise<{ entry: number; nodes: Record<string, Obj> } | null> {
+  const t = await ev.treeOf(id, level).catch(() => null);
+  if (!t) return null;
+  const types = Object.values(t.nodes).map((n) => String(objOf(n.effect_params).type ?? ""));
+  if (types.includes("NodeAttack")) return t;
+  const changes = types.some(
+    (x) => CHANGE_NODES.has(x) || x === "NodeCastBuffToTarget" || x === "NodeBuffCreateTrap" || x === "NodeLimitAttr",
+  );
+  return changes ? null : t;
+}
 
 /** Share of the node types (multiset) that a copy of a keyword buff has in common with it. */
 const COPY_SIMILARITY = 0.8;
@@ -595,15 +692,19 @@ export async function loadSimProgram(
   const buffs: Record<string, SimBuffDef> = {};
   const attrs: Record<string, number> = {};
   const linkedCache = new Map<string, Promise<{ tree: SimTree; gates: number[] } | null>>();
-  const queue = roots.map((r) => [r.buffId, Math.max(1, r.level)] as [number, number]);
+  // [buff, level, cast by a tree that the interpreter runs as a whole (no keyword logic)]
+  const queue = roots.map((r) => [r.buffId, Math.max(1, r.level), true] as [number, number, boolean]);
   while (queue.length) {
-    const [id, level] = queue.shift()!;
+    const [id, level, fromItem] = queue.shift()!;
     const key = buffKey(id, level);
     if (buffs[key] || !id) continue;
     // a keyword buff, or a copy of one (keywordCopyOf)
     const kw = keywordBuffs.get(id) ?? (isKeywordFamily(id) ? await keywordCopyOf(ev, id, keywordBuffs) : null);
-    const sub = !kw && isKeywordFamily(id);
-    const [info, raw] = await Promise.all([ev.infoOf(id, level), kw || sub ? null : ev.treeOf(id, level)]);
+    // a sub-buff of a keyword that an item's tree casts and that the interpreter runs as a whole
+    // (ownSubTree: an own hit, or nothing that changes a value)
+    const own = !kw && isKeywordFamily(id) && fromItem ? await ownSubTree(ev, id, level) : null;
+    const sub = !kw && !own && isKeywordFamily(id);
+    const [info, raw] = await Promise.all([ev.infoOf(id, level), own ? own : kw || sub ? null : ev.treeOf(id, level)]);
     const bp = objOf(info?.buff_params);
     let tree: SimTree | null = null;
     // a keyword or one of its sub-buffs: only the branches behind a check of another item's buff
@@ -616,16 +717,17 @@ export async function loadSimProgram(
       for (const k in nodes) {
         const n = nodes[k];
         if (n.type === "NodeCastBuffToTarget") {
-          const sub = num(n.params.buff_id);
+          const cast = num(n.params.buff_id);
           const lv = n.params.mapping_buff ? level : num(n.params.buff_lv, 1) || 1;
-          if (sub) queue.push([sub, lv]);
+          // (the casts of a linked branch of a keyword: from the keyword's tree)
+          if (cast) queue.push([cast, lv, !kw && !sub]);
         }
         // a trap with a keyword buff (Fortress Warfare area of the Long Axe)
         if (n.type === "NodeBuffCreateTrap" && keywordBuffs.has(num(n.params.buff_id))) {
-          queue.push([num(n.params.buff_id), 1]);
+          queue.push([num(n.params.buff_id), 1, false]);
           // and the state that the area gives the players inside
           const state = KEYWORD_AREA_STATE[keywordBuffs.get(num(n.params.buff_id))!];
-          if (state) queue.push([state, 1]);
+          if (state) queue.push([state, 1, false]);
         }
         // the speed in the air (NodeSetAirDistParam) and the time until out of combat (fight checks)
         if (n.type === "NodeSetAirDistParam" && !("run_speed" in attrs)) attrs.run_speed = attrInit("run_speed");
@@ -650,7 +752,8 @@ export async function loadSimProgram(
       key,
       id,
       level,
-      life: life > 0 ? life : 0,
+      // (an own sub-buff with life_time 0: an instant buff, a moment; -1 and 0 of the others: permanent)
+      life: life > 0 ? life : own && life === 0 ? LINKED_MOMENT : 0,
       maxStack: num(bp.buff_max_stack, -1),
       multi: Math.max(1, num(bp.multi_buff_limit, 1)),
       degradeStack: Math.max(0, num(bp.degrade_stack)),
@@ -681,7 +784,7 @@ export async function loadSimProgram(
       delete buffs[lk].linked;
       for (const n of Object.values(linked.tree.nodes))
         if (n.type === "NodeCastBuffToTarget" && num(n.params.buff_id))
-          queue.push([num(n.params.buff_id), n.params.mapping_buff ? level : num(n.params.buff_lv, 1) || 1]);
+          queue.push([num(n.params.buff_id), n.params.mapping_buff ? level : num(n.params.buff_lv, 1) || 1, false]);
     }
   }
   return { buffs, attrInit: attrs };
@@ -1093,7 +1196,12 @@ export function analyzeBuff(
         let ok = true;
         if (
           (!UTILITY.has(n.type) && !COSMETIC.has(n.type) && !TASK.has(n.type) && !knownDistance) ||
-          (n.type === "NodeCalcVecLen" && !vecLenKnown(tree, n))
+          (n.type === "NodeCalcVecLen" && !vecLenKnown(tree, n)) ||
+          (n.type === "NodeCustomCalculate" &&
+            customFormula(
+              String(n.params.formula ?? ""),
+              Object.fromEntries(Object.keys(objOf(n.params.float_param_dict)).map((k) => [k, 1])),
+            ) === undefined)
         ) {
           unsupported.add(n.type);
           ok = false;
@@ -1125,17 +1233,16 @@ export function analyzeBuff(
         if (!n) return;
         let ok = supportedPath;
         if (COSMETIC.has(n.type)) return;
-        // damage on the player (the holder of a buff on the player): the player's HP is fixed, no damage
-        // on the target (Dual Fury)
-        const selfHit = n.type === "NodeAttack" && !onEnemy && pinUnit(tree, n, "target_uid", "self") === "self";
         // the area of a keyword (Fortress Warfare): a proc of the keyword (the host's trapKeyword)
         const trap = n.type === "NodeBuffCreateTrap" && !!program.buffs[buffKey(num(n.params.buff_id), 1)]?.keyword;
         if (trap) castsKeyword ||= ok;
         const knownType =
           FLOW.has(n.type) ||
           TASK.has(n.type) ||
-          (EFFECT.has(n.type) && (n.type !== "NodeAttackBox" || boxCamp(n) === 0)) ||
-          selfHit ||
+          (EFFECT.has(n.type) &&
+            (n.type !== "NodeAttackBox" || boxCamp(n) === 0) &&
+            // a field of hits: only one that follows a unit (a position is not known)
+            (n.type !== "NodeSpellFieldMissile" || !!n.pins.follow_target_uid)) ||
           trap;
         // what the runtime cannot do on this node: an unknown node, a value it cannot compute, a
         // reset it never sees, a damage type or body part of a hit
@@ -1289,7 +1396,35 @@ export interface AttackInfo {
    * known (it passes the item check, as before).
    */
   weaponNo?: number | null;
+  /**
+   * Where the hit comes from (missing: a weapon or a keyword hit, as before). An own hit of a tree
+   * ("tree") matches only the checks that ask for it, as a tick; it has no weapon item (`weaponNo`
+   * null: the item check and the bullet source check fail).
+   */
+  source?: HitSource;
 }
+
+/**
+ * An own hit of a tree (NodeAttack): its attack value (the tree computes it: Psi Intensity × 3,
+ * Attack × 8 …), formula_attack_type (1 melee, 2 weapon, 4 status), element_type and keyword; `source`
+ * the key of the buff whose tree deals it.
+ */
+export interface OwnHit {
+  attack: number;
+  formula: number;
+  element: number;
+  keyword: number;
+  /** is_keyword_damage: the keyword's bonuses count (when it is the weapon's keyword). */
+  keywordDamage: boolean;
+  source: string;
+}
+
+/**
+ * Where a hit comes from: "weapon" a bullet or a melee swing, "keyword" a hit of the weapon's keyword,
+ * "status" a tick of damage over time, "tree" an own hit of a logic tree (NodeAttack: a trait's
+ * explosion, a sub-buff's lightning), "deviation" a hit of the combat deviation or of its skills.
+ */
+export type HitSource = "weapon" | "keyword" | "status" | "tree" | "deviation";
 
 /** A hit of something that is not the target (the object of a kill). */
 const onObject = (ev: AttackInfo): boolean => ev.victimType !== undefined && ev.victimType !== ENEMY_PROTOTYPE;
@@ -1352,6 +1487,8 @@ export interface RuntimeHost {
    * whether it is a proc (melee weapons) or not (guns: as before, the chance of the average model).
    */
   trapKeyword?(keyword: string, source: string): void;
+  /** An own hit of a tree on the target (NodeAttack): the host deals its damage and sends its hit event. */
+  ownHit?(hit: OwnHit): void;
   /** The player's HP in % of the maximum (the combat scenario; missing: 100, full HP). */
   playerHp?: number;
   /** Entity types of the player's summons in the fight (4: the combat deviation of the build); missing: none. */
@@ -1527,7 +1664,7 @@ export function matchAttack(args: Obj, ev: AttackInfo, targetClass: number = ENE
   const inList = (key: string, v: number) => list(args[key]).some((x) => num(x) === v);
   // a tick of damage over time: only checks that ask for it (an element, status damage, its keyword),
   // not the plain "on hit" checks of weapons and mods (whether the game sends those is not known)
-  if (ev.tick) {
+  if (ev.tick || ev.source === "tree") {
     const asks =
       list(args.element_type).length > 0 ||
       (!args.formula_negate && inList("formula_attack_type", ev.formula)) ||
@@ -1986,6 +2123,21 @@ export class TreeRuntime {
         return num(inst.bb.get(String(p.bb_key ?? "")));
       case "NodeBBLoadIdData":
         return inst.bb.get(String(p.bb_key ?? "")) ?? null;
+      case "NodeGetTargetInfo":
+        // (its other outputs are positions and directions: pictures)
+        if (field !== "snapshot") return undefined;
+      // falls through: the snapshot of the unit
+      case "NodeGetTargetSnapshot": {
+        // the attributes of a unit (the values of this moment; NodeSaveTargetSnapshot keeps none)
+        const unit = this.unitOf(this.val(inst, n, "target_id", ctx, depth));
+        return unit ? { snapshot: unit } : undefined;
+      }
+      case "NodeGetSnapshotProperty": {
+        const unit = this.unitOf(objOf(this.val(inst, n, "snapshot", ctx, depth)).snapshot);
+        if (!unit) return undefined;
+        const name = String(p.attr_name ?? "");
+        return this.host.attr(unit, name) * (num(p.percent, 100) / 100);
+      }
       case "NodeBreakHitInfo": {
         // the unit of a hit of NodeAttackBox
         const h = objOf(this.val(inst, n, "hit_info", ctx, depth));
@@ -2048,6 +2200,17 @@ export class TreeRuntime {
         const out: Obj = {};
         for (const k in objOf(p.any_param_dict)) out[k] = this.val(inst, n, "arg_" + k, ctx, depth) ?? null;
         return out;
+      }
+      case "NodeCustomCalculate": {
+        // the formula with its float params; the pin "arg_<name>" (a link or a fixed value) gives <name>
+        const vars: Record<string, number> = {};
+        for (const k in objOf(p.float_param_dict)) {
+          const pin = "arg_" + k;
+          const v = n.pins[pin] || n.args[pin] !== undefined ? this.numVal(inst, n, pin, ctx, depth) : num(objOf(p.float_param_dict)[k]);
+          if (v === undefined) return undefined;
+          vars[k] = v;
+        }
+        return customFormula(String(p.formula ?? ""), vars);
       }
       case "NodeUnpackParams": {
         const data = objOf(this.val(inst, n, "data", ctx, depth));
@@ -2672,11 +2835,78 @@ export class TreeRuntime {
           this.fire(inst, n, "hit", { ...ctx, payload: pl });
           return;
         }
-        case "NodeAttack":
-          // damage on the holder of the buff, the player (Dual Fury: "continuously losing HP,
-          // non-lethal"): the player's HP is fixed for the fight (lib/scenario.ts), no damage on the target
-          if (this.unitOf(this.val(inst, n, "target_uid", ctx)) !== "self") this.missing.add(n.type);
+        case "NodeSaveTargetSnapshot":
+          // the values of a later hit are those of its moment (NodeGetTargetSnapshot)
           return;
+        case "NodeMonsterMissile": {
+          // a homing missile (Cosmic Visitor's Ice Spear, the missiles of QBJ97): it arrives at the
+          // target after its flight (the scenario's distance at bullet_speed, at most max_fly_time) and
+          // hits it ("trigger" at the target's position); an assumption: it never misses
+          const info = objOf(p.info);
+          this.fire(inst, n, "init", ctx);
+          if (this.unitOf(this.val(inst, n, "target_uid", ctx)) !== "enemy") return;
+          const speed = num(info.bullet_speed);
+          const far = this.distance("self", "enemy") ?? 0;
+          const flight = Math.min(num(info.max_fly_time, 5), speed > 0 ? far / speed : 0);
+          const count = Math.max(1, num(info.missile_count, 1));
+          const pl = { ...ctx.payload, [id]: { trigger_pos: { at: "enemy" }, target_uid: "enemy" } };
+          const at = this.host.now() + flight;
+          for (let i = 0; i < count; i++) this.host.schedule(at, () => this.fire(inst, n, "trigger", { ...ctx, payload: pl }));
+          return;
+        }
+        case "NodeSpellFieldMissile": {
+          // a field that hits the units in its box every collision_check_interval s for max_fly_time s
+          // (Critical Pulse: "75 % Psi Intensity every 0.5 s for 3 s"): the target is in it when the
+          // field follows it or lies at it; "OnMissileHit" at each check, "OnMissileFinish" at the end
+          const info = objOf(p.info);
+          this.fire(inst, n, "OnMissileInit", ctx);
+          const follow = this.unitOf(this.val(inst, n, "follow_target_uid", ctx));
+          const at0 = objOf(this.val(inst, n, "init_pos", ctx)).at;
+          if (follow !== "enemy" && at0 !== "enemy") {
+            if (follow !== "self" && at0 !== "self") this.missing.add(n.type);
+            return;
+          }
+          const every = Math.max(0.05, num(info.collision_check_interval, 0.5));
+          const life = Math.max(0, num(info.max_fly_time));
+          const most = num(objOf(info.collision_param).max_apply_count);
+          const pl = { ...ctx.payload, [id]: { missile_hit_info: { target: "enemy", attacker: "self" } } };
+          const start = this.host.now();
+          let hits = 0;
+          for (let t = info.collision_check_on_init === false ? every : 0; t < life - 1e-9; t += every) {
+            this.host.schedule(start + t, () => {
+              if (most > 0 && hits >= most) return;
+              hits++;
+              this.fire(inst, n, "OnMissileHit", { ...ctx, payload: pl });
+            });
+          }
+          this.host.schedule(start + life, () => this.fire(inst, n, "OnMissileFinish", ctx));
+          return;
+        }
+        case "NodeAttack": {
+          // an own hit of the tree on the target (an explosion, a lightning, a spear: RuntimeHost.ownHit);
+          // damage on the player (Dual Fury: "continuously losing HP, non-lethal") or on the object of a
+          // kill does nothing: the player's HP is fixed for the fight (lib/scenario.ts)
+          const target = this.val(inst, n, "target_uid", ctx);
+          if (target !== "enemy") {
+            if (target !== "self" && target !== HIT_OBJECT) this.missing.add(n.type);
+            return;
+          }
+          const attack = this.numVal(inst, n, "attack_value", ctx);
+          if (attack === undefined || !this.host.ownHit) {
+            this.missing.add(n.type);
+            return;
+          }
+          if (attack > 0)
+            this.host.ownHit({
+              attack,
+              formula: num(p.formula_attack_type),
+              element: num(p.element_type),
+              keyword: num(p.keyword),
+              keywordDamage: !!p.is_keyword_damage,
+              source: inst.def.key,
+            });
+          return;
+        }
         case "NodeBuffCreateTrap": {
           // a trap with a keyword buff (Fortress Warfare area): a proc if the host takes it
           const def = this.def(num(p.buff_id));

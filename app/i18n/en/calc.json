@@ -649,6 +649,7 @@
       },
       "totalDamage": "Total damage",
       "totalHint": "Damage of the whole fight (all sources), in the duration of the simulation settings.",
+      "tree": "Effect hits",
       "ultimate": "Ultimate",
       "unavailable": "The simulation needs the keyword data, which could not be read: these are the averages without special mechanics.",
       "weakspotRate": "Weakspot hits"

@@ -33,6 +33,14 @@ Status of all rows below: `open` (game version 2464723).
 | DE.50 - Wildfire on one target without The Bull's Eye | the spread box finds the main target: it gets The Bull's Eye and the "+25 % Weapon DMG if no target" buff does not start | research.md "Weapon traits that ran in part" |
 | Dual Fury with Drifter Gauntlets: how long Burn lies on you | the Burn state (353202100: 6 s in the data, 8 s in the text, after 4 full hits) counts as "affected by Burn": the gauntlets' +15 % active about 95 % of a fight | research.md "Weapon traits that ran in part" |
 | Drifter Gauntlets without Dual Fury | no item of the build puts Burn on you: off (enemies' Burn on you is not modelled) | research.md "Weapon traits that ran in part" |
+| MPS7 - Outer Space without mods | a lightning of 500 % Psi Intensity (Shock) after 12 hits on a target with Power Surge; about +78 % DPS | research.md "Own hits of the trees" |
+| PDW90 - Holographic Resonance without mods | an area hit of 800 % Attack (Weapon DMG, can crit) every 11 hits on the main target; about +67 % DPS | research.md "Own hits of the trees" |
+| KVD - Boom! Boom! without mods | an explosion of 300 % Psi Intensity (Blaze) at most every 2 s on the main target, it applies Burn; about +32 % DPS | research.md "Own hits of the trees" |
+| R500 - Hammerhead Shark without mods | each hit on a target with Power Surge deals 150 % Psi Intensity Shock DMG to it (110300400); about +97 % DPS | research.md "Own hits of the trees" |
+| QBJ97 - Firey Trees and Silver Flowers without mods | a missile of 500 % Psi Intensity (Unstable Bomber DMG) at 8 % of the hits, up to 16 % in long fire (8 + 8·t²/(t²+30)); it never misses; about +171 % DPS | research.md "Own hits of the trees" |
+| SOCR - Cosmic Visitor without mods | an Ice Spear (130 % Frost Vortex DMG) every 5 hits; about +27 % DPS (the 2 spears of each Frost Vortex not counted) | research.md "Own hits of the trees" |
+| Own hits of trait trees (NodeAttack) | they trigger "on hit" effects only with an element, status damage or keyword filter (as DoT ticks), never weapon-item or bullet checks; no weakspot | research.md "Own hits of the trees" |
+| Multi-Bounce, Bounce Rampage | +7.5 % per Bounce part (2 at the start) and +15 % per Bounce target (1 at the start), from the player's attributes, on one target too | research.md "Own hits of the trees" |
 | SN700 - Finale: last bullet with 3 or 4 Reverb stacks | 3 or 4 extra Shrapnel triggers | research.md "Weapon features" |
 
 ## Mods, armor, calibrations

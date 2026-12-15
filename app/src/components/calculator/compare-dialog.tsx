@@ -7,6 +7,7 @@ import { ITEM_QUALITY, qualityOf } from "../common/quality";
 import { Button } from "../ui";
 import { fieldClass } from "./effect-controls";
 import type { BuildEvalSim } from "./sim-calc";
+import type { SourceSplit } from "../../lib/simulation";
 import { targetLabeler } from "./target-labels";
 
 /** Value of the build on screen in the build selection. */
@@ -38,10 +39,8 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
   const sa = props.a?.sim ?? null;
   const sb = props.b?.sim ?? null;
   /** DPS of a source in a simulation. */
-  const simDps = (
-    x: typeof sa,
-    k: "weapon" | "keyword" | "dot" | "extra" | "deviation" | "skill",
-  ) => (x ? (x.split[k] ?? 0) / x.settings.duration : undefined);
+  const simDps = (x: typeof sa, k: keyof SourceSplit) =>
+    x ? (x.split[k] ?? 0) / x.settings.duration : undefined;
   /** DPS of a weapon of the loadout (one weapon: all of it is the main weapon). */
   const armDps = (x: typeof sa, k: "main" | "secondary") =>
     x
@@ -404,6 +403,11 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
                 t("calc.sim.extra@@Extra triggers"),
                 simDps(sa, "extra"),
                 simDps(sb, "extra"),
+              )}
+              {row(
+                t("calc.sim.tree@@Effect hits"),
+                simDps(sa, "tree"),
+                simDps(sb, "tree"),
               )}
               {row(
                 t("calc.sim.deviation@@Combat deviation"),

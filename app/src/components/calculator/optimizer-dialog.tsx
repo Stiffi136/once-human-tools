@@ -221,6 +221,7 @@ const SPLIT_KEYS: (keyof SourceSplit)[] = [
   "keyword",
   "dot",
   "extra",
+  "tree",
   "deviation",
   "skill",
 ];
@@ -306,6 +307,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
     keyword: t("calc.keyword@@Keyword"),
     dot: t("calc.sim.dot@@Damage over time"),
     extra: t("calc.sim.extra@@Extra triggers"),
+    tree: t("calc.sim.tree@@Effect hits"),
     deviation: t("calc.sim.deviation@@Combat deviation"),
     skill: t("calc.sim.skill@@Deviation skills"),
   };

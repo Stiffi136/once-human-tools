@@ -62,6 +62,7 @@ const SOURCES: (keyof SourceSplit)[] = [
   "keyword",
   "dot",
   "extra",
+  "tree",
   "deviation",
   "skill",
 ];
@@ -72,6 +73,7 @@ const COLOUR: Record<keyof SourceSplit, string> = {
   keyword: "fill-sky-400 bg-sky-400",
   dot: "fill-rose-400 bg-rose-400",
   extra: "fill-violet-400 bg-violet-400",
+  tree: "fill-amber-300 bg-amber-300",
   deviation: "fill-teal-400 bg-teal-400",
   skill: "fill-pink-400 bg-pink-400",
 };
@@ -132,7 +134,9 @@ export const SimResult = component$<SimResultProps>((props) => {
             ? t("calc.sim.deviation@@Combat deviation")
             : k === "skill"
               ? t("calc.sim.skill@@Deviation skills")
-              : t("calc.sim.extra@@Extra triggers");
+              : k === "tree"
+                ? t("calc.sim.tree@@Effect hits")
+                : t("calc.sim.extra@@Extra triggers");
 
   const statusLabel = (x: SimStatus) =>
     x === "simulated"

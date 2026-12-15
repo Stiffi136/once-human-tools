@@ -1640,7 +1640,7 @@ Result (game version svn 2464723, test "runs most weapon traits completely"):
 
 | | completely | partly | note |
 |---|---|---|---|
-| weapon traits with a tree | 42 of 58 | 16 | 56 of 56 keyword traits trigger their keyword in the tree (before 27 / 31 / 48: see "Weapon traits that ran in part") |
+| weapon traits with a tree | 46 of 58 | 12 | 56 of 56 keyword traits trigger their keyword in the tree (before 27 / 31 / 48: see "Weapon traits that ran in part" and "Own hits of the trees") |
 | mod core effects with a conditional effect, own tree | weapon 6 of 10, armor 23 of 30 | 4, 7 | weapon core effects in the keyword trees stay averages |
 | armor set bonuses with a buff and a conditional effect | 15 of 27 | 12 | temperature, shields, turrets, ... |
 
@@ -2000,9 +2000,8 @@ against the training dummy). With the target's class not set, the fight took the
 bonuses (+150 %); `bucketDeltas` now takes the highest one, as `sumBuckets` does.
 
 **Not done**: the target's shield (Shield Breaker) needs a value of the target section; energy, sanity
-and carry weight (hides, food, Raid Set) need values of the scenario; Bounce Rampage needs the number
-of targets; Shatter Them All and Multi-Bounce scale with the hit parts and bounces of the keyword
-model. The weapon traits' branches behind undecided checks ("silent zeros": 15 guns, 4 melee
+and carry weight (hides, food, Raid Set) need values of the scenario; Shatter Them All scales with the
+hit parts of the keyword model (Multi-Bounce and Bounce Rampage: see "Own hits of the trees"). The weapon traits' branches behind undecided checks ("silent zeros": 15 guns, 4 melee
 weapons) show as "undecided, not counted" in the weapon features (see "Weapon features in the
 calculator"); their numbers stay (0).
 
@@ -2083,6 +2082,92 @@ the player in the game, but the target of the calculator does not attack: no sou
   with the gauntlets 1,982 → 1,660 DPS, the gloves' own stats only).
 - The weapon in hand decides (`Scenario.traits`): Dual Fury as the secondary weapon does not count
   (a limit).
+
+### Own hits of the trees (package B)
+
+Code: `app/src/lib/sim-tree.ts` (`OwnHit`, `HitSource`, `AttackInfo.source`, `matchAttack`,
+`ownSubTree`, `customFormula`, `TreeRuntime`: `NodeAttack`, `NodeMonsterMissile`,
+`NodeSpellFieldMissile`, `NodeGetTargetSnapshot`, `NodeGetSnapshotProperty`, `NodeCustomCalculate`),
+`app/src/lib/simulation.ts` (`ownHit`, `playerStat`, `SourceSplit.tree`, `treeHits`),
+`app/src/lib/damage.ts` (`DeviationHitInput.attack`, `.keyword`), the source "Effect hits" in
+`sim-result.tsx`, `compare-dialog.tsx`, `optimizer-dialog.tsx` and the replay; tests in
+`app/tests/tree-hits.test.ts`.
+
+**`NodeAttack`** (the editor docs: a hit with `attack_value`, `formula_attack_type`, `element_type`,
+`keyword`, `is_keyword_damage`): on the target the runtime asks the host for an own hit
+(`RuntimeHost.ownHit`); on the player (Dual Fury's Burn state) or on the object of a kill nothing.
+The host computes it with the damage formula as a hit of a deviation skill (`computeDamage` with
+`deviation`, the attack value itself): the build's and the trees' values of this moment, the bonuses of
+its attack type (2 Weapon DMG, 4 Status DMG) and element; the keyword's bonuses when it is keyword
+damage of the weapon's keyword (Cosmic Visitor's Ice Spear: Frost Vortex 303). No weakspot; a crit only
+where the formula allows one (the crit rate of the attack type). The attack values come from the trees:
+`skill_power` and `attack` of the player are Psi Intensity and Attack of the damage input of this
+moment (`playerStat`), also through snapshots (`NodeGetTargetSnapshot`, `NodeGetSnapshotProperty`,
+`NodeGetTargetInfo`'s snapshot: the values of the moment of the hit, no stored snapshot).
+
+**The hit source** (`AttackInfo.source`: "weapon", "keyword", "status", "tree", "deviation"): an own hit
+is a hit event with the source "tree". As a tick it matches only checks that ask for its element,
+status damage or keyword, never the plain "on hit" checks of weapons and mods (Pyroclasm's Burn,
+Shrapnel on hit), and it has no weapon item (`AttackInfo.weaponNo` null, as a deviation skill's hit):
+the item check (`check_weapon_no`) and the bullet source check (`bullet_hit_source`) fail. Its damage counts as "Effect hits" (`SourceSplit.tree`,
+`SimResult.treeHits`).
+
+**Sub-buffs of a keyword with an own hit** (`ownSubTree`): a sub-buff of a keyword family that an item's
+tree casts (not the keyword's own logic) runs as a whole when it deals an own hit (R500 - Hammerhead
+Shark: 110300400, 150 % Psi Intensity Shock DMG on the main target) or changes nothing (a picture:
+110300100); `life_time` 0 is an instant buff there (a moment), so every cast deals its hit. The
+others stay keyword logic (the damage model has them: no double count).
+
+**Missiles and fields** (one target): `NodeMonsterMissile` (a homing missile: Cosmic Visitor's Ice
+Spear, QBJ97's missiles) arrives after the scenario's distance ÷ `bullet_speed` (at most
+`max_fly_time`) and hits the target ("trigger" at its position; an assumption: it never misses;
+`missile_count` missiles); `NodeSpellFieldMissile` that follows a unit (`follow_target_uid`: Critical
+Pulse) hits it at once and every `collision_check_interval` s while `max_fly_time` lasts (0.5 s for 3 s:
+6 hits); a field at a position stays unknown (Abyss Glance's field at the Frost Vortex).
+`NodeCustomCalculate` runs its formula (`customFormula`: numbers, its float params and pins, + − × ÷,
+brackets, min, max, abs, floor, ceil, sqrt, pow; never as code): QBJ97's missile chance
+8 + 8 × t² ÷ (t² + 30) after t s of fire, the missile's 500 % Psi Intensity.
+
+Guns without mods (T5 ★1, 30 % weakspot hits, Psi Intensity 550, 60 s, expected values), the only
+changes of the 99 guns:
+
+| Gun | Before → now (DPS) | Own hits |
+|---|---|---|
+| R500 - Hammerhead Shark | 1,589 → 3,128 (+96.9 %) | 79 × 150 % Psi Intensity (Shock) on the target with Power Surge; more Shock hits load more rounds |
+| MPS7 - Outer Space | 3,000 → 5,330 (+77.7 %) | a lightning of 500 % Psi Intensity after 12 hits on a target with Power Surge |
+| PDW90 - Holographic Resonance | 1,708 → 2,858 (+67.3 %) | 800 % Attack (Weapon DMG) every 11 hits |
+| KVD - Boom! Boom! | 3,077 → 4,064 (+32.1 %) | an explosion of 300 % Psi Intensity (Blaze) at most every 2 s |
+| SOCR - Cosmic Visitor | 3,064 → 3,887 (+26.9 %) | an Ice Spear (130 % Frost Vortex DMG) every 5 hits; the 2 spears of each Frost Vortex: not yet |
+| QBJ97 - Firey Trees and Silver Flowers | 2,246 → 6,083 (+170.8 %) | 62 missiles of 500 % Psi Intensity (Unstable Bomber DMG) in 473 shots |
+
+Melee weapons (in a loadout with KAM - Pioneer): Broken Bottle +0.7 % (Tearer in the fight); the Blunt
+DMG of the heavy attacks and the other melee hits are before the fight (not in the DPS). Partial weapon
+traits: guns 18 → 14, melee weapons 12 → 3.
+
+**Snapshot values of the weapon mods**: Multi-Bounce ("Bounce DMG +7.5 % per Bounce part", up to 6)
+and Bounce Rampage ("+15 % per Bounce target", up to 3) read the player's attributes
+`tag_bullet_reflect_part_proj` (init 2) and `tag_bullet_reflect_num_proj` (init 1): simulated now
+(before an assumption at 100 %). On the Bounce guns (mod at level 17; without the mod / before / now):
+
+| Gun | Multi-Bounce | Bounce Rampage |
+|---|---|---|
+| MPS5 - Blue Tiger | 1,695 / 2,116 / 2,064 (2 parts) | 2,116 / 2,064 (1 target) |
+| MPS5 - Kumawink | 2,443 / 3,273 / 3,049 (2) | 3,273 / 3,273 (3) |
+| HAMR - Brahminy | 1,976 / 2,570 / 2,491 (4) | 2,570 / 2,411 (1) |
+| MG4 - Mr. Squid | 1,813 / 2,217 / 2,202 (2) | 2,217 / 2,202 (1) |
+| Compound Bow - The Burden of Betrayal | 753 / 956 / 902 (3) | 956 / 956 (3) |
+
+Item effects (every item alone on KAM - Pioneer): assumptions 189 → 179 (Multi-Bounce and Bounce
+Rampage, 5 variants each); no other mode changes.
+
+**Still partial** (14 guns, 3 melee weapons): particles to pick up (`NodeCreateEngineBall`: Pyroclasm
+Starter, Pathfinder, Critical Pulse; the damage type of Dragon's Breath), the targets in view
+(`NodeViewTargetCheckTask` and its lists: the 2 Ice Spears of each Frost Vortex of Cosmic Visitor),
+summons and zones (Silent Anabasis's Ice Crystals, Electron Cloud's orbs), a field at a position (Abyss
+Glance), other units around (`NodeGetAoiEntity`: Hammerhead's 80 % on other targets, Stun Baton),
+mechanics outside the trees (Hazardous Object's throw, Primal Rage's HP and reserve rounds), states and
+character values (Black Panther's aiming, the bow's charge, the Masamune's durability, Scourge's heal
+items), the deviation (Additional Rules), `NodeRelateAttrChange` (Gulped Lore).
 
 ### Target and status
 

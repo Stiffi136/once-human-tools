@@ -176,6 +176,7 @@ export const ReplayView = component$<ReplayViewProps>((props) => {
     weak: t("calc.weakspot@@Weakspot"),
     tick: t("replay.log.tick@@{{name}}: tick", { name: name }),
     extra: t("replay.log.extra@@{{name}}: extra hits", { name: name }),
+    tree: t("calc.sim.tree@@Effect hits"),
     deviation: t("calc.sim.deviation@@Combat deviation"),
     skillHit: t("replay.log.skillHit@@Deviation skill"),
     beforeFight: t("replay.log.beforeFight@@before the fight"),

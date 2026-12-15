@@ -23,6 +23,7 @@ export interface ReplayLabels {
   weak: string;
   tick: string;
   extra: string;
+  tree: string;
   deviation: string;
   skillHit: string;
   beforeFight: string;
@@ -102,7 +103,8 @@ export function hitElement(d: ReplayData, h: LogHit): Element | null {
     // the skills of a build have one element in the data; with two different ones: none
     return els.every((e) => e === els[0]) ? (els[0] ?? null) : null;
   }
-  if (h.src === "weapon" || !h.arm) return null;
+  // weapon damage and the own hits of the trees (the log has no element for them)
+  if (h.src === "weapon" || h.src === "tree" || !h.arm) return null;
   return d.arms[h.arm]?.keyword?.element ?? null;
 }
 
@@ -167,11 +169,13 @@ export function buildRows(
             ? fill(l.tick, { name: kwName(e.arm) })
             : e.src === "extra"
               ? fill(l.extra, { name: kwName(e.arm) })
-              : e.src === "keyword"
-                ? kwName(e.arm)
-                : e.src === "deviation"
-                  ? l.deviation
-                  : l.skillHit;
+              : e.src === "tree"
+                ? l.tree
+                : e.src === "keyword"
+                  ? kwName(e.arm)
+                  : e.src === "deviation"
+                    ? l.deviation
+                    : l.skillHit;
       const pellets = e.src === "weapon" && e.n > 1;
       add({
         t: e.t,

@@ -96,6 +96,13 @@ export interface DeviationHitInput {
   interval: number;
   /** Share of the hits on a weakspot (default 0: the deviation's own hits). */
   weakspot?: number;
+  /** The attack value itself (an own hit of a tree: Attack × 8), instead of Psi Intensity × attackPerPsi. */
+  attack?: number;
+  /**
+   * keyword_status_id of keyword damage (an own hit of a tree with is_keyword_damage: Cosmic Visitor's
+   * Ice Spear, 303 Frost Vortex): the keyword's bonuses count when it is the weapon's keyword.
+   */
+  keyword?: number;
 }
 
 /** Damage of the deviation's hit. */
@@ -631,14 +638,26 @@ function deviationHit(
   weaponDmg: number,
 ): DeviationHitResult | null {
   const psi = Math.max(0, (i.psiIntensity ?? 0) * (1 + (i.psiPct ?? 0)));
-  const attack = psi * Math.max(0, d.attackPerPsi);
+  const attack = d.attack ?? psi * Math.max(0, d.attackPerPsi);
   if (!(attack > 0)) return null;
   const element = ELEMENT_OF_TYPE[d.element] ?? "physics";
   const dot = d.attackType === ATTACK_TYPE.dot;
   const remote = d.attackType === ATTACK_TYPE.remote;
   const base = hb(element, dot ? "dot" : "remote", false);
+  // keyword damage of the weapon's keyword: its bonuses (DMG, crit), as the keyword's own hits
+  const kw = d.keyword && i.keyword && KEYWORD_STATUS[i.keyword.params.id] === d.keyword ? keywordRates(i.keyword, 0).k : null;
   const spec: HitSpec = {
     ...base,
+    ...(kw
+      ? {
+          keyword: d.keyword,
+          keywordDmg: kw.b.dmg,
+          keywordCritEnable: kw.crit,
+          keywordCritRate: kw.b.critRate,
+          keywordCritDmg: kw.b.critDmg,
+          keywordWeakspotDmg: kw.b.weakspotDmg,
+        }
+      : {}),
     attack,
     attackType: d.attackType,
     element: ELEMENT_TYPE[element],

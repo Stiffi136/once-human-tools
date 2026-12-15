@@ -206,7 +206,8 @@ describe("roots that run in part", () => {
           },
           2: CHANGE,
           3: { ...CHANGE, pins: { extra_level: [4, "utility", "data"] } },
-          4: { type: "NodeGetSnapshotProperty" },
+          // a value the runtime cannot compute (the durability of the weapon in hand)
+          4: { type: "NodeGetHoldWeaponDur" },
           // changes something itself
           5: { type: "NodeRelateAttrChange" },
         }),
@@ -217,7 +218,7 @@ describe("roots that run in part", () => {
     const s = analyzeBuff(p, buffKey(1, 1));
     expect(s.unsupported).toEqual([
       "NodeAttrChangeTaskPro",
-      "NodeGetSnapshotProperty",
+      "NodeGetHoldWeaponDur",
       "NodeRelateAttrChange",
     ]);
     // (the unknown nodes themselves too: one of them may change something, NodeRelateAttrChange)

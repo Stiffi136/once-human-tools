@@ -274,7 +274,14 @@ export async function replayOf(
       mode: view.settings.mode,
       runs: view.runs,
       timeline: view.timeline.map(
-        (b) => b.weapon + b.keyword + b.dot + b.extra + b.deviation + b.skill,
+        (b) =>
+          b.weapon +
+          b.keyword +
+          b.dot +
+          b.extra +
+          b.tree +
+          b.deviation +
+          b.skill,
       ),
     },
     arms,

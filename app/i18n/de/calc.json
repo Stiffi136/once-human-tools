@@ -649,6 +649,7 @@
       },
       "totalDamage": "Gesamtschaden",
       "totalHint": "Schaden des ganzen Kampfes (alle Quellen) in der Dauer aus den Simulations-Einstellungen.",
+      "tree": "Treffer von Effekten",
       "ultimate": "Signaturzug",
       "unavailable": "Die Simulation braucht die Stichwort-Daten, die nicht gelesen werden konnten: Das sind die Mittelwerte ohne Sondermechaniken.",
       "weakspotRate": "Schwachstellentreffer"

@@ -57,6 +57,7 @@ import {
   SHOOT_STATE,
   WEAPON_SWITCH_STATE,
   type AttrChange,
+  type OwnHit,
   type RuntimeHost,
   type SimProgram,
   type Unit,
@@ -589,6 +590,8 @@ export interface SourceSplit {
   deviation: number;
   /** Hits of the deviation skills that the player casts (battle skill, ultimate). */
   skill: number;
+  /** Own hits of the trees (NodeAttack: a trait's explosion, lightning or area hit). */
+  tree: number;
 }
 
 /** Hits of one proc of a hit keyword: `hits` = `count` triggers × `parts` hit parts per trigger. */
@@ -642,6 +645,8 @@ export interface SimResult {
   extraHits: number;
   /** Own hits of the combat deviation in the fight. */
   deviationHits: number;
+  /** Own hits of the trees in the fight (NodeAttack, see SourceSplit.tree). */
+  treeHits: number;
   /** Casts of the deviation skills (first run). */
   casts: SimCast[];
   /** The timing of each skill of SimInput.skills that the fight used (the best one for "auto"), null without skills. */
@@ -765,7 +770,7 @@ const KEYWORD_EVENT_BASE = 110000000;
 export const keywordEventId = (keywordBuffId: number): number =>
   1000000 + Math.round((keywordBuffId - KEYWORD_EVENT_BASE) / 100000) * 1000;
 
-const emptySplit = (): SourceSplit => ({ weapon: 0, keyword: 0, dot: 0, extra: 0, deviation: 0, skill: 0 });
+const emptySplit = (): SourceSplit => ({ weapon: 0, keyword: 0, dot: 0, extra: 0, deviation: 0, skill: 0, tree: 0 });
 
 interface RunOut {
   total: number;
@@ -780,6 +785,7 @@ interface RunOut {
   procs: number;
   extraHits: number;
   deviationHits: number;
+  treeHits: number;
   casts: SimCast[];
   procHits: ProcHits | null;
   missing: Set<string>;
@@ -992,6 +998,10 @@ interface Arm extends SimArm {
     critRate: number;
     count: number;
     skillHits: (DamageResult["deviation"] | null)[];
+    /** The damage input of the other hits (keyword, skills, own hits of the trees). */
+    input: DamageInput;
+    /** Own hits of the trees by attack type, element and attack value (see ownHit). */
+    ownHits: Map<string, DamageResult["deviation"]>;
   } | null;
 }
 
@@ -1034,6 +1044,7 @@ function runOnce(
     procs: 0,
     extraHits: 0,
     deviationHits: 0,
+    treeHits: 0,
     casts: [],
     procHits: null,
     missing: new Set(),
@@ -1260,7 +1271,9 @@ function runOnce(
         ? attr === "hp"
           ? foeHp
           : foeMax
-        : attrValue(input.program, handArm().totals, rt, unit, attr, input.limits),
+        : unit === "self" && (attr === "skill_power" || attr === "attack")
+          ? playerStat(attr)
+          : attrValue(input.program, handArm().totals, rt, unit, attr, input.limits),
     ...(foe ? { targetHp: () => (foeHp / foeMax) * 100 } : {}),
     property: (name) =>
       name === "cur_clip_left"
@@ -1289,6 +1302,7 @@ function runOnce(
     // the area of a keyword (Fortress Warfare): a proc of the weapon in hand, else of the weapon with
     // this keyword (the melee weapon's area before the fight: Long Axe); a gun's only when its trait's
     // tree triggers the keyword. Assumption: the player stays in the area for the keyword's duration
+    ownHit: (h) => ownHit(h),
     trapKeyword: (kw) => {
       const a = [handArm(), ...arms].find((x) => x.kwp?.id === kw && (x.melee || x.trigger === "tree"));
       if (!a) return;
@@ -1457,7 +1471,16 @@ function runOnce(
           }).deviation
         : null,
     );
-    arm.cache = { key, weapon, other, critRate: Math.min(1, Math.max(0, wIn.critRate)), count, skillHits };
+    arm.cache = {
+      key,
+      weapon,
+      other,
+      critRate: Math.min(1, Math.max(0, wIn.critRate)),
+      count,
+      skillHits,
+      input: oIn,
+      ownHits: new Map(),
+    };
     if (valueMemo.size >= 1024) valueMemo.clear();
     valueMemo.set(memoKey, arm.cache);
     return arm.cache;
@@ -1525,6 +1548,7 @@ function runOnce(
           weak,
           crit,
           keyword: arm.keywordStatus,
+          source: "keyword",
           formula: kwp.kind === "hit" ? 2 : 4,
           element: elementOf(kwp),
           damage: dmg,
@@ -1597,6 +1621,7 @@ function runOnce(
           formula: 4,
           element: elementOf(arm.kwp),
           tick: true,
+          source: "status",
           damage: h.dmg,
           falloff: 1,
         });
@@ -1812,6 +1837,7 @@ function runOnce(
             crit,
             keyword: 0,
             formula: h.attackType,
+            source: "deviation",
             damage: dmg,
             falloff: 1,
             // a hit of the skill's behaviour (NodeAttack), not of a weapon item: no item checks
@@ -1821,6 +1847,64 @@ function runOnce(
       }
     }
   };
+  /**
+   * An own hit of a tree on the target (NodeAttack: Outer Space's lightning, the explosion of Boom!
+   * Boom!, the AoE of Holographic Resonance): its attack value from the tree, the damage formula of its
+   * attack type and element with the values of this moment (the build and the trees), as the hits of
+   * a deviation skill; no weakspot; a crit only where the formula allows one (the crit rate of the
+   * attack type). The damage counts as "tree"; the hit event has the source "tree": only the checks
+   * that ask for its element, status damage or keyword see it (matchAttack).
+   */
+  function ownHit(h: OwnHit) {
+    const arm = handArm();
+    const v = values(arm);
+    const kw = h.keywordDamage && h.keyword ? h.keyword : undefined;
+    const key = `${h.formula}/${h.element}/${kw ?? 0}/${h.attack}`;
+    let r = v.ownHits.get(key);
+    if (r === undefined) {
+      r = computeDamage({
+        ...v.input,
+        deviation: {
+          attackPerPsi: 0,
+          attack: h.attack,
+          attackType: h.formula,
+          element: h.element,
+          interval: 1,
+          weakspot: 0,
+          ...(kw ? { keyword: kw } : {}),
+        },
+      }).deviation;
+      v.ownHits.set(key, r);
+    }
+    if (!r) return;
+    const crit = r.hit.critRate > 0 && streams.chance("treecrit", r.hit.critRate);
+    const dmg = s.mode === "random" ? keywordHit(r.hit, crit, false) : r.average;
+    out.treeHits++;
+    deal("tree", dmg, arm, crit, false);
+    attackEvent({
+      kind: "attack",
+      attacker: "self",
+      victim: "enemy",
+      weak: false,
+      crit,
+      keyword: h.keyword,
+      formula: h.formula,
+      element: h.element,
+      source: "tree",
+      damage: dmg,
+      falloff: 1,
+      // no weapon item: the item check and the bullet source check fail (as a deviation skill's hit)
+      weaponNo: null,
+    });
+  }
+  /** Psi Intensity and Attack of the player at this moment (the values of the hits: own hits of the trees). */
+  function playerStat(attr: "skill_power" | "attack"): number {
+    const i = values(handArm()).input;
+    return attr === "skill_power"
+      ? Math.max(0, (i.psiIntensity ?? 0) * (1 + (i.psiPct ?? 0)))
+      : Math.max(0, i.attack * (1 + (i.attackPct ?? 0)));
+  }
+
   /** Cast the skills whose moment has come ("ready", "lastBullet", "reload"). */
   const trySkills = (moment: "shot" | "reload", arm: Arm) => {
     for (let i = 0; i < skills.length; i++) {
@@ -2802,6 +2886,7 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
     procs: mean((o) => o.procs),
     extraHits: mean((o) => o.extraHits),
     deviationHits: mean((o) => o.deviationHits),
+    treeHits: mean((o) => o.treeHits),
     casts: outs[0].casts,
     skillPlan,
     procHits: mergeProcHits(outs.map((o) => o.procHits)),
