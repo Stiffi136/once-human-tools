@@ -1,0 +1,153 @@
+{
+  "format": "once-human-tools/data-snapshot",
+  "schema": 5,
+  "extractSchema": 4,
+  "id": "7bbd9a8bb5c759ab",
+  "createdAt": "2026-12-15T15:22:21.614Z",
+  "game": {
+    "svn": 2464723,
+    "packageType": "steam_global_pub62",
+    "fingerprint": "c4:16948:bbb41989c0e87c6e|icons:1511:01e0f67fd490a738"
+  },
+  "langs": [
+    "en",
+    "de"
+  ],
+  "counts": {
+    "tables": 7285,
+    "modules": 8,
+    "texts": {
+      "en": 57463,
+      "de": 63612
+    },
+    "icons": 1511,
+    "iconsWanted": 1519,
+    "resArchives": 57
+  },
+  "extracted": {
+    "tables": 16904,
+    "translations": 10,
+    "modules": 8,
+    "bytes": 164852526
+  },
+  "validation": {
+    "warnings": [],
+    "counts": {
+      "knownUndecodable": 8,
+      "tables": 16914,
+      "decoded": 16906,
+      "modules": 8,
+      "weapons": 99,
+      "mods": 871,
+      "armorParts": 174,
+      "armorSets": 23,
+      "hides": 71,
+      "cradle": 87,
+      "deviations": 35,
+      "deviationTrees": 1452,
+      "deviationTraits": 102,
+      "deviationSkills": 68,
+      "keywords": 9,
+      "glossary": 10,
+      "enemies": 775,
+      "enemyIcons": 129,
+      "enemyPhases": 29,
+      "textsEn": 153567,
+      "icons": 1511,
+      "iconsWanted": 1519
+    }
+  },
+  "index": {
+    "file": "index-426646d59bd847b4.json.gz",
+    "sha256": "426646d59bd847b4dc5482c6c2f6cbfb61b76ad457f69fef4ee59c8c837a6de6",
+    "bytes": 149930,
+    "rawBytes": 470897
+  },
+  "sources": {
+    "file": "sources-7594ef7f5c653c65.json.gz",
+    "sha256": "7594ef7f5c653c6559b5289b6b74d7081dee0624bde1cc0aada5622332db367b",
+    "bytes": 570654,
+    "rawBytes": 3141113
+  },
+  "packs": [
+    {
+      "name": "behavior",
+      "keys": 103,
+      "file": "behavior-e286eaf2c00f19c4.bin.gz",
+      "sha256": "e286eaf2c00f19c4347c29c6227943dbca5ac9e41fe77a614f2672074a81ace2",
+      "bytes": 190475,
+      "rawBytes": 484607
+    },
+    {
+      "name": "buff",
+      "keys": 1,
+      "file": "buff-62d5379130441483.bin.gz",
+      "sha256": "62d5379130441483279a27aa4fe16604f2d375db8561b9742609dbf298f8ee08",
+      "bytes": 471068,
+      "rawBytes": 1120197
+    },
+    {
+      "name": "client",
+      "keys": 7,
+      "file": "client-5b2735fc0bedf6dc.bin.gz",
+      "sha256": "5b2735fc0bedf6dc24842d276a8d77bf9afdb98dc19b72ae5080766b24759806",
+      "bytes": 144681,
+      "rawBytes": 367115
+    },
+    {
+      "name": "data",
+      "keys": 58,
+      "file": "data-1251698cb9ab202f.bin.gz",
+      "sha256": "1251698cb9ab202fcf68334260d85d42b416110e6ebe2ffc77a085805bce1991",
+      "bytes": 7070720,
+      "rawBytes": 21426973
+    },
+    {
+      "name": "module",
+      "keys": 25,
+      "file": "module-db753d7596b4eb74.bin.gz",
+      "sha256": "db753d7596b4eb74565d054f29eb6352590901b7fb203c42b656cba1ac8d2aa7",
+      "bytes": 100391,
+      "rawBytes": 404364
+    },
+    {
+      "name": "texts-de",
+      "keys": 1,
+      "file": "texts-de-2b960626a5f88e00.bin.gz",
+      "sha256": "2b960626a5f88e000cd58acf11af8e93c61080ff55be053cdc951a4a3e741b57",
+      "bytes": 1887373,
+      "rawBytes": 6999572
+    },
+    {
+      "name": "texts-en",
+      "keys": 1,
+      "file": "texts-en-6f5bf31bfbbb8254.bin.gz",
+      "sha256": "6f5bf31bfbbb82547b6cb7eec3cd8d30caf1e406baf24d90b000aceb9bfe2c70",
+      "bytes": 1642785,
+      "rawBytes": 5581025
+    },
+    {
+      "name": "tree",
+      "keys": 7116,
+      "file": "tree-c5eddadbc13e2366.bin.gz",
+      "sha256": "c5eddadbc13e2366944ed672cbca5971c97384e30acfda891fe61bef306aeffe",
+      "bytes": 6355164,
+      "rawBytes": 15169727
+    }
+  ],
+  "icons": {
+    "index": {
+      "file": "icons-1b35b77d7cbfc08b.json.gz",
+      "sha256": "1b35b77d7cbfc08b12b2b17e9ee2392845d0933384af120349aaba3972eb0c64",
+      "bytes": 29845,
+      "rawBytes": 85458
+    },
+    "count": 1511,
+    "files": 1509,
+    "bytes": 25132049,
+    "from": "pack",
+    "pack": "oh-icons-2464723.tar"
+  },
+  "bytes": 43745135,
+  "rawBytes": 80383097
+}
