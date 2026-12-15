@@ -103,6 +103,7 @@
     "resultName": "Optimiert #{{n}}",
     "rollMax": "Maximum",
     "rollMin": "Minimum",
+    "runCancel": "Animation Canceling ({{secs}} s)",
     "runScenario": "Szenario dieser Suche: LP {{hp}} % · Schild {{shield}} % · in der Luft {{air}} % · {{height}} m über dem Ziel · von hinten {{behind}} % · {{distance}} m zum Ziel",
     "runScenarioAuto": "(automatisch)",
     "runScenarioOwn": "nicht das Szenario des Builds: Wer ein Ergebnis übernimmt, übernimmt dieses Szenario mit",

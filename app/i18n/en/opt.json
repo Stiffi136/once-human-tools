@@ -103,6 +103,7 @@
     "resultName": "Optimized #{{n}}",
     "rollMax": "maximum",
     "rollMin": "minimum",
+    "runCancel": "animation canceling ({{secs}} s)",
     "runScenario": "Scenario of this search: HP {{hp}} % · shield {{shield}} % · in the air {{air}} % · {{height}} m above the target · from behind {{behind}} % · {{distance}} m to the target",
     "runScenarioAuto": "(automatic)",
     "runScenarioOwn": "not the build's scenario: taking a result over takes this scenario along",

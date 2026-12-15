@@ -43,6 +43,8 @@
       "extra": "{{name}}: Zusatztreffer",
       "heavyHit": "Schwerer Angriff",
       "pellets": "{{parts}} Schrotkugeln",
+      "plug": "Repetieren {{name}} · {{secs}} s",
+      "plugCut": "durch Wechsel abgebrochen, beginnt neu",
       "proc": "{{name}} löst aus",
       "procHits": "{{name}} löst aus: {{hits}} Treffer",
       "procParts": "{{name}} löst aus: {{hits}} Treffer (Auslösungen {{count}} × Teile {{parts}})",

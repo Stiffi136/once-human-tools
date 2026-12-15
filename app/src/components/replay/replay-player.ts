@@ -19,6 +19,7 @@ import {
   handAt,
   indexLog,
   lastAtOrBefore,
+  plugAt,
   preDamageAt,
   reloadAt,
   stepTime,
@@ -709,6 +710,7 @@ export class ReplayPlayer {
       hand.arm === "switch" ? 0 : hand.mag,
     );
     const rl = reloadAt(ix, t);
+    const pl = rl ? null : plugAt(ix, t);
     const busy = rl
       ? {
           p: (t - rl.from) / Math.max(1e-6, rl.to - rl.from),
@@ -728,8 +730,16 @@ export class ReplayPlayer {
                 })
               : "",
           }
-        : null;
-    const busyKey = busy ? (rl ? "reload" : "swap") : "";
+        : pl
+          ? {
+              p: (t - pl.from) / Math.max(1e-6, pl.to - pl.from),
+              text: fill(this.labels.plug, {
+                name: "",
+                secs: this.fmt1.format(Math.max(0, pl.to - t)),
+              }).trim(),
+            }
+          : null;
+    const busyKey = busy ? (rl ? "reload" : sw ? "swap" : "plug") : "";
     if (this.last.busy !== busyKey) {
       this.last.busy = busyKey;
       el.reload.dataset.kind = busyKey;

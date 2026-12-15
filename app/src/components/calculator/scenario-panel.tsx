@@ -14,8 +14,10 @@ import { cn } from "@qwik-ui/utils";
 import { LuRotateCcw } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import {
+  DEFAULT_CANCEL_DELAY,
   DEFAULT_SCENARIO_STATE,
   isAutoDistance,
+  isCancelOn,
   isAutoMaxStamina,
   SCENARIO_FIELDS,
   scenarioOf,
@@ -23,7 +25,7 @@ import {
 } from "../../lib/scenario";
 import { Hint } from "../common/hint";
 import { Section } from "../common/section";
-import { Button } from "../ui";
+import { Button, Switch } from "../ui";
 import { fieldClass } from "./effect-controls";
 import type { SimView } from "./sim-calc";
 
@@ -146,6 +148,86 @@ function ScenarioField(p: {
               {p.unit}
             </span>
           )}
+        </div>
+      </div>
+      <p class="text-muted-foreground text-[11px] leading-snug text-pretty">
+        {p.decides}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Animation canceling: a switch and the reaction time δ (an inline component: no frozen props).
+ * Off: the fields keep their values, the delay does not count.
+ */
+function ScenarioCancel(p: {
+  id: string;
+  label: string;
+  hint: string;
+  delayLabel: string;
+  scenario: ScenarioState;
+  decides: string;
+}) {
+  const on = isCancelOn(p.scenario);
+  const value = p.scenario.cancelDelay;
+  const changed = on || value !== DEFAULT_SCENARIO_STATE.cancelDelay;
+  const hintText = String(p.hint);
+  const shown = value.trim() ? value : String(DEFAULT_CANCEL_DELAY);
+  return (
+    <div class="flex min-w-0 flex-col gap-1" data-scenario-cancel>
+      <div class="flex h-4 items-center gap-1.5">
+        <label
+          for={`${p.id}-on`}
+          class="text-muted-foreground flex cursor-pointer items-center gap-1.5 truncate text-xs"
+        >
+          <Switch
+            id={`${p.id}-on`}
+            checked={on}
+            data-scenario="cancel"
+            onInput$={(_, el) => (p.scenario.cancel = el.checked ? "1" : "")}
+          />
+          {p.label}
+        </label>
+        <Hint key={p.id} text={hintText} />
+      </div>
+      <div class="flex items-center gap-2">
+        <input
+          type="range"
+          aria-hidden="true"
+          tabIndex={-1}
+          min={0}
+          max={0.5}
+          step={0.01}
+          disabled={!on}
+          value={Number.parseFloat(shown.replace(",", ".")) || 0}
+          class="accent-primary h-1 min-w-0 flex-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+          onInput$={(_, el) => (p.scenario.cancelDelay = el.value)}
+        />
+        <div class="relative w-20 shrink-0">
+          <input
+            id={p.id}
+            type="number"
+            inputMode="decimal"
+            step="any"
+            min={0}
+            max={1}
+            disabled={!on}
+            aria-label={p.delayLabel}
+            title={p.delayLabel}
+            data-scenario="cancelDelay"
+            placeholder={String(DEFAULT_CANCEL_DELAY)}
+            class={cn(
+              fieldClass,
+              "h-8 w-full pr-7 text-right tabular-nums disabled:opacity-40",
+              changed && "border-sky-400/60",
+            )}
+            value={value}
+            onInput$={(_, el) => (p.scenario.cancelDelay = el.value)}
+          />
+          <span class="text-muted-foreground pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs">
+            s
+          </span>
         </div>
       </div>
       <p class="text-muted-foreground text-[11px] leading-snug text-pretty">
@@ -338,6 +420,18 @@ export const ScenarioEditor = component$<ScenarioEditorProps>((props) => {
                 "calc.scenario.maxStaminaDecides@@Stamina thresholds in points (“at least 120”)",
               )
         }
+      />
+      <ScenarioCancel
+        id={`${pre}-cancel`}
+        label={t("calc.scenario.cancel@@Animation canceling")}
+        delayLabel={t("calc.scenario.cancelDelay@@Reaction time")}
+        hint={t(
+          "calc.scenario.cancelHint@@Community technique, no official value; not measured in the game. After a shot with a bolt pull you cancel the rest of the shot animation (Post-Fire Delay), for example with a short move or a roll: the bolt pull starts at once. The number is your reaction time from the shot to the cancel (default 0.1 s). The bolt pull itself cannot be skipped and the next shot still waits for the shot interval: time per shot = max(shot interval, reaction time + bolt pull). Only weapons with a bolt pull or pump (bolt-action sniper rifles, pump shotguns).",
+        )}
+        scenario={sc}
+        decides={t(
+          "calc.scenario.cancelDecides@@Community technique, no official value; not measured in the game. Bolt-action snipers, pump shotguns",
+        )}
       />
     </div>
   );

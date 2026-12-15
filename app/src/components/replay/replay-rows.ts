@@ -34,6 +34,8 @@ export interface ReplayLabels {
   procParts: string;
   reload: string;
   reloadCut: string;
+  plug: string;
+  plugCut: string;
   swap: string;
   battle: string;
   ultimate: string;
@@ -253,6 +255,20 @@ export function buildRows(
         secs: fmt(r.to - r.from, 2),
       }),
       note: r.done || r.to >= ix.end - 1e-9 ? "" : l.reloadCut,
+      value: "",
+      tone: "action",
+      off: false,
+    });
+  }
+  for (const p of ix.log.plugs ?? []) {
+    add({
+      t: p.from,
+      group: "action",
+      text: fill(l.plug, {
+        name: armName(p.arm),
+        secs: fmt(p.to - p.from, 2),
+      }),
+      note: p.done || p.to >= ix.end - 1e-9 ? "" : l.plugCut,
       value: "",
       tone: "action",
       off: false,

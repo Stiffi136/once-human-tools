@@ -149,6 +149,13 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
   const reloadEff = `${signed((res?.input.reloadEff ?? 0) * 100, 1)} %`;
   const reloadBase = n2(res?.r.reloadBase ?? 0);
   const reloadNow = n2(res?.r.reloadSeconds ?? 0);
+  // the shot cycle of a weapon with a bolt pull (damage.ts shotCycle)
+  const shot = res?.r.shot;
+  const plugs = shot && shot.shotsPerPlug > 0 ? shot : null;
+  const shotFire = n2(plugs?.fire ?? 0);
+  const shotPlug = n2(plugs?.plug ?? 0);
+  const shotTime = n2(plugs?.plugged ?? 0);
+  const shotInterval = n2(plugs?.interval ?? 0);
 
   const big = (
     label: string,
@@ -367,6 +374,30 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                   res.r.rpm,
                   (x) => `${n0(x)} RPM`,
                   o?.r.rpm,
+                )}
+                {plugs && (
+                  <div
+                    class="flex items-baseline justify-between gap-3 py-[3px]"
+                    data-shot-cycle
+                  >
+                    <dt class="text-muted-foreground flex items-center gap-1.5 text-xs">
+                      {plugs.cancel
+                        ? t("calc.shotCycleCancel@@Bolt pull (canceled)")
+                        : t("calc.shotCycle@@Bolt pull")}
+                      <Hint
+                        text={t(
+                          "calc.shotCycleHint@@A shot with a bolt pull after it: the fire step, then the bolt pull (or pump); the next shot waits at least the shot interval ({{interval}} s). Fire rate shortens only the shot interval, Bolt-pulling Speed the bolt pull, Reduced Post-Fire Delay the fire step. Animation canceling (combat scenario) replaces the fire step by your reaction time. No bolt pull after the last round of the magazine.",
+                          { interval: shotInterval },
+                        )}
+                      />
+                    </dt>
+                    <dd class="text-sm font-medium tabular-nums">
+                      {t(
+                        "calc.shotCycleValue@@{{fire}} s + {{plug}} s → {{time}} s",
+                        { fire: shotFire, plug: shotPlug, time: shotTime },
+                      )}
+                    </dd>
+                  </div>
                 )}
                 <div class="flex items-baseline justify-between gap-3 py-[3px]">
                   <dt class="text-muted-foreground text-xs">

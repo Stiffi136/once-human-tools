@@ -164,6 +164,15 @@ export function drawTimeline(
       TIMELINE.hand.h,
     );
   }
+  // the bolt pulls lighter than the reloads
+  c.fillStyle = "rgba(9,9,11,0.4)";
+  for (const p of ix.log.plugs ?? [])
+    c.fillRect(
+      X(p.from),
+      TIMELINE.hand.y,
+      Math.max(1, X(p.to) - X(p.from)),
+      TIMELINE.hand.h,
+    );
   c.fillStyle = "rgba(9,9,11,0.72)";
   for (const r of ix.log.reloads)
     c.fillRect(

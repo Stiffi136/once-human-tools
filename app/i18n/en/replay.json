@@ -43,6 +43,8 @@
       "extra": "{{name}}: extra hits",
       "heavyHit": "Heavy attack",
       "pellets": "{{parts}} pellets",
+      "plug": "Bolt pull {{name}} · {{secs}} s",
+      "plugCut": "broken by a switch, starts again",
       "proc": "{{name}} triggers",
       "procHits": "{{name}} triggers: {{hits}} hits",
       "procParts": "{{name}} triggers: {{hits}} hits (triggers {{count}} × parts {{parts}})",

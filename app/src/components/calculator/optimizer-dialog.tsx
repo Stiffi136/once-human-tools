@@ -809,6 +809,11 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
   const rMaxStamina = rsc
     ? fn(rsc.maxStamina, { maximumFractionDigits: 1 })
     : "";
+  // animation canceling of the search (null: off)
+  const rCancelOn = rsc?.cancelDelay !== null && rsc?.cancelDelay !== undefined;
+  const rCancel = rCancelOn
+    ? fn(rsc!.cancelDelay!, { maximumFractionDigits: 2 })
+    : "";
   const rAuto = !!inf && isAutoDistance(inf.scenario);
   const rOwn = !!inf && !sameScenario(inf.scenario, props.build.scenario);
   const shinyOn = settings.caps.shiny;
@@ -1566,6 +1571,8 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   )}
                   {rAuto && ` ${t("opt.runScenarioAuto@@(automatic)")}`}
                   {` · ${t("opt.runStamina@@stamina {{st}} % of {{max}}", { st: rStamina, max: rMaxStamina })}`}
+                  {rCancelOn &&
+                    ` · ${t("opt.runCancel@@animation canceling ({{secs}} s)", { secs: rCancel })}`}
                   {rOwn &&
                     ` · ${t("opt.runScenarioOwn@@not the build's scenario: taking a result over takes this scenario along")}`}
                 </p>

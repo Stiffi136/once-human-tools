@@ -123,6 +123,11 @@ export const ReplayView = component$<ReplayViewProps>((props) => {
       secs: secs,
     }),
     reloadCut: t("replay.log.reloadCut@@ended early"),
+    plug: t("replay.log.plug@@Bolt pull {{name}} · {{secs}} s", {
+      name: name,
+      secs: secs,
+    }),
+    plugCut: t("replay.log.plugCut@@broken by a switch, starts again"),
     swap: t("replay.log.swap@@Switch: {{from}} → {{to}} · {{secs}} s", {
       from: from,
       to: to,
