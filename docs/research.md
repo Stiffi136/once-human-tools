@@ -288,6 +288,10 @@ Code: `app/src/lib/target.ts` (classes, species, statuses, presets, which bonus 
 a hit, status shares), `app/src/components/calculator/target-panel.tsx` (UI), tests in
 `app/tests/target.test.ts`.
 
+An enemy of the game data can be the target: it sets the class, the species, the defense of its init
+buffs, its body parts, its HP and its immunity phases (see "Enemies"). Without one the target is the
+training dummy as below.
+
 ### Inputs (leaves of the formula)
 
 | Input | Leaf | Note |
@@ -1929,7 +1933,7 @@ Back to the setting before takes about 75 ms (the worker's cache).
 
 ### Assumptions and open points
 
-- A training dummy: one target that does not die (no kill events except the ice cubes of the melee
+- Without an enemy of the game data (see "Enemies") a training dummy: one target that does not die (no kill events except the ice cubes of the melee
   kill switch), no character states
   (aiming, airborne) except one weapon switch at the start, the player's HP of the combat
   scenario (fixed), full stamina / sanity, no shield, no diseases. Effects behind these are
@@ -2076,7 +2080,8 @@ Scripts: `ui/PanelFlapNumber` (the numbers, "flap numbers" or "jump words" in th
   (no animation state): a pause, a jump or a single step shows the frame of that moment. The numbers
   live in display time (at 4 × a number covers 4 × the fight time), so the speed does not change how
   long a number is readable.
-- The target is the component `ReplayTarget` (`type`: "dummy" today). A new target is an entry in
+- The target is the component `ReplayTarget` (`type`: "dummy", or "enemy" for an enemy of the game
+  data: its codex icon, HP bar, phases and kill, see "Enemies"). A new target is an entry in
   `REPLAY_TARGETS` (size of its picture, the points of head and body) and its picture; the player
   moves it with CSS variables (shake, flash at the body or, for a weakspot hit, at the head).
 - The player (`ReplayPlayer`) changes the elements of the view directly, once per animation frame,
@@ -3553,6 +3558,9 @@ Fortune's Favor with its crit bonuses and the full weakspot damage (KAM - Pionee
 ### Rating
 
 - **Sustained**: the DPS of the simulation over the duration of the build (with reloads).
+- **Time to kill** (only with an enemy of the game data in the target, see "Enemies"): every fight
+  ends with the kill (at most 600 s); the score is the enemy's HP per second to the kill (a fight that
+  does not kill: its DPS), the results show the seconds. The rank check does not try the short level.
 - **Burst**: the damage of the first magazine of the main weapon (`SimSettings.burst`): the fight ends
   with its last shot; damage up to that moment counts (also keyword hits and DoT ticks until then, the
   deviation's own hits and skill hits), not the secondary weapon's (it prepares: the mark), not the melee
@@ -3788,6 +3796,193 @@ workers use about 400 MB each in Chrome (6 workers: about 2.5 GB more).
   scenario's distance (1,788 / 1,788 at the automatic 24 m). More enemies than the target stay an
   assumption.
 
+## Enemies
+
+Code: `app/src/lib/enemies.ts` (the catalog: made from the tables, its numbers: HP, grade, players,
+scenario difficulty, body parts, phases), `app/src/lib/enemy-target.ts` (an enemy as the target of a
+build: what choosing it sets, its HP with the choices, the enemy of the simulation),
+`app/src/lib/simulation.ts` (`SimInput.enemy`: the HP pool, the phases, the kill),
+`app/src/components/calculator/enemy-view.ts`, `enemy-panel.tsx` (UI in the target section),
+`sim-result.tsx` (time to kill), `components/replay/` (the enemy in the scene), the rating "kill" of the
+optimizer; tests in `app/tests/enemies.test.ts`, step "enemy" of `app/tests/browser/slot-panels-check.js`.
+The research of the tables (svn 2464723) was done with Python scripts outside the repository; this
+section has its results.
+
+### Tables
+
+| Table | Key | What the catalog takes |
+|---|---|---|
+| `combat_prototype_data` | prototype (6 digits) | `name`, `unit_prototype` (class: 1 normal, 2 elite, 3 boss, 5 leader; 0, 4, 9 are no enemies), `unit_species`, `init_buff_dict`, `unit_trigger_file` |
+| `combat_property_data` | combat unit no (11 digits: prototype · level (3) · mode (2)) | the row whose attributes a missing one takes (`no`, `CombatPropertyDataHelper.get_prop_val`); `extra_info.shards`: the shards |
+| `combat_property_inner_<mob, elite, chief_elite, boss, …>` | unit no | `max_hp` only (116,195 rows; the catalog keeps HP curves) |
+| `combat_difficulty_prototype_data` | prototype + grade (`01`–`09`, `99`) | `max_hp` factor: 1.00, 1.03 … 1.24 (grade 9), 1.36 (99) for 360 of 463 prototypes; 4 distinct lists |
+| `combat_unit_property_auto_adjust_data` | (class, players 1–4) | `max_hp` factor of the open world: normal, elite, leader 1 / 1.6 / 1.8 / 2.0, boss 1 / 1.7 / 2.1 / 2.4 |
+| `season_monster_difficulty_adjustment_data` | (difficulty_no, index) | `max_hp` per class and level range; `effect_range` 1 everywhere, 2 outside dungeons, 3 dungeons only; difficulties 1001, 1002, 1003, 1009, 1010, 1099 |
+| `unit_triggers/<unit_trigger_file>` (bindict, `game_common/data/unit_triggers/`, 784 files) | file | `body_params.body_list`: `body_name`, `body_part_type` (0 normal, 1 weak, 2 hard), `dam_rate`; without a list `default_body_part_type` / `default_dam_rate` |
+| `book_collect_model_unit_2_no_data` + `unit_data/base_npc_data` | unit id | `icon_path` (`boss_icon_*.png`, folder `ui/dynamic_texpack/book_ui/boss_head/`) by the unit's `combat_prototype_no` |
+| `buff/buff_data`, the logic trees of the init buffs | buff | the defense (BuffEvaluator) and the phases (below) |
+
+Modes (the last two digits of the unit no; names in `client_data/combat_property_editor_data`): `00`
+novice (levels 1–5), `01` solo, `02` squad (a boss about 7 ×, a normal enemy about 2 × the solo HP),
+`03` base raid; `96`–`99` damage tests (left out).
+
+### The catalog
+
+The extraction makes one item `derived/enemies` (JSON, `buildEnemyCatalog`) from these tables; the
+app reads only it, the snapshot keeps it instead of the tables (the tables stay in the own data).
+svn 2464723: 775 enemies (428 normal, 173 elite, 71 boss, 103 leader) with HP rows; per prototype and
+mode the HP of every level as a curve (first level and the differences; 741 distinct curves for 1,677
+prototype × mode pairs), 129 with a codex icon, 579 with body parts (463 with a weak part), 8 with a
+defense of their init buffs, 29 with phases (4 that the simulation runs), 12 with an HP floor; 538 KB
+JSON (64 KB gzip) instead of the 2.2 MB of `combat_property_data` and 3.5 MB of the shards. The
+catalog lists the keys it read (`inputs`): the incremental reading takes the snapshot's catalog when
+none of them changed, else it makes it again (see data-snapshot.md, section 8).
+
+### HP
+
+From `CompPropertyAutoAdjust`, `CompPropertyDifficultyGrade`, `combat_utility` (bytecode):
+
+```
+base = max_hp of (prototype, level, mode)        (a missing level: the nearest one)
+A    = max(round(grade factor × players factor, 3), 0.001)
+S    = factor of the scenario difficulty for the class and the level (none: 1)
+HP   = round(base × (1 + (A − 1) + (S − 1) + max_hp % of the init buffs))
+```
+
+Checked (test `enemies.test.ts`, level 50): Gnawer (210111) solo 12,480, squad 24,710, solo with 4
+players 24,960; Shadow Hound (420110) solo 843,550, squad 5,904,840, grade 7 995,389, 4 players
+2,024,520. Assumption: A and S add up (both are rate sources of `CompPropertyChangeSources`; its formula
+was not decompiled; multiplied the difference is small, e.g. 1.12 × 1.63 = 1.83 instead of 1.75). The
+players factor needs an NPC with `property_adjust_id` (the open world); the UI says "open world". The
+user can type an own HP.
+
+### Defense of the init buffs
+
+`BuffEvaluator` on every init buff (with the buffs it casts): changes without a condition and without a
+duration on the enemy itself count: `ignore_dam_rate` (DMG reduction; ≥ 1: immune to all),
+`hurt_deepen_rate` (the enemy's own Vulnerability, a new field of the target: added to the build's),
+`element_type_ignore_dam_rate_<element>`, `attack_type_ignore_dam_rate_remote` / `_dot`,
+`ignore_crit_dam_rate`, `ignore_weak_dam_rate`, `max_hp` in % (a value of 5 or more is absolute: Lord
+of Moonlight's 100,000 … 130,000 are alternative branches, left out), and the immunity flags
+`attack_type_ignore_dam_<type>` / `element_type_ignore_dam_<element>` = 1 (a new target field
+`immune`: the hit deals 0). Changes with a condition (stacks of Lord of Moonlight, the Vultures'
+`hurt_deepen_rate` +0.3 behind `alert_state_checker`, …) are listed as "not counted". Choosing an enemy
+writes these values into the fields of the target (the user can change them): Hot Rock Ore 90 %
+elemental resistances, Lighthouse 100 % DMG reduction (immune). `NodeFinalDamageRate` (final DR of
+some elites, with conditions) and shields are not in the model.
+
+### Body parts
+
+The weakspot hit rate of the build is the share of the hits on the chosen weak part, the other hits go
+to the chosen body part (a normal or hard part). The formula multiplies `unit_part_weak_dam_rate`; the
+calculator gives the weak part's `dam_rate` to the weakspot outcomes (`TargetValues.weakPartRate`, the
+field "Weakspot part") and the body part's to the others ("Body part"). Defaults: the weak part and the
+normal part with the highest factor. An enemy without a weak part (or "None") has no weakspot hits
+(`TargetSpec.weakspot` false: the weakspot rate counts 0 in the model and the simulation). Status damage
+hits no part (as before). Examples: Shadow Hound 420111 arms weak ×10, teeth hard ×0.5; Manibus 440112
+flowers weak ×2, body ×0.1; Chaosweaver 460110 all parts ×0.01 (it takes damage through mechanics).
+The jump is real: a weak head ×2 (Shadow Hound 420110) gives DE.50 - Wildfire 2,749 instead of 1,993
+DPS and KAM - Pioneer 2,289 instead of 1,660 (30 % weakspot hits; see docs/in-game-checks.md).
+
+### Immunity phases
+
+Nodes (editor docs of `dcs_extend/command/logic_tree`): `NodeLockHp` (the HP never falls below a share
+while the node's buff lives), `NodeSwitchInvincible` (`invincible_state` 1 LOW, 2 FULL). What the game
+does with a hit (`CompBeHitServer.entity_be_hit`, `IBeHitCalcDamageCommonBase._get_entity_be_hit_check_ret`,
+bytecode): FULL invincibility returns before the hit is processed (no be-hit, no damage, the record
+"invincible"); LOW lets the hit through with 0 damage (`get_damage_hp_without_apply`); an HP lock
+processes the hit and keeps the HP. So in the simulation a hit in a LOW phase or at a lock deals 0 and
+its triggers run; in a FULL phase there is no hit event for the trees.
+
+The catalog reads the phases from the trees of the init buffs and their casts (depth 4):
+
+| Pattern | Catalog | Simulation |
+|---|---|---|
+| `NodeLockHp` (value_type 2, %) + a `NodeChecker` hp / max_hp ≤ t (trigger_once) → delay d → dispel | `lock`, at t, lock v, d s | the lock holds from the start until d s after the HP reached t |
+| `NodeSwitchInvincible` + the same checker | `invincible`, at t, d s | invincible from t for d s |
+| a lock or invincibility without a checker in a buff with a life time | at null, d = life time | not run: a value for the manual skill phases ("Durations in the data") |
+| a lock without a checker and without an end | `floor` | the HP never falls below it (dies only by a script) |
+| an end that is not in the tree (an AI event, adds killed) | seconds null | listed only |
+
+svn 2464723: Calamity Owl (911730, 911772: at 50 % locked at 49 % for 40 s; its LOW invincibility from
+the spawn ends with a mechanic: listed only), Omen: Manibus (440114: at 51 % locked at 50 % for 5 s), Sky
+Dragon (911767: at 50 %, 6 s; and a floor at 1 %), Nian Beast (at 50 %, end not in the data), Rose
+Bride (952001: 69.9 % and 29.9 % for 10 s, cast by a skill), the Manikin (700009: floor 100 %, the
+game's dummy never dies).
+
+**Skill phases** (an assumption): when and how often a boss's AI uses a skill with an invincibility
+is in the server's AI trees (`bt_*`), not in the client. The user can set a count and seconds; the
+simulation puts them at evenly spaced HP shares (n phases at 1 − i / (n + 1)), "Full" without hit
+events. Durations of the behaviour timelines (Shadow Hound `star_fall` about 2.3 s, Lady Sea Nettle
+`xishui` about 3.9 s, Secret Servitor about 20 s) are not read: the behaviour files of the enemies are
+not extracted (thousands of files) and their link to a prototype is only by name.
+
+### In the simulation
+
+`SimInput.enemy` (`simEnemyOf`): max HP, the phases (switch "Simulate the phases of the game data"),
+the skill phases, the floor, `endOnKill`. `deal` takes the hit off the HP pool (`hurt`): 0 in a phase,
+the rest above a lock, the last hit up to 0 HP; the damage of the result is the HP the enemy lost
+(the overkill of the last hit does not count; with the kill the total is the HP). After the kill no hit
+counts. **The fight ends with the kill** (default for a new enemy, at most `KILL_LIMIT` 600 s; the user's
+duration does not count then): the DPS is the damage up to the kill per second, the shares of the
+result are of this time (`settings.duration` of the result is the kill time), the timeline ends there.
+Off: the fight runs its duration and the kill is reported. The searches of the plan and the skill
+timings rate a run by its damage per second up to the kill (a faster kill wins). Older builds (no
+enemy) are not touched: `SimInput.enemy` is missing, `TargetSpec` has the fields of before (test).
+
+The target's HP for the trees: with an enemy, `RuntimeHost.targetHp` gives its HP share (the checkers
+`attr_percent_comp_checker` hp / max_hp on the target, `NodeGetFloatAttr` hp and max_hp of the enemy),
+and `analyzeBuff(…, { targetHp: true })` counts such checks as simulated (an effect "target HP below
+30 %" follows the real HP). Without an enemy it stays an assumption with the share of the HP range as
+before. No item of the damage model has such a check today that runs (MPS5 - Primal Rage stops at
+`NodeAttrChangeTaskPro`); the weapon features (`traitSupportOf`) do not pass the enemy.
+
+**Level adapter** (not in the model): `IBeHitNonAvatarCommon._get_level_adapter_damage_hp` scales the
+weapon damage (not DoT) by HP(R) / HP(L_adapt) with L_adapt = int(R + (R_a − R + 19) × c + 0.5),
+c 0.5–0.6 by `scene_type` (`dynamic_level_args_data`), R_a the gear level of the weapon. It would make
+every hit against an enemy of the same level count against the HP of 10 levels higher (×0.58 for the
+Gnawer at 50). The scene type and the gear level of a weapon are not known to the calculator and the
+effect was never seen in the game: documented, not simulated (docs/in-game-checks.md).
+
+### The view
+
+Target section: "Enemy of the game data" with a picker (search over name and number, class filter, a
+filter "With immunity phases", the codex icon or the first letters, class, species, number), the card
+of the chosen enemy (Change, back to the training dummy), mode, level (the nearest level with HP),
+grade (only when the enemy has grades), players, scenario difficulty (with its factor for the class
+and level), HP (turquoise, with the formula; "Own HP"), body hits and weakspot hits (parts with their
+factor), the phases (listed; the ones that run with a switch), skill phases, "The fight ends with the
+kill", the conditional effects. A preset (dummy, normal, …) removes the enemy. Result: a card "Time to
+kill" (seconds, HP, seconds in phases, damage without effect; with B: B's time). Replay: the target
+"enemy" (`REPLAY_TARGETS.enemy`: a frame with the codex icon as the head, a dark body), its name, an HP
+bar (light in a phase, "immune"), a shield over the body in a phase, the hits of a phase as "0", "Killed
+at … s" and a faded target after the kill; the timeline draws the HP as a line, the phases as bands and
+the kill as a red mark. Optimizer: the rating "Time to kill" (only with an enemy; every fight ends with
+the kill; the score is the HP per second to the kill, the results show the seconds and the difference
+in seconds).
+
+Examples (T5 ★1, no mods, 30 % weakspot hits, level 50 solo, the fight ends with the kill):
+
+| Build | Gnawer (12,480 HP) | Shadow Hound 420110 (843,550 HP) | Calamity Owl (2,277,580 HP) |
+|---|---|---|---|
+| DE.50 - Wildfire | 5.8 s | 306.8 s | not killed in 600 s (49 % left: the lock) |
+| KAM - Pioneer | 7.3 s | 368.5 s | not killed in 600 s |
+
+### Assumptions and open points
+
+- A and S add up (see HP); `effect_range` of a scenario difficulty is shown, not checked against the
+  place of the fight.
+- Which prototype spawns where (dungeon, Prime War, open world) and at which level: not read (map data);
+  several prototypes share a name (Secret Servitor about 10).
+- Skill phases: no trigger, no duration from the data (above); phases that end with a mechanic are not
+  run; Calamity Owl's invincibility from the spawn is left out.
+- The level adapter is not in the model (above).
+- Shields (`max_field`, `NodeAddShield`), `NodeFinalDamageRate`, dungeon affixes (`combat_affix_data`,
+  73 for enemies) and part HP (`hp_rate`, breakable parts) are not in the model.
+- In a FULL phase no hit event: a hit that the game would not process; in LOW and at a lock every
+  trigger runs (from the bytecode, not checked in the game).
+- The codex icons come with the next icon pack (`book_ui/boss_head/`); until then the first letters.
+
 ## Next steps
 
 1. The battle skills of the combat deviations (cooldowns, Deviant Power) in the simulation;
@@ -3795,5 +3990,5 @@ workers use about 400 MB each in Chrome (6 workers: about 2.5 GB more).
 2. The HP / Psi Intensity bonus of hides: find the numbers (server side?) or check in game.
 3. Simulation: own damage nodes of the traits (`NodeAttack`), traps of gun traits (Fortress
    Warfare), kills and target switches as options; melee attacks during the fight.
-4. Target: resistances of single enemies from their buffs (`init_buff_dict`), part DMG
-   (E71–E73) with a body part choice, shields (fields).
+4. Target: shields (fields), final DR (`NodeFinalDamageRate`), dungeon affixes, part DMG (E71–E73) and
+   breakable parts; the triggers of the skill phases (server AI); where each enemy spawns (see "Enemies").

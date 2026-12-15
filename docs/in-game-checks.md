@@ -60,4 +60,12 @@ Status of all rows below: `open` (game version 2464723).
 
 | Check | Expected | Source |
 |---|---|---|
-| Enemy HP with grade and scenario level | the factors of grade/players (A) and season level (S) add up: base × (1 + (A−1) + (S−1)) | enemy selection (in progress) |
+| Enemy HP with grade and scenario level | the factors of grade/players (A) and season level (S) add up: base × (1 + (A−1) + (S−1)) | research.md "Enemies" |
+| Enemy HP at level 50 solo | Gnawer 12,480, Shadow Hound (420110) 843,550; squad 24,710 / 5,904,840; Shadow Hound grade 7: 995,389; 4 players in the open world: Gnawer 24,960, Shadow Hound 2,024,520 | research.md "Enemies" |
+| Weak part with its own factor: Shadow Hound 420110 (head weak ×2), 30 % weakspot hits | DE.50 - Wildfire 2,749 DPS instead of 1,993 on the dummy, KAM - Pioneer 2,289 instead of 1,660 (+38 %); Shadow Hound 420111: arms ×10, teeth ×0.5 | research.md "Enemies", body parts |
+| Enemy without a weak part | no weakspot hits at all (no weakspot damage, no "on weakspot hit" triggers) | research.md "Enemies", body parts |
+| Calamity Owl at 50 % HP | HP locked at 49 % for 40 s from the moment it reaches 50 %; hits show numbers but take no HP; on-hit effects still trigger | research.md "Enemies", immunity phases |
+| Omen: Manibus at 51 % HP | HP locked at 50 % for 5 s | research.md "Enemies", immunity phases |
+| FULL invincibility of a boss skill (Shadow Hound `star_fall`, Lady Sea Nettle `xishui`) | hits are not processed: no damage number, no on-hit effect; LOW invincibility (Secret Servitor's shield): 0 damage, effects trigger | research.md "Enemies" (bytecode of `CompBeHitServer`) |
+| Level adapter: weapon damage against an enemy of your level | the game would count it against the HP of about 10 levels higher (×0.58 for the Gnawer at 50); DoT not; not in the calculator | research.md "Enemies" |
+| Hot Rock / Cold Crystal Ore | 90 % resistance to Blaze, Frost, Shock and Blast | research.md "Enemies", defense |

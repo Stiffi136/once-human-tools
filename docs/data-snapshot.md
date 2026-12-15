@@ -31,6 +31,12 @@ Follow it exactly.
   (section 10). MUST NOT make icon files by hand or copy PNGs from elsewhere. The icon pack MUST be
   of the same game version as the other game files (the generator stops otherwise).
 
+**Schema 4 (`SNAPSHOT_SCHEMA` 4, `EXTRACT_SCHEMA` 4: the enemy catalog).** An app of schema 4 does not
+read a snapshot of schema 3 (no fallback data until the snapshot is built again: `npm run
+snapshot:update`). Own data of `EXTRACT_SCHEMA` 3 has another content fingerprint: the app reads the
+game folder again at the next visit (Chrome/Edge) or when the visitor chooses it (Firefox); until then
+the target has no enemies. Icon packs of `EXTRACT_SCHEMA` 3 stay valid.
+
 ## 2. Overview
 
 | Part | Path | What it does |
@@ -69,7 +75,7 @@ The snapshot folder (the root of the branch `data-snapshot`):
 | `icons/<hash>.png` | one file per icon, PNG, not gzipped (PNG is compressed); equal icons share one file |
 | `README.md` | a short note (not copied into the site) |
 
-Packs by key prefix (`packOf`): `data` (also `data/unit_data/…`), `client`, `buff`, `tree`, `behavior`,
+Packs by key prefix (`packOf`): `data` (also `data/unit_data/…` and the derived items `derived/…`), `client`, `buff`, `tree`, `behavior`,
 `module` (`module/` and `pyref/`), `texts-en`, `texts-de`. Icons are no pack (schema 2): one file per
 icon, so that a page loads only the icons it shows (section 6). A pack `texts-<lang>` holds one JSON
 object `{text key: text}`: the merged translation tables (`translate_data_<lang>` and `_vN`), reduced
@@ -81,12 +87,22 @@ What is kept (`select.ts`), only what the app reads:
 1. a trace: `loadGameContext` (the calculator and its worker), every list and entity page of the KB
    in English and German, every placeholder of the KB texts (`kb:check`);
 2. keys written literally in `app/src` (`"data/suit_data"`, `table("item_data")`), except
-   `validate.ts`, which only names tables;
+   `validate.ts`, which only names tables, and `enemies.ts`, which names the tables of the enemy
+   catalog (the app reads only the catalog);
 3. `module/`, `pyref/`, `behavior/` completely;
 4. logic trees: the closure over buff ids (the trees that were read; the trees of every buff whose
    id is a number in a kept table or tree, without the catalogs `item_data`, `buff_data`,
    `buff_level_data`); this covers what the simulation reaches at run time;
 5. texts: every string of the kept data and every text the trace looked up.
+
+**Derived items** (schema 4): the extraction makes items that are no file of the game, from several
+tables: `derived/enemies`, the enemy catalog (`app/src/lib/enemies.ts`, JSON; see research.md,
+"Enemies"). The app reads it instead of the enemy tables (the HP rows of `combat_property_inner_*`
+are 116,000 rows), so the snapshot keeps the catalog (538 KB, 64 KB gzip) and not the tables. Its
+numbers are no reason to keep a tree (`decodeForScan` skips `derived/`). The sources file lists the
+keys a derived item was made of in `derived` (as `texts/<lang>`). Game version 2464723 with schema 4:
+the pack `data` has 46 keys, 6.88 MB (2 keys and 0.07 MB more: the catalog and the codex table of the
+enemy icons).
 
 `game.fingerprint` of the manifest is the content fingerprint of the game files (section 8) without
 the part of the resource archives, plus `|icons:<count>:<hash>` of the icon entries (path, `crc`,
@@ -252,7 +268,11 @@ of "Dictionary"):
    own version (its stored icon sources, IndexedDB), then the snapshot (its sources, its icon
    files); the rest is decoded (PVR -> PNG, the expensive part). The same reuse runs in a full
    reading that the app chose (a fallback), not after "Read everything again".
-7. Validation as before (`validateExtract`); `gameTables` (the tables of the game files) replaces
+7. The enemy catalog (`derived/enemies`): the snapshot's when none of the keys it was made of
+   (`inputs` of the catalog: its tables, the body part files `data/unit_triggers/…`, the trees of the
+   init buffs) changed, was added or removed and no new key has a prefix it reads; else it is made
+   again, and the tables it needs are unpacked (they are then part of the own data).
+8. Validation as before (`validateExtract`); `gameTables` (the tables of the game files) replaces
    the stored count for the check against the active version.
 
 The result is the own data: the keys of the snapshot plus every changed or new entry, the reached
@@ -359,6 +379,11 @@ and element icons): the snapshot's icons come only from a new export.
 4. The agent runs `npm run snapshot:update` in `app/`: the log line `icons from …: N of M wanted
    icons` must show the new icons (1,184 of 1,192 for game version 2464723).
 
+**The enemy icons** (codex, `boss_icon_*.png` in `ui/dynamic_texpack/book_ui/boss_head/`, from
+`book_collect_model_unit_2_no_data`): 210 more wanted icons (1,402 instead of 1,192 for game version
+2464723, 129 enemies have one). The pack `oh-icons-2464723.tar` lacks them: the generator lists them,
+the app shows the first letters of the enemy's name. They come with a new export (the steps above).
+
 The buff icons needed no `SNAPSHOT_SCHEMA` and no `EXTRACT_SCHEMA` change: the pack layout and the
 blobs are the same, and every new icon is optional (a missing one shows the glyph or placeholder).
 The replay also reads the client table `client/effect_keyword_tab_config_data` (the keyword icons);
@@ -374,7 +399,8 @@ these entries for this (IndexedDB, record `sources` of the icons store).
 
 What the generator checks (`scripts/snapshot/icon-pack.ts`), and stops with a clear message:
 the game version of the pack = the one of `package__npk__version__bin` (several packs: the one of
-this version; none: "no icon pack of game version …"); the same `EXTRACT_SCHEMA`; every file: present,
+this version; none: "no icon pack of game version …"); an `EXTRACT_SCHEMA` from `ICON_PACK_EXTRACT_MIN`
+(3) to the app's (the icons and their sources are the same since 3; 4 added the enemy catalog); every file: present,
 size, SHA-256, a valid PNG (signature, chunk CRCs, IHDR, IEND, inflated size, row filters).
 Wanted icons (`collectIconNames`) that the pack lacks are listed, icons nobody wants are left out.
 Resource archives in the game folder win; then the pack is not read (a log line). The PNGs are

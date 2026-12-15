@@ -154,6 +154,18 @@ All 148 `me*.pyc` files of the deviation skills decode. The extraction stores th
 1,881 of 1,888 tables decode. The 7 failing tables are base building tables
 (`build_part_data`, `build_outward_data`, ...), probably because of the `0x86` variant.
 
+### Body parts and derived items
+
+`game_common/data/unit_triggers/<name>.pyc` (784 files, bindict like the tables) are the unit triggers
+of the enemies; the extraction keeps them as `data/unit_triggers/<name>` (`EXTRACT_SCHEMA` 4).
+`body_params.body_list` lists the body parts: `body_name`, `body_part_type` (0 normal, 1 weak, 2 hard),
+`dam_rate` (the leaf `unit_part_weak_dam_rate` of the formula), `hp_rate`, `can_destory`,
+`hit_boxes`. The extraction also makes **derived items** that are no file of the game: `derived/enemies`
+is the enemy catalog (JSON, `app/src/lib/enemies.ts`, made from `combat_prototype_data`,
+`combat_property_data` and its shards, the grade, players and scenario tables, the body parts, the init
+buffs and the codex; see research.md, "Enemies"). `tableByKey` reads a `derived/` key as JSON; the
+validation does not decode it as a bindict but reads the catalog (warning below 300 enemies).
+
 ## 5. Text
 
 Names and descriptions are calls like
@@ -186,6 +198,7 @@ needs only the indexes (about 215 MB for all archives), not the 100 GB.
 | `buff_level_data[(buff, level)]` | `icon_path` | buff, e.g. `debuff_fire.png` (206 different names; 3 rows without `.png`) |
 | `client_data/effect_keyword_tab_config_data[n]` | `icon_path` | keyword per `buff_tag_id` (301 Burn … 312 Shrapnel), a full path, e.g. `ui/dynamic_texpack/control_library_v2/meme_cbt2_tab_icon_burn.png` |
 | (script `ui_auto/ui_ui_3d_pc_hurt_font_ui_dm_hurt_font`) | `sprite_path` | element of a damage number: `card_new_ui_v2/common_v4_icon_{fire,ice,radiation,explosion}_1.png` (`ELEMENT_ICONS`) |
+| `book_collect_model_unit_2_no_data["base\|<unit>"]` | `icon_path` | enemy of the codex, e.g. `boss_icon_oceansong_01.png` (folder `book_ui/boss_head/`); the unit's prototype is `unit_data/base_npc_data[unit].combat_prototype_no` |
 
 The tier items of a weapon share the icons of the blueprint's first item (one exception
 in 1,157 items). The archive entry for `<name>.png` is `<folder>/<name>.pvr` (path with

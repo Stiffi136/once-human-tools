@@ -102,6 +102,12 @@ kill buffs (see [research notes](docs/research.md#melee-kill-trigger)). A build 
 name, and two builds can be compared (the result shows the difference to build B). The
 target (training dummy, normal, elite, leader, boss; species; status; DMG reduction and
 resistances) decides which bonuses count and which checks of an enemy class hold (see [research notes](docs/research.md#target)).
+The target can be an enemy of the game data (775 enemies: search, codex icon, class, species; mode,
+level, grade, players, scenario difficulty): it sets the class, species, the defense of its buffs and
+its body parts (the weakspot hits hit its weak part with that part's factor), and the simulation takes
+its HP hit by hit, with its immunity phases (an HP lock or invincibility at an HP threshold: hits deal
+0), until the kill; the result shows the time to kill, the replay the enemy with its HP bar, and the
+optimizer has the rating "Time to kill" (see [research notes](docs/research.md#enemies)).
 An effect behind a check of a buff that no build can have (an event buff such as "Overclock: Power
 Surge", a gun accessory) is text only, with a note (see
 [research notes](docs/research.md#checks-of-other-buffs-the-class-and-the-hp-of-the-target)). The combat
@@ -164,6 +170,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets, switch times; melee weapons |
 | `damage.ts` | damage model: hits, keyword damage, averages, burst and sustained DPS |
 | `target.ts` | the target: enemy classes, species, statuses, presets, which bonuses count |
+| `enemies.ts`, `enemy-target.ts` | the enemy catalog of the extraction (`derived/enemies`: HP curves, grades, players, scenario difficulties, body parts, defense, immunity phases, icons) and an enemy as the target (its HP, the enemy of the simulation) |
 | `scenario.ts` | the combat scenario of a build (player HP, shield and stamina, time in the air, height, hits from behind, distance to the target): which effects it decides and with which share or stacks; the automatic distance and max stamina |
 | `buff-sources.ts` | which buffs a build can have (the items' buffs and what their trees cast; event buffs): a check of another buff that none gives turns its effect off |
 | `sim-tree.ts`, `simulation.ts` | combat simulation: logic tree interpreter, a fight shot by shot (with weapon switches, deviation skills and the search for the best plan and timing), Monte Carlo runs; step by step with progress |
@@ -328,7 +335,7 @@ secondary weapon, sub-attribute and roll, tab switches, each compared with a fre
 inventory item and "Remove". New build (step "newbuild"): fills every area (mods, armor, cradle, weapons, calibration, deviation, food), clicks "New empty build", loads a saved build, loads it over another filled build and starts a new build again; after each action all sections and the build bar must equal a fresh page with the stored state, and no error may be logged. Food (step "food"): search, filter, two items, a replaced food, the
 Chef switch, "Use food", compared with a fresh page. Melee kill trigger (step "kill"): the Kukri,
 the kill switch, swing times and the ice cube check, the melee tab compared with a fresh page, the kill
-settings of the manual plan, the kills and the kill buff in the result (manual and automatic plan). Plan (step "plan"): changes the secondary, main and melee weapon, the secondary's mod and calibration, its use switch, the kill switch and the deviation, with the automatic and the manual plan; after each change the plan text, the timeline strip, the DPS, the skill plan and the kills must equal a fresh page. Weapon features (step "features"): SN700 - Finale, AWS.338 - Bullseye and the Kukri, then other main weapons, another secondary weapon and the kill switch; every section has rows with a status or a reason, and the three tabs equal a fresh page. Replay (step "replay"): opens the replay of the result, plays, pauses, jumps on the timeline, steps, plays 4 × as fast; the damage at the end is the total damage of the result; a click on a row of the log jumps; one random fight. Then it chooses the main, secondary
+settings of the manual plan, the kills and the kill buff in the result (manual and automatic plan). Plan (step "plan"): changes the secondary, main and melee weapon, the secondary's mod and calibration, its use switch, the kill switch and the deviation, with the automatic and the manual plan; after each change the plan text, the timeline strip, the DPS, the skill plan and the kills must equal a fresh page. Weapon features (step "features"): SN700 - Finale, AWS.338 - Bullseye and the Kukri, then other main weapons, another secondary weapon and the kill switch; every section has rows with a status or a reason, and the three tabs equal a fresh page. Replay (step "replay"): opens the replay of the result, plays, pauses, jumps on the timeline, steps, plays 4 × as fast; the damage at the end is the total damage of the result; a click on a row of the log jumps; one random fight. Enemy (step "enemy"): the picker, Calamity Owl with its phase, players, level, own HP, the time to kill with and without the phase, the replay with the enemy (HP bar, lock, kill), no weakspot part, another enemy, the optimizer's "Time to kill", back to the dummy; each compared with a fresh page. Then it chooses the main, secondary
 and melee weapon (and the secondary's mod) and compares the weapon tabs with fresh pages. It also clicks the tier and star
 buttons of the weapon tabs and the armor slots and checks that exactly one button of a group is
 marked and that it is the stored value (steps "segmented" and "armor-segmented" run this alone). Start it like this (own port, never 5174):
@@ -358,6 +365,7 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('kill');"));
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('plan');")); // plan of the switches in the result, about 2 min
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('features');")); // weapon features of the three tabs, about 2 min
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('replay');")); // replay of the simulation, about 15 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('enemy');")); // enemy of the target, replay, optimizer, about 60 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('newbuild');")); // new build, load a build, about 3 min
 ```
 
