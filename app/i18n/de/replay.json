@@ -40,6 +40,7 @@
     "loading": "Der Kampf wird aufgezeichnet …",
     "log": {
       "beforeFight": "vor dem Kampf",
+      "blast": "Sprenger-{{name}}",
       "buffOff": "− {{name}}",
       "buffOn": "+ {{name}}",
       "buffStacks": "{{name}}: {{stacks}} Stapel",

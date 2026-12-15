@@ -422,6 +422,7 @@
         "buff": "Buff aktiv",
         "combat": "Kampfstatus",
         "counter": "Zähler",
+        "counterAt": "Zähler bei {{n}}",
         "death": "beim Tod",
         "distance": "Entfernung bis {{n}} m",
         "distanceRange": "{{from}}–{{n}} m zum Ziel",

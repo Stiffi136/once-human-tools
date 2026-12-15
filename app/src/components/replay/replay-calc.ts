@@ -232,7 +232,13 @@ export async function replayOf(
   if (ids.length) {
     const nameOf = (id: number) => {
       const n = rows[`(${id}, 1)`]?.buff_name;
-      return n ? gameText(n as never, tr) : "";
+      const name = n ? gameText(n as never, tr) : "";
+      if (name) return name;
+      // no name: a short description without numbers is one ("Shrapnel Trigger Count", the counter
+      // 110120000 of Explosive Shrapnel)
+      const d = rows[`(${id}, 1)`]?.buff_desc;
+      const desc = d ? gameText(d as never, tr).trim() : "";
+      return desc.length <= 32 && !/[{#\n\d]/.test(desc) ? desc : "";
     };
     // the roots (weapon trait, mods, armor …) and the buffs that their trees cast
     const sourceOf = new Map<number, string>();

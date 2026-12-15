@@ -19,6 +19,7 @@
       "buff": "buff active",
       "combat": "combat state",
       "counter": "counter",
+      "counterAt": "counter at {{n}}",
       "dayNight": "day or night",
       "death": "on death",
       "deviantPower": "Deviant Power",

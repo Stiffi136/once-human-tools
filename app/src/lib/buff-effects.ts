@@ -318,6 +318,29 @@ function checkerCondition(
   }
 }
 
+/**
+ * A counter of a buff (Explosive Shrapnel's 110120000: one stack per Shrapnel trigger): a check
+ * "exactly n stacks" (`buff_stack_checker` EQUAL, n ≥ 2) of the buff itself whose branch waits for the
+ * next hit and then removes the buff (`NodeAttackEvent` → `NodeDispelBuff` of itself). Its effect holds
+ * for 1 of n counted events. 0: no such check.
+ */
+function counterAt(nodes: Record<string, TreeNode>, n: TreeNode): number {
+  const c = ((n.effect_params?.params?.condition as Obj[] | undefined) ?? []).find(
+    (x) => x.type === "buff_stack_checker",
+  );
+  const q = (c?.params ?? {}) as Obj;
+  if (!c || num(q.op) !== 4 || num(q.value) < 2) return 0;
+  const usedUp = (n.event_action?.True ?? []).some((x) => {
+    const t = nodes[String(x)];
+    if (t?.effect_params?.type !== "NodeAttackEvent") return false;
+    return (t.event_action?.trigger ?? []).some((y) => {
+      const d = nodes[String(y)]?.effect_params;
+      return d?.type === "NodeDispelBuff" && num(d.params?.dispel_type) === 2;
+    });
+  });
+  return usedUp ? num(q.value) : 0;
+}
+
 /** Condition of an event or flow node, null for neutral nodes. */
 function nodeCondition(
   type: string,
@@ -1031,6 +1054,9 @@ export class BuffEvaluator {
       if (airLinger && type === "NodeChecker" && hasOwnStacks(p))
         own = [...(own ?? []), { id: "state", value: AIR_STATE, linger: airLinger }];
       if (opensGate && own) own = own.filter((c) => c.id !== "buff");
+      // a counter: at exactly n stacks of the buff itself, used up by the next hit (counterAt)
+      const count = type === "NodeBuffCheckerTask" ? counterAt(tree.nodes, n) : 0;
+      if (count) own = [...(own ?? []), { id: "counter", value: count }];
       const here = own ? dedupe([...conds, ...own]) : conds;
 
       curNode = id;
@@ -1728,7 +1754,16 @@ export interface EffectSetting {
 
 /** Default: on, all stacks, always active. */
 export function defaultSetting(e: AttrEffect): EffectSetting {
-  return { on: true, stacks: e.maxStacks, uptime: targetHpShare(e) ?? 1 };
+  return { on: true, stacks: e.maxStacks, uptime: targetHpShare(e) ?? counterShare(e) ?? 1 };
+}
+
+/**
+ * The default uptime of an effect that a counter gives (condition "counter" with n: 1 of n counted
+ * events, Explosive Shrapnel 1 of 20 Shrapnel triggers): 1 / n. Null without such a counter.
+ */
+export function counterShare(e: Pick<AttrEffect, "conditions">): number | null {
+  const c = e.conditions.find((x) => x.id === "counter" && (x.value ?? 0) >= 2);
+  return c ? 1 / c.value! : null;
 }
 
 /**

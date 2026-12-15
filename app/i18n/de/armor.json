@@ -19,6 +19,7 @@
       "buff": "Buff aktiv",
       "combat": "Kampfstatus",
       "counter": "Zähler",
+      "counterAt": "Zähler bei {{n}}",
       "dayNight": "Tag oder Nacht",
       "death": "beim Tod",
       "deviantPower": "Mutationsenergie",

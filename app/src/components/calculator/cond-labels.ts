@@ -159,7 +159,9 @@ export function conditionLabeler(): ConditionLabel {
       case "keyword":
         return t("armor.cond.keyword@@keyword trigger");
       case "counter":
-        return t("armor.cond.counter@@counter");
+        return c.value
+          ? t("armor.cond.counterAt@@counter at {{n}}", { n: n })
+          : t("armor.cond.counter@@counter");
       case "item":
       case "use_heal_item_pre_effect_check":
         return t("armor.cond.item@@item use");

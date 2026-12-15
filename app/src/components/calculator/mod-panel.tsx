@@ -302,7 +302,9 @@ export const ModPanel = component$<ModPanelProps>(
         case "keyword":
           return t("calc.mod.cond.keyword@@keyword trigger");
         case "counter":
-          return t("calc.mod.cond.counter@@counter");
+          return c.value
+            ? t("calc.mod.cond.counterAt@@counter at {{n}}", { n: n })
+            : t("calc.mod.cond.counter@@counter");
         case "item":
           return t("calc.mod.cond.item@@item use");
         case "nearby": {

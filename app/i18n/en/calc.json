@@ -422,6 +422,7 @@
         "buff": "buff active",
         "combat": "combat state",
         "counter": "counter",
+        "counterAt": "counter at {{n}}",
         "death": "on death",
         "distance": "distance up to {{n}} m",
         "distanceRange": "{{from}}–{{n}} m to the target",

@@ -23,6 +23,8 @@ export interface ReplayLabels {
   weak: string;
   tick: string;
   extra: string;
+  /** A Blast Shrapnel (LogHit.blast): "Blast {name}". */
+  blast: string;
   tree: string;
   deviation: string;
   skillHit: string;
@@ -160,8 +162,9 @@ export function buildRows(
     } else if (e.k === "hit") {
       const el = hitElement(d, e);
       const melee = !!e.arm && !!d.arms[e.arm]?.melee;
-      const text =
-        e.src === "weapon"
+      const text = e.blast
+        ? fill(l.blast, { name: kwName(e.arm) })
+        : e.src === "weapon"
           ? melee
             ? l.heavyHit
             : l.weaponHit

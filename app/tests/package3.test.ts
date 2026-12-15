@@ -134,8 +134,9 @@ describe.skipIf(!haveGameData)("package 3 with the game data", () => {
       b.mods.find((x) => x.slot === "weapon")!.code = code;
     };
     for (const [weapon, code, min] of [
-      ["13112301", "2400021", 4], // DE.50 - Jaws, Super Charged: "+5 % for 3 s, up to 6"
-      ["13311201", "2400006", 2], // KV-SBR - Icy Rain, Cryo Blast: "+4 %, up to 5, 4 s"
+      // (each hit event once: the copies of earlier procs do not hear it, see TreeRuntime.emitHit)
+      ["13112301", "2400021", 3], // DE.50 - Jaws, Super Charged: "+5 % for 3 s, up to 6"
+      ["13311201", "2400006", 1], // KV-SBR - Icy Rain, Cryo Blast: "+4 %, up to 5, 4 s"
       ["13321201", "2400015", 8], // MPS5 - Blue Tiger, Boomerang Bullet: "+2 % chance, up to 10, 5 s"
     ] as const) {
       const v = (await simOfBuild(g, build(weapon, weaponMod(code))))!;

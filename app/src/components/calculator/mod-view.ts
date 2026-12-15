@@ -192,11 +192,10 @@ export async function slotView(
   if (!mod) return null;
   const shiny = s.shiny && !!mod.shinyCode;
   const d = modDetails(ctx.data, mod, s.level, shiny);
-  // weapon mod core effects: also the branches of the keyword tree (by mod family)
+  // core effects of a mod with a keyword family (weapon mods and the keyword mask mods, genre_lib):
+  // also the branches of the keyword tree (Explosive Shrapnel's counter lives in the Shrapnel tree)
   const host =
-    mod.slot === "weapon" && ctx.keywords
-      ? modHost(ctx.keywords, mod.genre)
-      : null;
+    mod.genre && ctx.keywords ? modHost(ctx.keywords, mod.genre) : null;
   const entries = await Promise.all([
     entryView(ctx, "core", d.core, host),
     ...d.subs.map((e, i) => entryView(ctx, `sub${i}`, e)),

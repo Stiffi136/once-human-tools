@@ -674,6 +674,12 @@ export interface SimResult {
   procs: number;
   /** Extra keyword hits (beyond the base count per proc). */
   extraHits: number;
+  /**
+   * Keyword hits while a tree sets the keyword's crit rate (Blast Shrapnel of Explosive Shrapnel: every
+   * 20th Shrapnel trigger, +300 % base and a crit) and their damage (in the keyword and extra hits).
+   */
+  blastHits: number;
+  blastDamage: number;
   /** Own hits of the combat deviation in the fight. */
   deviationHits: number;
   /** Own hits of the trees in the fight (NodeAttack, see SourceSplit.tree). */
@@ -815,6 +821,8 @@ interface RunOut {
   reloadTime: number;
   procs: number;
   extraHits: number;
+  blastHits: number;
+  blastDamage: number;
   deviationHits: number;
   treeHits: number;
   casts: SimCast[];
@@ -929,10 +937,18 @@ function inputWith(
     const bonuses = { ...kw.bonuses };
     for (const stat of KEYWORD_STATS)
       bonuses[stat] += g(keywordBucket(kw.params.id, stat)) + g(keywordBucket("all", stat));
-    // caps on the attributes of this keyword (crit rate: at most 100 %)
-    for (const l of limits) {
-      const k = parseKeywordBucket(bucketOf(l.attr));
-      if (k && k.id === kw.params.id && k.stat === "critRate") bonuses.critRate = Math.min(bonuses.critRate, l.value);
+    // NodeLimitAttr on the keyword's crit rate bonus SETS it (the editor docs: "attribute set-value
+    // modification"; the highest priority wins): Explosive Shrapnel's counter sets
+    // keyword_proc_crit_rate_add_rate_shrap to 1 for the 20th Shrapnel hit, a guaranteed crit
+    const critAttrs = new Set(
+      limits.filter((l) => {
+        const k = parseKeywordBucket(bucketOf(l.attr));
+        return !!k && k.id === kw.params.id && k.stat === "critRate";
+      }).map((l) => l.attr),
+    );
+    for (const a of critAttrs) {
+      const v = limitOf(limits, a);
+      if (v !== undefined) bonuses.critRate = v;
     }
     keyword = { ...kw, bonuses };
   }
@@ -999,6 +1015,17 @@ function attrValue(
   const cap = unit === "self" ? limitOf([...fixed, ...rt.attrLimits(unit)], attr) : rt.attrLimit(unit, attr);
   return cap === undefined ? v : Math.min(v, cap);
 }
+
+/**
+ * The attribute of a hit keyword's crit rate bonus (keyword_proc_crit_rate_add_rate_<kw>): a tree that
+ * sets it (NodeLimitAttr) makes the next keyword hits special hits (a Blast Shrapnel).
+ */
+const KEYWORD_CRIT_RATE_ATTR: Partial<Record<KeywordId, string>> = Object.fromEntries(
+  KEYWORD_SPECS.filter((k) => k.kind === "hit").map((k) => [
+    k.id,
+    "keyword_proc_crit_rate_add_rate_" + k.countAttr.slice("keyword_proc_time_".length),
+  ]),
+);
 
 /** A weapon in the fight with its own magazine, reload and keyword state. */
 interface Arm extends SimArm {
@@ -1074,6 +1101,8 @@ function runOnce(
     reloadTime: 0,
     procs: 0,
     extraHits: 0,
+    blastHits: 0,
+    blastDamage: 0,
     deviationHits: 0,
     treeHits: 0,
     casts: [],
@@ -1231,39 +1260,49 @@ function runOnce(
    * Damage of a source; `arm`: the weapon it belongs to (null: the combat deviation). `crit`, `weak`
    * and `parts` (equal parts of the damage: pellets) only describe the hit for the log of the replay.
    */
-  const deal = (source: keyof SourceSplit, raw: number, arm: Arm | null, crit = false, weak = false, parts = 1) => {
-    if (!(raw > 0) || now >= fightEnd) return;
+  /** Deal a hit; the damage that counts (0: none). `blast`: a Blast Shrapnel (its own hit in the log). */
+  const deal = (
+    source: keyof SourceSplit,
+    raw: number,
+    arm: Arm | null,
+    crit = false,
+    weak = false,
+    parts = 1,
+    blast = false,
+  ): number => {
+    if (!(raw > 0) || now >= fightEnd) return 0;
     // the enemy is dead (a fight that runs its duration): the hits count no more
-    if (foe && out.enemy!.killAt !== null) return;
+    if (foe && out.enemy!.killAt !== null) return 0;
     // FULL invincibility: the hit is not processed (no combat; the replay shows a 0)
     if (foe && noHits()) {
       out.enemy!.lost += raw;
-      log?.hit(now, source, arm?.key ?? null, 0, crit, weak, parts, now >= 0);
-      return;
+      log?.hit(now, source, arm?.key ?? null, 0, crit, weak, parts, now >= 0, blast);
+      return 0;
     }
     fought();
     // burst: only the damage up to the end of the first magazine, not the secondary weapon's
     if (now >= 0 && burst && (now > burstEnd + 1e-9 || arm?.key === "secondary")) {
       // the tail: the damage over time that the magazine started (BurstSettings.tail)
-      if (!(source === "dot" && arm?.key === "main" && now <= burstEnd + tail + 1e-9)) return;
+      if (!(source === "dot" && arm?.key === "main" && now <= burstEnd + tail + 1e-9)) return 0;
       out.burstSeconds = Math.max(out.burstSeconds, now);
     }
     // the enemy's HP: a phase or the kill takes the damage (the number shows 0)
     const dmg = hurt(raw);
     if (!(dmg > 0)) {
-      log?.hit(now, source, arm?.key ?? null, 0, crit, weak, parts, now >= 0);
-      return;
+      log?.hit(now, source, arm?.key ?? null, 0, crit, weak, parts, now >= 0, blast);
+      return 0;
     }
     if (now < 0) {
       out.preFight += dmg;
-      log?.hit(now, source, arm?.key ?? null, dmg, crit, weak, parts, false);
-      return;
+      log?.hit(now, source, arm?.key ?? null, dmg, crit, weak, parts, false, blast);
+      return 0;
     }
     split[source] += dmg;
     timeline[Math.min(bins - 1, Math.floor(now))][source] += dmg;
     out.total += dmg;
     if (arm) out.byWeapon[arm.key] += dmg;
-    log?.hit(now, source, arm?.key ?? null, dmg, crit, weak, parts, true);
+    log?.hit(now, source, arm?.key ?? null, dmg, crit, weak, parts, true, blast);
+    return dmg;
   };
 
   const handArm = () => held ?? main;
@@ -1543,11 +1582,13 @@ function runOnce(
     const linked = def?.linked ? input.program.buffs[def.linked] : undefined;
     // (on the player: the branches check the player's buffs on their holder, as Cryo Blast in the
     // Frost Vortex tree)
-    if (linked) rt.addBuff(linked, "self", "self", 1, linked.life);
-    // the hit event of the keyword for its buff (the explosion of Unstable Bomber, a Frost Vortex;
-    // Bounce: each of its hits, below)
+    const copy = linked ? rt.addBuff(linked, "self", "self", 1, linked.life) : undefined;
+    // the hit event of the keyword for its buff (the explosion of Unstable Bomber, a Frost Vortex, the
+    // Shrapnel of this proc; Bounce: each of its hits, below), for the copy of this proc (emitHit). A hit
+    // keyword: the event may start the rounds of its triggers (NodeCreateHitInfoEx of Shrapnel, below)
     const hitEvent = KEYWORD_HIT_EVENTS[kwp.id];
-    if (linked && hitEvent && kwp.id !== "bounce") rt.emit({ kind: "custom", name: hitEvent, unit: "self", data: null });
+    if (kwp.kind === "hit") rt.beginRounds();
+    if (linked && hitEvent && kwp.id !== "bounce") rt.emitHit(hitEvent, copy);
     // the status on the target (Burn, Power Surge, Frost Vortex, mark) lasts as the keyword buff
     if (arm.kwStatus) {
       const life = k.duration > 0 ? k.duration : (kwp.statusLife ?? def?.life ?? 0);
@@ -1573,12 +1614,25 @@ function runOnce(
       }
       const baseHits = Math.min(hits, baseCount);
       log?.proc(now, arm.key, hits, count, parts);
+      const critAttr = KEYWORD_CRIT_RATE_ATTR[kwp.id];
       for (let i = 0; i < hits; i++) {
-        const crit = k.hit.critRate > 0 && streams.chance("kwcrit", k.hit.critRate);
+        // a new trigger: the round of the linked branches before its hits (Explosive Shrapnel counts
+        // the triggers; at the 20th its counter buff sets the next Shrapnel hit's crit rate and base)
+        if (i % parts === 0) rt.hitRound();
+        // a hit while a tree sets the keyword's crit rate (NodeLimitAttr): a Blast Shrapnel with the
+        // values of this moment; the other hits keep the values of the proc's start
+        const blast =
+          !!critAttr && limitOf([...(input.limits ?? []), ...rt.attrLimits("self")], critAttr) !== undefined;
+        const kh = blast ? values(arm).other.keyword! : k;
+        const crit = kh.hit.critRate > 0 && streams.chance("kwcrit", kh.hit.critRate);
         const weak = kwp.kind === "hit" && streams.chance("kwweak", weakNow);
-        const dmg = s.mode === "random" ? keywordHit(k.hit, crit, weak) : k.perTick;
-        deal(i < baseHits ? "keyword" : "extra", dmg, arm, crit, weak);
-        if (linked && hitEvent && kwp.id === "bounce") rt.emit({ kind: "custom", name: hitEvent, unit: "self", data: null });
+        const dmg = s.mode === "random" ? keywordHit(kh.hit, crit, weak) : kh.perTick;
+        const dealt = deal(i < baseHits ? "keyword" : "extra", dmg, arm, crit, weak, 1, blast);
+        if (blast && now < fightEnd) {
+          out.blastHits++;
+          out.blastDamage += dealt;
+        }
+        if (linked && hitEvent && kwp.id === "bounce") rt.emitHit(hitEvent, copy);
         attackEvent({
           kind: "attack",
           attacker: "self",
@@ -1594,6 +1648,7 @@ function runOnce(
           weaponNo: arm.weaponNo,
         });
       }
+      rt.endRounds();
       if (hits > baseHits) out.extraHits += hits - baseHits;
     } else if (kwp.kind === "dot") {
       log?.proc(now, arm.key, count, count, 1);
@@ -2932,6 +2987,8 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
     reloadSeconds: mean((o) => (o.reloads ? o.reloadTime / o.reloads : 0)),
     procs: mean((o) => o.procs),
     extraHits: mean((o) => o.extraHits),
+    blastHits: mean((o) => o.blastHits),
+    blastDamage: mean((o) => o.blastDamage),
     deviationHits: mean((o) => o.deviationHits),
     treeHits: mean((o) => o.treeHits),
     casts: outs[0].casts,

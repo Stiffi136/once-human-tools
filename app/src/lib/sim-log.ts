@@ -56,6 +56,8 @@ export interface LogHit {
   crit?: true;
   weak?: true;
   off?: true;
+  /** A Blast Shrapnel (Explosive Shrapnel: every 20th Shrapnel trigger, +300 % base, a crit). */
+  blast?: true;
 }
 
 /** A proc of a weapon's keyword: `hits` = `count` triggers × `parts` hit parts (stacks for Burn …). */
@@ -248,6 +250,7 @@ const sameHit = (
   weak: boolean,
   counted: boolean,
   part: number,
+  blast: boolean,
 ): e is LogHit =>
   e.k === "hit" &&
   e.t === t &&
@@ -256,6 +259,7 @@ const sameHit = (
   !!e.crit === crit &&
   !!e.weak === weak &&
   !e.off === counted &&
+  !!e.blast === blast &&
   Math.abs(e.dmg / e.n - part) <= 1e-9 * Math.max(1, part);
 
 /**
@@ -306,13 +310,14 @@ export class LogSink {
     weak: boolean,
     parts: number,
     counted: boolean,
+    blast = false,
   ): void {
     const n = Math.max(1, Math.round(parts));
     // the same hit of this moment again (the hits of one proc): one event with more parts
     for (let i = this.events.length - 1; i >= 0 && i >= this.events.length - 8; i--) {
       const e = this.events[i];
       if (e.t !== t) break;
-      if (sameHit(e, t, src, arm, crit, weak, counted, dmg / n)) {
+      if (sameHit(e, t, src, arm, crit, weak, counted, dmg / n, blast)) {
         e.dmg += dmg;
         e.n += n;
         return;
@@ -329,6 +334,7 @@ export class LogSink {
       ...(crit ? { crit: true as const } : {}),
       ...(weak ? { weak: true as const } : {}),
       ...(counted ? {} : { off: true as const }),
+      ...(blast ? { blast: true as const } : {}),
     });
   }
 

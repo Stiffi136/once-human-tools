@@ -638,6 +638,29 @@ async function ownSubTree(ev: BuffEvaluator, id: number, level: number): Promise
   return changes ? null : t;
 }
 
+/**
+ * The tree of a sub-buff of a keyword that a linked branch casts behind the check of an item's buff
+ * (LinkedTree.whole), when it belongs to that item: it checks the item's buff or reads its blackboard
+ * (Explosive Shrapnel's counter 110120000: "+boom_rate % of 589613000 at the 20th stack; gone without
+ * 589613000"). Null: a state of the keyword itself (the damage model has it).
+ */
+async function itemSubTree(
+  ev: BuffEvaluator,
+  id: number,
+  level: number,
+  gates: ReadonlySet<number>,
+): Promise<{ entry: number; nodes: Record<string, Obj> } | null> {
+  const t = await ev.treeOf(id, level).catch(() => null);
+  if (!t) return null;
+  const refers = Object.values(t.nodes).some((n) => {
+    const ep = objOf(n.effect_params);
+    const p = objOf(ep.params);
+    if (String(ep.type ?? "").startsWith("NodeGetTargetBB") && gates.has(num(p.buff_id))) return true;
+    return [...list(p.trigger_checker), ...list(p.condition)].some((c) => gates.has(num(objOf(objOf(c).params).buff_id)));
+  });
+  return refers ? t : null;
+}
+
 /** Share of the node types (multiset) that a copy of a keyword buff has in common with it. */
 const COPY_SIMILARITY = 0.8;
 
@@ -691,7 +714,10 @@ export async function loadSimProgram(
 ): Promise<SimProgram> {
   const buffs: Record<string, SimBuffDef> = {};
   const attrs: Record<string, number> = {};
-  const linkedCache = new Map<string, Promise<{ tree: SimTree; gates: number[] } | null>>();
+  const linkedCache = new Map<string, Promise<LinkedTree | null>>();
+  // sub-buffs of the keywords that a linked branch casts behind the check of an item's buff
+  // (LinkedTree.whole), with the buffs of those checks
+  const wholeSubs = new Map<number, Set<number>>();
   // [buff, level, cast by a tree that the interpreter runs as a whole (no keyword logic)]
   const queue = roots.map((r) => [r.buffId, Math.max(1, r.level), true] as [number, number, boolean]);
   while (queue.length) {
@@ -702,13 +728,26 @@ export async function loadSimProgram(
     const kw = keywordBuffs.get(id) ?? (isKeywordFamily(id) ? await keywordCopyOf(ev, id, keywordBuffs) : null);
     // a sub-buff of a keyword that an item's tree casts and that the interpreter runs as a whole
     // (ownSubTree: an own hit, or nothing that changes a value)
-    const own = !kw && isKeywordFamily(id) && fromItem ? await ownSubTree(ev, id, level) : null;
+    // (or one that a linked branch casts behind the check of an item's buff: LinkedTree.whole)
+    const own =
+      !kw && isKeywordFamily(id)
+        ? fromItem
+          ? await ownSubTree(ev, id, level)
+          : wholeSubs.has(id)
+            ? await itemSubTree(ev, id, level, wholeSubs.get(id)!)
+            : null
+        : null;
     const sub = !kw && !own && isKeywordFamily(id);
     const [info, raw] = await Promise.all([ev.infoOf(id, level), own ? own : kw || sub ? null : ev.treeOf(id, level)]);
     const bp = objOf(info?.buff_params);
     let tree: SimTree | null = null;
     // a keyword or one of its sub-buffs: only the branches behind a check of another item's buff
     const linked = kw || sub ? await linkedTree(ev, id, level, linkedCache) : null;
+    for (const w of linked?.whole ?? []) {
+      const g = wholeSubs.get(w) ?? new Set<number>();
+      for (const x of linked!.gates) g.add(x);
+      wholeSubs.set(w, g);
+    }
     if (sub && linked) tree = linked.tree;
     if (raw || tree) {
       const nodes: Record<string, SimNode> = tree ? tree.nodes : {};
@@ -742,6 +781,11 @@ export async function loadSimProgram(
         }
         for (const c of list(n.params.change_attr ?? n.params.attribute_list)) {
           const a = String(objOf(c).attribute ?? "");
+          if (a && !(a in attrs)) attrs[a] = attrInit(a);
+        }
+        // (a change by a value of a pin: its init_val too, for a percent of a keyword's base)
+        if (n.type === "NodeChangeAttrInputValue") {
+          const a = String(n.params.attribute ?? "");
           if (a && !(a in attrs)) attrs[a] = attrInit(a);
         }
       }
@@ -804,6 +848,8 @@ export function levelVariant(id: number): { id: number; level: number } | null {
 
 /** Key suffix of the copy of a keyword buff with its linked branches (SimBuffDef.linked). */
 export const LINKED_SUFFIX = "#linked";
+/** A copy of a keyword buff with its linked branches (one per proc). */
+const isLinkedCopy = (inst: BuffInst): boolean => inst.def.key.endsWith(LINKED_SUFFIX);
 /** Life of the copy of a keyword buff without a life time of its own (an instant buff). */
 const LINKED_MOMENT = 0.05;
 
@@ -816,6 +862,8 @@ export const KEYWORD_HIT_EVENTS: Partial<Record<string, string>> = {
   bomber: "hit_blast",
   bounce: "hit_proj",
   vortex: "hit_frost",
+  // a Shrapnel proc: its rounds (NodeCreateHitInfoEx "repeat", one per trigger) come from the proc
+  shrapnel: "hit_shrap",
 };
 const HIT_EVENT_NAMES = new Set(Object.values(KEYWORD_HIT_EVENTS));
 
@@ -829,9 +877,36 @@ const LINK_PATH = new Set([
   "NodeBuffDelayTask",
 ]);
 
-/** A node on the way to a linked branch: flow and timers, the hit events of the keyword (KEYWORD_HIT_EVENTS). */
-const onLinkPath = (n: SimNode): boolean =>
-  LINK_PATH.has(n.type) || (n.type === "NodeCustomEvent" && HIT_EVENT_NAMES.has(String(n.params.custom_event ?? "")));
+/**
+ * The ports of a node on the way to a linked branch (null: none): flow and timers, the hit events of the
+ * keyword (KEYWORD_HIT_EVENTS), and the rounds of the Shrapnel hits (NodeCreateHitInfoEx "repeat": once
+ * per trigger, before the hits of that trigger; its "hit" port is the keyword's own damage).
+ */
+const linkPorts = (n: SimNode): string[] | null =>
+  LINK_PATH.has(n.type) || (n.type === "NodeCustomEvent" && HIT_EVENT_NAMES.has(String(n.params.custom_event ?? "")))
+    ? Object.keys(n.out)
+    : n.type === "NodeCreateHitInfoEx"
+      ? ["repeat"]
+      : null;
+
+/**
+ * A NodeCreateHitInfoEx of a linked branch: only its "repeat" port is kept (linkPorts), and the
+ * simulation runs it once per trigger of a proc (TreeRuntime.hitRound). With its "hit" or "process"
+ * port (the hits themselves, in an item's own tree) it stays a node the runtime does not know.
+ */
+const roundsOnly = (n: SimNode): boolean =>
+  n.type === "NodeCreateHitInfoEx" && !n.out.hit?.length && !n.out.process?.length;
+
+/**
+ * The linked branches of a keyword's tree (see linkedTree): the tree, the buffs whose checks open them
+ * (`gates`), and the keyword's sub-buffs that they cast behind such a check (`whole`: their trees run
+ * as a whole, they belong to the item that opens the branch).
+ */
+interface LinkedTree {
+  tree: SimTree;
+  gates: number[];
+  whole: number[];
+}
 
 /**
  * The branches of a keyword's tree (or of one of its sub-buffs) behind a check that another
@@ -846,9 +921,9 @@ async function linkedTree(
   ev: BuffEvaluator,
   id: number,
   level: number,
-  cache: Map<string, Promise<{ tree: SimTree; gates: number[] } | null>>,
+  cache: Map<string, Promise<LinkedTree | null>>,
   depth = 0,
-): Promise<{ tree: SimTree; gates: number[] } | null> {
+): Promise<LinkedTree | null> {
   const key = buffKey(id, level);
   let p = cache.get(key);
   if (!p) {
@@ -858,6 +933,7 @@ async function linkedTree(
       const nodes: Record<string, SimNode> = {};
       for (const k in raw.nodes) nodes[k] = simNode(raw.nodes[k]);
       const gates = new Set<number>();
+      const whole = new Set<number>();
       // nodes on a path of flow and timer nodes from the entry
       const reach = new Set<number>();
       const stack = [raw.entry];
@@ -866,7 +942,7 @@ async function linkedTree(
         const n = nodes[String(x)];
         if (!n || reach.has(x)) continue;
         reach.add(x);
-        if (onLinkPath(n)) for (const port in n.out) stack.push(...n.out[port]);
+        for (const port of linkPorts(n) ?? []) stack.push(...(n.out[port] ?? []));
       }
       // the targets: checks of another item's buff, casts of sub-buffs of the keyword with branches
       const targets = new Set<number>();
@@ -887,6 +963,7 @@ async function linkedTree(
             const subLinked = await linkedTree(ev, b, lv, cache, depth + 1);
             if (subLinked) {
               for (const g of subLinked.gates) gates.add(g);
+              for (const w of subLinked.whole) whole.add(w);
               targets.add(x);
             }
           }
@@ -914,6 +991,10 @@ async function linkedTree(
         // check of a buff: the branch where it holds (inside a kept branch: every branch)
         const n = nodes[String(x)];
         if (n.type === "NodeCastBuffToTarget" && !inside && isKeywordFamily(num(n.params.buff_id))) continue;
+        // a sub-buff of the keyword cast behind the check of another item's buff: that item's mechanic
+        // (Explosive Shrapnel's counter 110120000), its tree runs as a whole
+        if (n.type === "NodeCastBuffToTarget" && inside && isKeywordFamily(num(n.params.buff_id)) && num(n.params.buff_id) !== id)
+          whole.add(num(n.params.buff_id));
         for (const port in n.out)
           if (inside || n.type !== "NodeBuffCheckerTask" || port === "True")
             after.push(...n.out[port].map((y): [number, boolean] => [y, true]));
@@ -923,7 +1004,7 @@ async function linkedTree(
         if (seen.has(x) || !reach.has(x)) return false;
         seen.add(x);
         const n = nodes[String(x)];
-        return onLinkPath(n) && Object.values(n.out).some((l) => l.some((y) => leads(y, seen)));
+        return (linkPorts(n) ?? []).some((port) => (n.out[port] ?? []).some((y) => leads(y, seen)));
       };
       for (const x of reach) if (!keep.has(x) && leads(x)) keep.add(x);
       const data = (x: number) => {
@@ -945,7 +1026,11 @@ async function linkedTree(
         out[String(x)] = { ...n, out: o };
       }
       if (!out[String(raw.entry)]) return null;
-      return { tree: { entry: raw.entry, nodes: out }, gates: [...gates].sort((a, b) => a - b) };
+      return {
+        tree: { entry: raw.entry, nodes: out },
+        gates: [...gates].sort((a, b) => a - b),
+        whole: [...whole].sort((a, b) => a - b),
+      };
     })();
     cache.set(key, p);
   }
@@ -1243,7 +1328,8 @@ export function analyzeBuff(
             (n.type !== "NodeAttackBox" || boxCamp(n) === 0) &&
             // a field of hits: only one that follows a unit (a position is not known)
             (n.type !== "NodeSpellFieldMissile" || !!n.pins.follow_target_uid)) ||
-          trap;
+          trap ||
+          roundsOnly(n);
         // what the runtime cannot do on this node: an unknown node, a value it cannot compute, a
         // reset it never sees, a damage type or body part of a hit
         let known = knownType;
@@ -1733,6 +1819,11 @@ export class TreeRuntime {
   readonly missing = new Set<string>();
   /** Casts per buff id (for the statistics). */
   readonly casts = new Map<number, number>();
+  /**
+   * NodeCreateHitInfoEx of linked branches that wait for the rounds of the current proc (hitRound); null:
+   * no proc of a hit keyword runs (beginRounds).
+   */
+  private rounds: { inst: BuffInst; node: SimNode; ctx: Ctx }[] | null = null;
   /** States the player is in (only with host.switching: the weapon switch). */
   private states = new Set<number>();
   /** Cause for the attribute changes that end in the current removeBuff (see AttrEnd). */
@@ -2413,10 +2504,44 @@ export class TreeRuntime {
     return op === 1 ? r.every(Boolean) : r.some(Boolean);
   }
 
+  /**
+   * The hit event of a keyword proc (KEYWORD_HIT_EVENTS: "hit_shrap", "hit_proj", …) for the copy of the
+   * keyword buff that the proc added (its linked branches), and for the other tasks that listen to it.
+   * The copies of earlier procs that still live do not hear it: in the game one keyword buff hears each
+   * hit once (Bounce: one instance, refreshed by each proc), so a counter of the hits counts each once.
+   */
+  emitHit(name: string, copy: BuffInst | undefined): void {
+    this.emit({ kind: "custom", name, unit: "self", data: null }, (i) => i === copy || !isLinkedCopy(i));
+  }
+
+  // ------------------------------------------------------------ rounds of a keyword proc
+
+  /**
+   * One round (trigger) of the current keyword proc: the "repeat" port of each NodeCreateHitInfoEx that
+   * the proc's hit event reached in a linked branch (once per trigger, before the hits of that trigger:
+   * the editor docs of the node). The simulation calls it before the hits of each trigger.
+   */
+  hitRound(): void {
+    for (const r of this.rounds ?? []) if (r.inst.alive) this.fire(r.inst, r.node, "repeat", r.ctx);
+  }
+
+  /** A proc of a hit keyword begins: its hit event may reach a NodeCreateHitInfoEx (see hitRound). */
+  beginRounds(): void {
+    this.rounds = [];
+  }
+
+  /** The proc is over: the nodes wait for no more rounds. */
+  endRounds(): void {
+    this.rounds = null;
+  }
+
   // ------------------------------------------------------------ events
 
-  /** Send an event to the tasks that listen to it. */
-  emit(ev: SimEvent): void {
+  /**
+   * Send an event to the tasks that listen to it; `only`: to the tasks of these buff instances (see
+   * `emitHit`).
+   */
+  emit(ev: SimEvent, only?: (inst: BuffInst) => boolean): void {
     if (this.emitDepth > EMIT_LIMIT) return; // a loop of events: stop
     if (ev.kind === "state" && ev.unit === "self" && followedState(ev.state, !!this.host.switching)) {
       if (ev.enter === false) this.states.delete(ev.state);
@@ -2425,7 +2550,7 @@ export class TreeRuntime {
     this.emitDepth++;
     try {
       for (const t of [...this.tasks]) {
-        if (!t.alive || !t.inst.alive) continue;
+        if (!t.alive || !t.inst.alive || (only && !only(t.inst))) continue;
         this.onEvent(t, ev);
       }
     } finally {
@@ -2590,6 +2715,14 @@ export class TreeRuntime {
         case "NodeCustomEvent":
         case "NodeKeywordEvent":
           this.addTask(inst, id, n, ctx);
+          return;
+        case "NodeCreateHitInfoEx":
+          // the rounds of a Shrapnel proc in a linked branch: the simulation runs "repeat" once per
+          // trigger, before the hits of that trigger (hitRound); the hits are the damage model's
+          // (once per proc: the hit event of a proc can reach several copies of the keyword buff, and a
+          // trait's own NodeTriggerCustomEvent after the proc is no new proc)
+          if (!roundsOnly(n)) this.missing.add(n.type);
+          else if (this.rounds && !this.rounds.some((r) => r.node === n)) this.rounds.push({ inst, node: n, ctx });
           return;
         case "NodeChecker": {
           const t = this.addTask(inst, id, n, ctx);
@@ -2792,7 +2925,11 @@ export class TreeRuntime {
           const to = this.val(inst, n, "entity_id_or_list", ctx);
           const units = (Array.isArray(to) ? to : [to]).map((x) => this.unitOf(x)).filter((x): x is Unit => !!x);
           const data = this.val(inst, n, "data", ctx) ?? null;
-          for (const u of units) this.emit({ kind: "custom", name, unit: u, data });
+          // a trait's own hit event of its keyword (Pioneer: "hit_shrap" after the cast of Shrapnel) is the
+          // event of the proc that its cast made (emitHit): the copies of the keyword buff do not hear it again
+          const hit = HIT_EVENT_NAMES.has(name);
+          for (const u of units)
+            this.emit({ kind: "custom", name, unit: u, data }, hit ? (i) => !isLinkedCopy(i) : undefined);
           return;
         }
         case "NodeTriggerKeywordEvent": {

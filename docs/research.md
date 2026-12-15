@@ -1647,8 +1647,15 @@ the last bullet with Reverb 4: 5 triggers × 5 parts = 25 hits). `NodeLimitAttr`
 one attribute: the highest `priority` wins, equal priorities: the smaller cap (assumption; the data
 has no case where this decides; `limitOf` in `sim-tree.ts`). 136 trees have the node. Almost all
 cap flags and rates at 1 (`keyword_proc_crit_enable_*`, `keyword_proc_crit_rate_add_rate_shrap` /
-`_proj`, in the keyword trees that the simulation does not run), `hp` / `max_hp`, movement and
-vehicle values. The only cap on the hit parts is the Gas-tight Helmet (AS21002, buff 361002000:
+`_proj` in the counter buffs 110120000 / 110710000 of the keyword trees), `hp` / `max_hp`, movement and
+vehicle values. The editor docs of the node (`NodeLimitAttr`, "属性设值修改", attribute set-value
+modification) say that it **sets** the value (without a min/max declaration: the highest priority, then
+the newest); for the hit parts a set and a cap of 1 are the same. On the crit rate bonus of a keyword the
+calculator now sets it (`inputWith`): Explosive Shrapnel's counter sets
+`keyword_proc_crit_rate_add_rate_shrap` to 1, a guaranteed crit (see "Keyword counters of the mask mods").
+The flags `keyword_proc_crit_enable_<status keyword>` at 1 in item trees (344201000, 344502000,
+353501000, 354102000, 354201000, 364005000, 347314300: crits of Power Surge, Unstable Bomber, Burn) are
+still read as caps (no effect): open. The only cap on the hit parts is the Gas-tight Helmet (AS21002, buff 361002000:
 "Limit the maximum hit parts of Shrapnel to 1", with +150 % `skill_dam_base_dam_shrap`, priority 5).
 - In the interpreter the node adds a cap while its buff or task lives (`TreeRuntime.attrLimit`);
   `attrValue` (the attributes that the trees and the proc read) takes the smaller of value and cap.
@@ -1686,7 +1693,7 @@ of the code objects; the bytecode was not decompiled):
 | Class | Nodes |
 |---|---|
 | flow (run at once) | `NodeBuffNone`, `NodeBuffIfTask` (Condition pin), `NodeBuffCheckerTask` (`condition`, `condition_op`), `NodeBuffProbabilityTask` (`probability` %, or `use_input`: `input_rate` × `input_factor`), `NodeBuffRandomTask` (weights → `process_<k>`) |
-| task (register, run later) | `NodeAttackEvent`, `NodeAttackEventWithCount` (`attack_cnt_limit`, `*_add_cnt`), `NodeAttackEmptyEvent`, `NodeKillEvent`, `NodeReloadSucEvent`, `NodeCustomEvent`, `NodeKeywordEvent`, `NodeChecker`, `NodeBuffDelayTask`, `NodeBuffLoopTask` (`start_trigger`, `loop_max_times`) |
+| task (register, run later) | `NodeAttackEvent`, `NodeAttackEventWithCount` (`attack_cnt_limit`, `*_add_cnt`), `NodeAttackEmptyEvent`, `NodeKillEvent`, `NodeReloadSucEvent`, `NodeCustomEvent`, `NodeKeywordEvent`, `NodeChecker`, `NodeBuffDelayTask`, `NodeBuffLoopTask` (`start_trigger`, `loop_max_times`), `NodeCreateHitInfoEx` of a linked branch (only its port "repeat": once per trigger of the proc, `TreeRuntime.hitRound`) |
 | effect | `NodeChangeAttr` (`value` + `extra_value` × `extra_level`, up to `max_level`; `value_type` 2 = percent of the base), `NodeChangeAttrInputValue`, `NodeWeaponEffect` (weapon hits only, `weapon_max_times`), `NodeLimitAttr` (caps, see below), `NodeCastBuffToTarget` (target, caster, `buff_stack`, `buff_life_time`, blackboard params, `reset`), `NodeDispelBuff` (`dispel_type` 0 by id, 2 itself; `degrade`), `NodeChangeBuffStack`, `NodeSetBuffStack`, `NodeExtendBuffTime`, `NodeBB*` (blackboard of the buff), `NodeTriggerCustomEvent`, `NodeTriggerKeywordEvent`, `NodeAddAmmunition` |
 | utility (data pins) | constants, `NodeGetHolderUid`, `NodeGetCasterID`, `NodeGet(Target)FloatAttr`, `NodeGetIntAttr`, `NodeIntToFloat`, `NodeCast`, `NodeMathFloor`, `NodeBB{Float,Int}Calculation`, `NodeCompare{Int,Float,Id}`, `NodeGetBuffStack`, `NodeGetTargetBuffStack`, `NodeBBLoad*`, `NodeGetTargetBBFloatData`, `NodePack/UnpackParams` |
 | skipped (no damage) | effects, materials, mounts, sounds, UI hints, positions and vectors, healing, physics on the target (`NodeExtraVelocity`, `NodeForcedPull`) |
@@ -2089,7 +2096,8 @@ Starter: "Scenario: off", before an assumption at 100 % in the calculator and 50
 
 Branches behind the hit events of the keyword (a custom event at each bounce, at the explosion of
 Unstable Bomber, at a Frost Vortex) are linked since package 3 (see "Turrets, weapon type, hit events
-…"). Trait buffs are gates too: R500 - Memento ("When Fast
+…"), the Shrapnel hit event and the rounds of its triggers since Explosive Shrapnel (see "Keyword
+counters of the mask mods"). Trait buffs are gates too: R500 - Memento ("When Fast
 Gunner is triggered, 1 round is reloaded", 354101000 in the Fast Gunner tree) 1,463 → 2,329 DPS. MG4
 - Wrath of Hades loads the secondary weapon in the same way (`NodeGetHoldItemAttr` `hand_hold_type`
 1): rounds for the other gun do not go into the magazine in hand (no change, 1,485).
@@ -2171,6 +2179,12 @@ branches check the player's buffs on their holder). Weapon mods on a weapon of t
 
 In a linked tree a check of a buff keeps the branch where it holds, and inside a kept branch every
 branch (Cryo Blast: "without Snowline Elite Vest" is the other branch of the vest's check).
+
+Since Explosive Shrapnel the hit event of a proc reaches only the copy of the keyword buff of that proc
+(`TreeRuntime.emitHit`; the copies of earlier procs live on, Bounce 2 s): before, every live copy heard
+it, and a stack buff got one stack per copy. Ø stacks now: Super Charged 3.7 (before 5.5), Cryo Blast
+1.6 (3.1), Boomerang Bullet 9.9 (10.0); the DPS of the three builds above is the same (Super Charged and
+Cryo Blast change no DPS of these guns with or without the fix: open).
 
 **Deviation present** (`summer_checker` with `summer_entity_type` 4): the build's combat deviation
 (`SimInput.summons`). Deviation Master (cradle 4006, 4023: "while a Deviation is present, DMG against
@@ -2348,6 +2362,130 @@ mechanics outside the trees (Hazardous Object's throw, Primal Rage's HP and rese
 character values (Black Panther's aiming, the bow's charge, the Masamune's durability, Scourge's heal
 items), the deviation (Additional Rules), `NodeRelateAttrChange` (Gulped Lore).
 
+### Keyword counters of the mask mods (Explosive Shrapnel)
+
+Code: `app/src/components/calculator/mod-view.ts` (`slotView`: the keyword host),
+`app/src/lib/sim-tree.ts` (`KEYWORD_HIT_EVENTS`, `linkPorts`, `roundsOnly`, `LinkedTree.whole`,
+`itemSubTree`, `TreeRuntime.emitHit`, `beginRounds` / `hitRound` / `endRounds`),
+`app/src/lib/simulation.ts` (`proc`: the rounds and the Blast Shrapnel, `KEYWORD_CRIT_RATE_ATTR`,
+`inputWith`: the crit rate set, `SimResult.blastHits` / `blastDamage`), `app/src/lib/sim-log.ts`
+(`LogHit.blast`), `replay-rows.ts`; tests in `app/tests/explosive-shrapnel.test.ts`.
+
+**The mod.** Explosive Shrapnel is a mask mod (`apply_range` 2206) of the Shrapnel family (`genre_lib`
+312): 2400086 ⟨General⟩, 2400187 ⟨Violent⟩, 2400288 ⟨Precision⟩, 2400389 ⟨Shrapnel⟩, 2400490 ⟨Survival⟩,
+shiny 241xxxx ("Shrapnel DMG +2 %"). Core effect `mod_entry_data` 9613 → buff 589613000 ("The 20th
+Shrapnel is explosive and deals +{1}% DMG as a critical hit"; internal text "第20次触发的碎弹为炸裂碎弹，
+碎弹伤害系数+{1}%，必定暴击": the 20th *triggered* Shrapnel, Shrapnel DMG *coefficient* +{1} %, always a
+crit; levels 1–5: 60 / 120 / 180 / 240 / 300). The item text: "Every 20th shard of Shrapnel becomes a
+Blast Shrapnel, enjoys a DMG boost, and is guaranteed to Crit" (German "Sprenger-Splitter").
+
+**The logic tree.**
+
+| Tree | Nodes | What they do |
+|---|---|---|
+| 589613000 (level variant 58961300500) | `NodeBBSaveFloatData` `boom_rate` ← 300 | only a value on the mod's blackboard |
+| 110100000 (Shrapnel) | `NodeCustomEvent` "hit_shrap" → `NodeCreateHitInfoEx` (`repeat_times` = `keyword_proc_time_shrap`, `select_count` = `tag_bullet_body_type_num_shrap`); port "repeat" → `buff_checker` 589613000 on the caster → `NodeGetTargetBuffStack` 110120000 = 20 ? `NodeDispelBuff` 110120000; then `NodeCastBuffToTarget` 110120000 on the caster; port "hit" → `NodeAttack` (the Shrapnel damage) | the counter: one cast per **round** |
+| 110120000 (counter on the player; `buff_max_stack` 20, `life_time` 60 s, `refresh_buff_stack` 1) | `change_buff_checker` (each cast) → `buff_stack_checker` = 20 → `NodeLimitAttr` `keyword_proc_crit_rate_add_rate_shrap` 1, `NodeChangeAttrInputValue` `skill_dam_base_dam_shrap` `value_type` 2 ← `boom_rate` of 589613000, `NodeAttackEvent` (keyword 312) → `NodeDispelBuff` itself; a check "589613000 is gone" → dispel itself | at 20 stacks: the next Shrapnel hit with +300 % base and a set crit rate bonus, then the counter ends |
+
+The editor docs of `NodeCreateHitInfoEx`: "the server repeats `repeat_times` times; each round first
+outputs the repeat port once, then the hits of the round". So the counter counts the **triggers**
+(`keyword_proc_time_shrap`: the Cage Helmet's +1, the Finale's Reverb triggers), not the hit parts.
+The hit parts of a round (Reverb, the 4 or 5 parts of the Finale) do not count. The first hit of the
+20th round is the Blast Shrapnel: its hit event ends the counter, the other parts of that round are
+normal hits (assumption, see "Assumptions").
+
+**Why it was text only.** Three gaps:
+
+1. The keyword host (the keyword tree's branches behind a check of the mod's buff,
+   `BuffEvaluator.evaluateLinked`) was only given to the weapon slot. The mask mods with a keyword
+   family had no effect at all ("text"), so their root did not run in the simulation either.
+2. The simulation never sent the Shrapnel hit event "hit_shrap", and `NodeCreateHitInfoEx` was not on
+   the path of a linked branch (`LINK_PATH`): the branch behind 122 was not linked.
+3. The counter 110120000 is a sub-buff of the keyword family: those only ran their own linked branches
+   ("keyword logic", `keywordSub`), not their changes.
+
+**In the calculator now.**
+
+- Every mod with a keyword family (`genre_lib`) gets the keyword host, also in the armor slots
+  (18 mask mods). The core effect is "Shrapnel base +300 % · keyword trigger · buff active · counter at
+  20" (`buff_stack_checker` EQUAL n ≥ 2 on the buff itself: condition "counter" with the number).
+- "hit_shrap" is a hit event of Shrapnel (`KEYWORD_HIT_EVENTS`); the linked path follows only the port
+  "repeat" of `NodeCreateHitInfoEx` (its port "hit" is the keyword's own damage). At a proc of a hit
+  keyword the simulation opens the rounds (`beginRounds`), sends the hit event, and before the hits of
+  each trigger runs the port "repeat" of the waiting nodes once (`hitRound`); `endRounds` after the
+  proc. A node waits once per proc: the trait's own `NodeTriggerCustomEvent` "hit_shrap" after its cast
+  (KAM - Pioneer, 352401000) is the same event and opens no new round.
+- A sub-buff of a keyword that a linked branch casts behind the check of an item's buff, and whose
+  tree checks that buff or reads its blackboard (`itemSubTree`), runs as a whole (the item's
+  mechanic). With the game data (svn 2464723) only 110120000 (and 110710000, see below).
+- The hit event of a proc goes to the copy of the keyword buff of that proc only (`emitHit`), and the
+  copies do not hear a trait's own hit event: in the first version the counter of KAM - Pioneer got 2
+  to 6 stacks per trigger (the live copies of 2 s and the trait's event). The same fix changes the Ø
+  stacks of Super Charged, Cryo Blast and Boomerang Bullet (see "Turrets, weapon type, hit events …").
+- `NodeLimitAttr` on a keyword's crit rate bonus sets it (see "Hit parts and caps"): with the bonus 1
+  the keyword's crit rate is `crit_rate + 1` ≥ 100 % (formula: `crit_rate + crit_enable ×
+  keyword_proc_crit_rate_add_rate`).
+- The init value of an attribute that a `NodeChangeAttrInputValue` changes is in the program now
+  (`attrInit`): a percent of a keyword's base needs it (before: +300 % of 0).
+- The Blast Shrapnel is the hit while a tree sets the keyword's crit rate (`KEYWORD_CRIT_RATE_ATTR`):
+  it takes the values of that moment (base and crit), the other hits keep the values of the proc's
+  start. Its damage is in the keyword or extra hits of the split; `SimResult.blastHits` and
+  `blastDamage` count it; the replay shows it as "Blast Shrapnel" (`LogHit.blast`, its own event).
+- The effect row is simulated and event-bound (life 0 s): "Activations: n", n = the Blast Shrapnels.
+  The optimizer rates it with the simulation (no own setting).
+- The condition "counter at n" (`counterAt` in `buff-effects.ts`): a check "exactly n stacks" (n ≥ 2)
+  of the buff itself whose branch waits for the next hit and removes the buff. Of all mods only Explosive
+  Shrapnel has it. The static values (the average model, the keyword's line in the weapon features)
+  count such an effect with the default uptime 1 / n (`counterShare`): Shrapnel base +15 % on average
+  (KAM - Pioneer: "Hit 75 % of Attack" instead of 360 % with the default uptime 100 %).
+- The replay names a buff without `buff_name` by a short description without numbers (at most 32
+  characters): the counter is "Shrapnel Trigger Count" / "Auslösezahl von Splitter".
+
+**+300 %: which bucket.** `NodeChangeAttrInputValue` with `value_type` 2 is a percent of the attribute's
+`init_val`: `skill_dam_base_dam_shrap` 0.6 + 0.6 × 300 % = 2.4 (× 4). It is the Shrapnel base
+multiplier (the `attack × base` of the hit), additive with other percent changes of the base (the
+Gas-tight Helmet's +150 %: 0.6 × (1 + 1.5 + 3)) and with absolute changes; no bucket of its own, no
+Final DMG. Weapon DMG, Shrapnel DMG, crit DMG, weakspot DMG and vulnerability multiply it as every
+Shrapnel hit: the crit DMG makes it bigger (the crit is always on).
+
+**Reset.** The counter is a buff on the player with 60 s life (each cast restarts it) and no
+`destroy_condition_list`; nothing in its tree reacts to a reload or a weapon switch. So it goes on over
+reloads and switches (a Shrapnel secondary weapon counts into the same counter); only 60 s without a
+Shrapnel trigger or a mask without the mod end it.
+
+**Numbers** (T5 ★1, 30 % weakspot hits, mod at level 17, 60 s, expected values; "before" = the mod with
+its core effect as text, i.e. only its sub-attributes):
+
+| Gun | without the mod | before | now | Blast Shrapnels |
+|---|---|---|---|---|
+| KAM - Pioneer (⟨General⟩) | 1,909.5 | 2,294.6 | 2,380.1 (+3.7 %) | 5 of 118 triggers, 1,286 damage each (a normal Shrapnel hit Ø 260) |
+| SN700 - Finale (⟨General⟩) | 1,678.2 | 2,249.5 | 2,318.6 (+3.1 %) | 1 (about 34 triggers: Reverb), 5,201 damage |
+| SN700 - Finale (⟨Violent⟩) | 1,678.2 | 2,252.2 | 2,330.1 (+3.5 %) | 1 |
+
+**The other keyword mask mods** (the same host; every mod on a gun of its keyword, before → now):
+
+| Mod (core buff) | Before | Now | Cause |
+|---|---|---|---|
+| Precision Bounce (589614000, "after 6 Bounce triggers the next bullet's Bounce coefficient +125 %") | text, MPS5 - Blue Tiger 2,037 | simulated, 2,151 (34 activations in 102 Bounce hits) | the same (host); counter 589614100 in the Bounce tree |
+| Most Wanted (589625000, "each mark: Attack +5 %, 3 stacks, 8 s") | text, DE.50 - Wildfire 2,269 | assumption at 100 %, 2,722 | the host; the branch is behind a `NodeChecker` "the mark is added again" (node 55 of 110500000), which the linked path does not follow (a task, not flow): open |
+| Thunderclap (589618000, "after 20 Power Surges the next weapon hit calls a thunder") | text | text | its own counter of the keyword event 1003001, which the simulation does not send (only 100n000) |
+| Delayed Blast (589628000, "+25 % per 4 hits on the bomb before it explodes") | text | text | the bomb is a hit at once in the model (no hits on it) |
+| Frost Construct, Pinpoint Strike, First Electrocution, Frostwave Wither, Break Bounce | text | text | other mechanics (summons, a target without a status, a course, the target's HP) |
+
+Precision Bounce counts 2 stacks per Bounce hit in the simulation (the cast adds a stack and the tree
+adds `keyword_proc_time_proj`), so the +125 % comes after 3 hits, not 6. The buff 589614100 has
+`refresh_buff_stack` 0: probably a cast of a buff that the player has does not add a stack in the game
+(Explosive Shrapnel's counter has 1). The runtime adds a stack at each cast for all buffs (299 buffs with
+`refresh_buff_stack` 0 and more than 1 stack): open (docs/in-game-checks.md). The Bounce copies
+110700001 / 110700006 have a counter like Explosive Shrapnel's (110710000, Precision Bounce: 6 stacks,
+`keyword_proc_crit_rate_add_rate_proj` 1); it runs as a whole there too.
+
+**Assumptions** (also in docs/in-game-checks.md): only the first hit of the 20th trigger explodes (the
+text: "every 20th shard"; the counter's attack event ends it at the first Shrapnel hit, if the game sends
+the hit events of a round between its hits); the same-part merge of the hits
+(`merge_same_part_threshold`, `ENABLE_SHRAP_HIT_MERGE`) is ignored; the counter goes on over reloads and
+weapon switches.
+
 ### Target and status
 
 The simulation takes the target of the build (see "Target"): reduction and resistances are in
@@ -2483,7 +2621,7 @@ the input of the run) and logs one run. "One random fight" logs a run in the ran
 
 | Part | Content |
 |---|---|
-| `events` | in time order: `shot` (weapon, rounds left, magazine, `miss`), `hit` (source of the damage split, weapon, `dmg`, `n` equal parts, `crit`, `weak`, `off`: before the fight), `proc` (weapon, hits = triggers × parts), `swap`, `cast` (deviation skill), `kill` |
+| `events` | in time order: `shot` (weapon, rounds left, magazine, `miss`), `hit` (source of the damage split, weapon, `dmg`, `n` equal parts, `crit`, `weak`, `off`: before the fight, `blast`: a Blast Shrapnel of Explosive Shrapnel, its own row "Blast Shrapnel" / "Sprenger-Splitter" in the log of the replay), `proc` (weapon, hits = triggers × parts), `swap`, `cast` (deviation skill), `kill` |
 | `hand` | the weapon in hand ("switch" between two) with its magazine, a step at each change |
 | `reloads` | from, to, `done` (false: a weapon switch or a refill ended it, or the fight ended) |
 | `plugs` | the bolt pulls (see "Shot cycle"): weapon, from, to, `done` (false: a switch broke it) |
