@@ -19,7 +19,7 @@
  * become conditions. Everything else is reported as text.
  */
 import type { Value } from "./bindict";
-import { bucketOf, bucketOfBase, isAbsoluteBucket, type Bucket } from "./mods";
+import { bucketOf, bucketOfBase, isAbsoluteBucket, statusOfBucket, type Bucket } from "./mods";
 import { loadBuffSources, type BuffSources } from "./buff-sources";
 import { BASE_MAX_STAMINA, MAX_HEIGHT, scenarioSetting, type Scenario } from "./scenario";
 import type { GetTable } from "./weapons";
@@ -62,6 +62,11 @@ export interface Condition {
   traits?: number[];
   /** "buff": the buffs that the check asks for (one of them is enough; `negate`: absent). */
   buffs?: number[];
+  /**
+   * "targetStatus": the status of the target that the effect's attribute needs ("mark", "burn" …,
+   * "all": any); its bucket counts only while the target has it (missing: a check of a tree).
+   */
+  status?: string;
   /**
    * "enemyClass": the unit prototypes of unit_prototype_checker (0 player, 1 normal, 2 elite, 3 boss,
    * 5 leader; `negate`: none of them); `self`: the check is on the player, not on the enemy.
@@ -182,6 +187,8 @@ function checkerCondition(
   traits: TraitBuffs | null = null,
   /** The unit that the check is on: the player or the enemy (null: not known). */
   unit: "self" | "enemy" | null = null,
+  /** The buffs with a sub tag (buff_sub_tags) that a build can have, null: not known. */
+  tagBuffs: ((tag: number) => number[]) | null = null,
 ): Condition | null {
   const type = String(c.type ?? "");
   const p = (c.params ?? {}) as Obj;
@@ -241,6 +248,13 @@ function checkerCondition(
       return { id: "buff" };
     case "target_buff_tag_checker":
       return { id: "targetStatus" };
+    case "buff_sub_tag_type_checker": {
+      // "a buff with sub tag T exists" (101: the states of Fortress Warfare and Fast Gunner): a
+      // check of those buffs; a count of several (hide sets) stays as it is
+      const list = tagBuffs?.(num(p.check_buff_tag)) ?? [];
+      if (!list.length || num(p.check_num) > 1 || num(p.op) !== 0) return { id: type };
+      return { id: "buff", buffs: list, ...(p.check_exist === false ? { negate: true } : {}) };
+    }
     case "keyword_event_checker":
       return { id: "keyword" };
     case "bb_data_checker":
@@ -282,6 +296,7 @@ function nodeCondition(
   onTarget = false,
   traits: TraitBuffs | null = null,
   unit: "self" | "enemy" | null = null,
+  tagBuffs: ((tag: number) => number[]) | null = null,
 ): Condition[] | null {
   switch (type) {
     case "NodeAttackEvent":
@@ -305,7 +320,7 @@ function nodeCondition(
     case "NodeBuffCheckerTask": {
       const of = (key: string, op: string) => {
         const list = ((p[key] as Obj[] | undefined) ?? [])
-          .map((c) => checkerCondition(c, selfBuff, onTarget, traits, unit))
+          .map((c) => checkerCondition(c, selfBuff, onTarget, traits, unit, tagBuffs))
           .filter((c): c is Condition => !!c);
         // "any of" (op 0) checks of weapon trait buffs or of other buffs: one condition with all of them
         if (num(p[op], 1) !== 0) return list;
@@ -349,6 +364,22 @@ export class BuffEvaluator {
   private readErrors = 0;
 
   private traitData: Promise<TraitBuffs> | null = null;
+  private subTagData: Promise<Map<number, number[]>> | null = null;
+
+  /** The buffs of each sub tag (buff_params.buff_sub_tags of buff_data). */
+  private subTags(): Promise<Map<number, number[]>> {
+    this.subTagData ??= this.loadBuffData().then((bd) => {
+      const out = new Map<number, number[]>();
+      for (const k in bd) {
+        const m = /^\((\d+), 1\)$/.exec(k);
+        const tags = ((bd[k]?.buff_params as Obj | undefined)?.buff_sub_tags as Value[] | undefined) ?? [];
+        if (!m || !Array.isArray(tags)) continue;
+        for (const t of tags) out.set(num(t), [...(out.get(num(t)) ?? []), Number(m[1])]);
+      }
+      return out;
+    });
+    return this.subTagData;
+  }
   private sourceData: Promise<(BuffSources & { complete: boolean }) | null> | null = null;
   private sourceTrees: (() => Promise<string[]>) | null = null;
 
@@ -637,7 +668,19 @@ export class BuffEvaluator {
       );
     });
     const inherited = parentConds.some((c) => c.id === "buff" && !!c.buffs?.length);
-    const sources = checksBuffs || inherited ? await this.sources() : null;
+    const checksTags = Object.values(tree.nodes).some((x) =>
+      JSON.stringify(x.effect_params?.params ?? {}).includes('"buff_sub_tag_type_checker"'),
+    );
+    const sources = checksBuffs || inherited || checksTags ? await this.sources() : null;
+    // the buffs of each sub tag that a build can have (all of them without the sources); the
+    // sub-buffs of an event buff (320000601 of 320000600: the same hundred) neither
+    const tagMap = checksTags ? await this.subTags() : null;
+    const tagBuffs = tagMap
+      ? (tag: number) =>
+          (tagMap.get(tag) ?? []).filter(
+            (b) => !sources || (sources.buffs.has(b) && !sources.event.has(b - (b % 100))),
+          )
+      : null;
     /** The buff of a check that no build can have (null: every check can hold). */
     const missingBuff = (conds: Condition[]): { buff: number; event: boolean } | null => {
       if (!sources) return null;
@@ -879,7 +922,7 @@ export class BuffEvaluator {
       const onTarget = !!n.in_data_pin?.target_id && castTarget(n, "target_id") !== target;
       // the unit of a check: its target_id pin, else the holder
       const unit = n.in_data_pin?.target_id ? castTarget(n, "target_id") : target;
-      let own = nodeCondition(type, p, buffId, onTarget, traits, unit);
+      let own = nodeCondition(type, p, buffId, onTarget, traits, unit, tagBuffs);
       if (opensGate && own) own = own.filter((c) => c.id !== "buff");
       const here = own ? dedupe([...conds, ...own]) : conds;
 
@@ -1221,9 +1264,14 @@ export function highlandBucket(attr: string): Bucket | null {
   return b === "other" ? null : b;
 }
 
-/** Attributes that only count against targets with a status (e.g. debuff_type_crit_rate_add_rate_mark). */
+/**
+ * Attributes that only count against targets with a status (e.g. debuff_type_crit_rate_add_rate_mark):
+ * the status of their bucket ("vs.mark.critRate"), which gates them in the damage model.
+ */
 function targetCondition(attr: string): Condition | null {
-  return /^debuff_type_/.test(attr) ? { id: "targetStatus" } : null;
+  if (!/^debuff_type_/.test(attr)) return null;
+  const status = statusOfBucket(bucketOf(attr));
+  return status ? { id: "targetStatus", status } : { id: "targetStatus" };
 }
 
 /** A key of a condition with its numbers ("hp/90/3": HP below 90 %). */
@@ -1232,7 +1280,7 @@ export const conditionKey = (c: Condition): string =>
   `${c.from !== undefined ? `/f${c.from}` : ""}${c.interval !== undefined ? `/i${c.interval}` : ""}${c.base !== undefined ? `/b${c.base}` : ""}` +
   `${c.count !== undefined ? `/c${c.count}` : ""}${c.negate ? "/not" : ""}${c.camp !== undefined ? `/u${c.camp}` : ""}` +
   `${c.traits ? `/t${c.traits.join(",")}` : ""}${c.buffs ? `/b${c.buffs.join(",")}` : ""}` +
-  `${c.classes ? `/p${c.classes.join(",")}` : ""}${c.self ? "/self" : ""}`;
+  `${c.classes ? `/p${c.classes.join(",")}` : ""}${c.self ? "/self" : ""}${c.status ? `/s${c.status}` : ""}`;
 
 /** The opposite comparison (OpType: GE 0, LE 1, GREATER 2, LESS 3, EQUAL 4, NE 5). */
 export function invertOp(op: number): number {

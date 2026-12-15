@@ -54,9 +54,23 @@ export interface Scenario {
   traits?: number[];
 }
 
-/** The trait buffs of a weapon (its trait's buff_id), for Scenario.traits. */
-export function traitBuffsOf(w: { trait?: { buffId: number } | null } | null | undefined): number[] {
-  return w?.trait?.buffId ? [w.trait.buffId] : [];
+/**
+ * The buffs of the trait of a weapon, for Scenario.traits: its trait buff (buff_id) and its
+ * keyword buff (keyword_buff_id: 110500000 The Bull's Eye …), which gives the keyword's states.
+ */
+export function traitBuffsOf(
+  w: { trait?: { buffId: number; keywordBuffId?: number } | null } | null | undefined,
+): number[] {
+  return [w?.trait?.buffId ?? 0, w?.trait?.keywordBuffId ?? 0].filter((x) => x > 0);
+}
+
+/**
+ * The keyword family of a buff (1101 … 1109: the keyword buffs 110x00000 and their states and
+ * sub-buffs, e.g. 110600100 Fortress Warfare, 110900100 Fast Gunner), null for other buffs.
+ */
+export function keywordFamily(id: number): number | null {
+  const f = Math.floor(id / 100000);
+  return f >= 1101 && f <= 1109 ? f : null;
 }
 
 /**
@@ -281,7 +295,9 @@ export type ScenarioAxis =
   | "distance"
   | "weapon"
   | "stamina"
-  | "target";
+  | "target"
+  | "status"
+  | "keyword";
 
 export function scenarioAxis(c: Condition): ScenarioAxis | null {
   switch (c.id) {
@@ -309,6 +325,11 @@ export function scenarioAxis(c: Condition): ScenarioAxis | null {
       return c.traits?.length ? "weapon" : null;
     case "enemyClass":
       return c.classes?.length ? "target" : null;
+    case "targetStatus":
+      return c.status ? "status" : null;
+    case "buff":
+      // a keyword's buff (the target's mark or Burn, the player's Fortress Warfare …)
+      return c.buffs?.length && c.buffs.every((b) => keywordFamily(b) !== null) ? "keyword" : null;
     case "nearby":
       // enemy units around the player (camp_type 8): the target is one; other units (sentries,
       // any unit with a filter: Snow Panther, Burning Wrath, Fire Rune Boots) stay assumptions
@@ -423,6 +444,20 @@ export function conditionRule(
     case "distance":
       if (c.id === "nearby") return nearbyRule(c, sc.distance);
       return { share: distanceShare(c, sc.distance), decided: true };
+    case "keyword": {
+      // the keyword of the weapon in hand gives its buffs (the simulation runs them); without it no
+      // item of the build gives them (a limit: a calibration style or a mod that casts a keyword
+      // buff of another keyword): the check fails. Weapon not known: an assumption as before
+      if (!sc.traits) return null;
+      const have = new Set(sc.traits.map(keywordFamily).filter((x) => x !== null));
+      if (c.buffs!.some((b) => have.has(keywordFamily(b)))) return null;
+      return { share: c.negate ? 1 : 0, decided: true };
+    }
+    case "status":
+      // an attribute against a status of the target (debuff_type_*_<status>): its bucket counts
+      // only while the target has the status (the simulation at each hit, the average model with
+      // the status's share; no source: never), so the effect needs no uptime of its own
+      return { share: 1, decided: true };
     case "target": {
       // the class of a unit: the player (0) or the target of the target section; not set (the
       // training dummy): decided only when every enemy class gives the same answer ("not a

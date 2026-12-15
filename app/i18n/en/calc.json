@@ -20,10 +20,20 @@
       "psiPct": "Psi Intensity %",
       "reloadEff": "Reload Efficiency",
       "shockDmg": "Shock DMG",
+      "status": {
+        "all": "any status",
+        "burn": "Burn",
+        "frozen": "frozen",
+        "mark": "The Bull's Eye",
+        "surge": "Power Surge",
+        "tearer": "Tearer",
+        "vortex": "Frost Vortex"
+      },
       "vsAll": "DMG vs target with any status",
       "vsBurn": "DMG vs burning target",
       "vsFrozen": "DMG vs frozen target",
       "vsMark": "DMG vs target with The Bull's Eye",
+      "vsStatusStat": "{{name}} vs {{on}}",
       "vsSurge": "DMG vs target with Power Surge",
       "vsTearer": "DMG vs target with Tearer",
       "vsVortex": "DMG vs target with Frost Vortex"

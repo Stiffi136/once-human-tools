@@ -127,6 +127,47 @@ export const STATUS_BUCKETS: StatusBucket[] = [...TARGET_STATUSES, "all" as cons
   (s) => `vs.${s}` as StatusBucket,
 );
 
+/** Stats of a hit that a status of the target raises (debuff_type_<stat>_add_rate_<status>). */
+export type StatusStat = "critRate" | "critDmg" | "weakspotDmg";
+export const STATUS_STATS: StatusStat[] = ["critRate", "critDmg", "weakspotDmg"];
+
+/**
+ * Crit rate, crit DMG and weakspot DMG against a target with a status
+ * (debuff_type_crit_rate_add_rate_<status>, …_crit_dam_…, …_weak_dam_…; "all": any status). Like
+ * "vs.<status>" they count only while the target has the status: in the simulation at the moment
+ * of each hit, in the average model with the status's share of time.
+ */
+export type StatusStatBucket = `vs.${TargetStatus | "all"}.${StatusStat}`;
+
+export const STATUS_STAT_BUCKETS: StatusStatBucket[] = [...TARGET_STATUSES, "all" as const].flatMap((s) =>
+  STATUS_STATS.map((x) => `vs.${s}.${x}` as StatusStatBucket),
+);
+
+/** Status and stat of a status stat bucket ("vs.mark.critRate"), null for other buckets. */
+export function parseStatusStatBucket(b: Bucket): { status: TargetStatus | "all"; stat: StatusStat } | null {
+  const m = /^vs\.(\w+)\.(critRate|critDmg|weakspotDmg)$/.exec(b);
+  return m ? { status: m[1] as TargetStatus | "all", stat: m[2] as StatusStat } : null;
+}
+
+/** The status that a bucket depends on ("vs.mark", "vs.mark.critRate" → "mark"), null for others. */
+export function statusOfBucket(b: Bucket): TargetStatus | "all" | null {
+  return parseStatusBucket(b) ?? parseStatusStatBucket(b)?.status ?? null;
+}
+
+/** The values of the status stat buckets (vs.<status>.<stat>) by status and stat; zeros left out. */
+export function statusStatsOf(
+  value: (b: StatusStatBucket) => number,
+): Partial<Record<TargetStatus | "all", Partial<Record<StatusStat, number>>>> {
+  const out: Partial<Record<TargetStatus | "all", Partial<Record<StatusStat, number>>>> = {};
+  for (const b of STATUS_STAT_BUCKETS) {
+    const v = value(b);
+    if (!v) continue;
+    const { status, stat } = parseStatusStatBucket(b)!;
+    (out[status] ??= {})[stat] = v;
+  }
+  return out;
+}
+
 /** Status of a status bucket ("vs.burn" -> "burn"), null for other buckets. */
 export function parseStatusBucket(b: Bucket): TargetStatus | "all" | null {
   const m = /^vs\.(\w+)$/.exec(b);
@@ -134,7 +175,7 @@ export function parseStatusBucket(b: Bucket): TargetStatus | "all" | null {
 }
 
 /** Damage model buckets of the calculator; "other" = attribute the model does not use. */
-export type Bucket = GeneralBucket | KeywordBucket | StatusBucket | "other";
+export type Bucket = GeneralBucket | KeywordBucket | StatusBucket | StatusStatBucket | "other";
 export type ModelBucket = Exclude<Bucket, "other">;
 
 export const GENERAL_BUCKETS: GeneralBucket[] = [
@@ -164,6 +205,7 @@ export const keywordBucket = (id: KeywordId | "all", stat: KeywordStat): Keyword
 export const MODEL_BUCKETS: ModelBucket[] = [
   ...GENERAL_BUCKETS,
   ...STATUS_BUCKETS,
+  ...STATUS_STAT_BUCKETS,
   ...([...KEYWORD_IDS, "all"] as const).flatMap((id) => KEYWORD_STATS.map((s) => keywordBucket(id, s))),
 ];
 
@@ -246,7 +288,8 @@ const KEYWORD_PREFIX: [RegExp, KeywordStat][] = [
  * (E99 elite, E100 boss, E101 normal, E102 leader; E54–E61: Metas, Deviants, ...) goes to
  * "enemyDmg"; crit rate / crit DMG against a species (E80–E95) to "critRate" / "critDmg";
  * DMG against a target with a status (F71–F76, F11) to "vs.<status>". These count only
- * against a fitting target (sumBuckets, target.ts countsAgainst).
+ * against a fitting target (sumBuckets, target.ts countsAgainst); crit rate, crit DMG and weakspot DMG
+ * against a status to "vs.<status>.<stat>" (only while the target has it).
  * Keyword attributes (keyword_proc_dam_add_rate_scorch, skill_dam_base_dam_shrap, ...) go to
  * the keyword buckets "kw.<keyword>.<stat>".
  */
@@ -258,10 +301,12 @@ export function bucketOf(attr: string): Bucket {
   if (/^species_type_crit_dam_add_rate_/.test(attr)) return "critDmg";
   const st = /^debuff_type_dam_add_rate_(\w+)$/.exec(attr);
   if (st && STATUS_BY_SUFFIX[st[1]]) return `vs.${STATUS_BY_SUFFIX[st[1]]}`;
-  // against targets with a status (The Bull's Eye mark, Burn, ...): the same buckets, conditional
-  if (/^debuff_type_crit_rate_add_rate_/.test(attr)) return "critRate";
-  if (/^debuff_type_crit_dam_add_rate_/.test(attr)) return "critDmg";
-  if (/^debuff_type_weak_dam_add_rate_/.test(attr)) return "weakspotDmg";
+  // against targets with a status (The Bull's Eye mark, Burn, ...): only while the target has it
+  const ss = /^debuff_type_(crit_rate|crit_dam|weak_dam)_add_rate_(\w+)$/.exec(attr);
+  if (ss && STATUS_BY_SUFFIX[ss[2]]) {
+    const stat = ss[1] === "crit_rate" ? "critRate" : ss[1] === "crit_dam" ? "critDmg" : "weakspotDmg";
+    return `vs.${STATUS_BY_SUFFIX[ss[2]]}.${stat}`;
+  }
   for (const [re, stat] of KEYWORD_PREFIX) {
     const m = re.exec(attr);
     const id = m ? KEYWORD_SUFFIX[m[1]] : undefined;

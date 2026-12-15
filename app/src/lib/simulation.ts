@@ -31,7 +31,7 @@ import {
   type DamageResult,
   type KeywordBuffValues,
 } from "./damage";
-import { FAST_GUNNER_ATTACK_PER_STACK, type KeywordId, type KeywordParams } from "./keywords";
+import { FAST_GUNNER_ATTACK_PER_STACK, KEYWORD_SPECS, type KeywordId, type KeywordParams } from "./keywords";
 import {
   bucketOf,
   bucketOfBase,
@@ -39,6 +39,8 @@ import {
   KEYWORD_STATS,
   keywordBucket,
   parseKeywordBucket,
+  parseStatusStatBucket,
+  statusStatsOf,
   type BucketTotals,
   type ModelBucket,
 } from "./mods";
@@ -718,6 +720,10 @@ function inputWith(
     vsStatus: Object.fromEntries(
       [...TARGET_STATUSES, "all" as const].map((x) => [x, (base.vsStatus?.[x] ?? 0) + g(`vs.${x}`)]),
     ),
+    vsStatusStats: statusStatsOf((x) => {
+      const p = parseStatusStatBucket(x)!;
+      return (base.vsStatusStats?.[p.status]?.[p.stat] ?? 0) + g(x);
+    }),
     ...(statusUptime ? { statusUptime } : {}),
   };
 }
@@ -882,8 +888,15 @@ function runOnce(input: SimInput, s: SimSettings, seed: number, plan: SwapPlan |
   // ---- statuses on the target: until when each one lasts, when it was last put on
   const statusUntil = new Map<TargetStatus, number>();
   const lastApplied = new Map<TargetStatus, number>();
-  const kwStatuses = [...new Set(arms.map((a) => a.kwStatus).filter((x): x is TargetStatus => !!x))];
-  const statusOn = (st: TargetStatus) => (statusUntil.get(st) ?? -Infinity) > now;
+  // the keyword buffs of the statuses: a tree that puts one on the target (a mod, a calibration
+  // style, the mask's EMP) gives the status as long as the buff is there
+  const statusBuffs = KEYWORD_SPECS.flatMap((k) => (STATUS_OF_KEYWORD[k.id] ? [[STATUS_OF_KEYWORD[k.id]!, k.buffId] as const] : []));
+  const treeStatuses = statusBuffs.filter(([, b]) => !!input.program.buffs[buffKey(b, 1)]).map(([st]) => st);
+  const kwStatuses = [
+    ...new Set([...arms.map((a) => a.kwStatus).filter((x): x is TargetStatus => !!x), ...treeStatuses]),
+  ];
+  const statusOn = (st: TargetStatus) =>
+    (statusUntil.get(st) ?? -Infinity) > now || statusBuffs.some(([x, b]) => x === st && !!rt && rt.stacks("enemy", b) > 0);
   const fixed = new Set(input.base.target?.statuses ?? []);
   let kwVersion = 0;
 

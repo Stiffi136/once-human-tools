@@ -20,8 +20,10 @@ import {
   bucketOf,
   bucketOfBase,
   modDetails,
+  statusOfBucket,
   type BucketValue,
 } from "../../lib/mods";
+import { anyStatusShare, type TargetStatus } from "../../lib/target";
 import {
   analyzeBuff,
   buffKey,
@@ -181,6 +183,11 @@ export interface SimPlan {
   shares?: Record<string, number>;
   /** Effects whose stacks the scenario decides (Crescent: the shield): the stacks by key. */
   scenarioStacks?: Record<string, number>;
+  /**
+   * Effects against a status of the target ("vs.mark", "vs.mark.critRate"): the status by key.
+   * Their bucket counts only while the target has it; the result shows the share of the fight.
+   */
+  statusGate?: Record<string, string>;
   /** Roots bound to the weapon (its trait and its weapon mod): they run while it is in hand. */
   boundRoots: SimRoot[];
   /** Names of the buffs of the program by id (for the switches of the result). */
@@ -705,6 +712,7 @@ export async function simPlan(
   const modes: Record<string, EffectMode> = {};
   const shares: Record<string, number> = {};
   const scenarioStacks: Record<string, number> = {};
+  const statusGate: Record<string, string> = {};
   /** Mode of an effect that the simulation does not run: the scenario, an assumption or static. */
   const staticMode = (key: string, e: AttrEffect): EffectMode => {
     if (scenarioDecides(e, sc)) {
@@ -745,6 +753,8 @@ export async function simPlan(
   ): boolean => {
     const sources = sourcesOf(e);
     const ids = root ? closureOf.get(root) : undefined;
+    const st = statusOfBucket(e.bucket);
+    if (st) statusGate[key] = st;
     const simulated =
       !!ids &&
       sources.length > 0 &&
@@ -1069,6 +1079,7 @@ export async function simPlan(
     modes,
     shares,
     scenarioStacks,
+    statusGate,
     boundRoots,
     buffNames,
     armNames: {},
@@ -1285,6 +1296,24 @@ export async function runPlan(
               : {}),
           }
         : { mode: plan.modes[key], ...r.effectStats?.[key] };
+  // effects against a status of the target: active while the target has it (the fight decides;
+  // without a source of the status never); one that only waits for the status is simulated
+  for (const key in plan.statusGate ?? {}) {
+    const st = plan.statusGate![key];
+    const share =
+      st === "all"
+        ? anyStatusShare(r.statusShare)
+        : (r.statusShare[st as TargetStatus] ?? 0);
+    const info = effectInfo[key];
+    if (!info) continue;
+    if (info.mode === "simulated")
+      effectInfo[key] = { ...info, active: (info.active ?? 1) * share };
+    else if (info.mode === "scenario" && (info.active ?? 0) > 0)
+      effectInfo[key] = {
+        mode: "simulated",
+        active: (info.active ?? 1) * share,
+      };
+  }
   // names only of the buffs that a switch ended (the view stays small)
   const buffNames: Record<string, string> = {};
   for (const sw of r.swaps)
@@ -1412,6 +1441,7 @@ export async function loadoutPlan(
   const modes = { ...main.modes };
   const shares = { ...main.shares };
   const scenarioStacks = { ...main.scenarioStacks };
+  const statusGate = { ...main.statusGate };
   const watch = [...(main.input.watch ?? [])];
   const muted = new Set(main.input.muted ?? []);
   const buffNames = { ...main.buffNames };
@@ -1471,6 +1501,8 @@ export async function loadoutPlan(
     for (const k in p2.shares) if (own(k)) shares[k] = p2.shares[k];
     for (const k in p2.scenarioStacks)
       if (own(k)) scenarioStacks[k] = p2.scenarioStacks[k];
+    for (const k in p2.statusGate)
+      if (own(k)) statusGate[k] = p2.statusGate![k];
     watch.push(...(p2.input.watch ?? []).filter((x) => own(x.id)));
     for (const m of p2.input.muted ?? []) muted.add(m);
     Object.assign(buffNames, p2.buffNames);
@@ -1611,6 +1643,7 @@ export async function loadoutPlan(
     modes,
     shares,
     scenarioStacks,
+    statusGate,
     boundRoots: main.boundRoots,
     buffNames,
     armNames,

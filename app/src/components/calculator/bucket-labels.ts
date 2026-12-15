@@ -11,6 +11,7 @@ import {
   keywordBucket,
   parseKeywordBucket,
   parseStatusBucket,
+  parseStatusStatBucket,
   type GeneralBucket,
   type KeywordId,
   type KeywordStat,
@@ -98,10 +99,29 @@ export function bucketLabeler(
     critEnable: t("calc.kwStat.critEnable@@can crit"),
     count: t("calc.kwStat.count@@trigger count"),
   };
+  // short names of the statuses for crit and weakspot bonuses against them
+  const statusName: Record<TargetStatus | "all", string> = {
+    burn: t("calc.bucket.status.burn@@Burn"),
+    surge: t("calc.bucket.status.surge@@Power Surge"),
+    vortex: t("calc.bucket.status.vortex@@Frost Vortex"),
+    mark: t("calc.bucket.status.mark@@The Bull's Eye"),
+    frozen: t("calc.bucket.status.frozen@@frozen"),
+    tearer: t("calc.bucket.status.tearer@@Tearer"),
+    all: t("calc.bucket.status.all@@any status"),
+  };
   const allKeywords = t("calc.kw.all@@All keywords");
   return (b) => {
     const st = parseStatusBucket(b as ModelBucket);
     if (st) return status[st];
+    const ss = parseStatusStatBucket(b as ModelBucket);
+    if (ss) {
+      const name = general[ss.stat];
+      const on = statusName[ss.status];
+      return t("calc.bucket.vsStatusStat@@{{name}} vs {{on}}", {
+        name: name,
+        on: on,
+      });
+    }
     const k = parseKeywordBucket(b as ModelBucket);
     if (!k) return general[b as GeneralBucket] ?? b;
     const name = k.id === "all" ? allKeywords : (keywordNames[k.id] ?? k.id);

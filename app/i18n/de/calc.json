@@ -20,10 +20,20 @@
       "psiPct": "Psi-Intensität %",
       "reloadEff": "Nachladeeffizienz",
       "shockDmg": "Schock-SDN",
+      "status": {
+        "all": "beliebigen Status",
+        "burn": "Verbrennen",
+        "frozen": "eingefroren",
+        "mark": "Zielscheibe",
+        "surge": "Stromstoß",
+        "tearer": "Aufreißer",
+        "vortex": "Frostvortex"
+      },
       "vsAll": "SDN gegen Ziel mit beliebigem Status",
       "vsBurn": "SDN gegen verbranntes Ziel",
       "vsFrozen": "SDN gegen eingefrorenes Ziel",
       "vsMark": "SDN gegen Ziel mit Zielscheibe",
+      "vsStatusStat": "{{name}} gegen {{on}}",
       "vsSurge": "SDN gegen Ziel mit Stromstoß",
       "vsTearer": "SDN gegen Ziel mit Aufreißer",
       "vsVortex": "SDN gegen Ziel mit Frostvortex"

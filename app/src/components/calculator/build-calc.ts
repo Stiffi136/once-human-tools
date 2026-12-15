@@ -31,6 +31,7 @@ import {
   type KeywordTrigger,
 } from "../../lib/keywords";
 import {
+  statusStatsOf,
   sumBuckets,
   type BucketTotals,
   type BucketValue,
@@ -337,6 +338,7 @@ export function computeBuild(
     vsStatus: Object.fromEntries(
       [...TARGET_STATUSES, "all" as const].map((x) => [x, m[`vs.${x}`]]),
     ),
+    vsStatusStats: statusStatsOf((x) => m[x]),
     target,
     deviation: deviation?.own
       ? {

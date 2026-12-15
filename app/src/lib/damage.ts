@@ -42,6 +42,7 @@ import {
   type TargetValues,
 } from "./formula";
 import type { Element, KeywordId, KeywordParams } from "./keywords";
+import type { StatusStat } from "./mods";
 import { FAST_GUNNER_ATTACK_PER_STACK } from "./keywords";
 import {
   anyStatusShare,
@@ -170,6 +171,11 @@ export interface DamageInput {
   target?: TargetSpec;
   /** DMG against a target with a status (bucket "vs.<status>"; "all": any status). */
   vsStatus?: Partial<Record<TargetStatus | "all", number>>;
+  /**
+   * Crit rate, crit DMG and weakspot DMG against a target with a status (buckets
+   * "vs.<status>.<stat>"): added to the hit with the status's share of time.
+   */
+  vsStatusStats?: Partial<Record<TargetStatus | "all", Partial<Record<StatusStat, number>>>>;
   /**
    * Share of time (0..1) that the target has a status from the fight (the simulation: 0 or 1
    * at this moment). Missing: estimated from the weapon's keyword. Statuses of the target
@@ -554,6 +560,11 @@ function hitBase(i: DamageInput, target: TargetSpec, vulnerability: number, shar
     const vs = i.vsStatus ?? {};
     let statusDmg = 0;
     for (const s of TARGET_STATUSES) statusDmg += (sh[s] ?? 0) * (vs[s] ?? 0);
+    // crit rate, crit DMG and weakspot DMG against a status: with its share (any status: "all")
+    const ss = i.vsStatusStats ?? {};
+    const anyShare = anyStatusShare(sh);
+    const statusStat = (x: StatusStat) =>
+      TARGET_STATUSES.reduce((a, s) => a + (sh[s] ?? 0) * (ss[s]?.[x] ?? 0), 0) + anyShare * (ss.all?.[x] ?? 0);
     const tv: TargetValues = {
       vulnerability,
       damageReduction: target.damageReduction,
@@ -571,9 +582,9 @@ function hitBase(i: DamageInput, target: TargetSpec, vulnerability: number, shar
       falloff: 1,
       typeDmg: 0,
       elementDmg: 0,
-      critRate: i.critRate,
-      critDmg: i.critDmg,
-      weakspotDmg: i.weakspotDmg,
+      critRate: i.critRate + statusStat("critRate"),
+      critDmg: i.critDmg + statusStat("critDmg"),
+      weakspotDmg: i.weakspotDmg + statusStat("weakspotDmg"),
       enemyDmg: i.enemyDmg,
       statusDmg,
       statusAllDmg: anyStatusShare(sh) * (vs.all ?? 0),
