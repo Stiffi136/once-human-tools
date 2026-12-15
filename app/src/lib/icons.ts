@@ -66,6 +66,10 @@ export const ICON_FOLDERS = [
   "card_new_ui_v2/",
   // the enemies of the codex (book_collect_model_unit_2_no_data icon_path: boss_icon_*.png)
   "book_ui/boss_head/",
+  // the other codex entries: deviations of the containment (icon_containments_cbt2_sco_me*.png, the
+  // older ones are in containment_icon/ above) and NPCs (npc_icon_*.png)
+  "contain_system_ui/containment_icon_2/",
+  "book_ui/npc_head/",
 ].map((f) => ROOT + f);
 
 /**
