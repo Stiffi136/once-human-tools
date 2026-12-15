@@ -111,6 +111,13 @@
  * and the food show them, the page matches a fresh page, an override in a marked cradle slot ends its
  * mark, a second search with marks in the build; no error is logged. It takes the result over.
  *
+ * Share links ("share", also in "all" before "newbuild"): fills every area, "Share link" makes the
+ * link (the calculator page with "#b=1.…", its length shown, copied or a field to copy), a new empty
+ * build; a page with the link shows the dialog of the shared build: "Discard" (nothing stored, the
+ * hash gone), "Compare as B" (B is the shared build), a broken link (a message), the German page
+ * (German texts); then the link in this tab (only the hash changes): "Save as a new build and load
+ * it" gives the original build (the stored build and every section), and the page equals a fresh page.
+ *
  * Use a test origin (own port): the check overwrites the current build.
  */
 async function slotPanelsCheck(step = "all") {
@@ -2722,6 +2729,231 @@ async function slotPanelsCheck(step = "all") {
     }
   };
 
+  // ---- share links (lib/share.ts, share-ui.tsx): make a link, open it, take it over
+  /** JSON with sorted keys: two builds with the same settings give the same text. */
+  const canonical = (x) =>
+    JSON.stringify(x, (_, v) =>
+      v && typeof v === "object" && !Array.isArray(v)
+        ? Object.fromEntries(
+            Object.keys(v)
+              .sort()
+              .map((k) => [k, v[k]]),
+          )
+        : v,
+    );
+  /** The page signature without the build bar (name and save state differ on purpose). */
+  const buildSignature = (doc) => {
+    const sig = pageSignature(doc);
+    delete sig["build bar"];
+    return sig;
+  };
+  /** A page with a shared link in a hidden frame (same origin: same localStorage). */
+  const openFrame = async (url) => {
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+    document.body.appendChild(frame);
+    await new Promise((r) => {
+      frame.onload = r;
+      frame.src = url;
+    });
+    const doc = frame.contentDocument;
+    await waitFor(
+      () => doc.querySelector("dialog[open] [data-shared-dialog]"),
+      "the dialog of the shared build",
+      60000,
+    );
+    await sleep(1500); // the game data of the unknown-parts check
+    return frame;
+  };
+  const savedCount = () =>
+    JSON.parse(localStorage.getItem("oh-builds-v1") ?? "[]").length;
+  const visitShare = async (label) => {
+    const name = (x) => `${label}: ${x}`;
+    const askYes = window.confirm;
+    window.confirm = () => true;
+    const errors = [];
+    const logError = console.error;
+    console.error = (...a) => {
+      errors.push(a.map(String).join(" ").slice(0, 300));
+      logError.apply(console, a);
+    };
+    const frames = [];
+    try {
+      await fillBuild(1);
+      await firstTabs(document);
+      const original = canonical(storedBuild());
+      // from a fresh page: the live page also shows notes of the last clicks (a replaced food)
+      const originalSig = await freshPageSignature();
+      delete originalSig["build bar"];
+      // the link of the build on screen
+      document.querySelector("[data-share-open]").click();
+      const field = await waitFor(
+        () =>
+          document.querySelector("dialog[open] [data-share-link]")?.value &&
+          document.querySelector("dialog[open] [data-share-link]"),
+        "the share link",
+      );
+      await waitFor(
+        () =>
+          document.querySelector("[data-share-status]")?.dataset.shareStatus,
+        "copied or a field to copy",
+      );
+      const url = field.value;
+      const status = document.querySelector("[data-share-status]");
+      check(
+        name(
+          "link of the calculator page with the build in the hash, its length shown",
+        ),
+        url.startsWith(location.origin + location.pathname + "#b=1.") &&
+          /^#b=1\.[A-Za-z0-9_-]+$/.test(new URL(url).hash) &&
+          norm(status.textContent).includes(
+            String(url.length).replace(/\B(?=(\d{3})+$)/g, ","),
+          ),
+        `${url.length} characters, ${status.dataset.shareStatus}: ${norm(status.textContent)}`,
+      );
+      document.querySelector("dialog[open] button[aria-label=Close]").click();
+      await closedDialog();
+      // a new empty build on screen
+      const dlg = await openBuilds();
+      buttonByText(dlg, /New empty build/).click();
+      await closedDialog();
+      await waitFor(storedEmpty, "stored build is empty", 5000);
+      const count0 = savedCount();
+
+      // another page opens the link: discard
+      let frame = await openFrame(url);
+      frames.push(frame);
+      let fdoc = frame.contentDocument;
+      const info = norm(
+        fdoc.querySelector("[data-shared-info]")?.innerText ?? "",
+      );
+      check(
+        name(
+          "opened link: the dialog shows the build (weapon, parts), no unknown parts",
+        ),
+        /Weapon/.test(info) &&
+          /Mods: [1-9]/.test(info) &&
+          !fdoc.querySelector("[data-shared-error]") &&
+          !fdoc.querySelector("[data-shared-unknown]"),
+        info,
+      );
+      fdoc.querySelector("[data-shared-discard]").click();
+      await waitFor(() => !fdoc.querySelector("dialog[open]"), "discarded");
+      await sleep(800);
+      check(
+        name("discard: the hash is gone, nothing stored"),
+        frame.contentWindow.location.hash === "" &&
+          storedEmpty() &&
+          savedCount() === count0,
+        frame.contentWindow.location.href,
+      );
+      frame.remove();
+
+      // compare as B
+      frame = await openFrame(url);
+      frames.push(frame);
+      fdoc = frame.contentDocument;
+      fdoc.querySelector("[data-shared-compare]").click();
+      await sleep(1500);
+      const cur = JSON.parse(localStorage.getItem(KEY));
+      check(
+        name(
+          "compare as B: the shared build is B, the comparison is open, the hash is gone",
+        ),
+        cur.compare === "snapshot" &&
+          canonical(cur.snapshot?.build) === original &&
+          storedEmpty() &&
+          frame.contentWindow.location.hash === "" &&
+          !!fdoc.querySelector("dialog[open]"),
+        `${cur.compare} ${cur.snapshot?.name}`,
+      );
+      frame.remove();
+
+      // a broken link
+      frame = await openFrame(url.slice(0, url.indexOf("#")) + "#b=1.AAAA");
+      frames.push(frame);
+      fdoc = frame.contentDocument;
+      check(
+        name("broken link: a message, no build"),
+        fdoc.querySelector("[data-shared-error]")?.dataset.sharedError ===
+          "broken" && !fdoc.querySelector("[data-shared-save]"),
+        norm(fdoc.querySelector("[data-shared-dialog]")?.innerText ?? ""),
+      );
+      frame.remove();
+
+      // the German page: the same link, German texts
+      const de = url.replace(
+        /(\/once-human-tools)?\/(#)/,
+        (m, base) => `${base ?? ""}/de/#`,
+      );
+      frame = await openFrame(de);
+      frames.push(frame);
+      fdoc = frame.contentDocument;
+      check(
+        name("German page: the dialog in German"),
+        /Geteilter Build/.test(
+          fdoc.querySelector("dialog[open]")?.innerText ?? "",
+        ) &&
+          /Waffe/.test(
+            fdoc.querySelector("[data-shared-info]")?.innerText ?? "",
+          ),
+        de,
+      );
+      fdoc.querySelector("[data-shared-discard]").click();
+      await sleep(500);
+      frame.remove();
+
+      // this tab: the link in the address (only the hash changes), save and load
+      location.hash = new URL(url).hash;
+      await waitFor(
+        () => document.querySelector("dialog[open] [data-shared-save]"),
+        "the dialog in this tab",
+        20000,
+      );
+      await sleep(1500);
+      document.querySelector("[data-shared-save]").click();
+      await closedDialog();
+      await waitFor(() => !storedEmpty(), "the shared build is stored", 5000);
+      await sleep(1000);
+      const after = JSON.parse(localStorage.getItem(KEY));
+      check(
+        name(
+          "save and load: the same build as the original, a new saved build, the hash is gone",
+        ),
+        canonical(after.build) === original &&
+          savedCount() === count0 + 1 &&
+          !!after.activeId &&
+          location.hash === "",
+        `${location.href} saved ${savedCount()}`,
+      );
+      let d = "";
+      const t0 = Date.now();
+      await firstTabs(document);
+      do {
+        d = pageDiff(buildSignature(document), originalSig);
+        if (!d) break;
+        await sleep(500);
+      } while (Date.now() - t0 < 20000);
+      check(
+        name("save and load: every section like the original build"),
+        !d,
+        d,
+      );
+      const d2 = await samePage();
+      check(name("save and load: the page equals a fresh page"), !d2, d2);
+      check(
+        name("no error was logged"),
+        errors.length === 0,
+        errors.join(" | "),
+      );
+    } finally {
+      for (const f of frames) f.remove();
+      window.confirm = askYes;
+      console.error = logError;
+    }
+  };
+
   /**
    * Replay of the simulation (components/replay): open, play, pause, jump, single steps, speed,
    * the damage at the end = the total damage of the result, a click on a row of the log.
@@ -4575,6 +4807,7 @@ async function slotPanelsCheck(step = "all") {
     if (step === "all" || step === "wildcards")
       await visitWildcards("wildcards");
     if (step === "all" || step === "quickadd") await visitQuickAdd("quickadd");
+    if (step === "all" || step === "share") await visitShare("share");
     if (step === "all" || step === "newbuild") await visitNewBuild("new build");
     if (step === "segmented") await checkSegmented("segmented");
     if (step === "armor-segmented") await checkArmorSegmented("segmented");

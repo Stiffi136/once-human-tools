@@ -152,6 +152,19 @@ import type { CalcChannel } from "./calc-engine";
 import type { JobProgress } from "../../lib/calc-jobs";
 import { remember, saveLater } from "../../lib/idle-save";
 import { BuildBar, BuildsDialog, type BuildRow } from "./builds-ui";
+import {
+  SharedBuildDialog,
+  ShareLinkDialog,
+  type SharedInfo,
+} from "./share-ui";
+import {
+  ShareError,
+  decodeShare,
+  dropUnknown,
+  isShareHash,
+  shareUrl,
+  type KnownIds,
+} from "../../lib/share";
 import { COMPARE_CURRENT, CompareDialog } from "./compare-dialog";
 import { ReplayDialog, type ReplayRequest } from "../replay/replay-dialog";
 import { fieldClass } from "./effect-controls";
@@ -284,6 +297,43 @@ interface MeleeData {
   reach: Map<string, string>;
 }
 
+/** The game data that the parts of a shared build are checked against (undefined: not loaded). */
+interface KnownSources {
+  weapons?: WeaponData;
+  melees?: MeleeData;
+  mods?: ModContext;
+  armor?: ArmorContext;
+  cradle?: CradleContext;
+  deviations?: DeviationContext;
+  food?: FoodContext;
+  calib?: CalibContext;
+  ammo?: AmmoContext;
+  enemies?: EnemyContext;
+}
+
+/** Which ids the game data in use has (lib/share.ts dropUnknown); data that is not loaded checks nothing. */
+function knownIds(x: KnownSources): KnownIds {
+  const has =
+    (m: { has(id: string): boolean } | undefined) =>
+    (id: string): boolean =>
+      !m || m.has(id);
+  const hides = x.armor?.data.hides;
+  return {
+    weapon: x.weapons && has(x.weapons.byId),
+    melee: x.melees && has(x.melees.byId),
+    mod: x.mods && has(x.mods.byCode),
+    armor: x.armor && has(x.armor.data.partById),
+    hide: hides?.hides.length ? has(hides.byId) : undefined,
+    cradle: x.cradle && has(x.cradle.data.byId),
+    deviation: x.deviations && has(x.deviations.data.byId),
+    trait: x.deviations && has(x.deviations.data.traitById),
+    food: x.food && has(x.food.byId),
+    calib: x.calib && has(x.calib.data.byId),
+    ammo: x.ammo && has(x.ammo.data.byId),
+    enemy: x.enemies && has(x.enemies.byId),
+  };
+}
+
 export const Calculator = component$(() => {
   const t = inlineTranslate();
   const fn = useFormatNumber();
@@ -382,6 +432,27 @@ export const Calculator = component$(() => {
   const meleeFeatures = useSignal<FeatureView | null>(null);
   const secModViews = useSignal<(SlotView | null)[]>([]);
 
+  // builds as links (lib/share.ts, share-ui.tsx): the link of the build on screen, and an opened link
+  const showShareLink = useSignal(false);
+  const shareLink = useSignal("");
+  const shareCopied = useSignal<"" | "copied" | "manual">("");
+  const showShared = useSignal(false);
+  const sharedBuild = useSignal<BuildData | null>(null);
+  const sharedError = useSignal("");
+  /** Read a shared build from the address ("#b=…"); the dialog shows it. */
+  const readShareHash = $(async () => {
+    const hash = location.hash;
+    if (!isShareHash(hash)) return;
+    try {
+      sharedBuild.value = await decodeShare(hash);
+      sharedError.value = "";
+    } catch (e) {
+      sharedBuild.value = null;
+      sharedError.value = e instanceof ShareError ? e.code : "broken";
+    }
+    showShared.value = true;
+  });
+
   // eslint-disable-next-line qwik/no-use-visible-task -- IndexedDB and localStorage are browser-only
   useVisibleTask$(async () => {
     try {
@@ -407,6 +478,8 @@ export const Calculator = component$(() => {
     remember("builds", JSON.stringify(saved.list));
     remember("inventory", JSON.stringify(inventory.list));
     restored.value = true;
+    // a shared build in the address: its dialog shows when the calculator is ready
+    void readShareHash();
     // the visitor's own data or the snapshot of the site (see lib/data-source.ts)
     const data = await activeData();
     const meta = data.meta;
@@ -1189,6 +1262,131 @@ export const Calculator = component$(() => {
     inventory.list = addBuildItems(inventory.list, cloneBuild(build)).list;
   });
 
+  /** Copy the link of the dialog; without a secure context (no clipboard) the field stays to copy by hand. */
+  const copyShareLink = $(async () => {
+    const url = shareLink.value;
+    if (!url) return;
+    try {
+      if (!window.isSecureContext || !navigator.clipboard)
+        throw new Error("no clipboard");
+      await navigator.clipboard.writeText(url);
+      shareCopied.value = "copied";
+    } catch {
+      shareCopied.value = "manual";
+    }
+  });
+  /** The link of the build on screen: the calculator page in the language of this page, the build in the hash. */
+  const pageLang = locale.lang;
+  const shareBuild = $(async () => {
+    shareLink.value = "";
+    shareCopied.value = "";
+    showShareLink.value = true;
+    shareLink.value = await shareUrl(cloneBuild(build), pageLang);
+    await copyShareLink();
+  });
+
+  // the parts of the shared build that the game data in use has (the rest is left empty)
+  const sharedKnown = useComputed$(() => {
+    const b = sharedBuild.value;
+    if (!b) return null;
+    return dropUnknown(
+      b,
+      knownIds({
+        weapons: weapons.value,
+        melees: melees.value,
+        mods: modCtx.value,
+        armor: armorCtx.value,
+        cradle: cradleCtx.value,
+        deviations: deviationCtx.value,
+        food: foodCtx.value,
+        calib: calibCtx.value,
+        ammo: ammoCtx.value,
+        enemies: enemyCtx.value,
+      }),
+    );
+  });
+  const sharedInfo = useComputed$((): SharedInfo | null => {
+    const r = sharedKnown.value;
+    if (!r) return null;
+    const x = r.build;
+    const lo = x.loadout;
+    return {
+      weapon: (x.weaponId && weapons.value?.names.get(x.weaponId)) || "",
+      tier: x.tier,
+      star: x.star,
+      secondary:
+        (lo.secondary.weaponId &&
+          weapons.value?.names.get(lo.secondary.weaponId)) ||
+        "",
+      melee:
+        (lo.melee.weaponId && melees.value?.names.get(lo.melee.weaponId)) || "",
+      mods: [...x.mods, ...lo.secondary.mods].filter((m) => m.code).length,
+      armor: x.armor.slots.filter((s) => s.id).length,
+      cradle: x.cradle.slots.filter(Boolean).length,
+      deviation: x.deviation.id
+        ? deviationCtx.value?.byId.get(x.deviation.id)?.name || x.deviation.id
+        : "",
+      food: x.food.items.length,
+      unknown: r.unknown,
+    };
+  });
+  /** Close the dialog of the shared build and take the build out of the address. */
+  const closeShared = $(() => {
+    sharedBuild.value = null;
+    sharedError.value = "";
+    showShared.value = false;
+    if (isShareHash(location.hash))
+      history.replaceState(
+        history.state,
+        "",
+        location.pathname + location.search,
+      );
+  });
+  const saveShared = $(async () => {
+    const r = sharedKnown.value;
+    if (!r || !(await mayReplace())) return;
+    const t = inlineTranslate();
+    const name =
+      (r.build.weaponId && weapons.value?.names.get(r.build.weaponId)) ||
+      t("calc.share.defaultName@@Shared build");
+    const added = addBuild(saved.list, name, r.build);
+    saved.list = added.list;
+    Object.assign(build, cloneBuild(r.build));
+    link.activeId = added.id;
+    buildName.value = added.list.find((b) => b.id === added.id)?.name ?? name;
+    await closeShared();
+  });
+  const compareShared = $(async () => {
+    const r = sharedKnown.value;
+    if (!r) return;
+    const t = inlineTranslate();
+    const weapon =
+      (r.build.weaponId && weapons.value?.names.get(r.build.weaponId)) || "";
+    const label = t("calc.share.defaultName@@Shared build");
+    link.snapshot = {
+      name: weapon ? `${label}: ${weapon}` : label,
+      build: cloneBuild(r.build),
+    };
+    link.compare = COMPARE_SNAPSHOT;
+    compareA.value = COMPARE_CURRENT;
+    await closeShared();
+    showCompare.value = true;
+  });
+  // closed with Escape or a click outside: discarded
+  useTask$(({ track }) => {
+    const open = track(() => showShared.value);
+    if (isServer || open) return;
+    if (sharedBuild.value || sharedError.value || isShareHash(location.hash))
+      void closeShared();
+  });
+  // a link opened in this tab (only the hash changes: no new page)
+  // eslint-disable-next-line qwik/no-use-visible-task -- listens to the address of the window
+  useVisibleTask$(({ cleanup }) => {
+    const onHash = () => void readShareHash();
+    window.addEventListener("hashchange", onHash);
+    cleanup(() => window.removeEventListener("hashchange", onHash));
+  });
+
   const bucketLabel = bucketLabeler(modCtx.value?.keywordNames);
   const n0 = (x: number) => fn(Math.round(x));
   const n1 = (x: number) => fn(x, { maximumFractionDigits: 1 });
@@ -1557,6 +1755,7 @@ export const Calculator = component$(() => {
         showOptimizer={showOptimizer}
         onSave$={saveBuild}
         onSaveAs$={saveAsNew}
+        onShare$={shareBuild}
       />
 
       <div class="grid grid-cols-[minmax(0,1fr)_21rem] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
@@ -2286,6 +2485,20 @@ export const Calculator = component$(() => {
         onNew$={newBuild}
         onExport$={exportFile}
         onImport$={importFile}
+      />
+      <ShareLinkDialog
+        show={showShareLink}
+        link={shareLink.value}
+        copied={shareCopied.value}
+        onCopy$={copyShareLink}
+      />
+      <SharedBuildDialog
+        show={showShared}
+        info={sharedInfo.value}
+        error={sharedError.value}
+        onSave$={saveShared}
+        onCompare$={compareShared}
+        onDiscard$={closeShared}
       />
       <InventoryDialog
         show={showInventory}

@@ -13,6 +13,7 @@ import {
   LuFolders,
   LuSave,
   LuScale,
+  LuShare2,
   LuTrash2,
   LuUpload,
   LuWand2,
@@ -43,6 +44,8 @@ export interface BuildBarProps {
   onSave$: QRL<() => void>;
   /** Save as a new build (keeps the saved build as it is). */
   onSaveAs$: QRL<() => void>;
+  /** Make a link of the build on screen (lib/share.ts). */
+  onShare$: QRL<() => void>;
 }
 
 /** The bar above the build: name, save state and the dialogs for builds, inventory, comparison, optimizer. */
@@ -127,6 +130,19 @@ export const BuildBar = component$<BuildBarProps>((props) => {
           {t("calc.build.saveAs@@Save as new")}
         </Button>
       )}
+      <Button
+        size="sm"
+        look="ghost"
+        class="text-muted-foreground h-8 gap-1.5 px-2.5 text-xs whitespace-nowrap"
+        title={t(
+          "calc.share.buttonHint@@Copy a link of the build on screen: whoever opens it gets this build.",
+        )}
+        data-share-open
+        onClick$={() => props.onShare$()}
+      >
+        <LuShare2 class="size-3.5" />
+        {t("calc.share.button@@Share link")}
+      </Button>
       <div class="ml-auto flex items-center gap-1.5">
         <Button
           size="sm"
