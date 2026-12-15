@@ -81,8 +81,10 @@ export const EnemyPicker = component$<{
   const search = useSignal("");
   const cls = useSignal<EnemyClass | "">("");
   const phases = useSignal(false);
+  // a closed picker keeps no search (the target section equals a fresh page), an open one starts
+  // without filters
   useTask$(({ track }) => {
-    if (!track(() => show.value)) return;
+    track(() => show.value);
     search.value = "";
     cls.value = "";
     phases.value = false;
