@@ -35,7 +35,7 @@
  *      (tests/browser/load-game.js), then open <base>/ in the same tab (same origin, own port).
  *   2. Start with an empty build (the check replaces the build in localStorage of the origin).
  *   3. Run this body in the page; the last line calls it and returns [{ name, ok, detail }].
- *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "kill"), in
+ *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "kill", "replay"), in
  *      this order. "weapons" chooses the main, secondary and melee weapon (and the secondary's
  *      mod) and visits the weapon tabs. "cradle" runs the cradle part alone (about 45 s; it
  *      starts with an empty cradle). "deviation" runs the deviation part alone (about 30 s; with
@@ -50,6 +50,12 @@
  * "Trigger the kill effects", the swing times and the ice cube check, the melee tab compared with a
  * fresh page, the kill settings of the manual plan (cycle buttons, interval), the kills and the kill
  * buff in the result (manual and automatic plan), the switch off again.
+ *
+ * Replay ("replay", also in "all" after "kill"): the button "Replay" of the result opens the replay
+ * of the simulated fight (chooses a weapon if the build has none); it plays, pauses, jumps with a
+ * click on the timeline, steps to the next event and back, plays 4 × as fast; at the end of the
+ * fight the damage so far is the total damage of the result; a click on a row of the event log jumps
+ * to its time; "One random fight" shows another fight; the dialog closes; no error is logged.
  *
  * New build ("newbuild"): fills every area, clicks "New empty build", loads a saved build, loads it over
  * another filled build and starts a new build again. After each action every section and the build bar
@@ -2113,6 +2119,182 @@ async function slotPanelsCheck(step = "all") {
     }
   };
 
+  /**
+   * Replay of the simulation (components/replay): open, play, pause, jump, single steps, speed,
+   * the damage at the end = the total damage of the result, a click on a row of the log.
+   */
+  const visitReplay = async (label) => {
+    const name = (x) => `${label}: replay: ${x}`;
+    const w = () => section(document, WEAPONS);
+    const stored = () => JSON.parse(localStorage.getItem(KEY) ?? "{}").build;
+    if (!stored()?.weaponId) {
+      await weaponTab(0);
+      await pickIn(w(), /^(Choose a weapon|Change weapon)$/, 5);
+    }
+    const errors = [];
+    const logError = console.error;
+    console.error = (...a) => {
+      errors.push(a.map(String).join(" "));
+      logError(...a);
+    };
+    const q = (sel) => document.querySelector(sel);
+    const digits = (el) => (el?.textContent ?? "").replace(/\D/g, "");
+    const root = () => q("dialog[open] [data-replay]");
+    const time = () => Number(root().dataset.time);
+    const playing = () => root().dataset.playing === "true";
+    const toggle = () => q('[data-testid="replay-toggle"]').click();
+    try {
+      // the result is there and not being calculated
+      await waitFor(
+        () => digits(q('[data-testid="sim-total"]')).length > 0,
+        "the result of the simulation",
+        30000,
+      );
+      await sleep(1500);
+      const resultTotal = digits(q('[data-testid="sim-total"]'));
+      q('[data-testid="replay-open"]').click();
+      await waitFor(root, "the replay dialog", 30000);
+      await sleep(300);
+      const line = q('[data-testid="replay-timeline"]');
+      const start = Number(line.getAttribute("aria-valuemin"));
+      const end = Number(line.getAttribute("aria-valuemax"));
+      check(
+        name("opens with the fight of the result"),
+        end > start &&
+          q('[data-testid="replay-mode-result"]').getAttribute(
+            "aria-checked",
+          ) === "true",
+        `${start}..${end}`,
+      );
+      // it plays (by itself, unless the system asks for reduced motion)
+      if (!playing()) toggle();
+      const t0 = time();
+      await sleep(800);
+      const t1 = time();
+      check(
+        name("plays in real time"),
+        playing() && t1 - t0 > 0.4 && t1 - t0 < 1.4,
+        `${t0} -> ${t1}`,
+      );
+      toggle();
+      const t2 = time();
+      await sleep(400);
+      check(name("pauses"), !playing() && time() === t2, `${t2} -> ${time()}`);
+      // a click in the middle of the timeline jumps there
+      const r = line.getBoundingClientRect();
+      const at = {
+        bubbles: true,
+        clientX: r.left + r.width / 2,
+        clientY: r.top + 10,
+        pointerId: 91,
+      };
+      line.dispatchEvent(new PointerEvent("pointerdown", at));
+      line.dispatchEvent(new PointerEvent("pointerup", at));
+      await sleep(200);
+      const mid = (start + end) / 2;
+      const midTotal = Number(digits(q('[data-testid="replay-total"]')));
+      check(
+        name("a click on the timeline jumps"),
+        Math.abs(time() - mid) < 0.5 && midTotal > 0 && !playing(),
+        `${time()} (${mid}), damage ${midTotal}`,
+      );
+      // single steps: to the next event and back
+      const t3 = time();
+      q('[data-act="next"]').click();
+      await sleep(100);
+      const t4 = time();
+      q('[data-act="next"]').click();
+      await sleep(100);
+      const t5 = time();
+      q('[data-act="prev"]').click();
+      await sleep(100);
+      check(
+        name("single steps forward and back"),
+        t4 > t3 && t5 > t4 && Math.abs(time() - t4) < 1e-6,
+        `${t3} -> ${t4} -> ${t5} -> ${time()}`,
+      );
+      // 4 × as fast
+      q('[data-speed="4"]').click();
+      await sleep(100);
+      const t6 = time();
+      toggle();
+      await sleep(600);
+      toggle();
+      const dt = time() - t6;
+      check(
+        name("speed 4 ×"),
+        root().dataset.rate === "4" &&
+          q('[data-speed="4"]').getAttribute("aria-checked") === "true" &&
+          dt > 1.2 &&
+          dt < 4.5,
+        `${dt} s of the fight in 0.6 s`,
+      );
+      q('[data-speed="1"]').click();
+      // the end: the damage so far is the total damage of the result
+      q('[data-act="end"]').click();
+      await sleep(200);
+      const total = digits(q('[data-testid="replay-total"]'));
+      check(
+        name("the damage at the end is the total damage of the result"),
+        time() === end && total === resultTotal && total.length > 0,
+        `replay ${total}, result ${resultTotal}`,
+      );
+      const count = q('[data-rp="log-count"]').textContent.split("/");
+      check(
+        name("the event log is at its end"),
+        Number(count[0]) === Number(count[1]) && Number(count[1]) > 0,
+        count.join("/"),
+      );
+      // a click on a row of the log jumps to its time
+      const log = q('[data-testid="replay-log"]');
+      log.scrollTop = 0;
+      await sleep(200);
+      const row = [...log.querySelectorAll("[data-row]")].find(
+        (b) => !b.hidden && b.dataset.group === "hit",
+      );
+      const rowTime = Number(
+        row?.querySelector("[data-t]").textContent.replace(",", "."),
+      );
+      row?.click();
+      await sleep(200);
+      check(
+        name("a click on a row of the log jumps to its time"),
+        !!row && Math.abs(time() - rowTime) < 0.006,
+        `${time()} (${rowTime})`,
+      );
+      // one random fight: another log, the result stays
+      q('[data-testid="replay-mode-random"]').click();
+      await waitFor(
+        () =>
+          q('[data-testid="replay-mode-random"]')?.getAttribute(
+            "aria-checked",
+          ) === "true" && root(),
+        "the random fight",
+        30000,
+      );
+      await sleep(300);
+      if (playing()) toggle();
+      q('[data-act="end"]').click();
+      await sleep(200);
+      check(
+        name("one random fight"),
+        /This fight/.test(q('[data-testid="replay-summary"]').textContent) &&
+          digits(q('[data-testid="replay-total"]')).length > 0,
+        q('[data-testid="replay-summary"]').textContent,
+      );
+      q('dialog[open] button[aria-label="Close the replay"]').click();
+      await waitFor(() => !q("dialog[open]"), "the replay closes");
+      check(name("closes"), !q("[data-replay]"), "");
+      check(
+        name("no error was logged"),
+        errors.length === 0,
+        errors.join(" | "),
+      );
+    } finally {
+      console.error = logError;
+    }
+  };
+
   try {
     if (step === "deviation" || step === "all")
       await visitDeviation("deviation");
@@ -2150,6 +2332,7 @@ async function slotPanelsCheck(step = "all") {
     if (step === "all" || step === "calib") await visitCalibrations("calib");
     if (step === "all" || step === "food") await visitFood("food");
     if (step === "all" || step === "kill") await visitKill("kill");
+    if (step === "all" || step === "replay") await visitReplay("replay");
     if (step === "all" || step === "newbuild") await visitNewBuild("new build");
     if (step === "segmented") await checkSegmented("segmented");
     if (step === "armor-segmented") await checkArmorSegmented("segmented");
