@@ -42,6 +42,7 @@ Status of all rows below: `open` (game version 2464723).
 | Glide Pants | Reload efficiency +100 % for 2 s after a slide, with every weapon | research.md "Reload efficiency" |
 | Turret Enhancement (gloves, "Facilities DMG +10 %") | no change of the gun's damage; only the turret that the player controls gets the Attack | research.md "Turrets, weapon type, hit events" (package 3) |
 | Viper Mask with DE.50 - Jaws | Unstable Bomber coefficient +25 % from the mask's own +50 % range (before: the cap +200 %), about +5 % DPS instead of +42 % | research.md "Turrets, weapon type, hit events" (package 3) |
+| Gravity Tide Set (3) in the average model | Upper Hand stacks on average over 60 s: about 1 at 25 % in the air, 5 at 50 %, 10 at 100 % (before 12); the 4-piece +15 % only with 4 pieces | research.md "Turrets, weapon type, hit events" (package 3) |
 
 ## Deviations and melee
 

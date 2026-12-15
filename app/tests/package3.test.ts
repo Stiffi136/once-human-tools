@@ -10,7 +10,9 @@ import {
   type GameContext,
 } from "../src/components/calculator/build-calc";
 import { simOfBuild } from "../src/components/calculator/sim-calc";
+import { computeArmor } from "../src/components/calculator/armor-view";
 import { BuffEvaluator } from "../src/lib/buff-effects";
+import { airDistStacks } from "../src/lib/scenario";
 import { defaultBuild, type BuildData } from "../src/lib/builds";
 import { getTable, haveGameData } from "./game-tables";
 
@@ -95,6 +97,36 @@ describe.skipIf(!haveGameData)("package 3 with the game data", () => {
     });
     const off = (await simOfBuild(g, build(PIONEER, cradle(false))))!;
     expect(v.dps / off.dps).toBeCloseTo(1.15, 2);
+  });
+
+  it("Gravity Tide Set (3) in the average model: the mean stacks of the metres in the air, as the simulation", async () => {
+    const set = g.armor!.data.sets.find((x) => x.id === 1036)!;
+    const gravity = (air: string) => (b: BuildData) => {
+      for (const [slot, id] of Object.entries(set.parts).slice(0, 3))
+        b.armor.slots.find((x) => x.slot === slot)!.id = id!;
+      b.scenario.airborne = air;
+    };
+    expect(airDistStacks(0, 5, 5, 12)).toBe(0);
+    // 25 %: 0.94 m/s, a stack every 5.3 s and one lost every 5 s; 100 %: 0.75 stacks per second
+    // gained, 0.2 lost, 12 after 21.8 s: 9.8 on average over 60 s
+    expect(airDistStacks(0.25, 5, 5, 12)).toBeCloseTo(0.9375, 9);
+    expect(airDistStacks(1, 5, 5, 12)).toBeCloseTo(9.82, 2);
+    for (const air of ["25", "50", "100"]) {
+      const e = (await evaluateBuild(g, build(PIONEER, gravity(air))))!;
+      const v = (await simOfBuild(g, build(PIONEER, gravity(air))))!;
+      expect(e.numbers.r.totalSustainedDps / v.dps).toBeGreaterThan(0.97);
+      expect(e.numbers.r.totalSustainedDps / v.dps).toBeLessThan(1.03);
+      // the 4-piece bonus ("+15 % above 8 stacks") checks the buff of the 4 pieces: not with 3
+      const four = computeArmor(g.armor!, build(PIONEER, gravity(air)).armor)
+        .view.sets.flatMap((x) => x.bonuses.flatMap((y) => y.effects))
+        .find(
+          (x) =>
+            x.effect.attr === "attack_type_dam_add_rate_remote" &&
+            x.effect.value === 0.15,
+        );
+      expect(four?.inModel).toBe(false);
+      expect(four?.effect.unavailable?.buff).toBe(370164000);
+    }
   });
 
   it("Viper Mask: its own Unstable Bomber range +50 % gives +25 % coefficient (static), not the cap of +200 %", async () => {

@@ -124,6 +124,8 @@ export interface ArmorSetBonus extends ArmorEffectInfo {
   pieces: number;
   /** Direct flat attribute (affix + value) of the bonus, e.g. Rustic Set 3 pieces: HP +600. */
   direct: ArmorStat[];
+  /** Buff of the bonus (suit_data buff_info_list; 0: none). Missing in hand-made data. */
+  buffId?: number;
 }
 
 export interface ArmorSet {
@@ -354,6 +356,7 @@ export async function loadArmor(getTable: GetTable, ev: BuffEvaluator = new Buff
       const bonus: ArmorSetBonus = {
         pieces,
         direct: affix && !attrs[0].percentOfBase ? [{ affix, value: num(vals[i]) }] : [],
+        buffId,
         text: hasText ? text : fallback.text,
         descValues: hasText ? [] : fallback.values,
         effect: { kind: "text", effects: [], unresolved: false },
@@ -483,6 +486,15 @@ export interface ArmorBonuses {
 }
 
 /**
+ * An effect that checks the buff of a set bonus that the pieces do not reach: text only, not
+ * available in the build (as a check of a buff that no item gives, see buff-sources.ts).
+ */
+function withoutBonus(e: AttrEffect, missing: Set<number>): AttrEffect {
+  const c = e.conditions.find((x) => x.id === "buff" && !x.negate && x.buffs?.length && x.buffs.every((b) => missing.has(b)));
+  return c ? { ...e, bucket: "other", unavailable: { buff: c.buffs![0], event: false } } : e;
+}
+
+/**
  * Bonuses of the equipped armor: base stats, active set bonuses (by pieces worn per set),
  * the effects of legendary single parts and of the hides in the parts. `settings` holds the switches of the effects by
  * key (missing = on, all stacks, always active).
@@ -548,9 +560,15 @@ export function armorBonuses(
   for (const [setId, count] of setPieces) {
     const set = data.setById.get(setId);
     if (!set) continue;
+    // the buffs of the bonuses that the pieces do not reach: a check of them never holds (Gravity
+    // Tide Set (3): "+15 % above 8 stacks" checks the buff of the 4-piece bonus)
+    const missing = new Set(set.bonuses.filter((b) => b.pieces > count && b.buffId).map((b) => b.buffId!));
     for (const b of set.bonuses) {
       if (b.pieces > count) continue;
-      add({ type: "set", setId, pieces: b.pieces }, b.effect.effects);
+      add(
+        { type: "set", setId, pieces: b.pieces },
+        missing.size ? b.effect.effects.map((e) => withoutBonus(e, missing)) : b.effect.effects,
+      );
     }
   }
   // direct set bonus values that are base stats (e.g. Rustic Set: HP +600)

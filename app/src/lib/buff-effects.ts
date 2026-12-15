@@ -45,7 +45,10 @@ export interface Condition {
   enter?: boolean;
   /** "distance" (NodeDistanceDamage): the distance in m where the change starts (`value`: max_distance). */
   from?: number;
-  /** "distance": metres per step of `step`. */
+  /**
+   * "distance": metres per step of `step`. "on_air_dist_trigger" (metres in the air, Gravity Tide):
+   * seconds per stack lost (the tree's loop), with `value` the metres per stack (min_dist).
+   */
   interval?: number;
   /** "distance": the value at `from` (`step` per interval on top, up to the effect's value). */
   base?: number;
@@ -1169,6 +1172,18 @@ export class BuffEvaluator {
 
     walk(tree.entry, parentConds, !gate);
     await Promise.all(casts);
+    // metres in the air (Gravity Tide Set): a stack every min_dist metres, one lost every loop
+    // interval of a degrading dispel; the scenario computes the mean stacks from them (airDistStacks)
+    const air = airDistParams(tree.nodes);
+    if (air)
+      for (let i = 0; i < effects.length; i++)
+        if (effects[i].conditions.some((c) => c.id === "on_air_dist_trigger" && c.value === undefined))
+          effects[i] = {
+            ...effects[i],
+            conditions: effects[i].conditions.map((c) =>
+              c.id === "on_air_dist_trigger" && c.value === undefined ? { ...c, value: air.metres, interval: air.lossEvery } : c,
+            ),
+          };
     return { effects, unresolved, limits };
   }
 }
@@ -1367,6 +1382,36 @@ function hasOwnStacks(p: Obj): boolean {
  * cradle Tactical Leap, +3 per second in the air, −1 per second on the ground. Returns gained /
  * lost per second (3), 0 for other trees.
  */
+/**
+ * The metres per stack (NodeSetAirDistParam min_dist) and the seconds per lost stack (a loop that
+ * degrades the stack buff: NodeBuffLoopTask → … → NodeDispelBuff with degrade) of a tree; null without
+ * the node. A tree without such a loop: 0 (no loss).
+ */
+function airDistParams(nodes: Record<string, TreeNode>): { metres: number; lossEvery: number } | null {
+  const set = Object.values(nodes).find((n) => n.effect_params?.type === "NodeSetAirDistParam");
+  if (!set || set.effect_params?.params?.is_open === false) return null;
+  const metres = num(set.effect_params?.params?.min_dist, 5);
+  let lossEvery = 0;
+  for (const n of Object.values(nodes)) {
+    if (n.effect_params?.type !== "NodeBuffLoopTask") continue;
+    const seen = new Set<number>();
+    const stack = [...(n.event_action?.loop_trigger ?? [])];
+    while (stack.length) {
+      const x = stack.pop()!;
+      if (seen.has(x)) continue;
+      seen.add(x);
+      const m = nodes[String(x)];
+      if (m?.effect_params?.type === "NodeDispelBuff" && m.effect_params.params?.degrade) {
+        lossEvery = num(n.effect_params.params?.loop_time, 0);
+        break;
+      }
+      for (const port in m?.event_action ?? {}) stack.push(...(m!.event_action![port] ?? []));
+    }
+    if (lossEvery) break;
+  }
+  return metres > 0 ? { metres, lossEvery } : null;
+}
+
 function airStackRatio(nodes: Record<string, TreeNode>): number {
   const rate = (inAir: boolean, op: number): number => {
     for (const id in nodes) {

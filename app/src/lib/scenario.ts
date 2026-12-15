@@ -450,7 +450,7 @@ export function nearbyRule(c: Condition, d: number): { share: number; decided: b
 export function conditionRule(
   c: Condition,
   sc: Scenario,
-  e?: Pick<AttrEffect, "value">,
+  e?: Pick<AttrEffect, "value"> & { maxStacks?: number },
 ): { share: number; decided: boolean; stacks?: number } | null {
   switch (scenarioAxis(c)) {
     case "shield": {
@@ -475,6 +475,9 @@ export function conditionRule(
     case "airborne":
       // "after a jump" (enter), metres in the air: none without time in the air; else an
       // assumption (the simulation runs the trees of the metres in the air: Gravity Tide Set)
+      // metres in the air with their tree's numbers (Gravity Tide Set): the mean stacks of a fight
+      if (c.id === "on_air_dist_trigger" && c.value)
+        return { share: sc.airborne > 0 ? 1 : 0, decided: false, stacks: airDistStacks(sc.airborne, c.value, c.interval ?? 0, e?.maxStacks ?? 0) };
       if (c.enter || c.id === "on_air_dist_trigger") return { share: sc.airborne > 0 ? 1 : 0, decided: false };
       // stacks that the time in the air builds and the ground takes (cradle Tactical Leap: +3 per
       // second in the air, −1 on the ground): they last (1 + linger) × the time in the air
@@ -546,13 +549,37 @@ export function conditionRule(
 /** Conditions that do not make an effect an assumption (the calculator decides them with the weapon). */
 const NEUTRAL = new Set(["weaponType"]);
 
+/** Run speed in m/s (char_property_data run_speed, init 3.75): the speed in the air (see simulation.ts). */
+const RUN_SPEED = 3.75;
+/** Seconds of the fight for the mean stacks of the average model (the default fight). */
+const AIR_FIGHT_SECONDS = 60;
+
+/**
+ * Mean stacks over a fight of AIR_FIGHT_SECONDS from 0 that the metres in the air build (Gravity
+ * Tide Set (3): a stack every `metres` m at the time in the air × the run speed, one lost every
+ * `lossEvery` s, at most `cap`), as the simulation runs them: a gain above the loss grows the stacks
+ * in a line up to the cap; a gain below it keeps a stack for a share of the time.
+ */
+export function airDistStacks(airborne: number, metres: number, lossEvery: number, cap: number): number {
+  if (!(airborne > 0) || !(metres > 0)) return 0;
+  const gain = (airborne * RUN_SPEED) / metres;
+  const loss = lossEvery > 0 ? 1 / lossEvery : 0;
+  const net = gain - loss;
+  const max = cap > 0 ? cap : Infinity;
+  const T = AIR_FIGHT_SECONDS;
+  if (net <= 0) return Math.min(max, 1, gain * (lossEvery || T));
+  const full = max / net;
+  if (full >= T) return (net * T) / 2;
+  return (max * full) / 2 / T + (max * (T - full)) / T;
+}
+
 /**
  * The rule of the scenario for an effect, null if it has no condition of the scenario. `share`:
  * the product of the shares (the airborne states of one check count once); `decided`: every other
  * condition is neutral (weapon type), so the scenario alone decides the effect.
  */
 export function scenarioRule(
-  e: Pick<AttrEffect, "conditions" | "value">,
+  e: Pick<AttrEffect, "conditions" | "value"> & { maxStacks?: number },
   sc: Scenario,
 ): { share: number; decided: boolean; stacks?: number } | null {
   let share = 1;
