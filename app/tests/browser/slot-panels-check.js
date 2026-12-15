@@ -37,7 +37,7 @@
  *      (tests/browser/load-game.js), then open <base>/ in the same tab (same origin, own port).
  *   2. Start with an empty build (the check replaces the build in localStorage of the origin).
  *   3. Run this body in the page; the last line calls it and returns [{ name, ok, detail }].
- *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "calib-card", "kill", "plan", "features", "replay", "enemy"), in
+ *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "calib-card", "kill", "plan", "features", "replay", "enemy", "wildcards"), in
  *      this order. "weapons" chooses the main, secondary and melee weapon (and the secondary's
  *      mod) and visits the weapon tabs. "cradle" runs the cradle part alone (about 45 s; it
  *      starts with an empty cradle). "deviation" runs the deviation part alone (about 30 s; with
@@ -105,6 +105,11 @@
  * the inventory dialog, in the count of the optimizer's item source "Inventory" of the mods, and on
  * the tile of a fresh page. No error is logged. The step removes the mods of the first helmet group
  * (Precise Strike) from the inventory at its start and the mods it added at its end.
+ * Wildcards ("wildcards", also in "all" after "enemy"): a new empty build with a main weapon, an
+ * optimizer search of 20 s; result #1 lists its places "any" (badge, the item that stays or a placeholder),
+ * "Save as build" and "Take over" write the marks, the mod and armor tiles and the counts of the cradle
+ * and the food show them, the page matches a fresh page, an override in a marked cradle slot ends its
+ * mark, a second search with marks in the build; no error is logged. It takes the result over.
  *
  * Use a test origin (own port): the check overwrites the current build.
  */
@@ -2464,7 +2469,11 @@ async function slotPanelsCheck(step = "all") {
   /** The whole calculator of a page: build bar and every section (text, controls, marks, icons). */
   const pageSignature = (doc) => {
     const part = (el) => ({
-      text: norm(el.innerText ?? el.textContent),
+      // a measured time ("12 plans tried in 610 ms") differs on every page
+      text: norm(el.innerText ?? el.textContent).replace(
+        /\d[\d,.]* ms\b/g,
+        "# ms",
+      ),
       controls: [...el.querySelectorAll("input,select")].map((x) =>
         x.type === "checkbox" || x.type === "radio"
           ? `${x.type}:${x.checked}`
@@ -2956,7 +2965,10 @@ async function slotPanelsCheck(step = "all") {
       buttonByText(sec.querySelector("[data-enemy-section]"), /^Change$/);
     btn.click();
     const dlg = await waitFor(
-      () => document.querySelector("dialog[open]"),
+      () =>
+        document.querySelector("dialog[open] input[type=search]")
+          ? document.querySelector("dialog[open]")
+          : null,
       "the enemy picker",
     );
     const search = dlg.querySelector("input[type=search]");
@@ -3041,8 +3053,12 @@ async function slotPanelsCheck(step = "all") {
       );
       // the class filter of the picker
       section(document, TARGET).querySelector("[data-enemy-choose]")?.click();
+      // the picker renders its list after the dialog opens (a loaded machine: later)
       const dlg = await waitFor(
-        () => document.querySelector("dialog[open]"),
+        () =>
+          document.querySelector('dialog[open] [data-enemy-filter="boss"]')
+            ? document.querySelector("dialog[open]")
+            : null,
         "the enemy picker",
       );
       dlg.querySelector('[data-enemy-filter="boss"]').click();
@@ -3283,6 +3299,12 @@ async function slotPanelsCheck(step = "all") {
         );
         const want = `${armor === "best" ? "Best possible" : "Inventory"}`;
         document.querySelector("dialog[open] [data-opt-start]").click();
+        // the results of the last search stay until the new one runs (they may name the same sources)
+        await waitFor(
+          () => !document.querySelector("dialog[open] [data-opt-run-sources]"),
+          "the search starts",
+          20000,
+        ).catch(() => {});
         const line = await waitFor(
           () => {
             const el = document.querySelector(
@@ -3327,6 +3349,253 @@ async function slotPanelsCheck(step = "all") {
         JSON.stringify(enemyState().enemy),
       );
       await compare("training dummy");
+      check(
+        name("no error was logged"),
+        errors.length === 0,
+        errors.join(" | "),
+      );
+    } finally {
+      console.error = logError;
+    }
+  };
+
+  // ---- wildcards of the optimizer: a search (10 s), the places "any" of result #1, "Take over" writes
+  // them into the build (the item of the build stays, a placeholder for an empty place), the panels
+  // show them as a fresh page does, "Save as build" keeps them, a new item ends a mark, a new search
+  const visitWildcards = async (label) => {
+    const name = (x) => `${label}: wildcards: ${x}`;
+    const stored = () => JSON.parse(localStorage.getItem(KEY) ?? "{}").build;
+    // a light build (a new empty build with a main weapon): the search of 10 s and its wildcard check end in time
+    if (localStorage.getItem(KEY)) {
+      const dlg0 = await openBuilds();
+      buttonByText(dlg0, /New empty build/).click();
+      await closedDialog();
+      await waitFor(storedEmpty, "stored build is empty", 5000);
+    }
+    await weaponTab(0);
+    await pickIn(
+      section(document, WEAPONS),
+      /^(Choose a weapon|Change weapon)$/,
+      5,
+    );
+    await sleep(1500);
+    const errors = [];
+    const logError = console.error;
+    console.error = (...a) => {
+      errors.push(a.map(String).join(" "));
+      logError(...a);
+    };
+    /** The item of a place in a stored build, as lib/wildcards.ts placeItem (food: the list). */
+    const placeItem = (b, key) => {
+      const [kind, slot] = key.split(":");
+      if (kind === "mod")
+        return b.mods.find((m) => m.slot === slot)?.code ?? "";
+      if (kind === "secMod") return b.loadout.secondary.mods[0]?.code ?? "";
+      if (kind === "armor")
+        return b.armor.slots.find((x) => x.slot === slot)?.id ?? "";
+      if (kind === "hide")
+        return b.armor.slots.find((x) => x.slot === slot)?.hide ?? "";
+      if (kind === "cradle") return b.cradle.slots[Number(slot)] ?? "";
+      if (kind === "food") return b.food.items.join(",");
+      return null;
+    };
+    const holding = (b) =>
+      Object.entries(b.wildcards ?? {}).filter(
+        ([k, m]) => placeItem(b, k) === m.item || k.startsWith("calib:"),
+      );
+    const runSearch = async (secs) => {
+      document.querySelector("[data-opt-open]").click();
+      await waitFor(
+        () =>
+          document.querySelector('dialog[open] [data-opt-mode="sustained"]'),
+        "the optimizer",
+      );
+      document
+        .querySelector('dialog[open] [data-opt-mode="sustained"]')
+        .click();
+      const budget = document.querySelector("dialog[open] [data-opt-budget]");
+      budget.value = String(secs);
+      budget.dispatchEvent(new Event("change", { bubbles: true }));
+      await sleep(200);
+      const before = document.querySelector("dialog[open] [data-opt-results]");
+      document.querySelector("dialog[open] [data-opt-start]").click();
+      await waitFor(
+        () =>
+          document.querySelector("dialog[open] [data-opt-progress]") || !before,
+        "the search starts",
+        20000,
+      ).catch(() => {});
+      await waitFor(
+        () =>
+          !document.querySelector("dialog[open] [data-opt-progress]") &&
+          document.querySelector(
+            "dialog[open] [data-opt-results] [data-opt-result]",
+          ),
+        "the results of the optimizer",
+        120000,
+      );
+      return document.querySelector('dialog[open] [data-opt-result="1"]');
+    };
+    try {
+      // 20 s: the search ends with results on a loaded machine too (the wildcard check gets 10 s)
+      const r1 = await runSearch(20);
+      const rows = [...r1.querySelectorAll("[data-opt-wild]")];
+      const keys = rows.map((x) => x.dataset.optWild).sort();
+      check(
+        name("result #1 has wildcards with badges and a count"),
+        rows.length > 0 &&
+          rows.every((x) => x.querySelector("[data-wildcard]")) &&
+          new RegExp(`${rows.length} × any`).test(norm(r1.textContent)),
+        keys.join(", "),
+      );
+      check(
+        name("every wildcard names the item that stays or a placeholder"),
+        rows.every((x) =>
+          /stays: |placeholder: put any item there/.test(norm(x.textContent)),
+        ),
+        rows
+          .map((x) => norm(x.textContent))
+          .join(" | ")
+          .slice(0, 300),
+      );
+      check(
+        name("the wildcard check ran with the full simulation"),
+        /Wildcard check: [\d,]+ builds with the full simulation/.test(
+          norm(
+            document.querySelector("dialog[open] [data-opt-stats]")
+              ?.textContent ?? "",
+          ),
+        ),
+        norm(
+          document.querySelector("dialog[open] [data-opt-stats]")
+            ?.textContent ?? "",
+        ),
+      );
+      // the build on screen before: a wildcard keeps its item
+      const old = stored();
+      // the result's mods come along (the search starts from a build without mods)
+      const modChanges = [...r1.querySelectorAll("[data-opt-change-kind=mod]")]
+        .length;
+      // save as build: the marks go along
+      document.querySelector('dialog[open] [data-opt-save="1"]').click();
+      await sleep(800);
+      const saved = JSON.parse(localStorage.getItem("oh-builds-v1") ?? "[]").at(
+        -1,
+      )?.build;
+      check(
+        name("'Save as build' keeps the marks"),
+        !!saved &&
+          JSON.stringify(Object.keys(saved.wildcards ?? {}).sort()) ===
+            JSON.stringify(keys),
+        JSON.stringify(saved?.wildcards ?? null),
+      );
+      document.querySelector('dialog[open] [data-opt-apply="1"]').click();
+      await waitFor(
+        () => !document.querySelector("dialog[open]"),
+        "closes",
+        5000,
+      );
+      await sleep(1500);
+      const b = stored();
+      check(
+        name("'Take over' takes the result's changes"),
+        b.mods.filter((m) => m.code).length === modChanges && modChanges > 0,
+        `${b.mods.map((m) => m.code)} ${modChanges}`,
+      );
+      check(
+        name("'Take over' writes the wildcards into the build"),
+        JSON.stringify(Object.keys(b.wildcards ?? {}).sort()) ===
+          JSON.stringify(keys),
+        JSON.stringify(b.wildcards),
+      );
+      const kept = Object.entries(b.wildcards).filter(
+        ([k]) => !k.startsWith("cradle:") && !k.startsWith("food:"),
+      );
+      check(
+        name(
+          "a wildcard keeps the item of the build or is an empty placeholder",
+        ),
+        kept.every(
+          ([k, m]) => m.item === "" || m.item === placeItem(old, k) || m.set,
+        ) && holding(b).length === Object.keys(b.wildcards).length,
+        JSON.stringify(kept),
+      );
+      // the panels: the tiles of the mods and armor, the counts of the cradle and the food
+      const modTiles = [...document.querySelectorAll("[data-mod-wild]")].map(
+        (x) => `mod:${x.dataset.modWild}`,
+      );
+      const armorTiles = [
+        ...document.querySelectorAll("[data-armor-wild]"),
+      ].map((x) => `armor:${x.dataset.armorWild.split(":")[0]}`);
+      const cradleN = Number(
+        document.querySelector("[data-cradle-wild]")?.dataset.cradleWild ?? 0,
+      );
+      const foodN = Number(
+        document.querySelector("[data-food-wild]")?.dataset.foodWild ?? 0,
+      );
+      const want = (p) => keys.filter((k) => k.startsWith(p + ":"));
+      check(
+        name("the mod and armor tiles, the cradle and the food show the marks"),
+        JSON.stringify(modTiles.sort()) === JSON.stringify(want("mod")) &&
+          JSON.stringify(armorTiles.sort()) === JSON.stringify(want("armor")) &&
+          cradleN === want("cradle").length &&
+          foodN === want("food").length,
+        `${modTiles} ${armorTiles} ${cradleN} ${foodN}`,
+      );
+      // an empty marked mod or armor slot shows "Any" instead of "Empty"
+      for (const [k, m] of Object.entries(b.wildcards)) {
+        const [kind, slot] = k.split(":");
+        if ((kind !== "mod" && kind !== "armor") || m.item) continue;
+        const tile = document.querySelector(
+          kind === "mod"
+            ? `[data-mod-wild="${slot}"]`
+            : `[data-armor-wild^="${slot}:"]`,
+        );
+        check(
+          name(`the empty ${k} shows "Any"`),
+          /Any/.test(tile?.textContent ?? "") &&
+            !/Empty/.test(tile?.textContent ?? ""),
+          tile?.textContent,
+        );
+      }
+      let d = await samePage();
+      check(name("the page with the marks matches a fresh page"), !d, d);
+      // a new item ends a mark: an override into the cradle (the first free slot)
+      const cradleMarks = want("cradle");
+      if (cradleMarks.length) {
+        const free = b.cradle.slots.findIndex((x) => !x);
+        const btn = cradleStages(document)
+          .flat()
+          .find((x) => x.getAttribute("aria-pressed") !== "true");
+        await clickOverride(btn.dataset.cradleOverride);
+        await sleep(1200);
+        const b2 = stored();
+        const n2 = Number(
+          document.querySelector("[data-cradle-wild]")?.dataset.cradleWild ?? 0,
+        );
+        const wasMarked = cradleMarks.includes(`cradle:${free}`);
+        check(
+          name("an override in a marked slot ends its mark"),
+          n2 === holding(b2).filter(([k]) => k.startsWith("cradle:")).length &&
+            n2 === cradleMarks.length - (wasMarked ? 1 : 0),
+          `${n2} of ${cradleMarks.length}, slot ${free} marked: ${wasMarked}`,
+        );
+        d = await samePage();
+        check(name("after the override: matches a fresh page"), !d, d);
+      }
+      // a new search: a marked place counts as empty; the results show wildcards again
+      const r2 = await runSearch(10);
+      check(
+        name("a new search with marks in the build"),
+        !!r2 && /DPS/.test(r2.textContent),
+        norm(r2?.textContent ?? "").slice(0, 160),
+      );
+      document.querySelector("dialog[open] button[aria-label=Close]")?.click();
+      await waitFor(
+        () => !document.querySelector("dialog[open]"),
+        "closes",
+        5000,
+      ).catch(() => {});
       check(
         name("no error was logged"),
         errors.length === 0,
@@ -4303,6 +4572,8 @@ async function slotPanelsCheck(step = "all") {
     if (step === "all" || step === "features") await visitFeatures("features");
     if (step === "all" || step === "replay") await visitReplay("replay");
     if (step === "all" || step === "enemy") await visitEnemy("enemy");
+    if (step === "all" || step === "wildcards")
+      await visitWildcards("wildcards");
     if (step === "all" || step === "quickadd") await visitQuickAdd("quickadd");
     if (step === "all" || step === "newbuild") await visitNewBuild("new build");
     if (step === "segmented") await checkSegmented("segmented");

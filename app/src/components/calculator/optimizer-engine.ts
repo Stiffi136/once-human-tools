@@ -748,6 +748,18 @@ export class OptEngine implements OptScorer {
           keys: list.map((x) => keyOf(x.id)),
           currentKey: keyOf(cur.id),
           ...(pinned ? { pinned } : {}),
+          // the option that is the build's part itself (the wildcard check: no other choice)
+          ...(() => {
+            const at = list.findIndex(
+              (x) =>
+                !!cur.id &&
+                x.id === cur.id &&
+                x.tier === cur.tier &&
+                x.star === cur.star &&
+                x.hide === cur.hide,
+            );
+            return at >= 0 ? { currentOption: at } : {};
+          })(),
         },
         list,
         pinned

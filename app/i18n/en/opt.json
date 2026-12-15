@@ -164,10 +164,11 @@
       "setHint": "Only the set counts here: any part of the set “{{set}}” gives the same damage. Keep yours or put another part of the set there."
     },
     "wildCount": "{{n}} × any",
+    "wildCut": "It was cut at its time limit (half the search's): {{n}} results show no wildcards.",
     "wildKeep": "stays: it makes no difference",
     "wildKeepSet": "stays: any part of the set “{{set}}”",
     "wildPlaceholder": "placeholder: put any item there",
-    "wildProgress": "(result {{i}} of {{n}})",
+    "wildProgress2": "({{i}} of {{n}} results checked)",
     "wildStats": "Wildcard check: {{n}} builds with the full simulation.",
     "wildTitle": "Any item: no damage difference",
     "withAssumptions": "assumptions count"

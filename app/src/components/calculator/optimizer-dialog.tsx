@@ -193,6 +193,8 @@ interface RunInfo {
   autoMaxStamina: number;
   /** Builds that the wildcard check rated (full simulation). */
   wildRated: number;
+  /** Results whose wildcard check was cut (time limit or stop): they show none. */
+  wildCut: number;
 }
 
 export interface OptimizerDialogProps {
@@ -421,22 +423,25 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
             evaluated: x.evaluated + rank.samples * 2,
           }),
       });
-      // the wildcards: the places of each result where the choice makes no difference
+      // the wildcards: the places of each result where the choice makes no difference, the best result
+      // first (each check rates its lists at once: the workers share them); a time limit of its own,
+      // half the search's (at least 5 s): a result whose check is cut shows none
+      const wildDeadline = performance.now() + Math.max(5000, s.budget * 500);
       const wilds: WildcardResult[] = [];
       for (const [k, x] of r.ranked.entries()) {
         progress.value = {
           phase: "wildcards",
-          evaluated:
-            (progress.value?.evaluated ?? 0) + (wilds.at(-1)?.rated ?? 0),
-          restart: k + 1,
+          evaluated: progress.value?.evaluated ?? 0,
+          restart: k,
           restarts: r.ranked.length,
-          best: x.final,
+          best: r.ranked[0]?.final ?? 0,
           elapsedMs: performance.now() - started.value,
         };
         wilds.push(
           await findWildcards(space, p, x.genome, x.final, {
             setMin: s.setMin,
             stop: () => stop.value,
+            deadline: wildDeadline,
           }),
         );
       }
@@ -728,6 +733,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         autoDistance: runAuto,
         autoMaxStamina: runMaxStamina,
         wildRated: wilds.reduce((n, w) => n + w.rated, 0),
+        wildCut: wilds.filter((w) => w.cut).length,
       };
       status.value = "done";
     } catch (e) {
@@ -862,6 +868,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
       : "";
   const runSecs = inf ? fn(inf.ms / 1000, { maximumFractionDigits: 1 }) : "";
   const wildRatedText = fn(inf?.wildRated ?? 0);
+  const wildCutN = inf?.wildCut ?? 0;
   const workersUsed = inf?.workers ?? 0;
   const coarseName = inf ? levelLabel[inf.rank.chosen] : "";
   const coarseCount =
@@ -1706,7 +1713,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                           (pg.phase === "search" && pg.restarts
                             ? ` ${t("opt.restart@@(start {{i}} of {{n}})", { i: restartI, n: restartN })}`
                             : pg.phase === "wildcards" && pg.restarts
-                              ? ` ${t("opt.wildProgress@@(result {{i}} of {{n}})", { i: restartI, n: restartN })}`
+                              ? ` ${t("opt.wildProgress2@@({{i}} of {{n}} results checked)", { i: restartI, n: restartN })}`
                               : "")
                         : ""}
                   </span>
@@ -1823,6 +1830,8 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   {inf.result.ended === "stop" &&
                     ` ${t("opt.endedStop@@Stopped: the best builds so far.")}`}
                   {` ${t("opt.wildStats@@Wildcard check: {{n}} builds with the full simulation.", { n: wildRatedText })}`}
+                  {inf.wildCut > 0 &&
+                    ` ${t("opt.wildCut@@It was cut at its time limit (half the search's): {{n}} results show no wildcards.", { n: wildCutN })}`}
                 </p>
                 {rankN > 0 ? (
                   <p data-opt-rank>

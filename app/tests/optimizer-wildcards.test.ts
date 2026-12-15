@@ -135,7 +135,37 @@ describe("wildcards on a made-up space", () => {
     expect(setPieces(SPACE, r.genome, 1)).toBe(2);
   });
 
-  it("a pinned slot is never a wildcard; a stop gives none", async () => {
+  it("armor: no set wildcard without another part of the set (the current part is the result's own)", async () => {
+    // the helmet: one part of set 1 (option 0), which is the current part itself
+    const one: OptSpace = {
+      ...SPACE,
+      genes: SPACE.genes.map((x, i) =>
+        i === 4 ? { ...x, size: 2, sets: [1, 0], currentOption: 0 } : x,
+      ),
+    };
+    const g: Genome = [1, 2, 1, 0, -1, 0];
+    const r = await findWildcards(one, scorer(), g, made(g));
+    expect(r.wildcards.some((w) => w.gene === 4)).toBe(false);
+    // without `currentOption` the current part is another item of the set
+    const other: OptSpace = {
+      ...one,
+      genes: one.genes.map((x, i) =>
+        i === 4 ? { ...x, currentOption: undefined } : x,
+      ),
+    };
+    const r2 = await findWildcards(
+      other,
+      scorer(),
+      [1, 2, 1, 0, 0, 0],
+      made([1, 2, 1, 0, 0, 0]),
+    );
+    expect(r2.wildcards.find((w) => w.gene === 4)).toMatchObject({
+      kind: "set",
+      value: -1,
+    });
+  });
+
+  it("a pinned slot is never a wildcard; a stop or the time limit gives none", async () => {
     const pinned: OptSpace = {
       ...SPACE,
       genes: SPACE.genes.map((g, i) => (i === 1 ? { ...g, pinned: true } : g)),
@@ -147,6 +177,13 @@ describe("wildcards on a made-up space", () => {
     });
     expect(stopped.wildcards).toEqual([]);
     expect(stopped.genome).toEqual(best);
+    expect(stopped.cut).toBe(true);
+    let t = 0;
+    const late = await findWildcards(SPACE, scorer(), best, made(best), {
+      deadline: 1,
+      now: () => t++,
+    });
+    expect(late).toMatchObject({ wildcards: [], cut: true });
   });
 
   it("a current item that makes a difference is no wildcard; without it the place is a placeholder", async () => {

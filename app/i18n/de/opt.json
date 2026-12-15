@@ -164,10 +164,11 @@
       "setHint": "Hier zählt nur das Set: Jedes Teil des Sets „{{set}}“ gibt denselben Schaden. Behalte deins oder setze ein anderes Teil des Sets ein."
     },
     "wildCount": "{{n}} × beliebig",
+    "wildCut": "Sie wurde an ihrem Zeitlimit (die Hälfte der Suche) abgebrochen: {{n}} Ergebnisse zeigen keine Wildcards.",
     "wildKeep": "bleibt: macht keinen Unterschied",
     "wildKeepSet": "bleibt: beliebiges Teil des Sets „{{set}}“",
     "wildPlaceholder": "Platzhalter: setze ein beliebiges Item ein",
-    "wildProgress": "(Ergebnis {{i}} von {{n}})",
+    "wildProgress2": "({{i}} von {{n}} Ergebnissen geprüft)",
     "wildStats": "Wildcard-Prüfung: {{n}} Builds mit der vollen Simulation.",
     "wildTitle": "Beliebiges Item: kein Schadensunterschied",
     "withAssumptions": "Annahmen zählen"
