@@ -27,7 +27,9 @@ import { Hint } from "../common/hint";
 import { Section } from "../common/section";
 import { Button, Switch } from "../ui";
 import { fieldClass } from "./effect-controls";
+import type { GameScenarioOption } from "./deviation-view";
 import type { SimView } from "./sim-calc";
+import { DEFAULT_GAME_SCENARIO } from "../../lib/deviations";
 
 /** Id of the section (the optimizer dialog links to it). */
 export const SCENARIO_SECTION_ID = "calc-scenario";
@@ -41,6 +43,8 @@ export interface ScenarioPanelProps {
   autoDistance: Signal<number>;
   /** The automatic max stamina of the build (an empty max stamina field), see buildMaxStamina. */
   autoMaxStamina: Signal<number>;
+  /** The game scenarios of the data (empty: not loaded, the select is hidden). */
+  games?: Signal<GameScenarioOption[]>;
 }
 
 export interface ScenarioEditorProps {
@@ -54,6 +58,64 @@ export interface ScenarioEditorProps {
   idPrefix: string;
   /** Columns of the grid (the dialog has room for three). */
   columns?: 2 | 3;
+  /** The game scenarios of the data (empty: not loaded, the select is hidden). */
+  games?: Signal<GameScenarioOption[]>;
+}
+
+/**
+ * The game scenario (an inline component: no frozen props): a select of the scenarios of the data.
+ * The default (empty value) is Manibus; it decides how a combat deviation fights.
+ */
+function ScenarioGame(p: {
+  id: string;
+  label: string;
+  hint: string;
+  scenario: ScenarioState;
+  games: GameScenarioOption[];
+  decides: string;
+}) {
+  const typed = p.scenario.game.trim();
+  const current = typed || String(DEFAULT_GAME_SCENARIO);
+  const known = p.games.some((g) => String(g.id) === current);
+  const hintText = String(p.hint);
+  return (
+    <div class="flex min-w-0 flex-col gap-1" data-scenario-game>
+      <div class="flex h-4 items-center gap-1.5">
+        <label for={p.id} class="text-muted-foreground truncate text-xs">
+          {p.label}
+        </label>
+        <Hint key={p.id} text={hintText} />
+      </div>
+      <select
+        id={p.id}
+        data-scenario="game"
+        class={cn(fieldClass, "h-8 w-full", typed && "border-sky-400/60")}
+        value={current}
+        onChange$={(_, el) =>
+          (p.scenario.game =
+            el.value === String(DEFAULT_GAME_SCENARIO) ? "" : el.value)
+        }
+      >
+        {!known && (
+          <option value={current} selected>
+            {current}
+          </option>
+        )}
+        {p.games.map((g) => (
+          <option
+            key={g.id}
+            value={String(g.id)}
+            selected={String(g.id) === current}
+          >
+            {g.name}
+          </option>
+        ))}
+      </select>
+      <p class="text-muted-foreground text-[11px] leading-snug text-pretty">
+        {p.decides}
+      </p>
+    </div>
+  );
 }
 
 /** Set every value of a scenario to the default. */
@@ -255,6 +317,11 @@ export const ScenarioEditor = component$<ScenarioEditorProps>((props) => {
     maximumFractionDigits: 1,
   });
   const maxText = fn(st.maxStamina, { maximumFractionDigits: 1 });
+  const games = props.games?.value ?? [];
+  const gameNow =
+    games.find(
+      (g) => String(g.id) === (sc.game.trim() || String(DEFAULT_GAME_SCENARIO)),
+    ) ?? null;
   return (
     <div
       class={cn(
@@ -262,6 +329,26 @@ export const ScenarioEditor = component$<ScenarioEditorProps>((props) => {
         props.columns === 3 ? "grid-cols-3" : "grid-cols-2",
       )}
     >
+      {games.length > 0 && (
+        <ScenarioGame
+          id={`${pre}-game`}
+          label={t("calc.scenario.game@@Game scenario")}
+          hint={t(
+            "calc.scenario.gameHint@@The scenario of the game you play. It decides how your combat deviation fights: in Manibus and every other scenario since the update of December 2025 you cast its battle skill and ultimate; only in “Deviation: Survive, Capture, Preserve” it follows you and attacks on its own (automatic attack with its debuff, own damage). The list comes from the season templates of the game data.",
+          )}
+          scenario={sc}
+          games={games.map((g) => ({ ...g }))}
+          decides={
+            gameNow && !gameNow.skills
+              ? t(
+                  "calc.scenario.gameSummon@@Combat deviation: automatic attack, own damage; no battle skill and ultimate",
+                )
+              : t(
+                  "calc.scenario.gameSkills@@Combat deviation: battle skill and ultimate; no automatic attack, no own damage",
+                )
+          }
+        />
+      )}
       <ScenarioField
         id={`${pre}-hp`}
         label={t("calc.scenario.playerHp@@Your HP")}
@@ -481,6 +568,7 @@ export const ScenarioPanel = component$<ScenarioPanelProps>((props) => {
           scenario={sc}
           autoDistance={props.autoDistance}
           autoMaxStamina={props.autoMaxStamina}
+          games={props.games}
           idPrefix="sc"
         />
         <p class="text-muted-foreground text-[11px] leading-snug text-pretty">

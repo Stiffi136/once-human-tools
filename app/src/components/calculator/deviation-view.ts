@@ -18,6 +18,8 @@ import {
   formulaValue,
   inheritFactor,
   cooldownFactor,
+  deviationModeOf,
+  gameScenarioOf,
   inModel,
   MAX_TRAITS,
   targetKeyOf,
@@ -30,6 +32,7 @@ import {
   type CombatDeviation,
   type DeviationData,
   type DeviationEffectInstance,
+  type DeviationMode,
   type DeviationOwnDamage,
   type DeviationRole,
   type TargetDelta,
@@ -58,9 +61,12 @@ export interface DeviationItem {
   name: string;
   icons: string[];
   roles: DeviationRole[];
-  /** The calculator reads an effect of it (skill effect or own damage). */
+  /** The calculator reads an effect of it (battle skill and ultimate; without them: skill effect or own damage). */
   kind: "auto" | "text";
-  /** Name of the automatic attack and its text at the highest rating (plain, for the search and the list). */
+  /**
+   * Names of the battle skill and the ultimate and their texts at the highest rating (plain, for the
+   * search and the list); a deviation without them: its automatic attack.
+   */
   skillName: string;
   text: string;
   search: string;
@@ -80,9 +86,20 @@ export interface DeviationTraitItem {
   kind: "auto" | "text";
 }
 
+/** A game scenario for the select of the combat scenario (plain data). */
+export interface GameScenarioOption {
+  /** Script mark (the value of ScenarioState.game). */
+  id: number;
+  name: string;
+  /** The player casts the deviation's skills (else it fights on its own). */
+  skills: boolean;
+}
+
 /** Everything the panel needs from the game data (not serializable). */
 export interface DeviationContext {
   data: DeviationData;
+  /** The game scenarios (by script mark), for the combat scenario. */
+  games: GameScenarioOption[];
   tr: Translate | null;
   items: DeviationItem[];
   byId: Map<string, DeviationItem>;
@@ -127,23 +144,32 @@ export function deviationContext(
   keywords: KeywordData | null = null,
 ): DeviationContext {
   const rich = richLookup(keywords, tr);
+  const plain = (raw: string) =>
+    richPlain(richView(rich, raw, [], tr).paragraphs).replace(/\s+/g, " ");
   const items: DeviationItem[] = data.list.map((d) => {
     const name = gameText(d.name, tr);
-    const skillName = gameText(d.normal.name, tr);
-    const text = richPlain(
-      richView(rich, skillText(d, 5, tr), [], tr).paragraphs,
-    ).replace(/\s+/g, " ");
-    const auto =
-      d.skill.some((s, i) => inModel(skillAttrEffect(s, 5, i))) ||
-      (d.inherit.length > 0 &&
-        d.attacks.some(
-          (a) => a.multiplier > 0 && OWN_ATTACK_TYPES.includes(a.attackType),
-        ));
+    // the list shows what the player uses in the current game: battle skill and ultimate
+    const skills = d.skills.length > 0;
+    const skillName = skills
+      ? d.skills.map((x) => gameText(x.name, tr)).join(" · ")
+      : gameText(d.normal.name, tr);
+    const text = skills
+      ? d.skills
+          .map((x) => plain(filledText(x.text, x.values, 5, tr)))
+          .join(" ")
+      : plain(skillText(d, 5, tr));
+    const auto = skills
+      ? d.skillRoles.some((r) => r !== "support")
+      : d.skill.some((s, i) => inModel(skillAttrEffect(s, 5, i))) ||
+        (d.inherit.length > 0 &&
+          d.attacks.some(
+            (a) => a.multiplier > 0 && OWN_ATTACK_TYPES.includes(a.attackType),
+          ));
     return {
       id: d.id,
       name,
       icons: d.icons,
-      roles: d.roles,
+      roles: skills ? d.skillRoles : d.roles,
       kind: auto ? "auto" : "text",
       skillName,
       text,
@@ -170,6 +196,11 @@ export function deviationContext(
   });
   return {
     data,
+    games: (data.scenarios ?? []).map((x) => ({
+      id: x.id,
+      name: gameText(x.name, tr),
+      skills: x.skills,
+    })),
     tr,
     items,
     byId: new Map(items.map((x) => [x.id, x])),
@@ -306,6 +337,14 @@ export interface DeviationView {
   roles: DeviationRole[];
   rating: number;
   level: number;
+  /**
+   * How it fights in the build's game scenario: "skills" (battle skill and ultimate; no automatic
+   * attack, own hits or command skill) or "summon" (at the player's side on its own; no skills).
+   */
+  mode: DeviationMode;
+  /** Name of the game scenario ("" without scenario data) and whether it is RaidZone with other skills. */
+  gameName: string;
+  raidZoneOther: boolean;
   /** The automatic attack: name, text with the numbers of the rating. */
   skillName: string;
   skillRich: RichView;
@@ -376,20 +415,30 @@ export function deviationView(
   const rating = Math.min(5, Math.max(1, Math.round(state.rating) || 5));
   const rest = { ...state.effects };
   delete rest[OWN_KEY];
-  const ownFull = deviationBonuses(ctx.data, { ...state, effects: rest }).own;
+  const ownFull = deviationBonuses(
+    ctx.data,
+    { ...state, effects: rest },
+    scenario,
+  ).own;
+  const mode = deviationModeOf(ctx.data, d, scenario?.game);
+  const game = gameScenarioOf(ctx.data, scenario?.game);
+  const skills = mode === "skills" ? d.skills : [];
   return {
     id: d.id,
     name: gameText(d.name, ctx.tr),
     icons: d.icons,
-    roles: d.roles,
+    roles: mode === "skills" ? d.skillRoles : d.roles,
     rating,
     level: state.level,
+    mode,
+    gameName: game ? gameText(game.name, ctx.tr) : "",
+    raidZoneOther: mode === "skills" && !!game?.raidZone && d.raidZoneSkills,
     skillName: gameText(d.normal.name, ctx.tr),
     skillRich: richView(ctx.rich, skillText(d, rating, ctx.tr), [], ctx.tr),
     controlName: gameText(d.control.name, ctx.tr),
     controlRich: richView(ctx.rich, d.control.text, [], ctx.tr),
     activity: Math.min(5, Math.max(1, Math.round(state.activity ?? 5) || 5)),
-    playerSkills: d.skills.map((x): DeviationSkillView => {
+    playerSkills: skills.map((x): DeviationSkillView => {
       const set = state.skills?.[x.kind];
       const effects = (x.effects[rating - 1] ?? []).map(
         (effect, i): DeviationEffectView => {
@@ -458,7 +507,7 @@ export function deviationView(
     own: calc.own,
     ownFull,
     inherit: inheritFactor(d, state.level),
-    attacksUnread: d.attacks.length > 0 && !ownFull,
+    attacksUnread: mode === "summon" && d.attacks.length > 0 && !ownFull,
     source: SKILL_SOURCE,
   };
 }

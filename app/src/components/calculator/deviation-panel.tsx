@@ -347,6 +347,10 @@ export const DeviationPanel = component$<DeviationPanelProps>(
       ? { paragraphs: v.controlRich.paragraphs, tips: v.controlRich.tips }
       : null;
     const devKey = v ? `${v.id}:${ratingShown}` : "";
+    // how the deviation fights in the build's game scenario (see lib/deviations.ts deviationModeOf)
+    const summon = v?.mode === "summon";
+    const gameName = v ? `${v.gameName}` : "";
+    const raidZoneOther = !!v?.raidZoneOther;
     const controlName = v?.controlName ?? "";
     const activityShown = v ? Number(v.activity) : 5;
     const hasEnergy = !!v?.playerSkills.some((x) => x.energy && x.use);
@@ -367,7 +371,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
         step="3c"
         title={t("deviation.heading@@Combat deviation")}
         hint={t(
-          "deviation.hint@@The deviation that fights at your side (one at a time, as in the game). Its automatic attack puts a debuff on the target (the value grows with the Skill Rating), traits can buff you, and some deviations deal damage of their own (from your Psi Intensity). Debuffs and traits count with your uptime; the hit rhythm of its own attack is an assumption you can set.",
+          "deviation.hint2@@Your combat deviation (one at a time, as in the game). How it fights depends on the game scenario of the combat scenario. In Manibus and every other scenario since the update of December 2025 you cast its battle skill and ultimate; it does not fight on its own. Only in “Deviation: Survive, Capture, Preserve” it follows you: its automatic attack puts a debuff on the target and some deviations deal damage of their own. Traits count in both.",
         )}
         contentClass="flex flex-col gap-3"
       >
@@ -477,15 +481,17 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                     build.deviation.rating = x;
                   })}
                 />
-                <Segmented
-                  key={`deviation-activity-${v.id}`}
-                  label={t("deviation.activity@@Activity Rating")}
-                  values={DEVIATION_ACTIVITY}
-                  value={activityShown}
-                  onChange$={$((x: number) => {
-                    build.deviation.activity = x;
-                  })}
-                />
+                {!summon && (
+                  <Segmented
+                    key={`deviation-activity-${v.id}`}
+                    label={t("deviation.activity@@Activity Rating")}
+                    values={DEVIATION_ACTIVITY}
+                    value={activityShown}
+                    onChange$={$((x: number) => {
+                      build.deviation.activity = x;
+                    })}
+                  />
+                )}
                 <div class="flex items-center gap-1">
                   <Button
                     size="sm"
@@ -511,147 +517,171 @@ export const DeviationPanel = component$<DeviationPanelProps>(
               </div>
             </div>
 
-            {/* automatic attack: text with the numbers of the rating, effects */}
-            <div class="bg-background/60 flex flex-col gap-1.5 rounded-md border px-3 py-2.5">
-              <div class="flex items-center gap-2">
-                <SectionHeading>{v.skillName}</SectionHeading>
-                <span class="ml-auto">
-                  <KindBadge
-                    key={devKey}
-                    kind={v.effects.some((e) => e.inModel) ? "auto" : "text"}
-                  />
-                </span>
-              </div>
-              {skillRich && (
-                <GameText
-                  key={devKey}
-                  view={skillRich}
-                  class="text-muted-foreground text-sm"
-                />
-              )}
-              {effectList(devKey, v.effects)}
-              {v.textOnly && (
-                <p class="text-muted-foreground/80 text-xs">
-                  {t(
-                    "deviation.textOnly@@Some rated values of the text have no effect the calculator can read (for example heals or its own damage values): add a bonus yourself if it matters.",
+            {/* the game scenario: which parts of the deviation fight */}
+            <p
+              class="text-muted-foreground text-xs text-pretty"
+              data-deviation-mode={summon ? "summon" : "skills"}
+            >
+              {summon
+                ? t(
+                    "deviation.modeSummon@@Game scenario {{gameName}}: the deviation follows you and attacks on its own (automatic attack, own damage, command skill). There are no battle skill and ultimate here.",
+                    { gameName: gameName },
+                  )
+                : t(
+                    "deviation.modeSkills@@Game scenario {{gameName}}: you cast the battle skill and the ultimate. The deviation does not fight on its own: its automatic attack, its own damage and the command skill exist only in “Deviation: Survive, Capture, Preserve”. Change the game scenario in the combat scenario.",
+                    { gameName: gameName },
                   )}
-                </p>
-              )}
-              <div class="mt-0.5 flex flex-col gap-1.5">{custom(v.source)}</div>
-            </div>
+            </p>
 
-            {/* own hits */}
-            <div class="bg-background/60 flex flex-col gap-2 rounded-md border px-3 py-2.5">
-              <SectionHeading>
-                {t("deviation.ownHits2@@Own damage")}
-              </SectionHeading>
-              {own ? (
-                <>
-                  <p class="text-muted-foreground text-xs" data-deviation-own>
+            {/* automatic attack: text with the numbers of the rating, effects */}
+            {summon && (
+              <div class="bg-background/60 flex flex-col gap-1.5 rounded-md border px-3 py-2.5">
+                <div class="flex items-center gap-2">
+                  <SectionHeading>{v.skillName}</SectionHeading>
+                  <span class="ml-auto">
+                    <KindBadge
+                      key={devKey}
+                      kind={v.effects.some((e) => e.inModel) ? "auto" : "text"}
+                    />
+                  </span>
+                </div>
+                {skillRich && (
+                  <GameText
+                    key={devKey}
+                    view={skillRich}
+                    class="text-muted-foreground text-sm"
+                  />
+                )}
+                {effectList(devKey, v.effects)}
+                {v.textOnly && (
+                  <p class="text-muted-foreground/80 text-xs">
                     {t(
-                      "deviation.ownText@@Each hit: Psi Intensity {{psiText}} × {{factorText}} = attack {{attackText}}, as {{typeText}} with your bonuses. Level factor {{inheritText}} × the attack factor of the tree.",
-                      {
-                        psiText: psiText,
-                        factorText: factorText,
-                        attackText: attackText,
-                        typeText: typeText,
-                        inheritText: inheritText,
-                      },
+                      "deviation.textOnly@@Some rated values of the text have no effect the calculator can read (for example heals or its own damage values): add a bonus yourself if it matters.",
                     )}
                   </p>
-                  <ul class="flex flex-col">
-                    <EffectRow
-                      key={`${devKey}:own`}
-                      parts={[
-                        {
-                          label: t("deviation.ownRow@@Own hits"),
-                          value: typeText,
-                        },
-                      ]}
-                      conditions={[t("deviation.ownCond@@while it attacks")]}
-                      setting={{
-                        on: ownSet.on,
-                        stacks: ownSet.stacks,
-                        uptime: ownSet.uptime,
-                      }}
-                      maxStacks={0}
-                      conditional={true}
-                      mode={ownInfo?.mode ?? "assumed"}
-                      onChange$={$((next: EffectSetting) => {
-                        build.deviation.effects[OWN_KEY] = { ...next };
-                      })}
-                    />
-                  </ul>
-                  {assumedText && (
-                    <p class="text-muted-foreground/80 text-xs">
+                )}
+                <div class="mt-0.5 flex flex-col gap-1.5">
+                  {custom(v.source)}
+                </div>
+              </div>
+            )}
+
+            {/* own hits */}
+            {summon && (
+              <div class="bg-background/60 flex flex-col gap-2 rounded-md border px-3 py-2.5">
+                <SectionHeading>
+                  {t("deviation.ownHits2@@Own damage")}
+                </SectionHeading>
+                {own ? (
+                  <>
+                    <p class="text-muted-foreground text-xs" data-deviation-own>
                       {t(
-                        "deviation.ownAssumed@@Values set by the deviation's AI are assumed as 1 (buff stacks as 0): {{assumedText}}.",
-                        { assumedText: assumedText },
+                        "deviation.ownText@@Each hit: Psi Intensity {{psiText}} × {{factorText}} = attack {{attackText}}, as {{typeText}} with your bonuses. Level factor {{inheritText}} × the attack factor of the tree.",
+                        {
+                          psiText: psiText,
+                          factorText: factorText,
+                          attackText: attackText,
+                          typeText: typeText,
+                          inheritText: inheritText,
+                        },
                       )}
                     </p>
-                  )}
-                </>
-              ) : (
-                <p
-                  class="text-muted-foreground text-xs"
-                  data-deviation-own="none"
-                >
-                  {v.attacksUnread
-                    ? t(
-                        "deviation.ownUnread@@It deals damage of its own, but the calculator cannot read the value (a formula of the deviation battles): add it as an own bonus or ignore it.",
-                      )
-                    : t(
-                        "deviation.ownNone@@No own damage that the calculator counts.",
-                      )}
-                </p>
-              )}
-              <div class="flex flex-wrap items-end gap-x-4 gap-y-2">
-                <label class="flex flex-col gap-1 text-xs">
-                  <span class="text-muted-foreground">
-                    {t("deviation.level@@Level (attack table)")}
-                  </span>
-                  <select
-                    class={cn(fieldClass, "w-24")}
-                    data-deviation-level
-                    value={String(levelShown)}
-                    onChange$={(_, el) =>
-                      (build.deviation.level = Number(el.value))
-                    }
+                    <ul class="flex flex-col">
+                      <EffectRow
+                        key={`${devKey}:own`}
+                        parts={[
+                          {
+                            label: t("deviation.ownRow@@Own hits"),
+                            value: typeText,
+                          },
+                        ]}
+                        conditions={[t("deviation.ownCond@@while it attacks")]}
+                        setting={{
+                          on: ownSet.on,
+                          stacks: ownSet.stacks,
+                          uptime: ownSet.uptime,
+                        }}
+                        maxStacks={0}
+                        conditional={true}
+                        mode={ownInfo?.mode ?? "assumed"}
+                        onChange$={$((next: EffectSetting) => {
+                          build.deviation.effects[OWN_KEY] = { ...next };
+                        })}
+                      />
+                    </ul>
+                    {assumedText && (
+                      <p class="text-muted-foreground/80 text-xs">
+                        {t(
+                          "deviation.ownAssumed@@Values set by the deviation's AI are assumed as 1 (buff stacks as 0): {{assumedText}}.",
+                          { assumedText: assumedText },
+                        )}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p
+                    class="text-muted-foreground text-xs"
+                    data-deviation-own="none"
                   >
-                    {levels.map((l) => (
-                      <option
-                        key={l}
-                        value={String(l)}
-                        selected={l === levelShown}
-                      >
-                        {String(l)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label class="flex flex-col gap-1 text-xs">
-                  <span class="text-muted-foreground">
-                    {t("deviation.interval@@Seconds per hit (assumption)")}
-                  </span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="any"
-                    min="0.1"
-                    data-deviation-interval
-                    class={cn(fieldClass, "w-24 text-right tabular-nums")}
-                    placeholder={String(DEFAULT_HIT_INTERVAL)}
-                    value={state.interval}
-                    onInput$={(_, el) => (build.deviation.interval = el.value)}
-                  />
-                </label>
-                <p class="text-muted-foreground/80 min-w-48 flex-1 text-[11px] text-pretty">
-                  {t(
-                    "deviation.levelHint@@The attack of the deviation is a factor of your Psi Intensity; the factor grows with the level (1 … 60). The game data has no hit rhythm (the AI decides it): the default is one hit every 2 s.",
-                  )}
-                </p>
+                    {v.attacksUnread
+                      ? t(
+                          "deviation.ownUnread@@It deals damage of its own, but the calculator cannot read the value (a formula of the deviation battles): add it as an own bonus or ignore it.",
+                        )
+                      : t(
+                          "deviation.ownNone@@No own damage that the calculator counts.",
+                        )}
+                  </p>
+                )}
+                <div class="flex flex-wrap items-end gap-x-4 gap-y-2">
+                  <label class="flex flex-col gap-1 text-xs">
+                    <span class="text-muted-foreground">
+                      {t("deviation.level@@Level (attack table)")}
+                    </span>
+                    <select
+                      class={cn(fieldClass, "w-24")}
+                      data-deviation-level
+                      value={String(levelShown)}
+                      onChange$={(_, el) =>
+                        (build.deviation.level = Number(el.value))
+                      }
+                    >
+                      {levels.map((l) => (
+                        <option
+                          key={l}
+                          value={String(l)}
+                          selected={l === levelShown}
+                        >
+                          {String(l)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label class="flex flex-col gap-1 text-xs">
+                    <span class="text-muted-foreground">
+                      {t("deviation.interval@@Seconds per hit (assumption)")}
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      min="0.1"
+                      data-deviation-interval
+                      class={cn(fieldClass, "w-24 text-right tabular-nums")}
+                      placeholder={String(DEFAULT_HIT_INTERVAL)}
+                      value={state.interval}
+                      onInput$={(_, el) =>
+                        (build.deviation.interval = el.value)
+                      }
+                    />
+                  </label>
+                  <p class="text-muted-foreground/80 min-w-48 flex-1 text-[11px] text-pretty">
+                    {t(
+                      "deviation.levelHint@@The attack of the deviation is a factor of your Psi Intensity; the factor grows with the level (1 … 60). The game data has no hit rhythm (the AI decides it): the default is one hit every 2 s.",
+                    )}
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* traits */}
             <div class="flex flex-col gap-2">
@@ -737,6 +767,16 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                 <SectionHeading>
                   {t("deviation.skills@@Battle skill and ultimate")}
                 </SectionHeading>
+                {raidZoneOther && (
+                  <p
+                    class="text-muted-foreground/80 text-xs"
+                    data-deviation-raidzone
+                  >
+                    {t(
+                      "deviation.raidZoneOther@@In RaidZone this deviation has other skills (the game data has its own RaidZone versions). The calculator shows the skills of the other scenarios.",
+                    )}
+                  </p>
+                )}
                 {playerSkills.map((x) => {
                   const skillRich = {
                     paragraphs: x.rich.paragraphs,
@@ -1015,8 +1055,8 @@ export const DeviationPanel = component$<DeviationPanelProps>(
               </div>
             )}
 
-            {/* the command skill: text only */}
-            {controlRich && (
+            {/* the command skill: text only (only where the deviation fights on its own) */}
+            {summon && controlRich && (
               <details class="group">
                 <summary class="text-muted-foreground hover:text-foreground cursor-pointer text-xs font-medium select-none">
                   {t("deviation.control@@Command skill: {{name}}", {

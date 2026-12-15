@@ -881,6 +881,12 @@ const deviationSkill = (kind: "battle" | "ultimate") => ({
   source: (d: CombatDeviation) => ({ table: "deviation_combat_config_data", row: d.id }),
 });
 
+/** Name of a deviation's battle skill or ultimate (null: none). */
+const skillName = (d: CombatDeviation, kind: "battle" | "ultimate") => {
+  const s = d.skills.find((x) => x.kind === kind);
+  return s ? game(s.name) : null;
+};
+
 const deviationKind: KbKindDef<CombatDeviation> = {
   kind: "deviation",
   load: async (ctx) => (await loadDeviations(ctx.getTable, ctx.ev, await ctx.keys(BEHAVIOR_PREFIX))).list,
@@ -890,12 +896,19 @@ const deviationKind: KbKindDef<CombatDeviation> = {
   iconStyle: "plain",
   defaults: () => ({ tier: 1, star: 1, level: 5 }),
   ranges: () => ({ level: [1, 2, 3, 4, 5] }),
+  // the battle skill and the ultimate first: the player casts them in every scenario since December
+  // 2025; the automatic attack and the command skill exist only in "Deviation: Survive, Capture,
+  // Preserve" (research.md "Combat deviations", "Game scenarios")
   fields: {
+    battle: { format: "text", get: (d) => skillName(d, "battle") },
+    ultimate: { format: "text", get: (d) => skillName(d, "ultimate") },
     skill: { format: "text", get: (d) => game(d.normal.name) },
     control: { format: "text", get: (d) => game(d.control.name) },
     powerRegen: { format: "number", get: (d) => d.powerRegen || null },
   },
   texts: {
+    battle: deviationSkill("battle"),
+    ultimate: deviationSkill("ultimate"),
     skill: {
       variants: ["level"],
       get: (d, v) => ratedText(d.normal.text, d.normal.values, v.level),
@@ -905,11 +918,9 @@ const deviationKind: KbKindDef<CombatDeviation> = {
       get: (d) => ({ text: d.control.text, values: [] }),
       source: (d) => ({ table: "deviation_combat_config_data", row: d.id, column: "control_skill_desc" }),
     },
-    battle: deviationSkill("battle"),
-    ultimate: deviationSkill("ultimate"),
   },
-  main: ["skill", "control"],
-  list: ["skill"],
+  main: ["battle", "ultimate"],
+  list: ["battle", "ultimate"],
   sources: (d) => [
     { table: "deviation_combat_config_data", row: d.id },
     { table: "deviation_base_data", row: d.id },

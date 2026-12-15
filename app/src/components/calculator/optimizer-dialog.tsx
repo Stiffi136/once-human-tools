@@ -88,6 +88,7 @@ import {
   ScenarioEditor,
   SCENARIO_SECTION_ID,
 } from "./scenario-panel";
+import type { GameScenarioOption } from "./deviation-view";
 import {
   defaultScenarioState,
   isAutoDistance,
@@ -178,6 +179,8 @@ export interface OptimizerDialogProps {
   autoDistance: Signal<number>;
   /** The automatic max stamina of the build (an empty max stamina of the scenario). */
   autoMaxStamina: Signal<number>;
+  /** The game scenarios of the data (the select of the scenario; empty: not loaded). */
+  games?: Signal<GameScenarioOption[]>;
   inventory: { list: InventoryItem[] };
   modCtx: Signal<NoSerialize<ModContext>>;
   armorCtx: Signal<NoSerialize<ArmorContext>>;
@@ -923,6 +926,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
               scenario={scenario}
               autoDistance={props.autoDistance}
               autoMaxStamina={props.autoMaxStamina}
+              games={props.games}
               idPrefix="opt-sc"
               columns={3}
             />

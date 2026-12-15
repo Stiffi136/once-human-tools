@@ -189,7 +189,14 @@ export function kbLabels(): KbLabels {
     lifetime: t("kb.field.lifetime@@Life time"),
     maxCount: t("kb.field.maxCount@@Max. at once"),
     createdBy: t("kb.field.createdBy@@Created by"),
-    "deviation.skill": t("kb.field.deviationSkill@@Automatic attack"),
+    "deviation.skill": t(
+      "kb.field.deviationSkill2@@Automatic attack (Deviation: Survive, Capture, Preserve)",
+    ),
+    "deviation.control": t(
+      "kb.field.deviationControl@@Command skill (Deviation: Survive, Capture, Preserve)",
+    ),
+    "deviation.battle": t("kb.field.deviationBattle@@Battle skill"),
+    "deviation.ultimate": t("kb.field.deviationUltimate@@Ultimate"),
     "enemy.class": t("kb.field.enemyClass@@Class"),
     "enemy.species": t("kb.field.enemySpecies@@Species"),
     "enemy.hpNovice": t("kb.field.enemyHpNovice@@HP (novice)"),
@@ -247,7 +254,12 @@ export function kbLabels(): KbLabels {
     control: t("kb.text.control@@Control skill"),
     battle: t("kb.text.battle@@Battle skill"),
     ultimate: t("kb.text.ultimate@@Ultimate"),
-    "deviation.skill": t("kb.text.deviationSkill@@Automatic attack"),
+    "deviation.skill": t(
+      "kb.text.deviationSkill2@@Automatic attack (only in Deviation: Survive, Capture, Preserve)",
+    ),
+    "deviation.control": t(
+      "kb.text.deviationControl@@Command skill (only in Deviation: Survive, Capture, Preserve)",
+    ),
     codex: t("kb.text.codex@@Codex"),
   };
   const enums: Record<string, string> = {

@@ -914,11 +914,96 @@ one at a time, so a build has one slot (with a switch "Use deviation").
 ### Which deviations fight
 
 `deviation_combat_config_data` has 56 rows; `deviation_base_data.deviation_type` 3 ("Combat",
-`deviation_type_data`) marks all of them. The ids 991xxxxx and 999xxxxx are copies of the same
-deviations for other scenarios (the same texts, a few older values: 99900001 Butterfly's Emissary
-"15 + 5 × rating"); the calculator keeps one deviation per name (the 990xxxxx id first): **35
-combat deviations** in svn 2464723 (Shadow Hound is not one of them: the wolf of the game is
-Lonewolf's Whisper).
+`deviation_type_data`) marks all of them. The calculator keeps one deviation per name (the 990xxxxx
+id first): **35 combat deviations** in svn 2464723 (Shadow Hound is not one of them: the wolf of the
+game is Lonewolf's Whisper). The other ids are variants (`CombatDeviation.variants`):
+
+| Ids | What they are (svn 2464723) |
+|---|---|
+| 990xxxxx (and 920…, 930…, 992…) | the deviations of the calculator. Butterfly's Emissary 99000001 is a bound item (`item_data.is_bind` 1, `can_drop` 0) |
+| 99900001 | Butterfly's Emissary as found in the world: the first entry of every scenario's `season_script_data.containment_lst`, tradeable; the same battle skill and ultimate (`deviation_combat_skill_data`, `combat_skill_id` 99000001), older texts of the automatic attack ("15 + 5 × rating", `per_cost` 1) |
+| 991xxxxx (19 rows) | copies without a row in `deviation_combat_skill_data` (no battle skill and ultimate), mostly `power` 0; only Polar Jelly 99100003 and Festering Gel 99100008 are items, no scenario's `containment_lst` names any of them: leftovers of the system before December 2025 (in a scenario with skills they would still fight on their own: `is_deviation_combat_2_0` needs the skill row) |
+| 99910001 | Butterfly's Emissary of the wild deviations of "Deviation: Survive, Capture, Preserve" (`pal_server_data` drop) |
+
+All Butterfly variants use the same companion unit `base|6000000001` (`base_npc_data`: AI
+`bt_sco_butterfly`, combat unit 92000600501 "远归之蝶·单人", "Butterfly's Emissary · solo").
+
+### Game scenarios: two ways to fight
+
+The game has two combat systems for a combat deviation; the scenario decides which one holds.
+
+| | "skills" (since the update of 23 December 2025) | "summon" (the older system) |
+|---|---|---|
+| where | every scenario except "Deviation: Survive, Capture, Preserve" (Manibus, The Way of Winter, Endless Dream, Evolution's Call, Prismverse's Clash, RaidZone and its modes, Isles of Abyss, Manibus Complete Edition) | "Deviation: Survive, Capture, Preserve" (and every scenario before December 2025) |
+| the player | casts the battle skill (`a_skill_behavior_name`) and the ultimate (`b_skill_behavior_name`) | summons the deviation, picks a target with the command skill (`control_skill_*`, "Designated Target") |
+| the deviation | does not follow; an ultimate of some deviations summons it for its duration (Pyro Dino, Lonewolf's Whisper, Soul Summoner …: `b_replace_skill_type`, "Summon an autonomous …") | follows and attacks on its own (`normal_skill_*`, "Autonomous Attack"): its debuff on the target and its own hits |
+| UI of the game | `DeviationDataModel.get_fight_deviation_ability_list`: the a/b skills | the same function: `control_skill_*` and `normal_skill_*` |
+
+How the game decides (bytecode, svn 2464723):
+
+- `ui/uihelper/DeviationUIHelper.is_battle_2_version` (the UI): the code switch
+  `CodeSwitchMgr.enable_new_deviation_tips`, a RaidZone server (`script_mark` RUST), or
+  `DeviationHelper.is_deviation_cradle_2_0_open`: `client/season_template_data[template].deviation_cradle_key == 1`.
+- `dcs_extend/common/deviation_utility.is_deviation_combat_2_0` (the server): the server switch
+  `ENABLE_DEVIATION_COMBAT_SKILL_2_0`, the play module `combat_2_0` of the scenario
+  (`season_script_data.play_module_switch_no` → `player_module_script_switch_data`: true for every
+  switch but 8, the one of "Deviation: Survive, Capture, Preserve") and a row of
+  `deviation_combat_skill_data` for the item (so the 991xxxxx copies never have skills).
+- In the new system the wheel's "summon" is the ultimate (`get_deviation_2_0_op_skill_name`:
+  `DeviationActiveState2_0.SUMMON` → `b_skill_behavior_name`); RaidZone servers read the `*_pvp`
+  columns: 14 deviations have other skills there (Pyro Dino `me30_skill01` instead of
+  `me30_skill01_pve`, Polar Jelly, ZapCam, Mini Wonder …; Butterfly's Emissary the same).
+- The developers' blog of 19 December 2025: "These changes will apply to all scenarios except
+  'Deviation: Survive, Capture, Preserve' (note: some Deviation skills may differ in RaidZone mode)".
+
+Scenarios in the data: `season_script_data[template].script_mark` (`SeasonScriptMarkType` of
+`game_common/const`): 1000 MANIBUS, 1001 EVOLUTIONS_CALL, 1002 BLACK_PLAIN (Prismverse's Clash),
+1003 and 1006 SNOW_LIFE (The Way of Winter), 1004 RUST (RaidZone, Casual, Standard, Hardcore, Hyper
+Brawl, Crimson Revelry), 1005 ENDLESS_DREAM, 1007 DEVIATION, 1008 SEA_ISLAND (Isles of Abyss), 1009
+MANIBUS_COMPLETE; scenario variants ("Manibus (Gravity Abyss)") and novice servers have the mark of
+their scenario. `deviation_cradle_key` is 1 for every template but those of mark 1007 and "Rebecca
+(Novice)" (mark 0). Other columns: `deviation_lib` (1 novice, 2 most, 3 Prismverse's Clash) filters
+the trait pools by `deviation_quality_data.deviation_lib`, but every combat and skill trait has lib 0
+(common): no trait depends on the scenario; `deviation_combat_lib` (1 only Isles of Abyss) picks rows
+of `deviation_entity_combat_data` (the deviation battles below), not the player's fight.
+
+**The calculator** (`gameScenarios`, `deviationModeOf` in `lib/deviations.ts`): the combat scenario
+has a value "Game scenario" (`ScenarioState.game` = script mark, empty = 1000 Manibus; the select
+lists the scenarios of the data, one per mark, marks of the same name are one: The Way of Winter).
+"skills": the battle skill and the ultimate count, the automatic attack's debuff, the own hits and
+the command skill are hidden and do not count. "summon": the reverse (no skills, no Activity
+Rating). Traits count in both. A deviation without a skill row is always "summon". RaidZone: the
+panel notes that 14 deviations have other skills there; the calculator keeps the PvE skills (the
+`*_pvp` behaviour trees are not in the snapshot).
+
+**Older builds** have no game scenario: Manibus. Their automatic attack and own hits no longer
+count (the old model was wrong for every scenario but the Deviation one). Example (SN700 - Finale
+T5 ★1, 30 % weakspot hits, Psi Intensity 500, 60 s, simulation): without deviation 1,470 DPS;
+Butterfly's Emissary rating 5, skills off (an older build): 4,217 → 1,470 DPS; with both skills and
+everything on: 11,163 → 6,375 DPS (the battle skill and the ultimate only). With the game scenario
+"Deviation: Survive, Capture, Preserve" the numbers of before come back without the skills
+(4,217 DPS).
+
+### Deviation battles (creature-collection mode, not in the calculator)
+
+"Deviation: Survive, Capture, Preserve" also has battles of deviation teams against each other
+(arenas, Peak Duel). They use their own units and tables, none of which the calculator reads:
+
+- `deviation_entity_combat_data[(deviation_combat_lib, entity_combat_skill_id)]`: the battle unit
+  (Butterfly's Emissary `base|6000900001`, "异常物—远归之蝶-pvp", combat unit 93000000501), AI files
+  `bt_sco_01_pvp_follow` / `_pvp_battle` / `_wild` (`ai_behavior_map`: `bt_palu_*`), passive skill
+  ("Dodge Stance") and super skill ("Butterfly Storm": "6 butterflies, 248.9 % P.ATK"),
+  `property_rules` by level.
+- `deviation_skills_data` (264 skills, `behavior_name` `sco_meNN_devskill_*`, texts with P.ATK /
+  SP.ATK), `deviation_lineup_data`, `lineup_deviation_data`, `deviation_arena_dun_parameter_data`,
+  `deviation_level_*` (levels 1–50, `att_p`, `hp_p`), the trees `sco_cs_*`, `*_devskill*`,
+  `*_devbigskill*`, `*pvp*`, `*wild*` (left out by `NOT_AUTO_ATTACK`).
+
+The automatic attack and the own hits of the calculator are **not** from this mode: they are the
+companion unit `base|6000000001` (AI `bt_sco_butterfly`: `teleport`, `born`, `attack` →
+`behavior_sco_me01_attack_attack`) and its attack table 920006 of `combat_inherit_property_data`
+("k × skill_power", the player's Psi Intensity, by the player's level 1–60). The battle units have
+other tables (930…, no "skill_power" row for 93000000501).
 
 | Role (from the data) | Deviations |
 |---|---|
@@ -952,6 +1037,9 @@ change. The deviation's own level 1–50 (`deviation_level_data`, `deviation_lev
 Deviation: Survive, Capture, Preserve …") belong to the deviation battles and are not read.
 
 ### The debuff of the automatic attack
+
+Only where the deviation fights on its own ("summon", the game scenario "Deviation: Survive,
+Capture, Preserve"; see "Game scenarios").
 
 The trees cast buffs on the hit target (`NodeBreakHitInfo` → `target_uid`) or on the summon's
 owner (`NodeGetSummonOwnerID`); buffs that the deviation casts on itself are followed (some cast
@@ -1036,11 +1124,14 @@ or an assumption); the skill debuff and the own hits are assumptions with the us
 ### In the calculator
 
 Section 3c (after the cradle): the chosen deviation (round icon, name, roles), Skill Rating 1–5
-(`Segmented`), the automatic attack (text with the numbers of the rating, effect rows with switch
-and uptime, own bonuses), own damage (formula with the build's Psi Intensity, level of the attack
-table, seconds per hit, switch and uptime), traits (picker with search and "only calculated", cards
-with effect rows and own bonuses), the player's battle skill and ultimate (see "Battle skill and
-ultimate" below) and the command skill as text. The switch "Use deviation" (`build.deviation.on`; off keeps the deviation dimmed; nothing
+(`Segmented`), a line with the game scenario and its way to fight (see "Game scenarios"), then by
+that way: "skills": the Activity Rating, traits and the player's battle skill and ultimate (see
+"Battle skill and ultimate" below); "summon" ("Deviation: Survive, Capture, Preserve"): the
+automatic attack (text with the numbers of the rating, effect rows with switch and uptime, own
+bonuses), own damage (formula with the build's Psi Intensity, level of the attack table, seconds per
+hit, switch and uptime), traits and the command skill as text. The roles of the card and the picker
+follow the way to fight (`skillRoles` for the skills). The picker lists the battle skill and the
+ultimate. The switch "Use deviation" (`build.deviation.on`; off keeps the deviation dimmed; nothing
 counts). Choosing another deviation clears the traits and settings (another creature); the
 inventory keeps deviations with rating and traits (`DeviationItem`) and the picker shows them
 first. Older builds get `defaultDeviationState()` (none, off): their numbers stay the same.
@@ -1049,6 +1140,8 @@ and "Combat deviation DPS" (average model).
 
 ### Assumptions and open points
 
+- **Only in "Deviation: Survive, Capture, Preserve".** The automatic attack, its debuff and the own
+  hits below count only with that game scenario (see "Game scenarios").
 - **Own hits are an estimate.** `skill_power` in `combat_inherit_property_data` is taken as the
   player's Psi Intensity (the summon inherits it), the level of the table as the player's level
   (default 60, the highest row), the "factor" of the AI as 1, the rhythm as 2 s. The
@@ -1148,7 +1241,8 @@ table of the same rating; its use is not known.
   the simulation"), traits that give Deviant Power, the 3 targets of Butterfly Swarm (one target).
 
 **Example** (SN700 - Finale T5 ★1, weakspot hit rate 30 %, Psi Intensity 500, 60 s,
-Butterfly's Emissary rating 5 without own hits, automatic timing): without skills 1,678 DPS; with
+Butterfly's Emissary rating 5 without own hits, automatic timing; measured before the game scenarios, with
+the debuff of the automatic attack, which Manibus does not have, see "Game scenarios"): without skills 1,678 DPS; with
 the battle skill 1,946 DPS; with both skills 4,779 DPS (battle skill as soon as ready, ultimate at a
 reload); Activity 1: 4,654 DPS. Before the item check (below): 3,385 / 7,253 / 6,234 DPS.
 

@@ -348,6 +348,10 @@ export const Calculator = component$(() => {
   const cradleStatus = useSignal<"loading" | "ready" | "error">("loading");
   const cradleResult = useSignal<CradleResult>(emptyCradleResult());
   const deviationCtx = useSignal<NoSerialize<DeviationContext>>();
+  // the game scenarios of the data (the combat scenario's select; plain copies)
+  const gameOptions = useComputed$(() =>
+    (deviationCtx.value?.games ?? []).map((g) => ({ ...g })),
+  );
   const deviationStatus = useSignal<"loading" | "ready" | "error">("loading");
   const deviationResult = useSignal<DeviationResult>(emptyDeviationResult());
   const calibCtx = useSignal<NoSerialize<CalibContext>>();
@@ -1941,6 +1945,7 @@ export const Calculator = component$(() => {
             sim={simView}
             autoDistance={autoDistance}
             autoMaxStamina={autoMaxStamina}
+            games={gameOptions}
           />
 
           {/* 5: manual bonuses */}
@@ -2262,6 +2267,7 @@ export const Calculator = component$(() => {
         build={build}
         autoDistance={autoDistance}
         autoMaxStamina={autoMaxStamina}
+        games={gameOptions}
         inventory={inventory}
         modCtx={modCtx}
         armorCtx={armorCtx}

@@ -38,14 +38,25 @@ import {
 } from "../src/lib/builds";
 import { gameText } from "../src/lib/data";
 import {
+  DEFAULT_GAME_SCENARIO,
   deviationBonuses,
+  deviationModeOf,
   formulaParts,
   formulaValue,
+  gameScenarioOf,
+  gameScenarios,
   loadDeviations,
+  SCRIPT_MARK,
   skillEffects,
   targetWith,
+  type DeviationActive,
   type DeviationData,
 } from "../src/lib/deviations";
+import {
+  DEFAULT_SCENARIO,
+  restoreScenarioState,
+  scenarioOf,
+} from "../src/lib/scenario";
 import { loadKeywords } from "../src/lib/keywords";
 import { loadMods } from "../src/lib/mods";
 import { richPlain } from "../src/lib/rich-text";
@@ -170,6 +181,9 @@ const SYNTHETIC: DeviationData = {
         { level: 60, factor: 6.25 },
       ],
       variants: [],
+      powerRegen: 1,
+      skillRoles: ["support"],
+      raidZoneSkills: false,
     },
   ],
   byId: new Map(),
@@ -216,6 +230,7 @@ const SYNTHETIC: DeviationData = {
   ],
   traitById: new Map(),
   levels: [1, 60],
+  scenarios: [],
   attrName: (a) => a,
 };
 SYNTHETIC.byId.set("1", SYNTHETIC.list[0]);
@@ -286,6 +301,174 @@ describe("a chosen deviation (synthetic data)", () => {
     s.custom["deviation:skill"] = [{ bucket: "critDmg", value: "10" }];
     const r = computeDeviation(ctx, s).result;
     expect(r.totals.critDmg).toBeCloseTo(0.1, 9);
+  });
+});
+
+/** A battle skill with one hit (synthetic). */
+const SKILL: DeviationActive = {
+  kind: "battle",
+  behavior: "me99_skill01",
+  name: "Swarm",
+  text: "Hits.",
+  values: [],
+  label: "",
+  defaultKey: "E",
+  cd: 15,
+  charges: 1,
+  energy: false,
+  length: 1,
+  busy: 0.5,
+  hits: {
+    count: 1,
+    perPsi: [1, 1, 1, 1, 1.2],
+    attackType: 2,
+    element: 0,
+    assumed: [],
+  },
+  refill: 0,
+  effects: [[], [], [], [], []],
+  duration: 0,
+  partial: false,
+};
+
+/** The season tables of a few scenarios (client/season_template_data, season_script_data). */
+const TEMPLATES = {
+  "1": { deviation_cradle_key: 1 },
+  "2": { deviation_cradle_key: 1 },
+  "3": { deviation_cradle_key: 1 },
+  "4": { deviation_cradle_key: 1 },
+  "5": { deviation_cradle_key: 0 },
+  "6": { deviation_cradle_key: 1 },
+  "7": { deviation_cradle_key: 0 },
+};
+const SCRIPTS = {
+  "1": { script_mark: 1000, script_name: "Manibus" },
+  "2": { script_mark: 1000, script_name: "Manibus (Novice)" },
+  "3": { script_mark: 1003, script_name: "The Way of Winter" },
+  "4": { script_mark: 1006, script_name: "The Way of Winter" },
+  "5": {
+    script_mark: 1007,
+    script_name: "Deviation: Survive, Capture, Preserve",
+  },
+  "6": { script_mark: 1004, script_name: "Once Human: RaidZone" },
+  // a template without a mark (a novice server of its own): no scenario
+  "7": { script_mark: 0, script_name: "Rebecca (Novice)" },
+};
+
+describe("game scenarios and how a deviation fights", () => {
+  it("groups the season templates by script mark; same name: one scenario", () => {
+    const list = gameScenarios(TEMPLATES, SCRIPTS);
+    expect(
+      list.map((x) => [x.id, x.name, x.marks, x.skills, x.raidZone]),
+    ).toEqual([
+      [1000, "Manibus", [1000], true, false],
+      [1003, "The Way of Winter", [1003, 1006], true, false],
+      [1004, "Once Human: RaidZone", [1004], true, true],
+      [1007, "Deviation: Survive, Capture, Preserve", [1007], false, false],
+    ]);
+    const data = { scenarios: list };
+    // default: Manibus; an unknown mark: the default; a later mark of a scenario: that scenario
+    expect(gameScenarioOf(data)?.id).toBe(DEFAULT_GAME_SCENARIO);
+    expect(gameScenarioOf(data, 4711)?.id).toBe(1000);
+    expect(gameScenarioOf(data, 1006)?.id).toBe(1003);
+  });
+
+  it("skills in the scenarios of the new combat system, the automatic attack only in the Deviation scenario", () => {
+    const data = { scenarios: gameScenarios(TEMPLATES, SCRIPTS) };
+    const withSkills = { skills: [SKILL] };
+    expect(deviationModeOf(data, withSkills)).toBe("skills");
+    expect(deviationModeOf(data, withSkills, 1004)).toBe("skills");
+    expect(deviationModeOf(data, withSkills, SCRIPT_MARK.deviation)).toBe(
+      "summon",
+    );
+    // without a row of deviation_combat_skill_data (the 991… copies): always at the player's side
+    expect(deviationModeOf(data, { skills: [] })).toBe("summon");
+    // without the season tables: only the Deviation scenario is "summon"
+    expect(deviationModeOf({ scenarios: [] }, withSkills)).toBe("skills");
+    expect(deviationModeOf({ scenarios: [] }, withSkills, 1007)).toBe("summon");
+  });
+
+  it("Manibus: battle skill, no automatic attack and no own hits; Deviation scenario: the reverse", () => {
+    const d = {
+      ...SYNTHETIC.list[0],
+      skills: [SKILL],
+      skillRoles: ["damage" as const],
+    };
+    const data: DeviationData = {
+      ...SYNTHETIC,
+      list: [d],
+      byId: new Map([["1", d]]),
+      scenarios: gameScenarios(TEMPLATES, SCRIPTS),
+    };
+    const s = {
+      ...defaultDeviationState(),
+      id: "1",
+      on: true,
+      traits: ["300010"],
+      skills: {
+        battle: { use: true, timing: "auto" as const },
+        ultimate: { use: true, timing: "auto" as const },
+      },
+    };
+    const manibus = deviationBonuses(data, s, { ...DEFAULT_SCENARIO });
+    expect(manibus.mode).toBe("skills");
+    expect(manibus.target).toEqual({});
+    expect(manibus.own).toBeNull();
+    expect(manibus.skills).toHaveLength(1);
+    // traits count in both
+    expect(manibus.bonuses).toEqual([
+      expect.objectContaining({ bucket: "weaponDmg", value: 0.05 }),
+    ]);
+    const dev = deviationBonuses(data, s, { ...DEFAULT_SCENARIO, game: 1007 });
+    expect(dev.mode).toBe("summon");
+    expect(dev.target.weakspotDmgReduction).toBeCloseTo(-0.504, 9);
+    expect(dev.own).not.toBeNull();
+    expect(dev.skills).toEqual([]);
+    expect(dev.bonuses).toHaveLength(1);
+    // the view: only the parts of the mode
+    const ctx = deviationContext(data, null);
+    const vm = computeDeviation(ctx, s, { ...DEFAULT_SCENARIO }).view!;
+    expect(vm).toMatchObject({
+      mode: "skills",
+      gameName: "Manibus",
+      roles: ["damage"],
+      effects: [],
+      ownFull: null,
+    });
+    expect(vm.playerSkills.map((x) => x.kind)).toEqual(["battle"]);
+    const vd = computeDeviation(ctx, s, {
+      ...DEFAULT_SCENARIO,
+      game: 1007,
+    }).view!;
+    expect(vd).toMatchObject({
+      mode: "summon",
+      roles: ["damage", "buff"],
+      playerSkills: [],
+    });
+    expect(vd.effects).toHaveLength(1);
+    expect(ctx.games.map((g) => [g.id, g.skills])).toEqual([
+      [1000, true],
+      [1003, true],
+      [1004, true],
+      [1007, false],
+    ]);
+  });
+
+  it("keeps the game scenario of a build; older builds: Manibus", () => {
+    expect(restoreScenarioState(undefined).game).toBe("");
+    expect(
+      scenarioOf(restoreScenarioState({ playerHp: "50" })).game,
+    ).toBeUndefined();
+    const s = restoreScenarioState({ game: 1007 });
+    expect(s.game).toBe("1007");
+    expect(scenarioOf(s).game).toBe(1007);
+    expect(scenarioOf({ ...s, game: "x" }).game).toBeUndefined();
+    const old = JSON.parse(JSON.stringify(defaultBuild())) as Record<
+      string,
+      unknown
+    >;
+    delete (old.scenario as Record<string, unknown>).game;
+    expect(restoreBuild(old).scenario.game).toBe("");
   });
 });
 
@@ -394,27 +577,88 @@ describe.skipIf(!haveGameData)("combat deviations from the game data", () => {
     const inh = (await getTable("data/combat_inherit_property_data")) as Rows;
     expect(inh["92000606001"].attack).toBe("6.25*skill_power");
     expect(d.inherit.at(-1)).toEqual({ level: 60, factor: 6.25 });
-    const r = deviationBonuses(data, {
-      ...defaultDeviationState(),
-      id: d.id,
-      on: true,
-    });
+    // the automatic attack and the own hits: only in "Deviation: Survive, Capture, Preserve"
+    const dsc = { ...DEFAULT_SCENARIO, game: SCRIPT_MARK.deviation };
+    const r = deviationBonuses(
+      data,
+      { ...defaultDeviationState(), id: d.id, on: true },
+      dsc,
+    );
+    expect(r.mode).toBe("summon");
     expect(r.target.weakspotDmgReduction).toBeCloseTo(-0.504, 9);
     expect(r.own!.attackPerPsi).toBeCloseTo(9.875, 9);
     const ctx = deviationContext(data, tr);
     expect(
       richPlain(
-        computeDeviation(ctx, {
-          ...defaultDeviationState(),
-          id: d.id,
-          on: true,
-        }).view!.skillRich.paragraphs,
+        computeDeviation(
+          ctx,
+          { ...defaultDeviationState(), id: d.id, on: true },
+          dsc,
+        ).view!.skillRich.paragraphs,
       ),
     ).toContain("50.4% extra Weakspot DMG for 5s");
     expect(skillText(d, 1, tr)).toContain("25.2");
     // the player's battle skill: Butterfly Swarm (character_active_skill_data, me01_skill01)
     expect(d.skills.map((x) => x.kind)).toEqual(["battle", "ultimate"]);
     expect(en(d.skills[0].name)).toBe("Butterfly Swarm");
+  });
+
+  it("the scenarios of the season templates: Manibus by default, the Deviation scenario without skills", () => {
+    const names = data.scenarios.map((x) => [x.id, en(x.name), x.skills]);
+    expect(names).toContainEqual([1000, "Manibus", true]);
+    expect(names).toContainEqual([
+      1007,
+      "Deviation: Survive, Capture, Preserve",
+      false,
+    ]);
+    expect(data.scenarios.find((x) => x.id === 1003)?.marks).toEqual([
+      1003, 1006,
+    ]);
+    expect(data.scenarios.find((x) => x.id === 1004)?.raidZone).toBe(true);
+    // every scenario but the Deviation scenario: the new combat system
+    expect(data.scenarios.filter((x) => !x.skills).map((x) => x.id)).toEqual([
+      1007,
+    ]);
+    expect(en(gameScenarioOf(data)!.name)).toBe("Manibus");
+  });
+
+  it("Butterfly's Emissary in Manibus: battle skill and ultimate, no automatic attack, no own hits", () => {
+    const d = data.list.find((x) => en(x.name) === "Butterfly's Emissary")!;
+    expect(d.skillRoles).toEqual(["damage", "buff"]);
+    expect(d.raidZoneSkills).toBe(false);
+    // the copies: 99900001 (the item found in the world: the same skills), 99100001 (no skills)
+    expect(d.variants).toEqual(
+      expect.arrayContaining(["99100001", "99900001"]),
+    );
+    const s = defaultDeviationState();
+    chooseDeviation(null, s, d.id);
+    const r = deviationBonuses(data, s, { ...DEFAULT_SCENARIO });
+    expect(r.mode).toBe("skills");
+    expect(r.target).toEqual({});
+    expect(r.own).toBeNull();
+    expect(r.skills.map((x) => x.kind)).toEqual(["battle", "ultimate"]);
+    const v = computeDeviation(deviationContext(data, tr), s, {
+      ...DEFAULT_SCENARIO,
+    }).view!;
+    expect(v).toMatchObject({
+      mode: "skills",
+      gameName: "Manibus",
+      effects: [],
+      ownFull: null,
+    });
+    expect(v.playerSkills.map((x) => x.name)).toEqual([
+      "Butterfly Swarm",
+      "Mitsuko's Guidance",
+    ]);
+    // RaidZone: Pyro Dino has other skills there (me30_skill01 instead of me30_skill01_pve)
+    const dino = data.list.find((x) => en(x.name) === "Pyro Dino")!;
+    expect(dino.raidZoneSkills).toBe(true);
+    const vz = computeDeviation(
+      deviationContext(data, tr),
+      { ...s, id: dino.id },
+      { ...DEFAULT_SCENARIO, game: SCRIPT_MARK.raidZone },
+    ).view!;
+    expect(vz.raidZoneOther).toBe(true);
   });
 
   it("Lonewolf's Whisper: Weapon DMG taken from the text, Crack Shot as a trait", () => {
@@ -437,12 +681,11 @@ describe.skipIf(!haveGameData)("combat deviations from the game data", () => {
     ]);
     const own = data.traitById.get("300105")!;
     expect(own.only).toBe(d.id);
-    const r = deviationBonuses(data, {
-      ...defaultDeviationState(),
-      id: d.id,
-      on: true,
-      traits: ["300010"],
-    });
+    const r = deviationBonuses(
+      data,
+      { ...defaultDeviationState(), id: d.id, on: true, traits: ["300010"] },
+      { ...DEFAULT_SCENARIO, game: SCRIPT_MARK.deviation },
+    );
     expect(r.target.weaponResist).toBeCloseTo(-0.5, 9);
     expect(r.bonuses).toContainEqual(
       expect.objectContaining({ bucket: "weaponDmg", value: 0.05 }),
@@ -488,6 +731,17 @@ describe.skipIf(!haveGameData)("combat deviations from the game data", () => {
       on: true,
       traits: ["300010"],
     };
+    // Manibus (the default, also of older builds): no debuff and no own hits, only the trait
+    const manibus = (await evaluateBuild(g, b))!;
+    expect(manibus.numbers.input.target!.weakspotDmgReduction).toBe(0);
+    expect(manibus.numbers.r.deviation).toBeNull();
+    expect(manibus.numbers.eff.weaponDmg).toBeCloseTo(
+      none.numbers.eff.weaponDmg + 0.05,
+      9,
+    );
+    expect((await simOfBuild(g, b))!.deviationHits).toBe(0);
+    // the Deviation scenario: the automatic attack with its debuff and the own hits
+    b.scenario.game = String(SCRIPT_MARK.deviation);
     const e = (await evaluateBuild(g, b))!;
     expect(e.deviation).toBe("Butterfly's Emissary");
     expect(e.numbers.input.target!.weakspotDmgReduction).toBeCloseTo(-0.504, 9);

@@ -68,6 +68,12 @@ export interface Scenario {
    * Missing: the weapon is not known, such checks stay assumptions.
    */
   traits?: number[];
+  /**
+   * The game scenario (season_script_data.script_mark, e.g. 1000 Manibus, 1007 Deviation: Survive,
+   * Capture, Preserve): it decides how a combat deviation fights (lib/deviations.ts
+   * deviationModeOf). Missing: the default (DEFAULT_GAME_SCENARIO, Manibus).
+   */
+  game?: number;
 }
 
 /**
@@ -143,6 +149,11 @@ export interface ScenarioState {
   cancel: string;
   /** Reaction time of animation canceling in s; empty: the default (0.1 s). */
   cancelDelay: string;
+  /**
+   * The game scenario: its script mark as typed ("1000" Manibus); empty: the default (Manibus). Added
+   * later: older builds get the default.
+   */
+  game: string;
 }
 
 export const SCENARIO_FIELDS: (keyof ScenarioState)[] = [
@@ -157,6 +168,7 @@ export const SCENARIO_FIELDS: (keyof ScenarioState)[] = [
   "hitRate",
   "cancel",
   "cancelDelay",
+  "game",
 ];
 
 export const DEFAULT_SCENARIO_STATE: ScenarioState = {
@@ -171,6 +183,7 @@ export const DEFAULT_SCENARIO_STATE: ScenarioState = {
   hitRate: "100",
   cancel: "",
   cancelDelay: String(DEFAULT_CANCEL_DELAY),
+  game: "",
 };
 
 export const defaultScenarioState = (): ScenarioState => ({ ...DEFAULT_SCENARIO_STATE });
@@ -253,8 +266,15 @@ export function scenarioOf(
     maxStamina: clamp(n(s.maxStamina, autoMax), 1, MAX_MAX_STAMINA),
     hitRate: clamp(n(s.hitRate, 100) / 100, 0, 1),
     cancelDelay: isCancelOn(s) ? clamp(n(s.cancelDelay, DEFAULT_CANCEL_DELAY), 0, MAX_CANCEL_DELAY) : null,
+    ...(gameOf(s) ? { game: gameOf(s)! } : {}),
     ...own,
   };
+}
+
+/** The game scenario of the inputs (a positive integer), null: the default. */
+export function gameOf(s: ScenarioState | undefined | null): number | null {
+  const v = Number.parseInt(String(s?.game ?? "").trim(), 10);
+  return Number.isFinite(v) && v > 0 ? v : null;
 }
 
 /** Is animation canceling on? */

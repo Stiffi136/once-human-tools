@@ -29,6 +29,16 @@
  * The Skill Rating ("deviation_degree", 异能评级) is 1–5. The deviation's level (1–50,
  * deviation_level_data) belongs to the deviation battles ("Deviation: Survive, Capture,
  * Preserve") and does not change the values here.
+ *
+ * Two ways to fight, chosen by the game scenario (see GameScenario, deviationModeOf):
+ *   "skills"  the combat system since December 2025 (all scenarios but "Deviation: Survive, Capture,
+ *             Preserve"): the player casts the battle skill and the ultimate; the deviation does not
+ *             fight on its own, so its automatic attack, its own hits and the command skill do not count
+ *   "summon"  the older system, kept in "Deviation: Survive, Capture, Preserve": the deviation follows
+ *             the player and attacks on its own (normal_skill_*, its own hits, control_skill_*)
+ *   client/season_template_data[template].deviation_cradle_key 1 -> "skills" (the client's
+ *                                             is_battle_2_version); season_script_data[template]
+ *                                             .script_mark groups the templates into scenarios
  */
 import type { Value } from "./bindict";
 import {
@@ -219,6 +229,106 @@ export interface CombatDeviation {
   variants: string[];
   /** Deviant Power per second (deviation_base_data.containment_recover_base; its use in a fight: assumption). */
   powerRegen: number;
+  /** Roles of the battle skill and the ultimate (hits: damage, buffs and debuffs in the model: buff). */
+  skillRoles: DeviationRole[];
+  /** RaidZone gives it other skills (the *_pvp columns of deviation_combat_skill_data differ). */
+  raidZoneSkills: boolean;
+}
+
+/** season_script_data.script_mark of some scenarios (game_common/const SeasonScriptMarkType). */
+export const SCRIPT_MARK = { manibus: 1000, raidZone: 1004, deviation: 1007 } as const;
+/** The game scenario of a build without one: Manibus, the game's first scenario. */
+export const DEFAULT_GAME_SCENARIO: number = SCRIPT_MARK.manibus;
+
+/**
+ * A scenario of the game: the season templates with the same script mark (scenario variants such as
+ * "Manibus (Gravity Abyss)" and novice servers belong to it). Marks whose scenarios have the same
+ * name are one scenario (The Way of Winter: 1003 and 1006).
+ */
+export interface GameScenario {
+  /** The lowest script mark. */
+  id: number;
+  marks: number[];
+  /** The name that most of its templates have (season_script_data.script_name). */
+  name: GameText;
+  templates: number;
+  /**
+   * The combat system since December 2025: the player casts the deviation's battle skill and ultimate
+   * (season_template_data.deviation_cradle_key 1). Else the deviation follows and attacks on its own.
+   */
+  skills: boolean;
+  /** RaidZone and its modes (SeasonScriptMarkType.RUST): the skills of the *_pvp columns. */
+  raidZone: boolean;
+}
+
+/** How a deviation fights: the player's skills, or at the player's side on its own. */
+export type DeviationMode = "skills" | "summon";
+
+/** The game scenarios of the season templates, by script mark (see GameScenario). */
+export function gameScenarios(templates: Table, scripts: Table): GameScenario[] {
+  type Group = { mark: number; names: Map<string, { name: GameText; n: number }>; n: number; skills: number };
+  const groups = new Map<number, Group>();
+  for (const k in scripts) {
+    const mark = num(scripts[k]?.script_mark);
+    const raw = rawText(scripts[k]?.script_name);
+    if (!mark || !raw) continue;
+    let g = groups.get(mark);
+    if (!g) groups.set(mark, (g = { mark, names: new Map(), n: 0, skills: 0 }));
+    g.n++;
+    if (num(templates[k]?.deviation_cradle_key) === 1) g.skills++;
+    const x = g.names.get(raw);
+    if (x) x.n++;
+    else g.names.set(raw, { name: scripts[k].script_name as GameText, n: 1 });
+  }
+  const byName = new Map<string, GameScenario>();
+  for (const g of [...groups.values()].sort((a, b) => a.mark - b.mark)) {
+    // the most frequent name; equal counts: one without a variant in brackets ("Manibus (Novice)"),
+    // then the longer one ("Manibus Complete Edition")
+    const variant = (x: string) => Number(/[(（]/.test(x));
+    const [raw, best] = [...g.names].sort(
+      (a, b) => b[1].n - a[1].n || variant(a[0]) - variant(b[0]) || b[0].length - a[0].length,
+    )[0];
+    const skills = g.skills * 2 > g.n;
+    const old = byName.get(raw);
+    if (old && old.skills === skills) {
+      old.marks.push(g.mark);
+      old.templates += g.n;
+      continue;
+    }
+    byName.set(old ? `${raw}#${g.mark}` : raw, {
+      id: g.mark,
+      marks: [g.mark],
+      name: best.name,
+      templates: g.n,
+      skills,
+      raidZone: g.mark === SCRIPT_MARK.raidZone,
+    });
+  }
+  return [...byName.values()].sort((a, b) => a.id - b.id);
+}
+
+/** The game scenario of a script mark (missing or unknown: the default), null without scenarios. */
+export function gameScenarioOf(data: Pick<DeviationData, "scenarios">, game?: number | null): GameScenario | null {
+  const list = data.scenarios ?? [];
+  const id = game ?? DEFAULT_GAME_SCENARIO;
+  return list.find((s) => s.marks.includes(id)) ?? list.find((s) => s.marks.includes(DEFAULT_GAME_SCENARIO)) ?? null;
+}
+
+/**
+ * How a deviation fights in a game scenario. Like the game (deviation_utility
+ * is_deviation_combat_2_0): the skills need a row of deviation_combat_skill_data; without one the
+ * deviation fights at the player's side. Without scenario tables: "summon" only in "Deviation:
+ * Survive, Capture, Preserve".
+ */
+export function deviationModeOf(
+  data: Pick<DeviationData, "scenarios">,
+  d: Pick<CombatDeviation, "skills">,
+  game?: number | null,
+): DeviationMode {
+  if (!d.skills.length) return "summon";
+  const s = gameScenarioOf(data, game);
+  if (!s) return (game ?? DEFAULT_GAME_SCENARIO) === SCRIPT_MARK.deviation ? "summon" : "skills";
+  return s.skills ? "skills" : "summon";
 }
 
 export interface DeviationTrait {
@@ -245,6 +355,8 @@ export interface DeviationData {
   traitById: Map<string, DeviationTrait>;
   /** Levels of the attack table (combat_inherit_property_data), ascending. */
   levels: number[];
+  /** The game scenarios (by script mark; empty without the season tables). */
+  scenarios: GameScenario[];
   attrName(attr: string): GameText;
 }
 
@@ -754,7 +866,7 @@ export async function loadDeviations(
   ev: BuffEvaluator,
   treeKeys: string[] = [],
 ): Promise<DeviationData> {
-  const [configs, bases, skills, qualities, types, inherit, npcs, charProps, active, inputMap] = (await Promise.all(
+  const [configs, bases, skills, qualities, types, inherit, npcs, charProps, active, inputMap, templates, scripts] = (await Promise.all(
     [
       "data/deviation_combat_config_data",
       "data/deviation_base_data",
@@ -766,14 +878,17 @@ export async function loadDeviations(
       "data/char_property_data",
       "data/character_active_skill_data",
       "client/pc_input_map_config",
+      "client/season_template_data",
+      "data/season_script_data",
     ].map((n) => getTable(n).catch(() => ({}))),
   )) as Table[];
   // the rows of the key settings for the deviation's battle skill and ultimate (异常物战技, 异常物绝招)
   const inputRow = (raw: string) => Object.values(inputMap).find((r) => rawText(r?.attr_detail) === raw) ?? null;
   const inputs = { battle: inputRow("异常物战技"), ultimate: inputRow("异常物绝招") };
 
-  // one deviation per name: the lowest config id of the 990… range first (991…, 999… are copies for
-  // other scenarios), the others are variants
+  // one deviation per name: the lowest config id of the 990… range first, the others are variants:
+  // 999… are the items found in the world (the same skills; older texts of the automatic attack),
+  // 991… copies without battle skill and ultimate that no item or scenario list names (research.md)
   const ids = Object.keys(configs)
     .filter((k) => num(bases[k]?.deviation_type) === COMBAT_TYPE && configs[k]?.normal_skill_desc !== undefined)
     .sort((a, b) => Number(!a.startsWith("990")) - Number(!b.startsWith("990")) || Number(a) - Number(b));
@@ -837,6 +952,15 @@ export async function loadDeviations(
     if (attacks.length) roles.push("damage");
     if (skill.length) roles.push("buff");
     if (!roles.length) roles.push("support");
+    const skillRoles: DeviationRole[] = [];
+    if (playerSkills.some((x) => x.hits)) skillRoles.push("damage");
+    if (playerSkills.some((x) => x.effects.some((l) => l.some((e) => inModel(e) || e.attr === "non_weak_convert_to_weak_rate"))))
+      skillRoles.push("buff");
+    if (!skillRoles.length) skillRoles.push("support");
+    const sk = obj(skills[id]);
+    const raidZoneSkills = (["a_skill_behavior_name", "b_skill_behavior_name"] as const).some(
+      (f) => sk[`${f}_pvp`] !== undefined && str(sk[`${f}_pvp`]) !== str(sk[f]),
+    );
     list.push({
       id,
       name: b.name ?? id,
@@ -852,6 +976,8 @@ export async function loadDeviations(
       inherit: inh,
       variants: group.slice(1),
       powerRegen: num(b.containment_recover_base),
+      skillRoles,
+      raidZoneSkills,
     });
   }
   list.sort((a, b) => Number(a.id) - Number(b.id));
@@ -905,6 +1031,7 @@ export async function loadDeviations(
     traits,
     traitById: new Map(traits.map((t) => [t.id, t])),
     levels: [...levels].sort((a, b) => a - b),
+    scenarios: gameScenarios(templates, scripts),
     attrName: (attr: string) => charProps[attr]?.attr_chs_name ?? attr,
   };
 }
@@ -1048,6 +1175,8 @@ export interface DeviationBonuses {
   traits: string[];
   /** The skills that the player casts in the simulation (switched on and known). */
   skills: SimSkill[];
+  /** How the deviation fights in the scenario's game scenario. */
+  mode: DeviationMode;
 }
 
 /** The attack factor of a level: the row of the highest level up to it (the lowest row below all). */
@@ -1073,8 +1202,11 @@ export function validTraits(data: DeviationData, id: string | null, list: string
 /** Bonuses of a chosen deviation. Settings by effect key (missing = on, always). */
 export function deviationBonuses(data: DeviationData, c: DeviationChoice, scenario: Scenario | null = null): DeviationBonuses {
   const d = c.id ? (data.byId.get(c.id) ?? null) : null;
-  const empty: DeviationBonuses = { deviation: d, effects: [], bonuses: [], target: {}, own: null, traits: [], skills: [] };
+  const empty: DeviationBonuses = { deviation: d, effects: [], bonuses: [], target: {}, own: null, traits: [], skills: [], mode: "skills" };
   if (!d) return empty;
+  // the automatic attack, its debuff and the own hits only where the deviation fights on its own;
+  // the battle skill and the ultimate only where the player casts them
+  const mode = deviationModeOf(data, d, scenario?.game);
   const rating = Math.min(MAX_RATING, Math.max(1, Math.round(c.rating) || MAX_RATING));
   const effects: DeviationEffectInstance[] = [];
   const add = (key: string, owner: string, effect: AttrEffect) => {
@@ -1083,7 +1215,7 @@ export function deviationBonuses(data: DeviationData, c: DeviationChoice, scenar
     const targetKey = effect.target === "enemy" ? targetKeyOf(effect.attr) : null;
     effects.push({ key, owner, effect, setting, inModel: model, targetKey, value: model ? effectValue(effect, setting, scenario) : 0 });
   };
-  d.skill.forEach((s, i) => add(skillKey(i), "skill", skillAttrEffect(s, rating, i)));
+  if (mode === "summon") d.skill.forEach((s, i) => add(skillKey(i), "skill", skillAttrEffect(s, rating, i)));
   const traits = validTraits(data, d.id, c.traits);
   for (const id of traits) {
     const t = data.traitById.get(id)!;
@@ -1104,7 +1236,7 @@ export function deviationBonuses(data: DeviationData, c: DeviationChoice, scenar
   const ownSet = c.effects[OWN_KEY];
   const share = ownSet ? (ownSet.on ? Math.min(1, Math.max(0, ownSet.uptime)) : 0) : 1;
   const own =
-    attack && factor > 0 && share > 0
+    mode === "summon" && attack && factor > 0 && share > 0
       ? {
           attackPerPsi: attack.multiplier * factor,
           attackType: attack.attackType,
@@ -1114,7 +1246,7 @@ export function deviationBonuses(data: DeviationData, c: DeviationChoice, scenar
           tree: attack.tree,
         }
       : null;
-  return { deviation: d, effects, bonuses, target, own, traits, skills: simSkillsOf(d, c, rating) };
+  return { deviation: d, effects, bonuses, target, own, traits, skills: mode === "skills" ? simSkillsOf(d, c, rating) : [], mode };
 }
 
 /** Activity Rating of the game (balance_degree 1–5) and the cooldown factor of the scripts. */

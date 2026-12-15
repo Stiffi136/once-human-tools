@@ -265,11 +265,15 @@ Texts: `helmet`, `mask`, `top`, `gloves`, `bottoms`, `shoes`.
 
 | Field | Format | Variants | Value |
 |---|---|---|---|
-| `skill` | text | — | name of the automatic attack |
-| `control` | text | — | name of the control skill |
+| `battle` | text | — | name of the battle skill (the player's skill since December 2025) |
+| `ultimate` | text | — | name of the ultimate |
+| `skill` | text | — | name of the automatic attack (only in "Deviation: Survive, Capture, Preserve") |
+| `control` | text | — | name of the control skill (only in "Deviation: Survive, Capture, Preserve") |
 | `powerRegen` | number | — | Deviant Power per second |
 
-Texts: `skill` (level), `control`, `battle` (level), `ultimate` (level).
+Texts: `battle` (level), `ultimate` (level), `skill` (level), `control`. The page shows the battle skill
+and the ultimate first; the automatic attack and the command skill have labels that name their only
+scenario (research.md, "Combat deviations", "Game scenarios").
 
 #### `item`
 
