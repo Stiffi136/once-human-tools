@@ -103,12 +103,15 @@ export const OPT_STORAGE_KEY = "oh-optimizer-v1";
 const MOD_TINT = "var(--color-primary)";
 
 interface ChangeView {
-  /** Gene key ("cradle:3"). */
+  /** Gene key ("mod:helmet"; "cradle": the overrides as one change). */
   key: string;
   slot: string;
   kind: OptGeneKind;
   from: ItemLabel;
   to: ItemLabel;
+  /** The cradle: the overrides that leave and the ones that come (the order of the slots does not count). */
+  fromList?: ItemLabel[];
+  toList?: ItemLabel[];
   /** Share of the score that the change brings (the score with the current item in this slot instead). */
   share: number;
 }
@@ -391,18 +394,30 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
       );
       const keyOf = (b: BuildData, gene: OptGene) =>
         partKey(b, gene, foodData, !hideGenes.has(gene.slot));
-      const changed = (genome: Genome, b: BuildData) =>
-        space.genes
-          .map((gene, i) => ({ gene, i }))
-          .filter(
-            ({ gene, i }) =>
-              genome[i] >= 0 && keyOf(base, gene) !== keyOf(b, gene),
-          );
+      // the order of the cradle slots does not count: the overrides are one set
+      const cradleSet = (b: BuildData) =>
+        [...new Set(b.cradle.slots.filter((x): x is string => !!x))].sort();
+      const cradleGenes = space.genes
+        .map((gene, i) => (gene.kind === "cradle" ? i : -1))
+        .filter((i) => i >= 0);
+      /** The changed genes of a result, the cradle as one change (its genes together). */
+      const changed = (genome: Genome, b: BuildData) => {
+        const out: { gene: OptGene; genes: number[] }[] = [];
+        space.genes.forEach((gene, i) => {
+          if (gene.kind === "cradle" || genome[i] < 0) return;
+          if (keyOf(base, gene) !== keyOf(b, gene))
+            out.push({ gene, genes: [i] });
+        });
+        const cg = cradleGenes.filter((i) => genome[i] >= 0);
+        if (cg.length && cradleSet(base).join() !== cradleSet(b).join())
+          out.push({ gene: space.genes[cg[0]], genes: cg });
+        return out;
+      };
       const loo: Genome[] = [];
       r.ranked.forEach((x, k) => {
-        for (const { i } of changed(x.genome, ds[k].build)) {
+        for (const { genes } of changed(x.genome, ds[k].build)) {
           const g = [...x.genome];
-          g[i] = -1;
+          for (const i of genes) g[i] = -1;
           loo.push(g);
         }
       });
@@ -420,7 +435,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
           none: t("opt.none@@none"),
           level: (n: number) => t("calc.mod.levelTag@@Lv {{n}}", { n: n }),
           attack: (v: string) =>
-            t("opt.calibAttack@@Attack +{{v}} %", { v: v }),
+            t("opt.calibAttack@@Attack +{{value}} %", { value: v }),
           pct: (v: number) => `${Math.round(v * 1000) / 10} %`,
         },
       );
@@ -459,8 +474,38 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
       let at = 0;
       const views: ResultView[] = r.ranked.map((x, k) => {
         const d: OptDetail = ds[k];
-        const ch = changed(x.genome, d.build).map(({ gene }) => {
+        const ch = changed(x.genome, d.build).map(({ gene }): ChangeView => {
           const share = d.score > 0 ? (d.score - looScores[at++]) / d.score : 0;
+          if (gene.kind === "cradle") {
+            // the overrides that leave and the ones that come
+            const before = cradleSet(base);
+            const after = cradleSet(d.build);
+            const list = (b: BuildData, ids: string[]) =>
+              ids.map((id) =>
+                labels(b, {
+                  kind: "cradle",
+                  slot: String(b.cradle.slots.indexOf(id)),
+                }),
+              );
+            const fromList = list(
+              base,
+              before.filter((id) => !after.includes(id)),
+            );
+            const toList = list(
+              d.build,
+              after.filter((id) => !before.includes(id)),
+            );
+            return {
+              key: "cradle",
+              slot: slotName(gene),
+              kind: gene.kind,
+              from: fromList[0] ?? labels(base, { kind: "cradle", slot: "-1" }),
+              to: toList[0] ?? labels(d.build, { kind: "cradle", slot: "-1" }),
+              fromList,
+              toList,
+              share,
+            };
+          }
           return {
             key: gene.key,
             slot: slotName(gene),
@@ -516,8 +561,27 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
           if (k === 0) return;
           const b2 = ds[k].build;
           for (const gene of space.genes)
-            if (keyOf(b2, gene) !== keyOf(first, gene))
+            if (
+              gene.kind !== "cradle" &&
+              keyOf(b2, gene) !== keyOf(first, gene)
+            )
               v.diff.push(`${slotName(gene)}: ${labels(b2, gene).name}`);
+          if (
+            cradleGenes.length &&
+            cradleSet(b2).join() !== cradleSet(first).join()
+          )
+            v.diff.push(
+              `${slotName(space.genes[cradleGenes[0]])}: ${cradleSet(b2)
+                .filter((id) => !cradleSet(first).includes(id))
+                .map(
+                  (id) =>
+                    labels(b2, {
+                      kind: "cradle",
+                      slot: String(b2.cradle.slots.indexOf(id)),
+                    }).name,
+                )
+                .join(", ")}`,
+            );
         });
       results.value = views;
       const rest: Omit<SearchResult, "ranked"> = {
@@ -671,7 +735,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
     inf && ev
       ? fn(ev[inf.rank.chosen === "final" ? "sim" : inf.rank.chosen])
       : "";
-  const finalCount = ev ? fn(ev.final) : "";
+  const finalCount = fn(ev?.final ?? 0);
   const rankN = inf?.rank.samples ?? 0;
   const rhoFast = inf ? fn(inf.rank.fast, { maximumFractionDigits: 2 }) : "";
   const rhoFastMin = inf
@@ -1357,7 +1421,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                       </span>
                       {axis === "calib" && settings.source === "best" && (
                         <select
-                          class={cn(fieldClass, "mt-1 w-24")}
+                          class={cn(fieldClass, "mt-1 w-28")}
                           aria-label={t(
                             "opt.calibRoll@@Rolls of the calibration",
                           )}
@@ -1507,14 +1571,14 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                 </p>
                 <p data-opt-stats>
                   {t(
-                    "opt.stats@@{{n}} builds rated in {{s}} s with {{w}} workers (search: {{coarse}} {{c}}, full simulation {{f}}).",
+                    "opt.stats2@@{{count}} builds rated in {{secs}} s with {{workers}} workers (search: {{coarse}} {{coarseCount}}, full simulation {{finalCount}}).",
                     {
-                      n: ratedAll,
-                      s: runSecs,
-                      w: workersUsed,
+                      count: ratedAll,
+                      secs: runSecs,
+                      workers: workersUsed,
                       coarse: coarseName,
-                      c: coarseCount,
-                      f: finalCount,
+                      coarseCount: coarseCount,
+                      finalCount: finalCount,
                     },
                   )}
                   {inf.result.ended === "time" &&
@@ -1734,6 +1798,49 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                                     `${r.rank}:${c.key}:to:${c.to.name}`,
                                     c.kind,
                                   );
+                                  // the cradle: the overrides that leave and come, each with its icon
+                                  const list = (
+                                    l: ItemLabel[] | undefined,
+                                    side: string,
+                                    gone: boolean,
+                                  ) =>
+                                    l && (
+                                      <span class="flex flex-col gap-1">
+                                        {l.map((x) => (
+                                          <span
+                                            key={`${side}:${x.name}`}
+                                            class="flex items-center gap-1.5"
+                                          >
+                                            {itemIcon(
+                                              x,
+                                              `${r.rank}:${c.key}:${side}:${x.name}`,
+                                              c.kind,
+                                            )}
+                                            <span
+                                              class={cn(
+                                                x.quality,
+                                                gone
+                                                  ? "line-through decoration-zinc-500/60"
+                                                  : "font-medium",
+                                              )}
+                                            >
+                                              {x.name}
+                                            </span>
+                                          </span>
+                                        ))}
+                                        {!l.length && (
+                                          <span class="text-muted-foreground italic">
+                                            {t("opt.empty@@empty")}
+                                          </span>
+                                        )}
+                                      </span>
+                                    );
+                                  const fromList = list(
+                                    c.fromList,
+                                    "from",
+                                    true,
+                                  );
+                                  const toList = list(c.toList, "to", false);
                                   return (
                                     <tr
                                       key={c.key}
@@ -1745,20 +1852,22 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                                         {c.slot}
                                       </td>
                                       <td class="w-7 py-1 pr-1 align-top">
-                                        {fromIcon}
+                                        {!fromList && fromIcon}
                                       </td>
                                       <td class="py-1 pr-2 align-top">
-                                        <span
-                                          class={cn(
-                                            c.from.empty
-                                              ? "text-muted-foreground italic"
-                                              : c.from.quality,
-                                            "line-through decoration-zinc-500/60",
-                                          )}
-                                        >
-                                          {c.from.name}
-                                        </span>
-                                        {c.from.sub && (
+                                        {fromList || (
+                                          <span
+                                            class={cn(
+                                              c.from.empty
+                                                ? "text-muted-foreground italic"
+                                                : c.from.quality,
+                                              "line-through decoration-zinc-500/60",
+                                            )}
+                                          >
+                                            {c.from.name}
+                                          </span>
+                                        )}
+                                        {!fromList && c.from.sub && (
                                           <span class="text-muted-foreground block text-[11px]">
                                             {c.from.sub}
                                           </span>
@@ -1768,20 +1877,22 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                                         →
                                       </td>
                                       <td class="w-7 py-1 pr-1 align-top">
-                                        {toIcon}
+                                        {!toList && toIcon}
                                       </td>
                                       <td class="py-1 pr-2 align-top">
-                                        <span
-                                          class={cn(
-                                            c.to.empty
-                                              ? "text-muted-foreground italic"
-                                              : c.to.quality,
-                                            "font-medium",
-                                          )}
-                                        >
-                                          {c.to.name}
-                                        </span>
-                                        {c.to.sub && (
+                                        {toList || (
+                                          <span
+                                            class={cn(
+                                              c.to.empty
+                                                ? "text-muted-foreground italic"
+                                                : c.to.quality,
+                                              "font-medium",
+                                            )}
+                                          >
+                                            {c.to.name}
+                                          </span>
+                                        )}
+                                        {!toList && c.to.sub && (
                                           <span class="text-muted-foreground block text-[11px]">
                                             {c.to.sub}
                                           </span>
@@ -1818,8 +1929,8 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                                 data-opt-tail-result
                               >
                                 {t(
-                                  "opt.tailResult@@of it damage over time after the last shot: {{d}}",
-                                  { d: tailText },
+                                  "opt.tailResult@@of it damage over time after the last shot: {{damage}}",
+                                  { damage: tailText },
                                 )}
                               </p>
                             )}

@@ -484,7 +484,25 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
   const rule = opts.setMin ?? null;
   const evaluated: Record<OptLevel, number> = { fast: 0, short: 0, sim: 0, final: 0 };
   let ended: SearchResult["ended"] = "done";
+  // the cradle slots are a set: a permutation of the same overrides is the same build (one rating)
+  const fillIdx = space.genes.map((g, i) => (g.empty !== undefined ? i : -1)).filter((i) => i >= 0);
+  const memoKey =
+    fillIdx.length < 2
+      ? genomeKey
+      : (g: Genome): string =>
+          `${g.map((v, i) => (fillIdx.includes(i) ? "*" : v)).join(",")}|${fillIdx
+            .map((i) => (g[i] < 0 ? `c${i}` : `o${space.genes[i].excl?.[g[i]] ?? g[i]}`))
+            .sort()
+            .join(",")}`;
   const memo = new Map<string, { genome: Genome; v: number }>();
+  /** Higher score first; of equal ones the build with the fewest changes from the start, then the key. */
+  const changes = (g: Genome) => g.reduce((n, v, i) => n + (v !== space.start[i] ? 1 : 0), 0);
+  const byRank = (a: { genome: Genome; v: number }, b: { genome: Genome; v: number }) =>
+    b.v - a.v ||
+    changes(a.genome) - changes(b.genome) ||
+    (genomeKey(a.genome) < genomeKey(b.genome) ? -1 : genomeKey(a.genome) > genomeKey(b.genome) ? 1 : 0);
+  /** Builds of the same coarse score as a finalist (by its key): its variants. */
+  const dups = new Map<string, number>();
   const finals = new Map<string, { genome: Genome; v: number }>();
   let phase: SearchProgress["phase"] = "seeds";
   let restart = 0;
@@ -512,7 +530,7 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
     const todo: Genome[] = [];
     const keys = new Set<string>();
     for (const g of list) {
-      const k = genomeKey(g);
+      const k = memoKey(g);
       if (!memo.has(k) && !keys.has(k)) {
         keys.add(k);
         todo.push(g);
@@ -522,21 +540,21 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
       if (out()) throw new StopSearch();
       const v = await scorer.score(todo, coarse);
       evaluated[coarse] += todo.length;
-      todo.forEach((g, i) => memo.set(genomeKey(g), { genome: g, v: v[i] }));
+      todo.forEach((g, i) => memo.set(memoKey(g), { genome: g, v: v[i] }));
       for (const x of v) if (x > best) best = x;
       report();
     }
-    return list.map((g) => memo.get(genomeKey(g))!.v);
+    return list.map((g) => memo.get(memoKey(g))!.v);
   };
   const rateFinal = async (list: Genome[]): Promise<number[]> => {
-    const todo = list.filter((g, i) => !finals.has(genomeKey(g)) && list.findIndex((h) => genomeKey(h) === genomeKey(g)) === i);
+    const todo = list.filter((g, i) => !finals.has(memoKey(g)) && list.findIndex((h) => memoKey(h) === memoKey(g)) === i);
     if (todo.length) {
       const v = await scorer.score(todo, "final");
       evaluated.final += todo.length;
-      todo.forEach((g, i) => finals.set(genomeKey(g), { genome: g, v: v[i] }));
+      todo.forEach((g, i) => finals.set(memoKey(g), { genome: g, v: v[i] }));
       report();
     }
-    return list.map((g) => finals.get(genomeKey(g))!.v);
+    return list.map((g) => finals.get(memoKey(g))!.v);
   };
   const better = (v: number, ref: number) => v > ref + Math.abs(ref) * 1e-9;
 
@@ -562,7 +580,7 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
         if (sub.every((i) => familyOf(space.genes[i], cur[i]) === f)) continue;
         const g = [...cur];
         for (const i of sub) if (familyOf(space.genes[i], g[i]) !== f) g[i] = familyOption(i, f);
-        const k = genomeKey(g);
+        const k = memoKey(g);
         if (!keys.has(k)) {
           keys.add(k);
           list.push(g);
@@ -609,7 +627,7 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
     phase = "final";
     limit = opts.deadline;
     const ok = every.filter((g) => validGenome(space, g, rule));
-    if (!ok.some((g) => genomeKey(g) === genomeKey(start))) ok.push(start);
+    if (!ok.some((g) => memoKey(g) === memoKey(start))) ok.push(start);
     for (let i = 0; i < ok.length; i += 64) {
       if (i > 0 && out()) break;
       await rateFinal(ok.slice(i, i + 64));
@@ -663,21 +681,21 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
       .filter((g) => validGenome(space, g, rule));
     await rate(familySeeds);
     const seeds = [start, ...singleOk.filter((g): g is Genome => !!g), ...pairs, ...familySeeds];
-    const byScore = (x: Genome, y: Genome) => memo.get(genomeKey(y))!.v - memo.get(genomeKey(x))!.v;
+    const byScore = (x: Genome, y: Genome) => memo.get(memoKey(y))!.v - memo.get(memoKey(x))!.v;
     // the cradle: greedy from the best seed (it starts the local search, which swaps)
     if (fillGenes.length) {
       const g = await greedyFill([...seeds].sort(byScore)[0]);
       seeds.splice(1, 0, g);
     }
     const starts: Genome[] = [start];
-    const sigs = new Set([genomeKey(start)]);
+    const sigs = new Set([memoKey(start)]);
     const ordered = [...seeds].sort(byScore);
     // the greedy fill is a start of its own (unless it is the start)
     if (fillGenes.length) ordered.unshift(seeds[1]);
     for (const g of ordered) {
       if (starts.length >= restarts) break;
-      if (!sigs.has(genomeKey(g))) {
-        sigs.add(genomeKey(g));
+      if (!sigs.has(memoKey(g))) {
+        sigs.add(memoKey(g));
         starts.push(g);
       }
     }
@@ -775,13 +793,25 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
 
   // ---- 3. finalists at the final level
   phase = "final";
-  const all = [...memo.values()].sort((a, b) => b.v - a.v || (genomeKey(a.genome) < genomeKey(b.genome) ? -1 : 1));
+  const all = [...memo.values()].sort(byRank);
   const nFinal = (ended as SearchResult["ended"]) !== "stop" ? Math.max(1, opts.finalists ?? 30) : Math.max(opts.top ?? 5, 8);
-  const finalists = all.slice(0, nFinal).map((x) => x.genome);
-  if (!finalists.some((g) => genomeKey(g) === genomeKey(start))) finalists.push(start);
+  // builds with the same coarse score differ in parts that do not count (a hide, a mod of a weapon
+  // that is not used …): one of them, the one closest to the start, is a finalist, the others its variants
+  const finalists: Genome[] = [];
+  let last: { v: number; key: string } | null = null;
+  for (const x of all) {
+    if (last && Math.abs(x.v - last.v) <= Math.abs(last.v) * 1e-9) {
+      dups.set(last.key, (dups.get(last.key) ?? 0) + 1);
+      continue;
+    }
+    if (finalists.length >= nFinal) break;
+    finalists.push(x.genome);
+    last = { v: x.v, key: memoKey(x.genome) };
+  }
+  if (!finalists.some((g) => memoKey(g) === memoKey(start))) finalists.push(start);
   const fv = await rateFinal(finalists);
   const finalRho =
-    finalists.length >= 3 ? spearman(finalists.map((g) => memo.get(genomeKey(g))?.v ?? NaN), fv) : null;
+    finalists.length >= 3 ? spearman(finalists.map((g) => memo.get(memoKey(g))?.v ?? NaN), fv) : null;
   best = Math.max(...fv);
 
   // ---- 4. polish: the best build, gene by gene, the best coarse options at the final level
@@ -789,7 +819,7 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
     phase = "polish";
     limit = opts.deadline;
     let cur = [...finals.values()].sort((a, b) => b.v - a.v)[0].genome;
-    let curV = finals.get(genomeKey(cur))!.v;
+    let curV = finals.get(memoKey(cur))!.v;
     try {
       for (let pass = 0; pass < 2; pass++) {
         let improved = false;
@@ -832,16 +862,20 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
   function finish(rho: number | null): SearchResult {
     // builds with the same score are variants of one result (the same set pieces in other slots …)
     const rankedList: RankedGenome[] = [];
-    for (const x of [...finals.values()].sort(
-      (a, b) => b.v - a.v || (genomeKey(a.genome) < genomeKey(b.genome) ? -1 : 1),
-    )) {
+    for (const x of [...finals.values()].sort(byRank)) {
+      const more = 1 + (dups.get(memoKey(x.genome)) ?? 0);
       const same = rankedList.find((r) => Math.abs(r.final - x.v) <= Math.abs(x.v) * 1e-9);
       if (same) {
-        same.variants++;
+        same.variants += more;
         continue;
       }
       if (rankedList.length >= Math.max(1, opts.top ?? 5)) continue;
-      rankedList.push({ genome: x.genome, final: x.v, coarse: memo.get(genomeKey(x.genome))?.v ?? NaN, variants: 0 });
+      rankedList.push({
+        genome: x.genome,
+        final: x.v,
+        coarse: memo.get(memoKey(x.genome))?.v ?? NaN,
+        variants: more - 1,
+      });
     }
     return { ranked: rankedList, evaluated, ended, finalRho: rho, elapsedMs: now() - t0 };
   }

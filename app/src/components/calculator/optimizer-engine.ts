@@ -976,7 +976,13 @@ export class OptEngine implements OptScorer {
     const cold = s.mode === "burst" && !s.prep;
     if (s.axes.secMod && sec && s0 && !cold) {
       const cur = sec.mods[0];
-      const { list, n } = await modOptions("weapon", false, cur);
+      const found = await modOptions("weapon", false, cur);
+      // an empty slot is an option too: a mod can change the secondary weapon's keyword for the worse
+      const list: OptModOption[] = [
+        { kind: "mod", code: null, level: cur?.level ?? MAX_MOD_LEVEL, shiny: false },
+        ...found.list.filter((x) => x.code),
+      ];
+      const n = found.n + 1;
       for (const o of list)
         if (o.code) {
           const k = {
@@ -1557,6 +1563,14 @@ export class OptEngine implements OptScorer {
   cleanBuild(genome: Genome): BuildData {
     const b = cloneBuild(this.buildOf(genome, "final", false));
     if (this.scenarioState) b.scenario = { ...this.scenarioState };
+    // the order of the cradle slots has no effect: the overrides that stay keep their slots
+    const before = this.base.cradle.slots;
+    const after = b.cradle.slots;
+    const kept = after.map((id) => (id && before.includes(id) ? id : null));
+    const added = after.filter((id) => id && !before.includes(id));
+    b.cradle.slots = before.map((id) => (id && kept.includes(id) ? id : null));
+    for (let i = 0; i < b.cradle.slots.length && added.length; i++)
+      if (!b.cradle.slots[i]) b.cradle.slots[i] = added.shift()!;
     return b;
   }
 }
