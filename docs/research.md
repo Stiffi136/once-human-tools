@@ -1129,9 +1129,10 @@ table of the same rating; its use is not known.
   Power bar (the cast uses it all), and free hands. Casts happen at a shot or a reload, never
   while the hands are busy.
 - Busy hands delay the next shot. A refill fills the magazine (a full magazine ends a reload).
-- Hits: attack events of the player (`formula` = the attack type; the trees of the weapon see
-  them as hits) with the player's values at that moment; the first hit 0.5 s after the cast, then
-  every 0.1 s (assumption: flight time). Source "Deviation skills" in the result.
+- Hits: attack events of the player (`formula` = the attack type; the trees see them as hits, but
+  not as hits of a weapon item, see "Skill hits and the weapon's triggers" below) with the player's
+  values at that moment; the first hit 0.5 s after the cast, then every 0.1 s (assumption: flight
+  time). Source "Deviation skills" in the result.
 - Buff window: the buckets of the buff on the player, the weakspot rate (100 %: every hit), the
   target deltas for their own duration.
 - Timing per skill: "as soon as ready", "before the last bullet", "at a reload", or automatic:
@@ -1147,9 +1148,52 @@ table of the same rating; its use is not known.
   the simulation"), traits that give Deviant Power, the 3 targets of Butterfly Swarm (one target).
 
 **Example** (SN700 - Finale T5 ★1, weakspot hit rate 30 %, Psi Intensity 500, 60 s,
-Butterfly's Emissary rating 5 without own hits): without skills 1,427 DPS; with the battle skill
-3,393 DPS; with both skills 7,366 DPS (best timing: battle skill as soon as ready, ultimate before
-the last bullet); Activity 1: 5,932 DPS (both "as soon as ready").
+Butterfly's Emissary rating 5 without own hits, automatic timing): without skills 1,678 DPS; with
+the battle skill 1,946 DPS; with both skills 4,779 DPS (battle skill as soon as ready, ultimate at a
+reload); Activity 1: 4,654 DPS. Before the item check (below): 3,385 / 7,253 / 6,234 DPS.
+
+**Skill hits and the weapon's triggers.** A skill hit is a `NodeAttack` of the skill's behaviour
+(`behavior_player_me01_skill01_shoot`: `formula_attack_type` 2, `keyword` 0, `source_behavior`
+"me01_skill01"), not a bullet of a weapon item. The attack checks of the trees have two fields for
+this (editor docs in `sunshine2/Common/LogicEffect/LogicEffectArgs`):
+
+- `check_weapon_no` + `weapon_no` ("check the weapon item id"): only hits of these items. In
+  `ep_runtime/const/be_hit_const` `weapon_no` is a field of a bullet's hit (with `gun_no`, `fire_pos`,
+  `ammo_accessory_no`); the hit info of a `NodeAttack` (`buff_utility`) has no such field. 3 checks
+  of 677 in the buff trees use it, all in the trait of SN700 - Finale (354508000: "When the weapon
+  hits … Shrapnel", items 10512301–10512305 = its 5 tiers).
+- `check_hit_source` + `bullet_hit_source` ("check the source: bullet hit"): 23 checks (traits such
+  as 354204000, 354405000, 354603000, sets, mods).
+
+The simulation gives each hit its item (`AttackInfo.weaponNo`: the item of the tier of the gun or the
+melee weapon, `SimInput.weaponNo` / `SimArm.weaponNo`; bullets, keyword hits, melee heavies); a skill
+hit has none (`null`). `matchAttack`: a hit without an item fails the item check and the source
+check; the source check also fails for melee hits and ticks; a hit whose item is not known (older
+inputs) passes the item check as before. Keyword hits (Shrapnel, Bounce) pass the source check
+(assumption: their hit info comes from the bullet's hit, `hit_id`; no gun changes by it).
+
+Before, the skill hits triggered the Finale's Shrapnel: under the ultimate every hit of Butterfly
+Swarm is a weakspot hit and procced, each proc added a Reverb stack (+1 hit part), so 5 swarm hits
+brought 1 + 2 + 3 + 4 + 5 Shrapnel hits and the Reverb for the last bullet; the mod buff 580103100
+(+1 stack per Shrapnel hit, up to 15) and Deadly Combo (cradle 4015, buff 380011220) followed. Now
+no proc comes from the swarm on the Finale. The damage of a Shrapnel part is 60 % of the gun's hit
+(the same Attack, the keyword's bonuses; Finale without mods: 855 per part of a weakspot shot of
+1,425 in expected values), not of the skill's hit: a part can be larger than a skill hit (1.2 ×
+Psi Intensity).
+
+Triggers without these checks see a skill hit of Weapon DMG as a hit (the game compares
+`formula_attack_type`): KAM - Pioneer (352401000: "On hit, 30 % chance … Shrapnel",
+`formula_attack_type` [2]) procs from the swarm's hits (unchanged: 1,910 / 2,201 / 3,177 DPS without
+skills / battle skill / both). Chains stay bounded: the Shrapnel triggers leave out keyword hits
+(`keyword` [311, 312] negated), and the runtime stops events after 16 levels (`EMIT_LIMIT`). Other
+hits without a weapon: the deviation's own hits are no hit events; melee heavies carry the melee
+item (`formula_attack_type` 1: no Shrapnel trigger); ticks match only checks that ask for them.
+
+Numbers (Finale as above, both skills, automatic timing): 7,253 → 4,779 DPS (Shrapnel 934 → 512,
+extra hits 4,826 → 2,835 DPS); with the weapon mod 2400003 (580103000: "after triggering Shrapnel,
+Shrapnel crit rate +2 %, 15 stacks") and Deadly Combo 9,499 → 6,906 DPS. Code: `sim-tree.ts`
+(`matchAttack`, `AttackInfo.weaponNo`), `simulation.ts`, `sim-calc.ts` (`itemNoOf`); tests in
+`app/tests/skill-hit-source.test.ts`.
 
 ## Keywords and status damage
 
@@ -1377,7 +1421,8 @@ of the code objects; the bytecode was not decompiled):
 Checkers: `attack_checker` and the hit nodes (`check_args`: `keyword` + `keyword_negate`,
 `formula_attack_type` 2 weapon / 4 status, `attack_type` with `AttackDamageType` 0 normal,
 1 weakspot, 2 crit (`dcs_extend/const/shoot_const`), `crit_attack`, `weak_attack`,
-`target_type`), `shoot_once_checker`, `reload_once_suc_checker`, `define_property_value_checker`
+`target_type`, `check_weapon_no` + `weapon_no` and `check_hit_source` + `bullet_hit_source`: see
+"Battle skill and ultimate"), `shoot_once_checker`, `reload_once_suc_checker`, `define_property_value_checker`
 (`cur_clip_left`), `buff_checker`, `attacker_buff_checker`, `change_buff_checker` (`add_buff`),
 `buff_stack_checker`, `bb_data_checker`, `keyword_event_checker`, `custom_event_checker`,
 `unit_prototype_checker`, `target_buff_tag_checker`, `buff_tag_type_checker`, `state_checker`

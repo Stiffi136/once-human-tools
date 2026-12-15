@@ -518,6 +518,11 @@ async function isMarker(
 const sourcesOf = (e: AttrEffect): string[] =>
   e.sources ?? (e.source ? [e.source] : []);
 
+/** Item number of a weapon's tier (the trees' item checks, `check_weapon_no`); undefined: not known. */
+const itemNoOf = (w: Pick<Weapon, "tiers">, tier: number): number | undefined =>
+  Number((w.tiers.find((t) => t.tier === tier) ?? w.tiers[0])?.itemId) ||
+  undefined;
+
 /**
  * The simulation plan of a build: the roots, the static input without the simulated effects,
  * the tracked buffs and the list of effects.
@@ -1287,6 +1292,7 @@ export async function simPlan(
     roots,
     track: track.slice(0, 6),
     weaponType: w.weaponType,
+    weaponNo: itemNoOf(w, b.tier),
     target: {
       enemyClass: b.target?.enemyClass ?? "any",
       species: b.target?.species ?? "any",
@@ -1773,6 +1779,7 @@ export async function loadoutPlan(
       trigger: p2.input.trigger,
       roots: p2.boundRoots,
       weaponType: sec.weaponType,
+      weaponNo: p2.input.weaponNo,
       equipTime: sec.equipTime,
       unequipTime: sec.unequipTime,
       recovery: sec.recovery,
@@ -1918,6 +1925,7 @@ export async function loadoutPlan(
       trigger: "tree",
       roots,
       weaponType: mel.weaponType,
+      weaponNo: itemNoOf(mel, mb.tier),
       equipTime: mel.equipTime,
       unequipTime: mel.unequipTime,
       recovery: 0,

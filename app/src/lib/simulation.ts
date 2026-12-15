@@ -157,6 +157,8 @@ export interface SimInput {
   roots: SimRoot[];
   track: SimTrack[];
   weaponType: number;
+  /** Item number of the weapon (its tier) for the item checks of the trees (missing: not known). */
+  weaponNo?: number;
   /**
    * Class and species of the target: attribute changes of the trees against another class
    * or species do not count (default: not set, every change counts as in older versions).
@@ -321,6 +323,8 @@ export interface SimArm {
   /** Roots bound to this weapon (trait, weapon mod): they run while it is in hand. */
   roots: SimRoot[];
   weaponType: number;
+  /** Item number of the weapon (its tier), see SimInput.weaponNo. */
+  weaponNo?: number;
   /** Seconds to draw and to put away the weapon in a switch (without speed bonuses). */
   equipTime: number;
   unequipTime: number;
@@ -1148,6 +1152,7 @@ function runOnce(
     trigger: input.trigger,
     roots: multi ? input.roots.filter((r) => mainRootKeys.has(keyOf(r))) : input.roots,
     weaponType: input.weaponType,
+    weaponNo: input.weaponNo,
     equipTime: lo?.mainEquipTime ?? 0.5,
     unequipTime: lo?.mainUnequipTime ?? 0.2,
     recovery: lo?.mainRecovery ?? 0,
@@ -1524,6 +1529,7 @@ function runOnce(
           element: elementOf(kwp),
           damage: dmg,
           falloff: b.falloffFactor,
+          weaponNo: arm.weaponNo,
         });
       }
       if (hits > baseHits) out.extraHits += hits - baseHits;
@@ -1725,7 +1731,7 @@ function runOnce(
   }
 
   // ---- deviation skills that the player casts: charges and cooldowns, Deviant Power, busy hands,
-  // hits (attack events of the player: the trees see them as hits), refill, buff windows
+  // hits (attack events of the player without a weapon item: AttackInfo.weaponNo), refill, buff windows
   const timings: SkillTiming[] = skills.map((x) => (x.timing === "auto" ? "ready" : x.timing));
   const charges = skills.map((x) => Math.max(1, x.charges));
   const recharging = skills.map(() => false);
@@ -1808,6 +1814,8 @@ function runOnce(
             formula: h.attackType,
             damage: dmg,
             falloff: 1,
+            // a hit of the skill's behaviour (NodeAttack), not of a weapon item: no item checks
+            weaponNo: null,
           });
         });
       }
@@ -2055,6 +2063,7 @@ function runOnce(
         formula: 2,
         damage: dmg,
         falloff: cur.falloffFactor,
+        weaponNo: arm.weaponNo,
       });
       rt.consumeWeaponEffects();
       if (arm.trigger === "chance" && arm.kwp) {
@@ -2300,6 +2309,7 @@ function runOnce(
             damage: dmg,
             falloff: 1,
             melee: 2,
+            weaponNo: melee.weaponNo,
           });
         });
       }

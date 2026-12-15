@@ -60,6 +60,7 @@ Status of all rows below: `open` (game version 2464723).
 |---|---|---|
 | Own damage of combat deviations | the model gives high values (e.g. about 4,900 per hit of Butterfly's Emissary at Psi 500) | research.md "Combat deviations" |
 | Mutation power regeneration | 1.1 per second (one signature move per 60 s) | research.md "Combat deviations" |
+| Does Butterfly Swarm (battle skill of Butterfly's Emissary, Weapon DMG) trigger Shrapnel? SN700 - Finale and KAM - Pioneer, watch the Shrapnel numbers while only the butterflies hit | Finale: never (its trigger checks the weapon item); Pioneer: yes, 30 % per hit ("On hit", Weapon DMG only). Finale with both skills 4,779 DPS instead of 7,253 | research.md "Battle skill and ultimate" (skill hits and the weapon's triggers) |
 | Activity rating and the cooldown of the battle skill | cooldown / (rating / 10 + 0.5): rating 5 gives 15 s, rating 1 gives 25 s | research.md "Combat deviations" |
 | Kukri kill with an ice cube | the kill counts and gives the trait buff; the cube has 2.5 × Psi Intensity HP | research.md "Melee kill trigger" |
 | Melee swing to hit | light about 0.5 s, heavy about 1 s | research.md "Melee kill trigger" |
