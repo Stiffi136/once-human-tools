@@ -15,6 +15,8 @@ Instructions for AI agents in this repository. Read the linked documents before 
   (rules, format, update, `SNAPSHOT_DIR`, `SNAPSHOT_SCHEMA`). No push without an instruction.
 - Texts of the UI: `t("asset.key@@English")`, German in `app/i18n/de/<asset>.json`, then
   `npm run i18n.extract`. Params only as `key: variable`.
+- Numbers that jump (about 10 % or more) or rest on an assumption only the game can settle: add a row to
+  [docs/in-game-checks.md](docs/in-game-checks.md) in the same commit.
 - Before a commit, in `app/`: `npx tsc --noEmit -p .`, `npx eslint "src/**/*.ts*"`, `npx vitest run`;
   for KB texts also `npm run kb:check`. Run prettier only on the files you changed.
 - Browser checks: own port (never 5174), no test files under `app/public`.

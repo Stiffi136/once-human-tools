@@ -1,0 +1,58 @@
+# In-game checks
+
+Values and mechanics of the calculator that come from game data, scripts or assumptions, but were never
+measured in the game. Check them in the game when there is a chance; record the result here.
+
+Rules for agents:
+
+- When a change makes a number jump (about 10 % or more for a weapon or build), or rests on an assumption
+  that only the game can settle, add a row here in the same commit.
+- One row per check: what to do in the game, what the calculator expects, where it comes from.
+- Do not delete a row; set its status (`open`, `confirmed`, `wrong: …`) and add the date and the game version.
+
+Status of all rows below: `open` (game version 2464723).
+
+## Weapons and the shot cycle
+
+| Check | Expected | Source |
+|---|---|---|
+| SN700 - Finale with legendary Rapid Shot Style: shots per minute without animation canceling | 80 RPM (40 without the style) | research.md "Shot cycle" |
+| SN700 - Finale with +20 % fire rate (no Rapid Shot) | 42.4 RPM, not 48 | research.md "Shot cycle" |
+| Animation canceling with SN700/AWS.338: leave ADS and aim again right after the shot; roll; A/D tap; crouch; jump | ADS release and roll cancel the Post-Fire Delay; A/D tap and crouch only per players; jump does not cancel | research.md "Shot cycle", KB article "fire cycle" |
+| Base reload time of shotguns that load single shells, e.g. DP12 | about 6.6 s for a full magazine (the card shows a much shorter time) | research.md "Reload efficiency" |
+| Reload efficiency: SN700 3.634 s with +15 % | 3.16 s (time / (1 + sum)) | research.md "Reload efficiency" |
+| DB12 - Raining Cash without mods | about +64 % DPS against the old model (+8 % Final DMG per reloaded round, up to 10) | research.md "Reload state" |
+| ACS12 - Netherworld without mods | about +18 % | research.md "Reload state" |
+| R500 - Memento without mods | about +59 % (1 round per Fast Gunner proc) | research.md (assumption package 2) |
+| DBSG - Doombringer without mods | about +30 % (Attack up to 3 stacks) | research.md (assumption package 2) |
+| G17 - Hazardous Object, DE.50 - Wildfire | +8.4 % / +5.4 % (a buff cast again counts as added) | research.md (assumption package 2) |
+| SOCR - The Last Valor | Shrapnel every 4 hits, a crit counts as 2 hits | planned fix: partial simulation, package A |
+| SN700 - Finale: last bullet with 3 or 4 Reverb stacks | 3 or 4 extra Shrapnel triggers | research.md "Weapon features" |
+
+## Mods, armor, calibrations
+
+| Check | Expected | Source |
+|---|---|---|
+| Calibration roll "Weapon DMG bonus" | counts as Attack % (one sum with other Attack %) | research.md "Calibrations" |
+| Three shiny mods with "Magazine Capacity" | +0.05 rounds in the data, so probably no effect | research.md "Reload efficiency" |
+| Fortune's Favor | weakspot hits deal normal damage; weakspot triggers still fire | research.md "Combat scenario" |
+| Resonance mods | each Burn or Frost Vortex tick counts as one instance of elemental DMG | research.md (assumption package 1) |
+| Gravity Tide set | stacks per 5 m in the air; the 4-piece "no decay after 30 m" never applies in the model | research.md "Combat scenario" |
+| Starfall Fox Skin and other "not in combat" effects | only the first shot; combat ends 6 s after the last hit | research.md "Combat scenario" |
+| Glide Pants | Reload efficiency +100 % for 2 s after a slide, with every weapon | research.md "Reload efficiency" |
+
+## Deviations and melee
+
+| Check | Expected | Source |
+|---|---|---|
+| Own damage of combat deviations | the model gives high values (e.g. about 4,900 per hit of Butterfly's Emissary at Psi 500) | research.md "Combat deviations" |
+| Mutation power regeneration | 1.1 per second (one signature move per 60 s) | research.md "Combat deviations" |
+| Activity rating and the cooldown of the battle skill | cooldown / (rating / 10 + 0.5): rating 5 gives 15 s, rating 1 gives 25 s | research.md "Combat deviations" |
+| Kukri kill with an ice cube | the kill counts and gives the trait buff; the cube has 2.5 × Psi Intensity HP | research.md "Melee kill trigger" |
+| Melee swing to hit | light about 0.5 s, heavy about 1 s | research.md "Melee kill trigger" |
+
+## Enemies
+
+| Check | Expected | Source |
+|---|---|---|
+| Enemy HP with grade and scenario level | the factors of grade/players (A) and season level (S) add up: base × (1 + (A−1) + (S−1)) | enemy selection (in progress) |
