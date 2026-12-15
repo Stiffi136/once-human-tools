@@ -38,6 +38,8 @@ import {
   unavailableNoter,
 } from "./cond-labels";
 import { EffectRow, KindBadge, fieldClass } from "./effect-controls";
+import { effectTexts } from "./effect-texts";
+import type { SimView } from "./sim-calc";
 import { GameText, SectionHeading } from "./game-text";
 import type { RichView } from "./rich-view";
 
@@ -55,6 +57,8 @@ export interface CalibrationPanelProps {
   labels?: Record<string, string>;
   /** The combat scenario of the build (the hit rate decides Frugal Style); missing: none. */
   scenario?: Signal<Scenario | null>;
+  /** The simulation of the build: the style's effects that it runs (keys "calib:0", secondary "calib2:0"). */
+  sim?: Signal<SimView | null>;
 }
 
 /**
@@ -63,11 +67,14 @@ export interface CalibrationPanelProps {
  * effects of the style. The values count only for this weapon (see lib/calibration.ts).
  */
 export const CalibrationPanel = component$<CalibrationPanelProps>(
-  ({ ctx, status, state, weaponType, slot, labels, scenario }) => {
+  ({ ctx, status, state, weaponType, slot, labels, scenario, sim }) => {
     const t = inlineTranslate();
     const unNote = unavailableNoter();
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
+    const texts = effectTexts(fn);
+    // the keys of the style's effects in the result (sim-calc: "calib", secondary weapon "calib2")
+    const simPrefix = slot === "secondary" ? "calib2" : "calib";
 
     const options = useComputed$(() =>
       ctx.value ? calibOptions(ctx.value, weaponType) : [],
@@ -169,6 +176,8 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
       const sc = scenario?.value ?? null;
       const decided = !!sc && scenarioDecides(x, sc);
       const share = decided ? (scenarioRule(x, sc!)?.share ?? 0) : 0;
+      // the simulation runs the style's tree: its mode and activity (before the first run: as before)
+      const info = sim?.value?.effectInfo[`${simPrefix}:${key.split(":")[1]}`];
       return (
         <EffectRow
           key={`${slot}:${printId}:${key}`}
@@ -177,11 +186,16 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
           setting={{ on: set.on, stacks: set.stacks, uptime: set.uptime }}
           maxStacks={maxStacks}
           conditional={conditional}
-          mode={decided ? "scenario" : conditional ? "assumed" : "static"}
+          mode={
+            info?.mode ??
+            (decided ? "scenario" : conditional ? "assumed" : "static")
+          }
           simText={
-            decided
-              ? fn(share, { style: "percent", maximumFractionDigits: 1 })
-              : undefined
+            info && info.mode !== "scenario"
+              ? texts.simulated(info, x.maxStacks)
+              : decided
+                ? fn(share, { style: "percent", maximumFractionDigits: 1 })
+                : undefined
           }
           onChange$={$((next: EffectSetting) => {
             state.effects[key] = { ...next };
