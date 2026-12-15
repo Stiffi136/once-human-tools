@@ -1,8 +1,8 @@
 /**
  * The icons of the snapshot from an icon pack (`oh-icons-<svn>.tar`, src/lib/icon-pack.ts) that the
  * data page of the dev server exported, when the game folder has no resource archives. Checks:
- * the game version of the pack is the one of the other game files and the pack was made by the
- * same extraction (EXTRACT_SCHEMA), every file is a valid PNG with its SHA-256 (readIconPack). Icons
+ * the game version of the pack is the one of the other game files and the pack was made by an
+ * extraction with the same icons (EXTRACT_SCHEMA from ICON_PACK_EXTRACT_MIN on), every file is a valid PNG with its SHA-256 (readIconPack). Icons
  * that the tables want but the pack lacks are reported, not an error (the game lacks some). The PNGs
  * are encoded again by Node: the browser's deflate gives other bytes for the same pixels, and the
  * snapshot must be the same as one made from the resource archives.
@@ -10,7 +10,11 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { EXTRACT_SCHEMA, type ItemSource } from "../../src/lib/extract";
+import {
+  EXTRACT_SCHEMA,
+  ICON_PACK_EXTRACT_MIN,
+  type ItemSource,
+} from "../../src/lib/extract";
 import {
   ICON_PACK_FILE,
   IconPackError,
@@ -87,9 +91,11 @@ export async function takeIconPack(
     a.pack.manifest.createdAt < b.pack.manifest.createdAt ? 1 : -1,
   );
   const { file, pack } = read[0];
-  if (pack.manifest.app.extractSchema !== EXTRACT_SCHEMA)
+  // the icons and their sources are the same since ICON_PACK_EXTRACT_MIN (later versions changed other items)
+  const xs = pack.manifest.app.extractSchema;
+  if (!(xs >= ICON_PACK_EXTRACT_MIN && xs <= EXTRACT_SCHEMA))
     throw new IconPackMismatch(
-      `${path.basename(file)} was made by another extraction (EXTRACT_SCHEMA ${pack.manifest.app.extractSchema}, this app ${EXTRACT_SCHEMA}): read the game folder again on the data page of the dev server and export the icon pack again.`,
+      `${path.basename(file)} was made by another extraction (EXTRACT_SCHEMA ${xs}, this app ${EXTRACT_SCHEMA}, icon packs from ${ICON_PACK_EXTRACT_MIN}): read the game folder again on the data page of the dev server and export the icon pack again.`,
     );
   const have = new Set(pack.icons.map(([k]) => k));
   // the same pixels, the bytes of Node's encoder: the same files as from the resource archives

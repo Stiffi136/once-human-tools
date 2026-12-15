@@ -9,7 +9,7 @@
  *  1. decodes every bindict blob (a format change throws here),
  *  2. reads the Python data modules,
  *  3. runs the loaders of the calculator (weapons, mods, armor with hides, cradle, combat deviations,
- *     keywords) with a
+ *     keywords) and reads the enemy catalog (enemies.ts) with a
  *     `getTable` that points to the new data, and
  *  4. compares the counts with loose minimums (see LIMITS).
  *
@@ -26,6 +26,7 @@ import { RES_ARCHIVE } from "./icons";
 import { loadKeywords } from "./keywords";
 import { loadMods } from "./mods";
 import { readModule, resolveOpcodes } from "./pymodule";
+import { decodeCatalog, ENEMY_CATALOG_KEY } from "./enemies";
 import type { Issue, ValidationReport } from "./versions";
 import { loadWeapons, rawText, type GetTable } from "./weapons";
 
@@ -47,6 +48,8 @@ export const LIMITS = {
   /** Tables of the new version compared with the active one. */
   tableShare: 0.5,
   iconShare: 0.5,
+  /** The enemy catalog (775 enemies in svn 2464723): fewer than this is a warning. */
+  enemies: 300,
 } as const;
 
 /** Tables without which the calculator cannot work: a failure here is critical. */
@@ -86,7 +89,7 @@ export const KNOWN_UNDECODABLE = [
 
 const MODULE_PREFIX = "module/";
 const DAMAGE_FORMULA = "module/formula_data/damage_formula";
-const isBindict = (key: string) => !/^(module|pyref|texts)\//.test(key);
+const isBindict = (key: string) => !/^(module|pyref|texts|derived)\//.test(key);
 /** The merged game texts of a language (JSON), as the snapshot and an unchanged incremental reading store them. */
 const TEXTS_PREFIX = "texts/";
 const seconds = (t0: number) => Math.round((Date.now() - t0)) / 1000;
@@ -239,6 +242,7 @@ export async function validateExtract(input: ValidateInput): Promise<ValidationR
         const blob = blobs.get(key);
         if (!blob) throw new Error(`table ${key} is not in the new data`);
         if (key.startsWith(MODULE_PREFIX)) return readModule(blob, opcodes.names) as Value;
+        if (key.startsWith("derived/")) return JSON.parse(new TextDecoder().decode(blob)) as Value;
         return decode(blob, { compact: isCompactKey(key) });
       })();
       cache.set(key, t);
@@ -339,6 +343,25 @@ export async function validateExtract(input: ValidateInput): Promise<ValidationR
       warnings.push({ code: "glossary-none", target: "keywords", message: "no keyword glossary found" });
     }
   }
+  // the enemy catalog (enemies.ts): the target's enemies; without it the target is the training dummy
+  const enemyBlob = blobs.get(ENEMY_CATALOG_KEY);
+  if (enemyBlob) {
+    const c = decodeCatalog(enemyBlob);
+    if (!c) warnings.push({ code: "enemies-unreadable", target: ENEMY_CATALOG_KEY, message: "the enemy catalog cannot be read" });
+    else {
+      counts.enemies = c.enemies.length;
+      counts.enemyIcons = c.enemies.filter((e) => e.icon).length;
+      counts.enemyPhases = c.enemies.filter((e) => e.phases?.length).length;
+      if (c.enemies.length < LIMITS.enemies)
+        warnings.push({
+          code: "enemies-few",
+          target: ENEMY_CATALOG_KEY,
+          message: `${c.enemies.length} enemies found, at least ${LIMITS.enemies} expected`,
+        });
+    }
+  } else if (blobs.has("data/combat_prototype_data") && !(input.failed ?? []).some(([k]) => k === ENEMY_CATALOG_KEY))
+    warnings.push({ code: "enemies-missing", target: ENEMY_CATALOG_KEY, message: "the enemy catalog was not made" });
+
   // the translations: English is the fallback language of the app
   const en = await run("translation", "critical", async () => {
     const merged = blobs.get(TEXTS_PREFIX + "en");

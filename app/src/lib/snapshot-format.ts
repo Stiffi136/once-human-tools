@@ -27,8 +27,9 @@ export const SNAPSHOT_FORMAT = "once-human-tools/data-snapshot";
  * snapshot with the same schema; any other one is "incompatible" (no fallback, a notice).
  * Increase it when the pack layout changes, or when the app needs data that an older snapshot
  * does not have (a new table, a new key prefix), and build the snapshot again.
+ * 4: the enemy catalog ("derived/enemies", in the pack "data") and the boss icons of the codex.
  */
-export const SNAPSHOT_SCHEMA = 3;
+export const SNAPSHOT_SCHEMA = 4;
 
 export const SNAPSHOT_MANIFEST = "manifest.json";
 
@@ -172,6 +173,9 @@ export function packOf(key: string): string {
   const prefix = key.slice(0, key.indexOf("/"));
   switch (prefix) {
     case "data":
+    // items the extraction makes from several tables (the enemy catalog, JSON): small, with the data
+    case "derived":
+      return "data";
     case "client":
     case "buff":
     case "tree":

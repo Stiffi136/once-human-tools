@@ -35,7 +35,8 @@ export function scanValue(v: Value, ints: Set<number>, strs: Set<string>): void 
 export function decodeForScan(key: string, blob: Uint8Array, opcodeNames: ReadonlyMap<number, string> | null): Value | null {
   try {
     if (key.startsWith("module/")) return opcodeNames ? (readModule(blob, opcodeNames) as Value) : null;
-    if (key.startsWith("pyref/") || key.startsWith("texts/")) return null;
+    // the derived items (the enemy catalog) hold no buff ids that the app runs
+    if (key.startsWith("pyref/") || key.startsWith("texts/") || key.startsWith("derived/")) return null;
     return decode(blob, { compact: isCompactKey(key) });
   } catch {
     return null; // known undecodable tables: nothing to scan

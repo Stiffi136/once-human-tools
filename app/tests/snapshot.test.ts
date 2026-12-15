@@ -347,8 +347,15 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
     expect(gun[2]).toEqual(expect.any(Number)); // crc of the NPK index
     expect(gun[6]).toEqual(["data/gun_base_params_data"]);
     expect(src.derived["texts/en"]).toContain("translate/translate_data_en");
-    // every snapshot key (except the merged texts) comes from one source entry
-    const fromSources = new Set(src.entries.flatMap((e) => e[6]));
+    // every snapshot key (except the merged texts and the derived items) comes from one source entry
+    const fromSources = new Set([
+      ...src.entries.flatMap((e) => e[6]),
+      ...Object.keys(src.derived),
+    ]);
+    // the enemy catalog names the keys it was made of
+    expect(src.derived["derived/enemies"]).toContain(
+      "data/combat_prototype_data",
+    );
     for (const k of await snap.keys()) expect(fromSources.has(k), k).toBe(true);
     // content hashes in the index
     const index = await snap.index();

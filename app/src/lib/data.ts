@@ -4,6 +4,12 @@
  */
 import { activeData, resetActiveData } from "./data-source";
 import { decode, isCall, isCompactKey, type Value } from "./bindict";
+
+/** A decoded item: a bindict table, or the JSON of a derived item ("derived/…": the enemy catalog). */
+export function decodeItem(key: string, blob: Uint8Array): Value {
+  if (key.startsWith("derived/")) return JSON.parse(new TextDecoder().decode(blob)) as Value;
+  return decode(blob, { compact: isCompactKey(key) });
+}
 import { mergeTexts, textLookup, translationKeys } from "./game-texts";
 import { textsKey } from "./snapshot-format";
 import { cleanText } from "./text";
@@ -44,7 +50,7 @@ export function tableByKey(key: string): Promise<Value> {
   if (!t) {
     const p: Promise<Value> = getBlob(key).then((blob) => {
       if (!blob) throw new Error(`table ${key} is not in the cache`);
-      return decode(blob, { compact: isCompactKey(key) });
+      return decodeItem(key, blob);
     });
     t = keepAnswers(tables, key, p);
   }

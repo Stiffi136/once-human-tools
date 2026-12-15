@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { decode, type Value } from "../src/lib/bindict";
 import { bindictBlob } from "../src/lib/marshal";
+import { buildEnemyCatalog, ENEMY_CATALOG_KEY } from "../src/lib/enemies";
 
 const GF = path.resolve(__dirname, "../../gamefiles");
 const JSON_DIR = path.join(GF, "json");
@@ -37,6 +38,11 @@ export function getTable(key: string): Promise<Value> {
   let t = cache.get(key);
   if (!t) {
     t = (async () => {
+      // the enemy catalog that the extraction makes (lib/enemies.ts), made from these tables
+      if (key === ENEMY_CATALOG_KEY) {
+        const c = await buildEnemyCatalog((k) => getTable(k).catch(() => null));
+        return JSON.parse(JSON.stringify(c)) as Value;
+      }
       const i = key.indexOf("/");
       const kind = key.slice(0, i);
       const name = key.slice(i + 1);

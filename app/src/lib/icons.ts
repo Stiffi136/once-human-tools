@@ -64,6 +64,8 @@ export const ICON_FOLDERS = [
   "control_library_v2/",
   // the element icons of the damage numbers (ELEMENT_ICONS)
   "card_new_ui_v2/",
+  // the enemies of the codex (book_collect_model_unit_2_no_data icon_path: boss_icon_*.png)
+  "book_ui/boss_head/",
 ].map((f) => ROOT + f);
 
 /**
@@ -213,6 +215,16 @@ export function keywordIconNames(tabs: Table): Record<number, string> {
   return out;
 }
 
+/** Icon file names of the enemies of the codex (book_collect_model_unit_2_no_data icon_path). */
+export function enemyIconNames(book: Table): string[] {
+  const out = new Set<string>();
+  for (const k in book) {
+    const p = book[k]?.icon_path;
+    if (typeof p === "string" && p) out.add(p);
+  }
+  return [...out];
+}
+
 /**
  * All icon names (cache keys, "icon/<name>") that the weapon, mod, armor, hide, cradle, deviation,
  * calibration, food, buff and keyword tables use, and the element icons of the damage numbers.
@@ -237,6 +249,8 @@ export function collectIconNames(tables: {
   buffLevels?: Table;
   /** client_data effect_keyword_tab_config_data (the keywords). */
   keywordTabs?: Table;
+  /** book_collect_model_unit_2_no_data (the enemies of the codex). */
+  enemyBook?: Table;
 }): Set<string> {
   const keys = new Set<string>();
   for (const w of Object.values(weaponIconNames(tables.blueprints ?? {}, tables.items ?? {}))) {
@@ -253,6 +267,7 @@ export function collectIconNames(tables: {
   for (const n of buffIconNames(tables.buffLevels ?? {})) keys.add(iconKey(n));
   for (const n of Object.values(keywordIconNames(tables.keywordTabs ?? {}))) keys.add(iconKey(n));
   for (const n of Object.values(ELEMENT_ICONS)) keys.add(iconKey(n));
+  for (const n of enemyIconNames(tables.enemyBook ?? {})) keys.add(iconKey(n));
   return keys;
 }
 

@@ -75,6 +75,8 @@ export function blobSource(
         if (!b) throw new Error(`table ${key} is not in the cache`);
         if (key.startsWith("module/"))
           return readModule(b, opcodes.names) as Value;
+        if (key.startsWith("derived/"))
+          return JSON.parse(new TextDecoder().decode(b)) as Value;
         return decode(b, { compact: isCompactKey(key) });
       })();
       cache.set(key, t);
@@ -162,9 +164,10 @@ export async function traceReads(
 
 /**
  * Files that name tables without reading them: validate.ts lists the tables it checks (and the
- * ones the reader cannot decode).
+ * ones the reader cannot decode); enemies.ts names the tables that the extraction makes the enemy
+ * catalog of (the app reads only the catalog, "derived/enemies").
  */
-const NOT_READERS = new Set(["validate.ts"]);
+const NOT_READERS = new Set(["validate.ts", "enemies.ts"]);
 
 /** Cache keys written literally in the app source. */
 export function sourceKeys(dir = SRC_DIR): Set<string> {
@@ -213,7 +216,10 @@ export async function selectKeys(
   const closure = await closeTrees({
     seeds: [...keys],
     trees: treesOfBuffs(
-      decode(blobs.get("buff/buff_data")!) as Record<string, Record<string, Value>>,
+      decode(blobs.get("buff/buff_data")!) as Record<
+        string,
+        Record<string, Value>
+      >,
     ),
     has: (k) => blobs.has(k),
     read: (k) => decodeForScan(k, blobs.get(k)!, names),

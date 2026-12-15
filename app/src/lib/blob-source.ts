@@ -74,6 +74,7 @@ export function blobSource(
         const [blob] = await store.getBlobs([key]);
         if (!blob) throw new Error(`table ${key} is not in the cache`);
         if (key.startsWith("module/")) return readModule(blob, (await opcodeMap()).names) as Value;
+        if (key.startsWith("derived/")) return JSON.parse(new TextDecoder().decode(blob)) as Value;
         return decode(blob, { compact: isCompactKey(key) });
       })();
       tables.set(key, t);

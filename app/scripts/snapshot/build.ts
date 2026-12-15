@@ -47,6 +47,19 @@ import {
 import { gameFolder, readBytes } from "./files";
 import { findIconPacks, IconPackMismatch, takeIconPack } from "./icon-pack";
 import { selectKeys } from "./select";
+import { decodeCatalog, ENEMY_CATALOG_KEY } from "../../src/lib/enemies";
+
+/** The keys that the kept derived items (the enemy catalog) were made of. */
+function derivedInputs(
+  blobs: Map<string, Uint8Array>,
+  keys: Set<string>,
+): Record<string, string[]> {
+  const b = keys.has(ENEMY_CATALOG_KEY)
+    ? blobs.get(ENEMY_CATALOG_KEY)
+    : undefined;
+  const c = b ? decodeCatalog(b) : null;
+  return c ? { [ENEMY_CATALOG_KEY]: c.inputs.filter((k) => blobs.has(k)) } : {};
+}
 import { verifySnapshot } from "./verify";
 
 export const APP_DIR = path.resolve(__dirname, "../..");
@@ -314,15 +327,19 @@ export async function buildSnapshot({
       )
       .sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)),
     reachedBuffs: sel.reachedBuffs,
-    derived: Object.fromEntries(
-      Object.keys(sel.texts).map((lang) => [
-        textsKey(lang),
-        items
-          .map(([k]) => k)
-          .filter((k) => k.startsWith(`translate/translate_data_${lang}`))
-          .sort(),
-      ]),
-    ),
+    derived: {
+      ...Object.fromEntries(
+        Object.keys(sel.texts).map((lang) => [
+          textsKey(lang),
+          items
+            .map(([k]) => k)
+            .filter((k) => k.startsWith(`translate/translate_data_${lang}`))
+            .sort(),
+        ]),
+      ),
+      // the enemy catalog: the keys it was made of (the incremental reading compares them)
+      ...derivedInputs(blobs, sel.keys),
+    },
   };
   const sourcesFile = packFile(
     "sources",

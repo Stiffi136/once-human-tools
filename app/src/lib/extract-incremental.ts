@@ -19,6 +19,8 @@
  *    tables are unpacked (the snapshot has only the texts it uses).
  * 6. Icons: the located icons whose entries are the same as before come from the own data or the
  *    snapshot (icon-cache.ts: path, crc and size of the .pvr and .pvr.meta entries); the rest is decoded.
+ * 7. The enemy catalog (enemies.ts, "derived/enemies"): the snapshot's when none of the keys it was
+ *    made of changed, else made again (its tables, trees and body part files unpacked as needed).
  *
  * Anything unexpected gives a fallback reason instead of a result; the worker then extracts fully.
  */
@@ -51,6 +53,7 @@ import type { SnapshotData } from "./snapshot";
 import { textsKey, type SourceEntry } from "./snapshot-format";
 import type { Zstd } from "./zstd";
 import { closeTrees, decodeForScan, treesOfBuffs } from "./tree-closure";
+import { buildEnemyCatalog, decodeCatalog, encodeCatalog, ENEMY_CATALOG_KEY, ENEMY_PREFIXES } from "./enemies";
 
 const DICT_SIZE = 0x40000;
 const LIST_MAX = 200;
@@ -232,6 +235,47 @@ export async function extractIncremental({
     }
   }
   onProgress({ step: "tables", done: 0.9 });
+
+  // 7. the enemy catalog: the snapshot's, or made again when a key it was made of changed
+  {
+    const removedKeys = new Set(removed.flatMap((path) => byPath.get(path)?.[6] ?? []));
+    const touched = new Set([...changed, ...added].map(([k]) => k));
+    let catalog: Uint8Array | null = null;
+    if (index.has(ENEMY_CATALOG_KEY)) {
+      const [blob] = await snapshot.getBlobs([ENEMY_CATALOG_KEY]);
+      const c = blob ? decodeCatalog(blob) : null;
+      const stale =
+        !c ||
+        c.inputs.some((k) => touched.has(k) || removedKeys.has(k)) ||
+        [...touched].some((k) => ENEMY_PREFIXES.some((p) => k.startsWith(p)));
+      if (c && !stale) catalog = blob!.slice();
+    }
+    if (catalog) {
+      result.set(ENEMY_CATALOG_KEY, catalog);
+      origin.set(ENEMY_CATALOG_KEY, "snapshot");
+    } else {
+      try {
+        const c = await buildEnemyCatalog(async (k) => {
+          let blob = result.get(k);
+          if (!blob && picks.has(k)) {
+            const got = await unpackEntries([[k, picks.get(k)!]], zstd);
+            failed.push(...got.failed);
+            itemSources.push(...got.sources);
+            blob = got.items.find(([x]) => x === k)?.[1];
+            if (blob) {
+              result.set(k, blob);
+              origin.set(k, "unpacked");
+            }
+          }
+          return blob ? decode(blob) : null;
+        });
+        result.set(ENEMY_CATALOG_KEY, encodeCatalog(c));
+        origin.set(ENEMY_CATALOG_KEY, "unpacked");
+      } catch (err) {
+        failed.push([ENEMY_CATALOG_KEY, String((err as Error).message || err)]);
+      }
+    }
+  }
 
   // 5. texts: unchanged game files keep the snapshot's merged texts
   if (!anyChange) {

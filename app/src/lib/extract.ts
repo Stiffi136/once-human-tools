@@ -11,7 +11,10 @@
  *                         and behavior_player_me*.pyc (logic trees of the player's deviation skills)
  *                         and behavior_player_throw_*.pyc (the units that thrown items create, units.ts)
  *   "data/unit_data/base_npc_data"  game_common/data/unit_data/base_npc_data.pyc (units: the combat
- *                         unit of a deviation)
+ *                         unit of a deviation, the prototype of a codex entry)
+ *   "data/unit_triggers/<name>"  game_common/data/unit_triggers/<name>.pyc (the body parts of the enemies)
+ *   "derived/enemies"     the enemy catalog (JSON, enemies.ts): made from the enemy tables, not a
+ *                         file of the game; the snapshot keeps it instead of the 116,000 HP rows
  *   "behavior/player/<name>"  game_common/data/behavior/player/me*.pyc (the player's skills with a
  *                         deviation: cooldown, charges, animation; compact bindict layout, see
  *                         bindict.ts DecodeOptions.compact)
@@ -32,6 +35,7 @@ import { decode, type Value } from "./bindict";
 import { readModule, REFERENCE_MODULES, resolveOpcodes } from "./pymodule";
 import { reuseIcons, type IconCache } from "./icon-cache";
 import { collectIconNames, locateIcons, RES_ARCHIVE, unpackIcons, type IconLocation } from "./icons";
+import { catalogItem, ENEMY_CATALOG_KEY } from "./enemies";
 
 /** Later archives override earlier ones (patch overlays). */
 export const ARCHIVES = ["script.npk", "Documents/script.npk", "Documents/patch.npk"];
@@ -232,6 +236,9 @@ export function wanted(path: string, langs: string[]): string | null {
     return "tree/" + path.slice(28, -4);
   }
   if (path === "game_common/data/unit_data/base_npc_data.pyc") return "data/unit_data/base_npc_data";
+  // the body parts of the enemies (unit_trigger_file of combat_prototype_data): read by the enemy catalog
+  if (/^game_common\/data\/unit_triggers\/[^/]+\.pyc$/.test(path) && !path.endsWith("/__init__.pyc"))
+    return "data/unit_triggers/" + path.slice(31, -4);
   if (/^game_common\/data\/behavior\/player\/me\d+_[^/]*\.pyc$/.test(path)) return "behavior/player/" + path.slice(33, -4);
   const m = /^translate\/(translate_data_([a-z_]+?)(?:_v\d+)?)\.pyc$/.exec(path);
   if (m && langs.includes(m[2])) return "translate/" + m[1];
@@ -251,9 +258,16 @@ export function resArchives<T>(files: Record<string, T>): [string, T][] {
  * game files (new key prefix, other blob format). It is part of the fingerprint, so a stored version
  * is read again by a new app, and a snapshot of another extraction is not used for incremental reading.
  * 1: the first app; 2: content fingerprint, texts/<lang> of the incremental reading; 3: the icon
- * sources are stored with the icons (icon pack, icons not decoded again). More icon names (new
+ * sources are stored with the icons (icon pack, icons not decoded again); 4: the enemy catalog
+ * ("derived/enemies") and the body part files ("data/unit_triggers/…"). More icon names (new
  * folders in icons.ts) need no new version: the stored icons stay valid, a new reading adds the rest. */
-export const EXTRACT_SCHEMA = 3;
+export const EXTRACT_SCHEMA = 4;
+
+/**
+ * The oldest EXTRACT_SCHEMA whose icon packs this app takes: the icons and their sources are the same
+ * since 3 (4 added the enemy catalog, no icon). Increase it when the icons or their sources change.
+ */
+export const ICON_PACK_EXTRACT_MIN = 3;
 
 /** The winning entry of a wanted path: later archives override earlier ones. */
 export interface Pick {
@@ -466,6 +480,20 @@ export async function unpackEntries(
   return { items, failed, sources };
 }
 
+/**
+ * Add the enemy catalog (enemies.ts) made from the extracted tables: a compact item that the app
+ * reads instead of the enemy tables. A failure is a warning of the validation (`failed`).
+ */
+export async function addEnemyCatalog(items: [string, Uint8Array][], failed: [string, string][]): Promise<void> {
+  const map = new Map(items);
+  try {
+    const item = await catalogItem((k) => map.get(k));
+    if (item) items.push(item);
+  } catch (err) {
+    failed.push([ENEMY_CATALOG_KEY, String((err as Error).message || err)]);
+  }
+}
+
 /** The tables whose rows name icons, by the field of `collectIconNames` (cache keys). */
 export const ICON_TABLES = {
   blueprints: "data/gun_blueprint_data",
@@ -480,6 +508,7 @@ export const ICON_TABLES = {
   itemUse: "data/item_use_para_data",
   buffLevels: "data/buff_level_data",
   keywordTabs: "client/effect_keyword_tab_config_data",
+  enemyBook: "data/book_collect_model_unit_2_no_data",
 } as const;
 
 /** The icon names that the tables reference (weapons, mods, armor, hides, cradle, deviations, buffs, keywords …). */
@@ -531,7 +560,7 @@ export function metaOf(
     svn: o.version?.svn_no ?? null,
     packageType: o.version?.package_type ?? null,
     langs: o.langs,
-    tables: items.filter(([k]) => !/^(translate|texts|module|pyref)\//.test(k)).length,
+    tables: items.filter(([k]) => !/^(translate|texts|module|pyref|derived)\//.test(k)).length,
     translations: items.filter(([k]) => k.startsWith("translate/") || k.startsWith("texts/")).length,
     modules: items.filter(([k]) => k.startsWith("module/")).length,
     failed: o.failed,
@@ -606,6 +635,7 @@ export async function extract({
     onProgress({ step: "tables", done }),
   );
   checkModules(items, failed);
+  await addEnemyCatalog(items, failed);
 
   // icons of weapons, mods, armor, hides, cradle overrides and combat deviations
   let icons: [string, Uint8Array][] | null = null;
