@@ -195,6 +195,8 @@ needs only the indexes (about 215 MB for all archives), not the 100 GB.
 | | `icon_equip` | HUD silhouette, e.g. `icon_memory_pipe_wp.png` |
 | | `forge_icon` | forge list, e.g. `icon_pipe_new.png` |
 | `new_mod_property_data[mod_code]` | `icon_path` | mod, e.g. `icon_mods_cbt2_bl2.png` (only about 35 different ones) |
+| `mod_entry_data[(main entry, level)]` (main entry = `new_mod_property_data[mod_code].main_entry_no`) | `icon_path` | big icon of a core effect (the group picture of the mod collection), e.g. `icon_mods_cbt2_jzdj_d.png` (91 names; sub folders `mod_jingxiu/` and `chaokong_linshi/` of the mod icon folder) |
+| (script `ui_auto/ui_ui_3d_pc_equipment_pack_ui_equipment_mods_pack_node_mods_list_item_new`) | `sprite_path` | background of a mod tile by rarity: `all_icon_res/mods_icon_cbt2/mod_rarity_bg/memo_cbt2_module_bg_{black,green,blue,purple,yellow,red}.png`, `module_img_bg_grade_twinkle.png` (`MOD_RARITY_BACKGROUNDS`) |
 | `buff_level_data[(buff, level)]` | `icon_path` | buff, e.g. `debuff_fire.png` (206 different names; 3 rows without `.png`) |
 | `client_data/effect_keyword_tab_config_data[n]` | `icon_path` | keyword per `buff_tag_id` (301 Burn … 312 Shrapnel), a full path, e.g. `ui/dynamic_texpack/control_library_v2/meme_cbt2_tab_icon_burn.png` |
 | (script `ui_auto/ui_ui_3d_pc_hurt_font_ui_dm_hurt_font`) | `sprite_path` | element of a damage number: `card_new_ui_v2/common_v4_icon_{fire,ice,radiation,explosion}_1.png` (`ELEMENT_ICONS`) |

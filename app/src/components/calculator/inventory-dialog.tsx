@@ -1,6 +1,11 @@
 import { component$, type QRL, type Signal } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
-import { LuCrosshair, LuPackagePlus, LuTrash2 } from "@qwikest/icons/lucide";
+import {
+  LuCrosshair,
+  LuLayoutGrid,
+  LuPackagePlus,
+  LuTrash2,
+} from "@qwikest/icons/lucide";
 import { inlineTranslate } from "qwik-speak";
 import { removeInventoryItem, type InventoryItem } from "../../lib/builds";
 import type { ModSlot } from "../../lib/mods";
@@ -32,13 +37,15 @@ export interface InventoryDialogProps {
   missing: number;
   /** Add the weapon, mods and armor parts of the build on screen. */
   onAddCurrent$: QRL<() => void>;
+  /** Open the quick add view of the mods (mod-quickadd-dialog.tsx). */
+  onQuickAdd$: QRL<() => void>;
 }
 
 const KINDS = ["weapon", "melee", "mod", "armor", "deviation"] as const;
 
 /** The player's own items: list by kind, note per item, delete; add the current equipment. */
 export const InventoryDialog = component$<InventoryDialogProps>(
-  ({ show, inventory, views, missing, onAddCurrent$ }) => {
+  ({ show, inventory, views, missing, onAddCurrent$, onQuickAdd$ }) => {
     const t = inlineTranslate();
     const kindTitle = {
       weapon: t("calc.inv.weapons@@Weapons"),
@@ -207,6 +214,19 @@ export const InventoryDialog = component$<InventoryDialogProps>(
           >
             <LuPackagePlus class="size-3.5" />
             {t("calc.inv.addCurrent@@Add the equipment of this build")}
+          </Button>
+          <Button
+            size="sm"
+            look="outline"
+            class="h-8 gap-1.5 px-2.5 text-xs"
+            data-quickadd-open=""
+            title={t(
+              "quickadd.openHint@@All mods as in the mod overview of the game: click the level of each mod you have.",
+            )}
+            onClick$={() => onQuickAdd$()}
+          >
+            <LuLayoutGrid class="size-3.5" />
+            {t("quickadd.open@@Quick add mods")}
           </Button>
           <span class="text-muted-foreground text-xs">
             {missing > 0

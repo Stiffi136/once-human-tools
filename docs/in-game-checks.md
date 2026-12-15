@@ -70,6 +70,7 @@ Status of all rows below: `open` (game version 2464723), unless a row says other
 | Ammunition: KAM - Pioneer without mods, AP Ammo against Copper Ammo | damage per hit × 1.15 (Attack +15 %, one sum with the other Attack %, not with the calibration roll: it multiplies the weapon's Attack); 1,660 → 1,910 DPS; Steel-Core × 1.08 | research.md "Ammunition" |
 | Ammunition: a keyword weapon (e.g. Burn) with AP Ammo | the keyword's damage × 1.15 (Psi Intensity +15 % of the gun in hand) | research.md "Ammunition" |
 | Ammunition: weapon card damage | the card shows the damage without the bullet's bonus (the bonus comes from the loaded bullet). **Update 2026-12-15: the UI scripts say the opposite: the card shows base × (1 + roll) × (1 + the bullet's Attack %), e.g. SN700 - Finale T5 ★6, roll 41.6 %: Copper 1,883, AP 2,166; see the row "Weapon card DMG".** | research.md "Ammunition", "Calibrations" (the weapon card) |
+| Mod overview of the backpack against "Quick add mods" (inventory) after "Sort as in the game", every tab; the weapon tab per keyword | the same groups in the same order (unless the own order of the manage panel is set) and the same tiles in the same places: 6 columns, own mods first (shiny, then rarity, level, mod code), then the others; the level and rarity colour of every tile. Seen in one screenshot of the game (2026-12-15: helmet, Precise Strike and Deviation Expert): fits | research.md "Mod collection and quick add" (sort tables, bytecode of `_hook_sort_mod_codes`) |
 
 ## Deviations and melee
 

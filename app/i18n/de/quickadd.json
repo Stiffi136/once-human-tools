@@ -1,0 +1,19 @@
+{
+  "quickadd": {
+    "copies": "Einträge dieses Mods im Inventar: {{n}}. Die Kachel zeigt die höchste Stufe; eine Eingabe hier behält einen Eintrag.",
+    "count": "Im Inventar: {{owned}} von {{total}}",
+    "hint": "Deine Mods wie in der Mod-Übersicht des Spiels. Klicke eine Kachel an und wähle die Stufe, oder tippe sie. Jede Eingabe geht sofort ins Inventar.",
+    "keys": "Tasten: 1–{{max}}, S, Entf",
+    "locked": "nicht im Inventar",
+    "open": "Mods schnell erfassen",
+    "openHint": "Alle Mods wie in der Mod-Übersicht des Spiels: Klicke bei jedem Mod, den du hast, die Stufe an.",
+    "remove": "Nicht in meinem Inventar",
+    "rules": "Eine Kachel steht für einen Mod, wie im Spiel: Sie zeigt die höchste Stufe im Inventar, und eine Eingabe behält einen Eintrag des Mods. Tasten auf einer Kachel: Ziffern für die Stufe, S für Glänzend, Entf zum Entfernen, Pfeile zum Wechseln.",
+    "sort": "Wie im Spiel sortieren",
+    "sortAgain": "Erneut wie im Spiel sortieren",
+    "sortHint": "Wie das Spiel sie zeigt: deine Mods zuerst, nach Seltenheit und Stufe. Die Reihenfolge bleibt, während du Stufen eingibst; klicke erneut, um neu zu sortieren.",
+    "title": "Mods schnell erfassen",
+    "total": "Mods im Inventar: {{n}}",
+    "unsort": "Reihenfolge der Spieldaten"
+  }
+}

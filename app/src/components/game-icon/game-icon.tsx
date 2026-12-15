@@ -28,6 +28,11 @@ export interface GameIconProps {
    * dark weapon pictures need. The placeholder keeps the dark look of the app.
    */
   frame?: string;
+  /**
+   * No placeholder: nothing is shown until the picture is there (and nothing without one). For
+   * decoration, e.g. the big picture behind a group name.
+   */
+  plain?: boolean;
 }
 
 /**
@@ -36,7 +41,7 @@ export interface GameIconProps {
  * folder has no such icon, the placeholder stays and shows the children (a small glyph).
  */
 export const GameIcon = component$<GameIconProps>(
-  ({ name, class: cls, tint, alt = "", frame }) => {
+  ({ name, class: cls, tint, alt = "", frame, plain }) => {
     const url = useSignal<string | null>(null);
     const loaded = useSignal(false); // looked up (url may still be null)
 
@@ -81,7 +86,7 @@ export const GameIcon = component$<GameIconProps>(
             style={`background-color:${tint};-webkit-mask:url(${src}) center/${TINT_ZOOM}% ${TINT_ZOOM}% no-repeat;mask:url(${src}) center/${TINT_ZOOM}% ${TINT_ZOOM}% no-repeat`}
           />
         )}
-        {!src && (
+        {!src && !plain && (
           <span
             class={cn(
               "text-muted-foreground/70 flex size-full items-center justify-center rounded-sm",

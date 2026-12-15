@@ -125,6 +125,46 @@ export function modIconNames(mods: Table): Record<string, string> {
   return out;
 }
 
+/**
+ * Big icon per main entry (core effect) of the mods: `mod_entry_data["(entry, level)"].icon_path`,
+ * the picture of a group in the mod collection (the game reads the row of level 5; the levels of
+ * an entry have the same icon). 91 names for 102 core effects, in the sub folders `mod_jingxiu/`
+ * and `chaokong_linshi/` of the mod icon folder.
+ */
+export function modEntryIconNames(mods: Table, entries: Table): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const code in mods) {
+    const entry = mods[code]?.main_entry_no;
+    if (entry === undefined || entry === null || out[String(entry)]) continue;
+    for (let level = 5; level >= 1; level--) {
+      const p = entries[`(${entry}, ${level})`]?.icon_path;
+      if (typeof p === "string" && p) {
+        out[String(entry)] = p;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Backgrounds of a mod tile by rarity state (1 common … 5 legendary, 6 red, 7 shiny), from the
+ * tile prefab of the mod collection (`ui_auto/…equipment_mods_pack_node_mods_list_item_new`, states
+ * `rarity_N`: the sprite of the node `bg_armor_mod_icon`; folder `mods_icon_cbt2/mod_rarity_bg/`).
+ * The names are in that script, not in a table. Wanted together with the group icons; the app
+ * draws the tiles with CSS and does not use them yet (the resource archives were not at hand to
+ * look at them).
+ */
+export const MOD_RARITY_BACKGROUNDS: Record<number, string> = {
+  1: "memo_cbt2_module_bg_black.png",
+  2: "memo_cbt2_module_bg_green.png",
+  3: "memo_cbt2_module_bg_blue.png",
+  4: "memo_cbt2_module_bg_purple.png",
+  5: "memo_cbt2_module_bg_yellow.png",
+  6: "memo_cbt2_module_bg_red.png",
+  7: "module_img_bg_grade_twinkle.png",
+};
+
 /** Icon file names of the armor parts (equip_blueprint_data -> item_data: icon, forge_icon). */
 export function armorIconNames(armorBlueprints: Table, items: Table): string[] {
   const out: string[] = [];
@@ -256,13 +296,16 @@ export function enemyIconNames(book: Table): string[] {
 }
 
 /**
- * All icon names (cache keys, "icon/<name>") that the weapon, mod, armor, hide, cradle, deviation,
+ * All icon names (cache keys, "icon/<name>") that the weapon, mod (also the group icons and tile
+ * backgrounds of the mod collection), armor, hide, cradle, deviation,
  * calibration, food, buff and keyword tables use, and the element icons of the damage numbers.
  */
 export function collectIconNames(tables: {
   blueprints?: Table;
   items?: Table;
   mods?: Table;
+  /** mod_entry_data (the group icons and tile backgrounds of the mod collection). */
+  modEntries?: Table;
   armorBlueprints?: Table;
   /** forge_choice_material_data (hides). */
   hideChoices?: Table;
@@ -293,6 +336,10 @@ export function collectIconNames(tables: {
     for (const n of [w.icon, w.equip, w.forge]) if (n) keys.add(iconKey(n));
   }
   for (const n of Object.values(modIconNames(tables.mods ?? {}))) keys.add(iconKey(n));
+  if (tables.mods && tables.modEntries) {
+    for (const n of Object.values(modEntryIconNames(tables.mods, tables.modEntries))) keys.add(iconKey(n));
+    for (const n of Object.values(MOD_RARITY_BACKGROUNDS)) keys.add(iconKey(n));
+  }
   for (const n of armorIconNames(tables.armorBlueprints ?? {}, tables.items ?? {})) keys.add(iconKey(n));
   for (const n of hideIconNames(tables.hideChoices ?? {}, tables.items ?? {})) keys.add(iconKey(n));
   for (const n of cradleIconNames(tables.cradle ?? {})) keys.add(iconKey(n));

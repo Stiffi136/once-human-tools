@@ -23,6 +23,7 @@ export const config: SpeakConfig = {
     "diff",
     "opt",
     "replay",
+    "quickadd",
     // texts of the tools of the dev server (the icon pack): not in the production build
     ...(import.meta.env.DEV ? ["devtools"] : []),
   ],

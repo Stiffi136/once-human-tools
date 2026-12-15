@@ -94,6 +94,18 @@
  * (Gnawer: the card follows), the optimizer's rating "Time to kill" (a search of 10 s), back to the
  * training dummy; each state of the target section compared with a fresh page; no error is logged.
  *
+ * Quick add of the mods ("quickadd", also in "all" before "newbuild"): the inventory dialog's "Quick
+ * add mods" opens the mod collection (the tabs of the game; Helmet: Precise Strike and Deviation
+ * Expert first, 11 tiles, General first). A click on a tile opens the levels: level 13 and the shiny
+ * switch go to the tile and to `oh-inventory-v1` (one entry of the mod, also after another level);
+ * typed digits ("1", "2": 12), "S" and Del work on the tile with the focus; Escape closes the levels
+ * and not the dialog; the right arrow moves the focus; "Sort as in the game" puts the own mods first
+ * (shiny, then by level) and keeps the order while a level changes; a tab switch keeps the tiles
+ * (no stale level on another tab); the weapon tab has the 9 keywords. Then the mod is in the list of
+ * the inventory dialog, in the count of the optimizer's item source "Inventory" of the mods, and on
+ * the tile of a fresh page. No error is logged. The step removes the mods of the first helmet group
+ * (Precise Strike) from the inventory at its start and the mods it added at its end.
+ *
  * Use a test origin (own port): the check overwrites the current build.
  */
 async function slotPanelsCheck(step = "all") {
@@ -3847,6 +3859,406 @@ async function slotPanelsCheck(step = "all") {
     await compare("kill switch off");
   };
 
+  /**
+   * Quick add of the mods (components/calculator/mod-quickadd-dialog.tsx): the arrangement of the
+   * game, levels by click and by keys, shiny, the inventory, the optimizer's count, a fresh page.
+   */
+  const visitQuickAdd = async (label) => {
+    const name = (x) => `${label}: ${x}`;
+    const INV = "oh-inventory-v1";
+    // Precise Strike (helmet): General, Violent, Precision
+    const A = "2400037";
+    const B = "2400138";
+    const C = "2400239";
+    const inv = () => JSON.parse(localStorage.getItem(INV) ?? "[]");
+    const modOf = (code) =>
+      inv().filter((x) => x.kind === "mod" && x.code === code);
+    const view = (doc = document) =>
+      doc.querySelector("dialog[open] [data-qa-root]");
+    const tile = (code, doc = document) =>
+      view(doc)?.querySelector(`[data-qa-tile="${code}"]`);
+    const btn = (code, doc = document) =>
+      tile(code, doc)?.querySelector("[data-qa-btn]");
+    const state = (code, doc = document) => {
+      const b = btn(code, doc);
+      return b
+        ? `${b.dataset.level}${b.dataset.shiny !== undefined ? "*" : ""}`
+        : "no tile";
+    };
+    const key = async (el, k) => {
+      const ev = new KeyboardEvent("keydown", {
+        key: k,
+        bubbles: true,
+        cancelable: true,
+      });
+      el.dispatchEvent(ev);
+      await sleep(300);
+      return ev;
+    };
+    const openView = async (doc = document) => {
+      buttonByText(doc, /^Inventory/).click();
+      const open = await waitFor(
+        () => doc.querySelector("dialog[open] [data-quickadd-open]"),
+        "the inventory dialog",
+      );
+      open.click();
+      await waitFor(
+        () => view(doc)?.querySelector("[data-qa-group]"),
+        "the quick add view",
+        30000,
+      );
+    };
+    const tab = async (slot, doc = document) => {
+      view(doc).querySelector(`[data-qa-tab="${slot}"]`).click();
+      await waitFor(
+        () =>
+          view(doc).querySelector(
+            `[data-qa-tab="${slot}"][aria-selected=true]`,
+          ),
+        `the tab ${slot}`,
+      );
+      await sleep(400);
+    };
+    const groupCodes = (doc = document) =>
+      [
+        ...view(doc)
+          .querySelector("[data-qa-group]")
+          .querySelectorAll("[data-qa-tile]"),
+      ].map((x) => x.dataset.qaTile);
+    const closeAll = async () => {
+      for (let i = 0; i < 3 && document.querySelector("dialog[open]"); i++) {
+        const open = [...document.querySelectorAll("dialog[open]")];
+        open[open.length - 1]
+          .querySelector("button[aria-label=Close]")
+          ?.click();
+        await sleep(500);
+      }
+    };
+    const errors = [];
+    const logError = console.error;
+    console.error = (...a) => {
+      errors.push(a.map(String).join(" "));
+      logError(...a);
+    };
+    try {
+      await waitFor(
+        () => buttonByText(document, /^Inventory/),
+        "the build bar",
+      );
+      await openView();
+      const tabs = [...view().querySelectorAll("[data-qa-tab]")].map(
+        (x) => x.dataset.qaTab,
+      );
+      check(
+        name("the tabs of the game"),
+        tabs.join() === "weapon,helmet,top,bottoms,shoes,gloves,mask",
+        tabs.join(),
+      );
+      // the order tables of the game; data of a snapshot made before the app read them has none
+      // of them, and the same arrangement is derived from the mods
+      const derived = view().dataset.derived;
+      check(
+        name("the arrangement: the order tables of the game, or derived"),
+        derived === "" || derived === "tabs,armorGroups,weaponGroups,tiles",
+        derived === "" ? "order tables" : `derived: ${derived}`,
+      );
+      await tab("weapon");
+      const genres = [...view().querySelectorAll("[data-qa-genre]")];
+      check(
+        name("the weapon tab has the 9 keywords, 4 core effects each"),
+        genres.length === 9 &&
+          /Burn/.test(genres[0].textContent) &&
+          view().querySelectorAll("[data-qa-group]").length === 4,
+        genres.map((x) => norm(x.textContent)).join(" | "),
+      );
+      await tab("helmet");
+      const groups = [...view().querySelectorAll("[data-qa-group]")];
+      const names = groups.map((g) => norm(g.querySelector("h3").textContent));
+      check(
+        name(
+          "helmet: Precise Strike and Deviation Expert first, 11 tiles, General first",
+        ),
+        names[0] === "Precise Strike" &&
+          names[1] === "Deviation Expert" &&
+          groupCodes().length === 11 &&
+          groupCodes().slice(0, 3).join() === [A, B, C].join(),
+        `${names.slice(0, 3).join(", ")}; ${groupCodes().slice(0, 3).join()}`,
+      );
+      // a clean start: no mod of the first group in the inventory
+      for (const code of groupCodes())
+        if (btn(code).dataset.level !== "0") await key(btn(code), "Delete");
+      await waitFor(
+        () => !groupCodes().some((x) => modOf(x).length),
+        "the mods of the group are removed",
+      );
+      const before = inv().length;
+
+      // a click opens the levels; level 13
+      btn(A).click();
+      const pop = await waitFor(
+        () => tile(A).querySelector("[data-qa-pop]"),
+        "the levels",
+      );
+      check(
+        name("a click opens the levels 1–17 and the shiny switch"),
+        pop.querySelectorAll("[data-qa-set]").length === 17 &&
+          pop.querySelector("[data-qa-shiny]")?.disabled === true,
+        String(pop.querySelectorAll("[data-qa-set]").length),
+      );
+      pop.querySelector('[data-qa-set="13"]').click();
+      await waitFor(() => modOf(A)[0]?.level === 13, "level 13 is stored");
+      check(
+        name("level 13: on the tile (gold) and in the inventory"),
+        state(A) === "13" &&
+          norm(btn(A).querySelector("[data-qa-level]").textContent) === "13" &&
+          /quality-frame-4/.test(btn(A).getAttribute("style")) &&
+          modOf(A).length === 1 &&
+          modOf(A)[0].shiny === false &&
+          inv().length === before + 1,
+        `${state(A)} ${btn(A).getAttribute("style")} ${JSON.stringify(modOf(A))}`,
+      );
+      // the shiny switch
+      const sw = tile(A).querySelector("[data-qa-shiny]");
+      check(name("the shiny switch is free with a level"), !sw.disabled, "");
+      sw.click();
+      await waitFor(() => modOf(A)[0]?.shiny === true, "shiny is stored");
+      check(
+        name("shiny: on the tile and in the inventory"),
+        state(A) === "13*" &&
+          tile(A).querySelector("[data-qa-shiny]").checked &&
+          /quality-shiny/.test(btn(A).getAttribute("style")),
+        `${state(A)} ${btn(A).getAttribute("style")}`,
+      );
+      // another level: still one entry of the mod, with the same id
+      const idA = modOf(A)[0].id;
+      tile(A).querySelector('[data-qa-set="9"]').click();
+      await waitFor(() => modOf(A)[0]?.level === 9, "level 9 is stored");
+      check(
+        name("another level changes the entry of the mod (one entry)"),
+        modOf(A).length === 1 &&
+          modOf(A)[0].id === idA &&
+          modOf(A)[0].shiny === true &&
+          state(A) === "9*",
+        JSON.stringify(modOf(A)),
+      );
+      // Escape closes the levels, not the dialog
+      const esc = await key(
+        tile(A).querySelector('[data-qa-set="9"]'),
+        "Escape",
+      );
+      check(
+        name("Escape closes the levels, not the dialog"),
+        esc.defaultPrevented &&
+          !view().querySelector("[data-qa-pop]") &&
+          !!view(),
+        `prevented ${esc.defaultPrevented}, levels ${!!view()?.querySelector("[data-qa-pop]")}, view ${!!view()}`,
+      );
+      // keys on the tile with the focus: "1", "2" is level 12; S; the right arrow
+      btn(B).focus();
+      await key(btn(B), "1");
+      await key(btn(B), "2");
+      await waitFor(() => modOf(B)[0]?.level === 12, "level 12 by keys");
+      await key(btn(B), "s");
+      await waitFor(() => modOf(B)[0]?.shiny === true, "shiny by key");
+      await key(btn(B), "s");
+      await waitFor(() => modOf(B)[0]?.shiny === false, "shiny off by key");
+      check(
+        name("typed digits set the level, S the shine"),
+        state(B) === "12" && modOf(B).length === 1,
+        `${state(B)} ${JSON.stringify(modOf(B))}`,
+      );
+      const arrow = await key(btn(B), "ArrowRight");
+      check(
+        name("the right arrow moves the focus to the next tile"),
+        arrow.defaultPrevented && document.activeElement === btn(C),
+        document.activeElement?.closest("[data-qa-tile]")?.dataset.qaTile ?? "",
+      );
+      await key(btn(C), "8");
+      await waitFor(() => modOf(C)[0]?.level === 8, "level 8 by key");
+      check(
+        name("level 8 is purple"),
+        /quality-frame-3/.test(btn(C).getAttribute("style")),
+        btn(C).getAttribute("style"),
+      );
+      const head = norm(
+        groups[0].querySelector("h3").nextElementSibling.textContent,
+      );
+      check(name("the group counts its mods"), head === "3/11", head);
+
+      // sort as in the game: the own mods first (shiny, then quality and level)
+      view().querySelector("[data-qa-sort]").click();
+      await waitFor(
+        () =>
+          groupCodes().slice(0, 3).join() === [A, B, C].join() &&
+          view().querySelector("[data-qa-unsort]"),
+        "the game order",
+      ).catch(() => {});
+      // A is shiny (first), B level 12, C level 8: the same as the data order here; so change B
+      await key(btn(B), "3");
+      await waitFor(() => modOf(B)[0]?.level === 3, "level 3 by key");
+      check(
+        name("the order stays while a level changes"),
+        groupCodes().slice(0, 3).join() === [A, B, C].join(),
+        groupCodes().slice(0, 4).join(),
+      );
+      view().querySelector("[data-qa-sort]").click();
+      await waitFor(
+        () => groupCodes().slice(0, 3).join() === [A, C, B].join(),
+        "sorted again",
+      ).catch(() => {});
+      check(
+        name("sort as in the game: shiny first, then by quality and level"),
+        groupCodes().slice(0, 3).join() === [A, C, B].join() &&
+          `${state(A)} ${state(C)} ${state(B)}` === "9* 8 3",
+        `${groupCodes().slice(0, 4).join()}: ${state(A)} ${state(C)} ${state(B)}`,
+      );
+      view().querySelector("[data-qa-unsort]").click();
+      await waitFor(
+        () => groupCodes().slice(0, 3).join() === [A, B, C].join(),
+        "the data order",
+      ).catch(() => {});
+      check(
+        name("back to the order of the game data"),
+        groupCodes().slice(0, 3).join() === [A, B, C].join(),
+        groupCodes().slice(0, 4).join(),
+      );
+
+      // another tab and back: every tile shows its own state
+      await tab("top");
+      const topLevels = [...view().querySelectorAll("[data-qa-btn]")].filter(
+        (x) =>
+          x.dataset.level !== "0" &&
+          !modOf(x.parentElement.dataset.qaTile).length,
+      );
+      check(
+        name("another tab shows no level of the helmet tiles"),
+        topLevels.length === 0 && !tile(A),
+        String(topLevels.length),
+      );
+      await tab("helmet");
+      check(
+        name("back on the helmet tab the tiles show their levels"),
+        `${state(A)} ${state(B)} ${state(C)}` === "9* 3 8",
+        `${state(A)} ${state(B)} ${state(C)}`,
+      );
+      // Del removes a mod
+      await key(btn(B), "Delete");
+      await waitFor(() => modOf(B).length === 0, "the mod is removed");
+      check(
+        name("Del removes the mod from the inventory"),
+        state(B) === "0" && inv().length === before + 2,
+        `${state(B)} ${inv().length - before}`,
+      );
+      const total = norm(
+        document.querySelector("dialog[open] [data-qa-count]").textContent,
+      );
+      const modCount = inv().filter((x) => x.kind === "mod").length;
+      check(
+        name("the footer counts the mods of the inventory"),
+        total === `Mods in the inventory: ${modCount}`,
+        total,
+      );
+
+      // the inventory dialog (below the view) lists the mod
+      const top = [...document.querySelectorAll("dialog[open]")].find((d) =>
+        d.querySelector("[data-qa-root]"),
+      );
+      top.querySelector("button[aria-label=Close]").click();
+      await waitFor(() => !view(), "the view closes");
+      await sleep(400);
+      const list = norm(
+        document.querySelector("dialog[open]")?.innerText ?? "no dialog",
+      );
+      check(
+        name("the inventory dialog lists the mod with its level and shine"),
+        /Precise Strike Helmet · General Lv 9 ✦/.test(list) &&
+          /Precise Strike Helmet · Precision Lv 8/.test(list),
+        list.slice(0, 300),
+      );
+      await closeAll();
+
+      // the optimizer: the item source "Inventory" of the mods counts them
+      document.querySelector("[data-opt-open]").click();
+      const optDlg = await waitFor(
+        () =>
+          document
+            .querySelector("dialog[open] [data-opt-start]")
+            ?.closest("dialog"),
+        "the optimizer",
+      );
+      const source = (v) =>
+        optDlg.querySelector(`[data-opt-source="mods:${v}"]`);
+      const wasBest = source("best")?.getAttribute("aria-checked") === "true";
+      source("inventory")?.click();
+      const hint = await waitFor(
+        () => optDlg.querySelector("[data-opt-inventory]"),
+        "the inventory hint of the optimizer",
+        5000,
+      ).catch(() => null);
+      const m = /\((\d+) mods\b/.exec(norm(hint?.textContent ?? ""));
+      check(
+        name("the optimizer's item source 'Inventory' of the mods counts them"),
+        source("inventory")?.getAttribute("aria-checked") === "true" &&
+          !!m &&
+          Number(m[1]) === modCount,
+        m ? m[0] : norm(optDlg.innerText).slice(0, 200),
+      );
+      if (wasBest) source("best").click();
+      await sleep(300);
+      await closeAll();
+
+      // a fresh page shows the stored mods on the tiles
+      const frame = document.createElement("iframe");
+      frame.style.cssText =
+        "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+      document.body.appendChild(frame);
+      try {
+        await new Promise((r) => {
+          frame.onload = r;
+          frame.src = location.href;
+        });
+        const doc = frame.contentDocument;
+        await waitFor(
+          () => buttonByText(doc, /^Inventory/),
+          "the fresh page is loaded",
+          30000,
+        );
+        await sleep(1500);
+        await openView(doc);
+        await tab("helmet", doc);
+        check(
+          name("a fresh page shows the mods of the inventory on the tiles"),
+          `${state(A, doc)} ${state(B, doc)} ${state(C, doc)}` === "9* 0 8",
+          `${state(A, doc)} ${state(B, doc)} ${state(C, doc)}`,
+        );
+      } finally {
+        frame.remove();
+      }
+
+      // clean up: remove the mods of the step
+      await openView();
+      await tab("helmet");
+      for (const code of [A, C]) await key(btn(code), "Delete");
+      await waitFor(
+        () => ![A, B, C].some((x) => modOf(x).length),
+        "the mods are removed",
+      );
+      check(
+        name("the mods of the step are removed"),
+        inv().length === before,
+        String(inv().length - before),
+      );
+      check(
+        name("no error was logged"),
+        errors.length === 0,
+        errors.join(" | "),
+      );
+    } finally {
+      console.error = logError;
+      await closeAll();
+    }
+  };
+
   try {
     if (step === "deviation" || step === "all")
       await visitDeviation("deviation");
@@ -3891,6 +4303,7 @@ async function slotPanelsCheck(step = "all") {
     if (step === "all" || step === "features") await visitFeatures("features");
     if (step === "all" || step === "replay") await visitReplay("replay");
     if (step === "all" || step === "enemy") await visitEnemy("enemy");
+    if (step === "all" || step === "quickadd") await visitQuickAdd("quickadd");
     if (step === "all" || step === "newbuild") await visitNewBuild("new build");
     if (step === "segmented") await checkSegmented("segmented");
     if (step === "armor-segmented") await checkArmorSegmented("segmented");

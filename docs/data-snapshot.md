@@ -393,6 +393,16 @@ and element icons): the snapshot's icons come only from a new export.
 2464723, 129 enemies have one). The pack `oh-icons-2464723.tar` lacks them: the generator lists them,
 the app shows the first letters of the enemy's name. They come with a new export (the steps above).
 
+**The icons of the mod collection** (the quick add view of the inventory; research.md, "Mod
+collection and quick add"): the big icons of the core effects (`mod_entry_data` `icon_path`, 91
+names) and the 7 tile backgrounds by rarity (`MOD_RARITY_BACKGROUNDS`): 98 more wanted icons (1,519
+instead of 1,421 for game version 2464723). The pack `oh-icons-2464723.tar` (1,413 icons) lacks them:
+the generator lists them, and a group of the view shows its name without the picture. They come with
+a new export (the steps above; expected: 1,511 of 1,519). The view also reads three sort tables and a
+tab table (`loadModCollection` in `mod-collection.ts`); they are optional (the same arrangement is
+derived from the mods), the key selection keeps them from the next `snapshot:update` on, and no
+schema changes.
+
 The buff icons needed no `SNAPSHOT_SCHEMA` and no `EXTRACT_SCHEMA` change: the pack layout and the
 blobs are the same, and every new icon is optional (a missing one shows the glyph or placeholder).
 The replay also reads the client table `client/effect_keyword_tab_config_data` (the keyword icons);

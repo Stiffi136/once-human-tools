@@ -499,6 +499,7 @@ export const ICON_TABLES = {
   blueprints: "data/gun_blueprint_data",
   items: "data/item_data",
   mods: "data/new_mod_property_data",
+  modEntries: "data/mod_entry_data",
   armorBlueprints: "data/equip_blueprint_data",
   hideChoices: "data/forge_choice_material_data",
   cradle: "data/cradle_override_entry_data",

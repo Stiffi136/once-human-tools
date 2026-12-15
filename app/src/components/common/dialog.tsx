@@ -11,7 +11,8 @@ export interface DialogProps {
   description?: string;
   /** Label of the close button (screen readers). */
   closeLabel: string;
-  size?: "md" | "lg";
+  /** "xl": a wide dialog with the full height (a view with tabs keeps its size). */
+  size?: "md" | "lg" | "xl";
 }
 
 /**
@@ -25,9 +26,11 @@ export const Dialog = component$<DialogProps>(
       <Modal.Panel
         class={cn(
           "bg-card flex max-h-[calc(100vh-4rem)] max-w-none flex-col overflow-hidden rounded-lg border p-0 shadow-2xl",
-          size === "lg"
-            ? "w-[min(64rem,calc(100vw-4rem))]"
-            : "w-[min(46rem,calc(100vw-4rem))]",
+          size === "xl"
+            ? "h-[calc(100vh-4rem)] w-[min(90rem,calc(100vw-4rem))]"
+            : size === "lg"
+              ? "w-[min(64rem,calc(100vw-4rem))]"
+              : "w-[min(46rem,calc(100vw-4rem))]",
         )}
       >
         <div class="flex items-start gap-3 border-b px-4 py-3">

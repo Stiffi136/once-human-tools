@@ -112,6 +112,11 @@
   --color-quality-frame-3: #9d42d8;
   --color-quality-frame-4: #d8a449;
   --color-quality-frame-5: #ed434c;
+  /*
+   * A shiny mod (rarity state 7 "twinkle" of the mod tiles): the glow colour of the state
+   * `rarity_7` of the prefab node_mods_list_item_new (ui_auto script, Color32 0xffffc2ef).
+   */
+  --color-quality-shiny: #ffc2ef;
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -277,5 +282,49 @@
   }
   .kb-prose > pre code {
     @apply bg-transparent p-0;
+  }
+}
+
+/*
+ * Tile of a mod in the quick add view of the inventory (mod-quickadd-dialog.tsx), built after the
+ * tile of the game's mod collection (prefab node_mods_list_item_new): a striped background that
+ * gets lighter to the bottom, a line at the bottom, a dark rhombus with the mod icon. `--tile` is
+ * the rarity colour (a quality-frame token, quality-shiny for a shiny mod); without `data-owned`
+ * the tile is dark (the game's locked tile).
+ */
+@layer components {
+  .mod-tile {
+    container-type: inline-size;
+    border-bottom: 2px solid var(--color-zinc-800);
+    background-color: #131313;
+    background-image: repeating-linear-gradient(
+      135deg,
+      rgb(255 255 255 / 0.022) 0 2px,
+      transparent 2px 11px
+    );
+  }
+  .mod-tile[data-owned] {
+    border-bottom-color: var(--tile);
+    background-image:
+      repeating-linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--tile) 13%, transparent) 0 2px,
+        transparent 2px 11px
+      ),
+      linear-gradient(
+        to top,
+        color-mix(in srgb, var(--tile) 58%, #15120e),
+        color-mix(in srgb, var(--tile) 24%, #15120e) 55%,
+        color-mix(in srgb, var(--tile) 8%, #131211)
+      );
+  }
+  .mod-tile-rhombus {
+    border: 1px solid rgb(255 255 255 / 0.07);
+    background-color: #0b0b0b;
+  }
+  .mod-tile[data-owned] .mod-tile-rhombus {
+    border-color: color-mix(in srgb, var(--tile) 55%, transparent);
+    background-color: color-mix(in srgb, var(--tile) 9%, #0d0b09);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5);
   }
 }

@@ -153,6 +153,7 @@ import { fieldClass } from "./effect-controls";
 import { SectionHeading } from "./game-text";
 import { InventoryButton } from "./inventory-button";
 import { InventoryDialog, type InventoryView } from "./inventory-dialog";
+import { ModQuickAddDialog } from "./mod-quickadd-dialog";
 import { OptimizerDialog } from "./optimizer-dialog";
 import { ModPanel } from "./mod-panel";
 import {
@@ -317,6 +318,7 @@ export const Calculator = component$(() => {
   const weaponTab = useSignal<"main" | "secondary" | "melee">("main");
   const showBuilds = useSignal(false);
   const showInventory = useSignal(false);
+  const showQuickAdd = useSignal(false);
   const showCompare = useSignal(false);
   const showOptimizer = useSignal(false);
   /** Version of the game data of the workers (calc-client.ts initCalc; the optimizer's workers too). */
@@ -2281,6 +2283,14 @@ export const Calculator = component$(() => {
         views={inventoryViews}
         missing={missingItems}
         onAddCurrent$={addCurrentToInventory}
+        onQuickAdd$={$(() => {
+          showQuickAdd.value = true;
+        })}
+      />
+      <ModQuickAddDialog
+        show={showQuickAdd}
+        inventory={inventory}
+        ctx={modCtx}
       />
       <OptimizerDialog
         show={showOptimizer}

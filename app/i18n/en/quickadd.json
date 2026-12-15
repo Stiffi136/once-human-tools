@@ -1,0 +1,19 @@
+{
+  "quickadd": {
+    "copies": "Entries of this mod in the inventory: {{n}}. The tile shows the highest level; an input here keeps one entry.",
+    "count": "In the inventory: {{owned}} of {{total}}",
+    "hint": "Your mods as in the mod overview of the game. Click a tile and choose the level, or type it. Every input goes to the inventory at once.",
+    "keys": "Keys: 1–{{max}}, S, Del",
+    "locked": "not in the inventory",
+    "open": "Quick add mods",
+    "openHint": "All mods as in the mod overview of the game: click the level of each mod you have.",
+    "remove": "Not in my inventory",
+    "rules": "A tile stands for one mod, as in the game: it shows the highest level in the inventory, and an input keeps one entry of the mod. Keys on a tile: digits for the level, S for shiny, Del to remove, arrows to move.",
+    "sort": "Sort as in the game",
+    "sortAgain": "Sort again as in the game",
+    "sortHint": "As the game shows them: your mods first, by rarity and level. The order stays while you enter levels; click again to sort again.",
+    "title": "Quick add mods",
+    "total": "Mods in the inventory: {{n}}",
+    "unsort": "Order of the game data"
+  }
+}

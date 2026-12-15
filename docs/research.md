@@ -569,6 +569,79 @@ Explosive Barrage, Targeted Strike, Retrusion Explosion, Quick Toss, Head-on Con
 the gloves (static) and the sub-attributes DMG Boost, DMG against Enemies, Lunar,
 Crescent, Mirror, Rhythm, Aero.
 
+### Mod collection and quick add
+
+The game shows the mods of mod system v2 as a collection (backpack, page "Mods"): tabs per slot,
+a group per core effect with its name on a big icon, and a grid of tiles, one per mod. The
+inventory has the same view to enter the own mods quickly ("Quick add mods" in the inventory
+dialog). Code: `app/src/lib/mod-collection.ts` (arrangement, the mods of the inventory),
+`app/src/components/calculator/mod-quickadd-view.ts` (view model),
+`mod-quickadd-dialog.tsx` (the view); tests in `app/tests/mod-collection.test.ts`, the step
+"quickadd" of the browser check.
+
+**What is what.** A group is a main entry (`main_entry_no`, the core effect: "Precise Strike"); a
+tile is a mod of this core effect (the frame: General, Violent, Precision …; 5 to 16 tiles per
+group). A shiny mod is not a tile of its own: the game replaces the code of a mod that the player
+has as shiny (`convert_mod_v2_codes_to_shiny`), so shiny is a state of the tile.
+
+| Part of the view | Source |
+|---|---|
+| tabs | `client_data/ui_template_panel_tab_data`: `equip_mod_v2_ui_tab_group` (7 tabs: the weapon, then the armor slots), `equip_mod_v2_ui_gear_all` (`tab_id_list` 4422021 … 4422027: tab id % 100 = the armor item type 21 helmet, 22 top, 23 bottoms, 24 shoes, 25 gloves, 27 mask), `equip_mod_v2_ui_weapon_genre` (4421301 … 4421312: tab id % 1000 = `genre_lib` 301 Burn … 307, 311 Bounce, 312 Shrapnel; the sub tabs of the weapon tab). `ModDataTools.get_mod_v2_tab_group_and_hierarchy_dict`, `strip_genre_no_from_tab_id` (% 10³), `stripped_apply_range_from_tab_id` (% 10²) |
+| groups of a tab | `new_mod_sort_entries__armor_apply_range[item type].entry_no` and `new_mod_sort_entries__weapon_genre[genre].entry_no` (`ModDataHelper.get_armor_mod_v2_apply_range_hierarchy_data`, `get_weapon_mod_v2_entry_hierarchy_data`) |
+| tiles of a group | `new_mod_sort__mod_codes_under_entry[entry].mod_codes` (normal and shiny codes; `get_mod_sort_entry_sub_mod_codes`) |
+| group name and big icon | `mod_entry_data["(entry, 5)"]`: `name`, `icon_path` (`EquipModV2ListGenreEntryLine.update_info`, entry level 5; the levels of an entry have the same icon). 91 icon names for 102 core effects, e.g. `icon_mods_cbt2_jzdj_d.png`, in `all_icon_res/mods_icon_cbt2/mod_jingxiu/` (88) and `…/chaokong_linshi/` (3), 300x300 px |
+| tile icon | `new_mod_property_data[code].icon_path` (the icon of the frame, 34 names, 300x300 px; `EquipModV2ListItem._update_visuals_by_mod_code`) |
+| tile background by rarity | the prefab `node_mods_list_item_new` (script `ui_auto/ui_ui_3d_pc_equipment_pack_ui_equipment_mods_pack_node_mods_list_item_new`), states `rarity_1` … `rarity_7`: node `bg_armor_mod_icon` = `all_icon_res/mods_icon_cbt2/mod_rarity_bg/memo_cbt2_module_bg_{black,green,blue,purple,yellow,red}.png` and `module_img_bg_grade_twinkle.png` (7 = shiny; 180x180 px), nodes `img_grade_bg` / `rarity_bg` = `package_craft_ui_v2/package_grade_<colour>.png`, and colours (`Color32`, ARGB) of the frame (`b6b6b6`, `bbd8c2`, `c0c3e8`, `c7afd6`, `efeac2`, `e77e80`, `ffffff`) and the glow (`a1a1a1`, `88b692`, `8d91c2`, `ba8ed1`, `dcc48b`, `ff5e61`, `ffc2ef`). The rarity is the mod quality of the level (1–2 → 1 … 9–17 → 5), 7 for a shiny mod (`get_mod_v2_quality_by_code`). The rhombus frame is a fixed part of the prefab (not in the scripts) |
+
+**The order.** The three sort tables are the mod list in another shape (game version 2464723,
+checked by a test): the main entries of a slot or genre ascending, the codes of an entry
+ascending. `buildModCollection` takes the order from the tables and derives the same
+arrangement from `new_mod_property_data` (`main_entry_no`, `apply_range`, `genre_lib`) when a
+table is missing; what a table does not name comes last. The tables are optional data (like the
+keyword table of the replay): a snapshot made before the app read them, and own data read
+incrementally from it, lacks them (`data-derived` of the view names the derived parts); the key
+selection keeps them from the next `snapshot:update` on. No `SNAPSHOT_SCHEMA` change: the app does
+not need them.
+
+On top of the tables the game sorts by the player's state, which is no game data:
+
+- the groups by an own order of the player (the "manage" panel `PanelModV2SortManage`, a UI
+  setting of the client; default: the order of the table). The app shows the order of the table;
+- the tiles by `(−quality, −level, code)` (`EquipModV2ListGenreEntryLine._hook_sort_mod_codes`; a
+  shiny mod has the quality 7 and its shiny code; a mod the player does not have has the level 0):
+  the player's mods first, the best first, the others in the order of the table. The app shows the
+  order of the table, and "Sort as in the game" applies this rule to the inventory (`gameTileOrder`).
+  The order then stays while levels are entered (it is made from the state at the click), so that a
+  tile does not move away under the pointer; another click sorts again. With it the view equals
+  the game's screen tile by tile (6 columns, as in the game).
+
+**Icons.** The tile icons are the mod icons the app already has. The group icons and the tile
+backgrounds are new wanted icons (`modEntryIconNames`, `MOD_RARITY_BACKGROUNDS` in `icons.ts`;
+`ICON_TABLES` got `mod_entry_data`): 98 more names (91 + 7), all in sub folders of the mod icon
+folder (found in the index collection; `collectIconNames` 1,519 instead of 1,421 names). The icon
+pack `oh-icons-2464723.tar` (1,413 of 1,421) lacks them: they come with a new export (then 1,511 of
+1,519)
+([data snapshot](data-snapshot.md), section 10). Until then a group shows its name without the
+picture. The tiles are drawn with CSS after the game's tile (`.mod-tile` in `global.css`: a striped
+background that gets lighter to the bottom in the rarity colour, a line at the bottom, a dark
+rhombus, the level in a small rhombus at the top left, a lock for a mod that is not in the
+inventory), with the rarity tokens `quality-frame-N` and the new token `quality-shiny` (`ffc2ef`,
+the glow of `rarity_7`). The background pictures are wanted so that one export brings them, but the
+view does not use them yet: the resource archives were not at hand, so how the layers of the prefab
+look together was not checked.
+
+**The inventory.** In the game a mod exists once per player (a level and a shiny state per mod
+code). The inventory (`oh-inventory-v1`, `ModItem`: code, level, shiny) can hold several entries
+of a mod (its key has the level and the shine: the items of different builds). A tile stands for
+the best entry (`ownedMods`: the highest level, shiny first at the same level; a mark "×2" shows
+that there are more). An input on a tile sets this entry (it keeps its id and note) and removes
+the other entries of the same mod (`setOwnedMod`), so that after an input the mod is there once,
+as in the game; "not in my inventory" removes all of them. The data model did not change (no
+migration). Input: a click on a tile opens the levels 1–17 (in the colour of their quality), the
+shiny switch and the remove button; on the tile with the focus the digits set the level ("1", "3"
+within 1.5 s is 13; `typedLevel`), S the shine, Del removes, the arrows move, Escape closes the
+levels (not the dialog). Every input is stored at once.
+
 ### Assumptions and open points
 
 - Damage formula: mod bonuses go into the same buckets as the manual bonuses (additive).
