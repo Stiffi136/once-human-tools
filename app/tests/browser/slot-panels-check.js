@@ -17,7 +17,9 @@
  * (one marked button, the stored value, the numbers of the text), sets the level, and checks the
  * switch "Use deviation", the result row of its own hits and "Remove deviation". The battle skill
  * and the ultimate: their cards (game labels, default keys, numbers), the Activity Rating, the
- * timing, the use switch and (with a weapon) the casts in the result.
+ * timing, the use switch and (with a weapon) the casts in the result. The game scenario of the
+ * combat scenario: Manibus (the default) shows the skills and hides the automatic attack, its own
+ * damage and the command skill; "Deviation: Survive, Capture, Preserve" the reverse.
  *
  * Why: Qwik passes a store value or a computed object member (`part.tier`, `s.shiny`, `e.rich`) as
  * a prop of a child component$ as an immutable prop. The child keeps the value it got first, while
@@ -1157,6 +1159,17 @@ async function slotPanelsCheck(step = "all") {
   ];
   const skillCard = (kind) =>
     devCard(document)?.querySelector(`[data-deviation-skill="${kind}"]`);
+  /** The game scenario of the combat scenario ("" = Manibus, "1007" = the Deviation scenario). */
+  const setGame = async (value) => {
+    const sel = document.querySelector("#sc-game");
+    if (!sel) throw new Error("no game scenario select");
+    sel.value = value || "1000";
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(1200);
+  };
+  const devMode = () =>
+    devCard(document)?.querySelector("[data-deviation-mode]")?.dataset
+      .deviationMode;
   // the battle skill and the ultimate: cards with the game's label, use switch, Activity Rating,
   // timing; the casts in the result; each state matches a fresh page
   const visitDeviationSkills = async (name, hasWeapon) => {
@@ -1251,6 +1264,10 @@ async function slotPanelsCheck(step = "all") {
     );
     const hasWeapon = !!JSON.parse(localStorage.getItem(KEY) ?? "{}").build
       ?.weaponId;
+    const gameState = () =>
+      JSON.parse(localStorage.getItem(KEY)).build.scenario.game;
+    // the default game scenario: Manibus
+    await setGame("");
     // A: Butterfly's Emissary with Crack Shot
     await pickDeviation("99000001");
     if (!devState().traits.includes("300010"))
@@ -1264,6 +1281,36 @@ async function slotPanelsCheck(step = "all") {
           '[data-deviation-trait-card="300010"]',
         ),
       diff(devSignature(document), a),
+    );
+    // Manibus: battle skill and ultimate; no automatic attack, own damage, level or command skill
+    const card = () => devCard(document);
+    check(
+      name("Manibus: skills, no automatic attack, own damage or command skill"),
+      gameState() === "" &&
+        devMode() === "skills" &&
+        !!card().querySelector("[data-deviation-skills]") &&
+        !card().querySelector("[data-deviation-own]") &&
+        !card().querySelector("select[data-deviation-level]") &&
+        !/Autonomous|Command skill/.test(card().innerText) &&
+        ratingButtons("Activity Rating").length === 5,
+      `mode ${devMode()}, game "${gameState()}"`,
+    );
+    // the Deviation scenario: the automatic attack and its own damage, no skills
+    await setGame("1007");
+    const ad = await devTruth();
+    check(
+      name(
+        "Deviation scenario: automatic attack, own damage, no skills; fresh page",
+      ),
+      gameState() === "1007" &&
+        devMode() === "summon" &&
+        !card().querySelector("[data-deviation-skills]") &&
+        !!card().querySelector("[data-deviation-own]") &&
+        !!card().querySelector("select[data-deviation-level]") &&
+        /Weakspot DMG/.test(card().innerText) &&
+        ratingButtons("Activity Rating").length === 0 &&
+        !diff(devSignature(document), ad),
+      `mode ${devMode()}, game "${gameState()}"; ${diff(devSignature(document), ad)}`,
     );
     // B: Lonewolf's Whisper in the same place
     await pickDeviation("99000011");
@@ -1320,7 +1367,11 @@ async function slotPanelsCheck(step = "all") {
       !diff(devSignature(document), a2) && devState().traits.length === 0,
       diff(devSignature(document), a2) + ` traits ${devState().traits}`,
     );
+    // the skills: in Manibus
+    await setGame("");
     await visitDeviationSkills(name, hasWeapon);
+    // the own hits (a result row): in the Deviation scenario
+    await setGame("1007");
     // the switch: off keeps the deviation, the result has no row of its own hits
     const sw = devSec(document).querySelector("input[data-deviation-switch]");
     const row = () => document.querySelector("[data-result-deviation]");
@@ -1350,6 +1401,7 @@ async function slotPanelsCheck(step = "all") {
           !!(await waitFor(() => row(), "row", 8000).catch(() => null))),
       `on ${devState().on}`,
     );
+    await setGame("");
     // remove: the empty state with the picker button
     devSec(document).querySelector("[data-deviation-remove]").click();
     await sleep(400);

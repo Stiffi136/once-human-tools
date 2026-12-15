@@ -333,8 +333,9 @@ cradle" (switched off, the cards have no simulation info, so they are compared w
 Simulated/Assumption lines and sliders) and "Unequip all" (step "cradle" runs this alone). For the combat deviation it chooses
 deviations and a trait and compares the card with a fresh page, clicks the Skill Rating, sets the
 level, checks the cards of the battle skill and the ultimate (labels, numbers, casts in the
-result, Activity Rating, timing, use switch), the switch "Use deviation", the result row of its own hits and "Remove" (step
-"deviation" runs this alone). The calibrations (step "calib"): a blueprint on the main and the
+result, Activity Rating, timing, use switch), the switch "Use deviation", the result row of its own hits and "Remove", and the game scenario
+(Manibus: the skills, no automatic attack, own damage or command skill; "Deviation: Survive, Capture,
+Preserve": the reverse, compared with a fresh page; step "deviation" runs this alone). The calibrations (step "calib"): a blueprint on the main and the
 secondary weapon, sub-attribute and roll, tab switches, each compared with a fresh page, the
 inventory item and "Remove". The ammunition (step "ammo"): the best bullet by default, the lowest one on
 the main weapon (a lower DPS), another one on the secondary weapon, tab switches, each compared with a fresh
