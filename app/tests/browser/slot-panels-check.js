@@ -51,6 +51,13 @@
  * fresh page, the kill settings of the manual plan (cycle buttons, interval), the kills and the kill
  * buff in the result (manual and automatic plan), the switch off again.
  *
+ * New build ("newbuild"): fills every area, clicks "New empty build", loads a saved build, loads it over
+ * another filled build and starts a new build again. After each action every section and the build bar
+ * must equal a fresh page that starts with the stored state (no reload), and no error may be logged.
+ * Why: a computed that was null made the derived props of the weapon panel throw, the render stopped,
+ * and the page stayed full while the stored build was empty (README, "Nullable alias"). Needs a build
+ * from a clean profile (own port); the step saves a build in it. "newbuild" runs it alone; "all" runs it last.
+ *
  * Use a test origin (own port): the check overwrites the current build.
  */
 async function slotPanelsCheck(step = "all") {
@@ -119,7 +126,9 @@ async function slotPanelsCheck(step = "all") {
       sig.controls = [...b.querySelectorAll("input,select")]
         .filter((x) => !hidden.some((h) => h.contains(x)))
         .map((x) =>
-          x.type === "checkbox" ? `${x.type}:${x.checked}` : `${x.type}:${x.value}`,
+          x.type === "checkbox"
+            ? `${x.type}:${x.checked}`
+            : `${x.type}:${x.value}`,
         );
       return sig;
     } finally {
@@ -1839,6 +1848,271 @@ async function slotPanelsCheck(step = "all") {
     );
   };
 
+  // ---- new build, load a build: everything on screen must follow without a reload
+  /** The tab that is open is a view setting, not part of the build: both pages show the first tab. */
+  const firstTabs = async (doc) => {
+    for (const title of ["Mods", "Armor"]) {
+      tiles(doc, title)[0]?.click();
+      await sleep(300);
+      // the tile of an empty slot opens its picker
+      doc.querySelector("dialog[open] button[aria-label=Close]")?.click();
+      await sleep(300);
+    }
+    weaponTabs(doc)[0]?.click();
+    await sleep(600);
+  };
+  /** The whole calculator of a page: build bar and every section (text, controls, marks, icons). */
+  const pageSignature = (doc) => {
+    const part = (el) => ({
+      text: norm(el.innerText ?? el.textContent),
+      controls: [...el.querySelectorAll("input,select")].map((x) =>
+        x.type === "checkbox" || x.type === "radio"
+          ? `${x.type}:${x.checked}`
+          : `${x.type}:${x.value}`,
+      ),
+      selected: [
+        ...el.querySelectorAll("[aria-checked=true],[aria-pressed=true]"),
+      ].map((x) => norm(x.innerText ?? x.textContent)),
+      icons: [...el.querySelectorAll("[role=img]")].map((x) =>
+        x.getAttribute("aria-label"),
+      ),
+    });
+    const out = {};
+    const bar = doc.querySelector("#build-name")?.parentElement;
+    if (bar) out["build bar"] = part(bar);
+    for (const s of doc.querySelectorAll("section")) {
+      const h = s.querySelector("h2")?.textContent.trim();
+      if (h) out[h] = part(s);
+    }
+    return out;
+  };
+  /** The page signature of a fresh page that starts with the stored state. */
+  const freshPageSignature = async () => {
+    const stored = localStorage.getItem(KEY);
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+    document.body.appendChild(frame);
+    try {
+      await new Promise((r) => {
+        frame.onload = r;
+        frame.src = location.href;
+      });
+      const doc = frame.contentDocument;
+      await waitFor(
+        () =>
+          weaponTabs(doc).length === 3 &&
+          weaponTabs(doc)[2].textContent.trim().length > 14 &&
+          section(doc, FOOD) &&
+          section(doc, CRADLE)?.querySelector("[data-cradle-override]"),
+        "the fresh page is loaded",
+        30000,
+      );
+      await sleep(2500);
+      await firstTabs(doc);
+      return pageSignature(doc);
+    } finally {
+      frame.remove();
+      localStorage.setItem(KEY, stored);
+    }
+  };
+  /** Which sections differ: "Mods: text differs at ...". */
+  const pageDiff = (a, b) => {
+    const out = [];
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const d = diff(a[k], b[k]);
+      if (d) out.push(`${k}: ${d}`);
+    }
+    return out.join(" | ");
+  };
+  /** Waits until the page equals a fresh page (a stale child never does); returns the difference. */
+  const samePage = async () => {
+    await firstTabs(document);
+    const want = await freshPageSignature();
+    let d = "";
+    const t0 = Date.now();
+    do {
+      d = pageDiff(pageSignature(document), want);
+      if (!d) return "";
+      await sleep(500);
+    } while (Date.now() - t0 < 15000);
+    return d;
+  };
+  const storedBuild = () => JSON.parse(localStorage.getItem(KEY)).build;
+  /** The stored build has no weapon, mod, armor part, cradle override, deviation, calibration, food. */
+  const storedEmpty = () => {
+    const b = storedBuild();
+    return (
+      !b.weaponId &&
+      !b.loadout.secondary.weaponId &&
+      !b.loadout.melee.weaponId &&
+      b.mods.every((m) => !m.code) &&
+      b.armor.slots.every((s) => !s.id && !s.hide) &&
+      b.cradle.slots.every((s) => !s) &&
+      !b.deviation.id &&
+      !b.calib.print &&
+      !b.loadout.secondary.calib.print &&
+      b.food.items.length === 0
+    );
+  };
+  const buildsButton = () => buttonByText(document, /^Builds\d*$/);
+  const openBuilds = async () => {
+    buildsButton().click();
+    const dlg = await waitFor(
+      () => document.querySelector("dialog[open]"),
+      "builds dialog",
+    );
+    await sleep(400);
+    return dlg;
+  };
+  const closedDialog = () =>
+    waitFor(() => !document.querySelector("dialog[open]"), "dialog closes");
+  /** Fills every area: mods, armor, cradle, weapons, calibration, deviation, food. */
+  const fillBuild = async (n) => {
+    await waitFor(
+      () =>
+        section(document, "Mods") &&
+        weaponTabs(document).length === 3 &&
+        section(document, CRADLE)?.querySelector("[data-cradle-override]"),
+      "the calculator is loaded",
+      30000,
+    );
+    await setup();
+    await setupWeapons(n);
+    await setUse(true);
+    // calibration of the main weapon
+    await weaponTab(0);
+    const sel = await waitFor(
+      () =>
+        calibPanel(document, "main")?.querySelector(
+          "select[data-calib-select]",
+        ),
+      "calibration select",
+    );
+    const opts = [...sel.querySelectorAll("optgroup option")].map(
+      (o) => o.value,
+    );
+    await setSelect(sel, opts[n % opts.length]);
+    // deviation
+    const dsec = section(document, DEVIATION);
+    (
+      dsec.querySelector("[data-deviation-pick]") ||
+      buttonByText(dsec, /^Change deviation$/)
+    ).click();
+    const dlg = await waitFor(
+      () => document.querySelector("dialog[open]"),
+      "deviation dialog",
+    );
+    const row = await waitFor(
+      () => dlg.querySelectorAll("[data-deviation-option]")[n],
+      "a deviation in the dialog",
+    );
+    row.click();
+    await closedDialog();
+    await sleep(600);
+    // food: two items
+    const fsec = section(document, FOOD);
+    await waitFor(
+      () => fsec.querySelector("[data-food-item]"),
+      "the food list",
+    );
+    for (const b of [...fsec.querySelectorAll("[data-food-item]")].slice(
+      n,
+      n + 2,
+    )) {
+      b.click();
+      await sleep(500);
+    }
+    await sleep(1500);
+  };
+  const visitNewBuild = async (label) => {
+    const name = (x) => `${label}: ${x}`;
+    const askYes = window.confirm;
+    window.confirm = () => true;
+    // a render error of the framework is logged, and the page stops following the state
+    const errors = [];
+    const logError = console.error;
+    console.error = (...a) => {
+      errors.push(a.map(String).join(" ").slice(0, 300));
+      logError.apply(console, a);
+    };
+    try {
+      await fillBuild(0);
+      check(
+        name("filled build: stored build is not empty"),
+        !storedEmpty(),
+        "",
+      );
+      // save it as a build, then another filled build on screen
+      buttonByText(document, /^Save$/).click();
+      await sleep(500);
+      // New empty build
+      const dlg = await openBuilds();
+      buttonByText(dlg, /New empty build/).click();
+      await closedDialog();
+      const gone = await waitFor(
+        storedEmpty,
+        "stored build is empty",
+        5000,
+      ).catch(() => false);
+      check(name("new empty build: the stored build is empty"), gone, "");
+      const d1 = await samePage();
+      check(
+        name("new empty build: every area is empty like on a fresh page"),
+        !d1,
+        d1,
+      );
+      check(
+        name("new empty build: build bar says Empty build, name field empty"),
+        /Empty build/.test(
+          norm(document.querySelector("#build-name").parentElement.innerText),
+        ) && document.querySelector("#build-name").value === "",
+        norm(document.querySelector("#build-name").parentElement.innerText),
+      );
+      // load the saved build
+      const dlg2 = await openBuilds();
+      const load = buttonByText(dlg2, /^Load$/);
+      if (!load) throw new Error("no saved build to load");
+      load.click();
+      await closedDialog();
+      await waitFor(() => !storedEmpty(), "stored build is filled", 5000);
+      const d2 = await samePage();
+      check(name("load a saved build: every area like a fresh page"), !d2, d2);
+      // a different filled build on screen, then load the saved one again, then a new one
+      await fillBuild(3);
+      const dlg3 = await openBuilds();
+      buttonByText(dlg3, /^Load$/).click();
+      await closedDialog();
+      await sleep(800);
+      const d4 = await samePage();
+      check(
+        name("load over another filled build: every area like a fresh page"),
+        !d4,
+        d4,
+      );
+      const dlg4 = await openBuilds();
+      buttonByText(dlg4, /New empty build/).click();
+      await closedDialog();
+      await waitFor(storedEmpty, "stored build is empty again", 5000).catch(
+        () => 0,
+      );
+      const d5 = await samePage();
+      check(
+        name("new empty build after a load: every area like a fresh page"),
+        !d5 && storedEmpty(),
+        d5,
+      );
+      check(
+        name("no error was logged"),
+        errors.length === 0,
+        errors.join(" | "),
+      );
+    } finally {
+      window.confirm = askYes;
+      console.error = logError;
+    }
+  };
+
   try {
     if (step === "deviation" || step === "all")
       await visitDeviation("deviation");
@@ -1876,6 +2150,7 @@ async function slotPanelsCheck(step = "all") {
     if (step === "all" || step === "calib") await visitCalibrations("calib");
     if (step === "all" || step === "food") await visitFood("food");
     if (step === "all" || step === "kill") await visitKill("kill");
+    if (step === "all" || step === "newbuild") await visitNewBuild("new build");
     if (step === "segmented") await checkSegmented("segmented");
     if (step === "armor-segmented") await checkArmorSegmented("segmented");
   } catch (e) {
