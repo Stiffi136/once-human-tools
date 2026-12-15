@@ -1,0 +1,226 @@
+/**
+ * The replay of a build's simulation, made in the calculation worker (calc-engine.ts, job
+ * "replay"): the event log of one run (lib/sim-log.ts) with the names that the page needs to show
+ * it. The fight is the one of the result: the same plan of the weapon switches and the same skill
+ * timings (from the worker's cache of the last simulations, else the simulation runs first).
+ * "random": one random fight instead (real crits and weakspot hits; its total differs from an
+ * expected result). No Qwik code and no worker code here.
+ */
+import type { BuildData } from "../../lib/builds";
+import type { JobControl } from "../../lib/calc-jobs";
+import { gameText, tableByKey } from "../../lib/data";
+import type { Element, KeywordId, KeywordKind } from "../../lib/keywords";
+import type { SimLog } from "../../lib/sim-log";
+import { analyzeBuff, buffKey } from "../../lib/sim-tree";
+import {
+  simulateLog,
+  type ArmKey,
+  type SimInput,
+  type SimMode,
+  type SimResult,
+  type SimSettings,
+  type SimSkill,
+} from "../../lib/simulation";
+import type { GameContext } from "../calculator/build-calc";
+import { simOfBuild, type SimView } from "../calculator/sim-calc";
+
+/** A weapon of the fight. */
+export interface ReplayArm {
+  name: string;
+  melee: boolean;
+  pellets: number;
+  /** Its keyword (null: none): the name of the game, the element of its damage (null: weapon damage). */
+  keyword: {
+    id: KeywordId;
+    name: string;
+    kind: KeywordKind;
+    element: Element | null;
+  } | null;
+}
+
+/** A buff of the logic trees in the log. */
+export interface ReplayBuffInfo {
+  /** Name of the buff in the game ("" if it has none). */
+  name: string;
+  /** The effect it comes from: weapon trait, mod, armor … ("" if not known). */
+  source: string;
+  /** Icon file of the buff in the game (buff_level_data icon_path; "" none). */
+  icon: string;
+  /** The game shows it in the buff column of the unit. */
+  shown: boolean;
+}
+
+export interface ReplayData {
+  log: SimLog;
+  /** "result": the fight of the result (expected mode: the same numbers); "random": one random fight. */
+  kind: "result" | "random";
+  /** The result that the fight belongs to. */
+  result: {
+    total: number;
+    dps: number;
+    duration: number;
+    mode: SimMode;
+    runs: number;
+    /** Damage per second of the fight, per second (all sources). */
+    timeline: number[];
+  };
+  arms: Partial<Record<ArmKey, ReplayArm>>;
+  /** Buffs of the log by buff id. */
+  buffs: Record<string, ReplayBuffInfo>;
+  /** The deviation skills by index: kind and element of the hits (element_type; null: no hits). */
+  skills: { kind: SimSkill["kind"]; element: number | null }[];
+  /** Element of the combat deviation's own hits (element_type), null: none. */
+  deviationElement: number | null;
+}
+
+type Rows = Record<string, Record<string, unknown>>;
+
+const armOf = (
+  name: string,
+  base: SimInput["base"],
+  melee: boolean,
+  kwName: (id: KeywordId) => string,
+): ReplayArm => {
+  const p = base.keyword?.params ?? null;
+  return {
+    name,
+    melee,
+    pellets: Math.max(1, base.pellets),
+    keyword: p
+      ? { id: p.id, name: kwName(p.id), kind: p.kind, element: p.element }
+      : null,
+  };
+};
+
+/** The replay of a simulation that ran (`view`) with its input: one logged run and the names. */
+export async function replayOf(
+  g: GameContext,
+  input: SimInput,
+  settings: SimSettings,
+  view: SimView,
+  random: boolean,
+  /** Name of the main weapon (a build without a secondary or melee weapon has no names of the weapons). */
+  mainName = "",
+): Promise<ReplayData> {
+  const s: SimSettings = random
+    ? { ...settings, mode: "random", runs: 1 }
+    : settings;
+  const log = simulateLog(input, s, view);
+  const tr = g.keywords?.tr ?? null;
+  const kwName = (id: KeywordId) => {
+    const k = g.keywords?.data.byId.get(id);
+    return k ? gameText(k.name as never, tr) : id;
+  };
+  const lo = input.loadout;
+  const arms: ReplayData["arms"] = {
+    main: armOf(view.armNames.main || mainName, input.base, false, kwName),
+  };
+  if (lo?.secondary)
+    arms.secondary = armOf(
+      view.armNames.secondary ?? "",
+      lo.secondary.base,
+      false,
+      kwName,
+    );
+  if (lo?.melee)
+    arms.melee = armOf(view.armNames.melee ?? "", lo.melee.base, true, kwName);
+  // names of the buffs in the log, and the effect whose tree casts each one
+  const ids = [
+    ...new Set(log.buffs.flatMap((b) => (b.id !== undefined ? [b.id] : []))),
+  ];
+  const buffs: ReplayData["buffs"] = {};
+  if (ids.length) {
+    const rows = (await (g.getTable ?? tableByKey)(
+      "data/buff_level_data",
+    ).catch(() => ({}))) as Rows;
+    const nameOf = (id: number) => {
+      const n = rows[`(${id}, 1)`]?.buff_name;
+      return n ? gameText(n as never, tr) : "";
+    };
+    // the roots (weapon trait, mods, armor …) and the buffs that their trees cast
+    const sourceOf = new Map<number, string>();
+    const roots = [
+      ...input.roots,
+      ...(lo?.secondary?.roots ?? []),
+      ...(lo?.melee?.roots ?? []),
+    ];
+    for (const r of roots) {
+      const name = nameOf(r.buffId);
+      if (!name) continue;
+      const key = buffKey(r.buffId, r.level);
+      if (!input.program.buffs[key]) continue;
+      for (const k of analyzeBuff(input.program, key, { switching: !!lo })
+        .buffs) {
+        const id = input.program.buffs[k]?.id;
+        if (id !== undefined && !sourceOf.has(id)) sourceOf.set(id, name);
+      }
+    }
+    for (const id of ids) {
+      const row = rows[`(${id}, 1)`] ?? {};
+      const name = nameOf(id);
+      const source = sourceOf.get(id) ?? "";
+      buffs[id] = {
+        name,
+        source: source === name ? "" : source,
+        icon: typeof row.icon_path === "string" ? row.icon_path : "",
+        shown: !!row.show_in_player_column || !!row.show_in_enemy_column,
+      };
+    }
+  }
+  return {
+    log,
+    kind: random ? "random" : "result",
+    result: {
+      total: view.total,
+      dps: view.dps,
+      duration: view.settings.duration,
+      mode: view.settings.mode,
+      runs: view.runs,
+      timeline: view.timeline.map(
+        (b) => b.weapon + b.keyword + b.dot + b.extra + b.deviation + b.skill,
+      ),
+    },
+    arms,
+    buffs,
+    skills: (input.skills ?? []).map((x) => ({
+      kind: x.kind,
+      element: x.hits ? x.hits.element : null,
+    })),
+    deviationElement: input.base.deviation?.element ?? null,
+  };
+}
+
+/** What `replayOfBuild` needs from the worker: the simulation runner and the cache of the simulations. */
+export interface ReplayHost {
+  run: (input: SimInput, s: SimSettings) => Promise<SimResult>;
+  cached: () => SimView | null | undefined;
+  store: (v: SimView | null) => void;
+}
+
+/**
+ * The replay of a stored build (null without a weapon or without keyword data). The simulation of
+ * the build comes from the cache when it is there (`host.cached`); the plan of the build is made
+ * again in both cases (it holds the input of the run).
+ */
+export async function replayOfBuild(
+  g: GameContext,
+  build: BuildData,
+  random: boolean,
+  host: ReplayHost,
+  ctl?: JobControl,
+): Promise<ReplayData | null> {
+  const hit = host.cached();
+  let captured: { input: SimInput; settings: SimSettings } | null = null;
+  const view = await simOfBuild(g, build, async (input, settings) => {
+    captured = { input, settings };
+    return hit ?? host.run(input, settings);
+  });
+  if (!view || !captured) return null;
+  if (hit === undefined || hit === null) host.store(view);
+  await ctl?.checkpoint();
+  const c = captured as { input: SimInput; settings: SimSettings };
+  const mainName = build.weaponId
+    ? (g.weaponNames.get(build.weaponId) ?? "")
+    : "";
+  return replayOf(g, c.input, c.settings, view, random, mainName);
+}

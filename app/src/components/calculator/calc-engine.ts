@@ -17,6 +17,7 @@ import { gameText, type Translate } from "../../lib/data";
 import { loadKeywords } from "../../lib/keywords";
 import { loadMods } from "../../lib/mods";
 import { simulateSteps } from "../../lib/simulation";
+import { replayOfBuild, type ReplayData } from "../replay/replay-calc";
 import {
   loadMeleeWeapons,
   loadWeapons,
@@ -36,10 +37,15 @@ import {
   type SimView,
 } from "./sim-calc";
 
-/** A job: "sim": the simulation of a build (the build on screen); "eval": numbers and simulation (comparison). */
+/**
+ * A job: "sim": the simulation of a build (the build on screen); "eval": numbers and simulation
+ * (comparison); "replay": the event log of one fight of the build (see replay/replay-calc.ts;
+ * `random`: one random fight instead of the fight of the result).
+ */
 export interface CalcPayload {
-  kind: "sim" | "eval";
+  kind: "sim" | "eval" | "replay";
   build: BuildData;
+  random?: boolean;
 }
 
 /** The answer to a job (plain data). */
@@ -48,10 +54,15 @@ export interface CalcResult {
   sim: SimView | null;
   /** "eval": the build with its numbers and simulation (null without a weapon). */
   eval: BuildEvalSim | null;
+  /** "replay": the logged fight (null without a weapon or without the keyword data). */
+  replay?: ReplayData | null;
 }
 
-/** Channels of the calculator, by priority: the build on screen, build B, build A of the dialog. */
-export const CALC_CHANNELS = ["main", "b", "a"] as const;
+/**
+ * Channels of the calculator, by priority: the build on screen, the replay (the user waits for
+ * it in a dialog), build B, build A of the dialog.
+ */
+export const CALC_CHANNELS = ["main", "replay", "b", "a"] as const;
 export type CalcChannel = (typeof CALC_CHANNELS)[number];
 
 /** The game data of the calculator; parts that could not be read are null. */
@@ -159,6 +170,22 @@ export async function runCalc(
     return s;
   };
   if (job.kind === "sim") return { sim: await sim(), eval: null };
+  if (job.kind === "replay") {
+    await ctl.checkpoint();
+    ctl.progress({ phase: "calc", done: 0, total: 0 });
+    const replay = await replayOfBuild(
+      g,
+      b,
+      !!job.random,
+      {
+        run: stepRunner(ctl),
+        cached: () => cache.get(key),
+        store: (v) => cache.set(key, v),
+      },
+      ctl,
+    );
+    return { sim: null, eval: null, replay };
+  }
   const e = await evaluateBuild(g, b);
   return { sim: null, eval: e ? { ...e, sim: await sim() } : null };
 }
