@@ -3190,6 +3190,89 @@ async function slotPanelsCheck(step = "all") {
           ),
         best.slice(0, 160),
       );
+      // the source of the items per category: armor and mods on their own
+      const srcBtn = (cat, v) =>
+        document.querySelector(`dialog[open] [data-opt-source="${cat}:${v}"]`);
+      const srcOn = (cat, v) =>
+        srcBtn(cat, v)?.getAttribute("aria-checked") === "true";
+      const runMixed = async (armor, mods, label) => {
+        srcBtn("armor", armor).click();
+        srcBtn("mods", mods).click();
+        await sleep(300);
+        const inv = JSON.parse(localStorage.getItem("oh-inventory-v1") ?? "[]");
+        const own = { armor: 0, mods: 0 };
+        for (const x of inv) {
+          if (x.kind === "armor") own.armor++;
+          if (x.kind === "mod") own.mods++;
+        }
+        check(
+          name(
+            `optimizer ${label}: the switches show armor ${armor}, mods ${mods}`,
+          ),
+          srcOn("armor", armor) &&
+            !srcOn("armor", armor === "best" ? "inventory" : "best") &&
+            srcOn("mods", mods) &&
+            !srcOn("mods", mods === "best" ? "inventory" : "best"),
+          "",
+        );
+        // the hint for an empty category shows only for a category from the inventory without items
+        for (const [cat, src] of [
+          ["armor", armor],
+          ["mods", mods],
+        ]) {
+          const hint = !!document.querySelector(
+            `dialog[open] [data-opt-inventory-empty="${cat}"]`,
+          );
+          check(
+            name(`optimizer ${label}: the empty-inventory hint of ${cat}`),
+            hint === (src === "inventory" && own[cat] === 0),
+            `${hint} ${own[cat]}`,
+          );
+        }
+        // the limits of the best possible items show for the category that is "best"
+        check(
+          name(
+            `optimizer ${label}: the limits belong to the categories that are best`,
+          ),
+          !!document.querySelector(
+            'dialog[open] select[aria-label="Armor tier"]',
+          ) ===
+            (armor === "best") &&
+            !!document.querySelector(
+              'dialog[open] select[aria-label="Mod level"]',
+            ) ===
+              (mods === "best"),
+          "",
+        );
+        const want = `${armor === "best" ? "Best possible" : "Inventory"}`;
+        document.querySelector("dialog[open] [data-opt-start]").click();
+        const line = await waitFor(
+          () => {
+            const el = document.querySelector(
+              "dialog[open] [data-opt-run-sources]",
+            );
+            const text = norm(el?.textContent ?? "");
+            return text.includes(
+              `Armor: ${want} · Mods: ${mods === "best" ? "Best possible" : "Inventory"}`,
+            )
+              ? el
+              : null;
+          },
+          `the sources of the search (${label})`,
+          90000,
+        );
+        check(
+          name(`optimizer ${label}: the result names the sources`),
+          !!line && !!document.querySelector("dialog[open] [data-opt-result]"),
+          norm(line?.textContent ?? ""),
+        );
+      };
+      await runMixed("inventory", "best", "mixed 1");
+      await runMixed("best", "inventory", "mixed 2");
+      // the defaults again (the settings are stored)
+      srcBtn("armor", "best").click();
+      srcBtn("mods", "best").click();
+      await sleep(300);
       document.querySelector("dialog[open] button[aria-label=Close]")?.click();
       await waitFor(
         () => !document.querySelector("dialog[open]"),
