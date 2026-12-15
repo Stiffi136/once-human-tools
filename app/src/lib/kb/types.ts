@@ -14,6 +14,7 @@ export const KB_KINDS = [
   "armor",
   "set",
   "calibration",
+  "ammo",
   "buff",
   "food",
   "hide",

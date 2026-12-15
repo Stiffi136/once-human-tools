@@ -11,7 +11,10 @@ import { kbDocPath, kbHome, kbListPath } from "./paths";
 
 /** The groups of the start page and the navigation. */
 export const KB_GROUPS: { id: string; kinds: KbKind[] }[] = [
-  { id: "equipment", kinds: ["weapon", "armor", "set", "mod", "calibration"] },
+  {
+    id: "equipment",
+    kinds: ["weapon", "armor", "set", "mod", "calibration", "ammo"],
+  },
   { id: "effects", kinds: ["buff", "food", "hide", "deviation"] },
   { id: "enemies", kinds: ["enemy"] },
   { id: "other", kinds: ["item", "unit"] },

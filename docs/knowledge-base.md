@@ -214,6 +214,19 @@ Texts: `bonus1`, `bonus2`, `bonus3`, `bonus4`.
 
 Texts: `style`.
 
+#### `ammo`
+
+A bullet that the guns of the game load (the calibers of the guns, not the turrets'). Id: the item
+number (the same as of the `item` entity).
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `attackBonus` | pct | — | Attack bonus of the bullet (affix D0101; `—` if none) |
+| `psiBonus` | pct | — | Psi Intensity bonus (affix D4101) |
+| `guns` | number | — | guns that can load it |
+
+Texts: `desc` (the item text), `effect` (the text of the passive buff, if any).
+
 #### `buff`
 
 | Field | Format | Variants | Value |

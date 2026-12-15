@@ -81,6 +81,7 @@
     },
     "field": {
       "attack": "Angriff",
+      "attackBonus": "Angriffsbonus",
       "attackMax": "Angriffswurf bis",
       "attackMin": "Angriffswurf ab",
       "attackRatio": "Schadensfaktor",
@@ -141,6 +142,7 @@
       "falloffMin": "Mindestschaden ab",
       "fireRate": "Feuerrate",
       "frame": "Variante",
+      "guns": "Waffen, die sie laden",
       "heavyRate": "Schwerer Angriff",
       "hp": "LP",
       "hpPsiFactor": "LP je Psi-Intensität",
@@ -162,6 +164,7 @@
       "postFireDelay": "Verkürzung der Nachschussverzögerung",
       "powerRegen": "Abweichungsenergie pro Sekunde",
       "psi": "Psi-Intensität",
+      "psiBonus": "Psi-Intensitätsbonus",
       "range": "Reichweite",
       "rapidCancelRpm": "Schüsse pro Minute mit Schnellschuss, Grenze eines Abbruchs",
       "rapidCycle": "Sekunden pro Schuss mit Schnellschuss",
@@ -215,6 +218,7 @@
       "title": "Wissensdatenbank"
     },
     "info": {
+      "ammo": "Die Munition der Schusswaffen nach Kaliber: Angriffs- und Psi-Intensitätsbonus, Effekte.",
       "armor": "Rüstungsteile: LP und Psi-Intensität, einzigartige Effekte.",
       "articles": "Mechaniken und Hintergründe, mit Werten aus den Spieldaten.",
       "attr": "Charakterattribute und ihre Grenzen.",
@@ -233,6 +237,7 @@
       "weapon": "Schuss- und Nahkampfwaffen: Schaden nach Stufe und Stern, Eigenschaften."
     },
     "kind": {
+      "ammo": "Munition",
       "armor": "Rüstungsteil",
       "articles": "Artikel",
       "attr": "Attribut",
@@ -251,6 +256,7 @@
       "weapon": "Waffe"
     },
     "kinds": {
+      "ammo": "Munition",
       "armor": "Rüstung",
       "articles": "Artikel",
       "attr": "Attribute",

@@ -33,6 +33,7 @@ export function kbLabels(): KbLabels {
     armor: t("kb.kinds.armor@@Armor"),
     set: t("kb.kinds.set@@Armor sets"),
     calibration: t("kb.kinds.calibration@@Calibrations"),
+    ammo: t("kb.kinds.ammo@@Ammunition"),
     buff: t("kb.kinds.buff@@Buffs"),
     food: t("kb.kinds.food@@Food and drinks"),
     hide: t("kb.kinds.hide@@Hides"),
@@ -51,6 +52,7 @@ export function kbLabels(): KbLabels {
     armor: t("kb.kind.armor@@Armor part"),
     set: t("kb.kind.set@@Armor set"),
     calibration: t("kb.kind.calibration@@Calibration"),
+    ammo: t("kb.kind.ammo@@Ammunition"),
     buff: t("kb.kind.buff@@Buff"),
     food: t("kb.kind.food@@Food"),
     hide: t("kb.kind.hide@@Hide"),
@@ -77,6 +79,9 @@ export function kbLabels(): KbLabels {
     calibration: t(
       "kb.info.calibration@@Calibration blueprints: styles and rolls.",
     ),
+    ammo: t(
+      "kb.info.ammo@@The bullets of the guns by caliber: Attack and Psi Intensity bonus, effects.",
+    ),
     buff: t("kb.info.buff@@Effects of the game: texts, durations, stacks."),
     food: t("kb.info.food@@Food and drinks with an effect."),
     hide: t("kb.info.hide@@Hides in armor parts and their effects."),
@@ -98,6 +103,9 @@ export function kbLabels(): KbLabels {
   const fields: Record<string, string> = {
     attack: t("kb.field.attack@@Attack"),
     attackRatio: t("kb.field.attackRatio@@Damage factor"),
+    attackBonus: t("kb.field.attackBonus@@Attack bonus"),
+    psiBonus: t("kb.field.psiBonus@@Psi Intensity bonus"),
+    guns: t("kb.field.guns@@Guns that load it"),
     critRate: t("kb.field.critRate@@Crit rate"),
     critDmg: t("kb.field.critDmg@@Crit DMG"),
     weakspotDmg: t("kb.field.weakspotDmg@@Weakspot DMG"),

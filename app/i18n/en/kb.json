@@ -81,6 +81,7 @@
     },
     "field": {
       "attack": "Attack",
+      "attackBonus": "Attack bonus",
       "attackMax": "Attack roll up to",
       "attackMin": "Attack roll from",
       "attackRatio": "Damage factor",
@@ -141,6 +142,7 @@
       "falloffMin": "Minimum damage from",
       "fireRate": "Fire Rate",
       "frame": "Variant",
+      "guns": "Guns that load it",
       "heavyRate": "Heavy attack",
       "hp": "HP",
       "hpPsiFactor": "HP per Psi Intensity",
@@ -162,6 +164,7 @@
       "postFireDelay": "Post-Fire Delay reduction",
       "powerRegen": "Deviant Power per second",
       "psi": "Psi Intensity",
+      "psiBonus": "Psi Intensity bonus",
       "range": "Range",
       "rapidCancelRpm": "Shots per minute with Rapid Shot, limit of a cancel",
       "rapidCycle": "Seconds per shot with Rapid Shot",
@@ -215,6 +218,7 @@
       "title": "Knowledge base"
     },
     "info": {
+      "ammo": "The bullets of the guns by caliber: Attack and Psi Intensity bonus, effects.",
       "armor": "Armor parts: HP and Psi Intensity, unique effects.",
       "articles": "Mechanics and background, with values from the game data.",
       "attr": "Character attributes and their limits.",
@@ -233,6 +237,7 @@
       "weapon": "Guns and melee weapons: damage by tier and star, traits."
     },
     "kind": {
+      "ammo": "Ammunition",
       "armor": "Armor part",
       "articles": "Article",
       "attr": "Attribute",
@@ -251,6 +256,7 @@
       "weapon": "Weapon"
     },
     "kinds": {
+      "ammo": "Ammunition",
       "armor": "Armor",
       "articles": "Articles",
       "attr": "Attributes",

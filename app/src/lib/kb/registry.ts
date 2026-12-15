@@ -12,6 +12,7 @@ import { isCall } from "../bindict";
 import { loadCalibrations, type CalibPrint } from "../calibration";
 import { BEHAVIOR_PREFIX, formulaValue, loadDeviations, type CombatDeviation } from "../deviations";
 import { loadFood, type FoodItem } from "../food";
+import { ammoFor, loadAmmo, type AmmoItem } from "../ammo";
 import type { Hide } from "../hides";
 import { coreLevelOf, loadMods, modDetails, type Mod, type ModData } from "../mods";
 import { ARMOR_SLOTS } from "../armor";
@@ -748,6 +749,72 @@ const foodKind: KbKindDef<FoodItem> = {
   ],
 };
 
+/** A bullet that guns of the game load, with those guns (weapon ids). */
+interface KbAmmo {
+  item: AmmoItem;
+  guns: string[];
+}
+
+/** The sum of a bullet's affixes of one bucket (null if none). */
+const ammoAffix = (bucket: string): KbFieldDef<KbAmmo> => ({
+  format: "pct",
+  get: (a) => {
+    const xs = a.item.affixes.filter((x) => x.bucket === bucket);
+    return xs.length ? Math.round(xs.reduce((s, x) => s + x.value, 0) * 10000) / 10000 : null;
+  },
+  source: (a) => ({ table: "gun_accessory_attr_data", row: a.item.kind, column: "affix_list" }),
+});
+
+const ammoKind: KbKindDef<KbAmmo> = {
+  kind: "ammo",
+  // the bullets of the guns' calibers (not the turrets' or another mode's)
+  load: async (ctx) => {
+    const [data, guns] = await Promise.all([loadAmmo(ctx.getTable, ctx.ev), loadWeapons(ctx.getTable)]);
+    const byId = new Map<string, KbAmmo>();
+    for (const w of guns)
+      for (const item of ammoFor(data, w)) {
+        const a = byId.get(item.id) ?? { item, guns: [] };
+        a.guns.push(w.id);
+        byId.set(item.id, a);
+      }
+    return [...byId.values()].sort((a, b) => Number(a.item.id) - Number(b.item.id));
+  },
+  id: (a) => a.item.id,
+  name: (a) => a.item.name,
+  icons: (a) => (a.item.icon ? [a.item.icon] : []),
+  iconStyle: "plain",
+  quality: (a) => a.item.quality,
+  qualityScale: "item",
+  fields: {
+    attackBonus: ammoAffix("attackPct"),
+    psiBonus: ammoAffix("psiPct"),
+    guns: { format: "number", get: (a) => a.guns.length },
+  },
+  texts: {
+    desc: {
+      get: (a) => (isGameText(a.item.desc) ? { text: a.item.desc, values: [] } : null),
+      source: (a) => ({ table: "item_data", row: a.item.id, column: "short_desc" }),
+    },
+    effect: {
+      get: (a) => (a.item.buffId && isGameText(a.item.buffText) ? { text: a.item.buffText, values: a.item.descValues } : null),
+      source: (a) => ({ table: "buff_level_data", row: `(${a.item.buffId}, 1)`, column: "buff_desc" }),
+    },
+  },
+  main: ["attackBonus", "psiBonus", "guns"],
+  list: ["attackBonus", "psiBonus", "guns"],
+  related: (a) => [
+    ...(a.item.buffId ? [{ kind: "buff" as const, id: String(a.item.buffId) }] : []),
+    { kind: "item" as const, id: a.item.id },
+    ...a.guns.map((id) => ({ kind: "weapon" as const, id })),
+  ],
+  sources: (a) => [
+    { table: "item_data", row: a.item.id },
+    { table: "gun_accessory_bullet_map_data" },
+    { table: "gun_accessory_item_to_accessory_map_data", row: a.item.id },
+    { table: "gun_accessory_attr_data", row: a.item.kind },
+  ],
+};
+
 /** A change of the style buff (its own logic tree): the sum of the changes of one attribute, null if none. */
 const styleField = (attr: string): KbFieldDef<CalibPrint> => ({
   format: "pct",
@@ -1327,6 +1394,7 @@ export const KB_REGISTRY: Record<KbKind, AnyKindDef> = {
   armor: armorKind,
   set: setKind,
   calibration: calibrationKind,
+  ammo: ammoKind,
   buff: buffKind,
   food: foodKind,
   hide: hideKind,
