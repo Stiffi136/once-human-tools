@@ -170,6 +170,8 @@ import type { BuildEvalSim, SimView } from "./sim-calc";
 import { MeleePanel, SecondaryPanel, SwapPlanPanel } from "./loadout-panel";
 import { killCheck } from "./kill-calc";
 import { TraitInfo } from "./trait-info";
+import { loadFeatureView, type FeatureView } from "./feature-view";
+import { killOf } from "../../lib/sim-tree";
 import { WEAPON_FRAME, WeaponPicker, type WeaponOption } from "./weapon-picker";
 
 /** Picture first, then the other icons of the weapon as fallbacks. */
@@ -352,6 +354,10 @@ export const Calculator = component$(() => {
   const traitView = useSignal<TraitView | null>(null);
   const secTraitView = useSignal<TraitView | null>(null);
   const meleeTraitView = useSignal<TraitView | null>(null);
+  // the weapon features: the effects of each weapon's mechanics by section (feature-view.ts)
+  const features = useSignal<FeatureView | null>(null);
+  const secFeatures = useSignal<FeatureView | null>(null);
+  const meleeFeatures = useSignal<FeatureView | null>(null);
   const secModViews = useSignal<(SlotView | null)[]>([]);
 
   // eslint-disable-next-line qwik/no-use-visible-task -- IndexedDB and localStorage are browser-only
@@ -640,6 +646,41 @@ export const Calculator = component$(() => {
       w?.trait && c
         ? await traitViewOf(w, c, melees.value?.traits.get(w.id) ?? "")
         : null;
+  });
+
+  // the weapon features of the three weapons: the same analysis of the trait trees as the plan of
+  // the simulation (weapon switches with a secondary or melee weapon, the kills of the kill switch)
+  useTask$(async ({ track }) => {
+    const c = track(() => kwCtx.value);
+    const tvs = track(() => [
+      traitView.value,
+      secTraitView.value,
+      meleeTraitView.value,
+    ]);
+    const l = track(() => ({
+      sec: build.loadout.secondary.use && !!build.loadout.secondary.weaponId,
+      mel: build.loadout.melee.use && !!build.loadout.melee.weaponId,
+      kill: build.loadout.melee.kill,
+    }));
+    const ws = [selected.value, selectedSecondary.value, selectedMelee.value];
+    const switching = l.sec || l.mel;
+    const kills = l.mel && l.kill ? [killOf(false), killOf(true)] : [];
+    const arms = ["main", "secondary", "melee"] as const;
+    const out = await Promise.all(
+      arms.map((arm, i) => {
+        const w = ws[i];
+        const tv = tvs[i];
+        return c && w && tv
+          ? loadFeatureView(c, w, tv, arm, {
+              switching: arm === "main" ? switching : true,
+              kills,
+            }).catch(() => null)
+          : Promise.resolve(null);
+      }),
+    );
+    features.value = out[0];
+    secFeatures.value = out[1];
+    meleeFeatures.value = out[2];
   });
 
   // the distance of the scenario when its field is empty: the full-damage range of the guns
@@ -1556,6 +1597,7 @@ export const Calculator = component$(() => {
                 weapon={secCopy}
                 names={secNames}
                 traitView={secTraitView.value}
+                features={secFeatures.value}
                 inventory={inventory}
                 modCtx={modCtx}
                 modStatus={modStatus}
@@ -1588,6 +1630,8 @@ export const Calculator = component$(() => {
                 weapon={meleeCopy}
                 names={meleeNames}
                 traitView={meleeTraitView.value}
+                features={meleeFeatures.value}
+                sim={simView}
                 inventory={inventory}
                 killCheck={killCheckCopy}
                 onPick$={$(() => {
@@ -1737,7 +1781,12 @@ export const Calculator = component$(() => {
                 {traitView.value && (
                   <div class="border-t pt-3">
                     <TraitInfo
+                      key={`trait-main-${w.id}`}
                       view={traitView.value}
+                      features={features.value}
+                      sim={simView}
+                      modViews={modViews}
+                      bonuses={build.bonuses}
                       result={res?.r.keyword ?? null}
                       override={res?.override ?? null}
                       psi={res?.psi ?? 0}

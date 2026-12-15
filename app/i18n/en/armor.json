@@ -52,6 +52,7 @@
       "selfClass": "you are: {{names}}",
       "selfClassNot": "you are not: {{names}}",
       "shield": "shield",
+      "shot": "on a shot",
       "skill": "skill use",
       "sprint": "while sprinting",
       "stamina": "stamina threshold",

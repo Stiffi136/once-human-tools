@@ -52,6 +52,7 @@
       "selfClass": "du bist: {{names}}",
       "selfClassNot": "du bist nicht: {{names}}",
       "shield": "Schild",
+      "shot": "bei einem Schuss",
       "skill": "Fertigkeit benutzt",
       "sprint": "beim Sprinten",
       "stamina": "Ausdauer-Schwelle",

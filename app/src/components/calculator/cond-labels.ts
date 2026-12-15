@@ -179,6 +179,8 @@ export function conditionLabeler(): ConditionLabel {
       }
       case "skill_checker":
         return t("armor.cond.skill@@skill use");
+      case "shoot_once_checker":
+        return t("armor.cond.shot@@on a shot");
       case "scene_checker":
         return t("armor.cond.scene@@scene condition");
       case "on_air_dist_trigger":

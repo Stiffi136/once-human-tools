@@ -43,6 +43,7 @@ import type { ModContext, SlotView } from "./mod-view";
 import { SECONDARY_MODS, type SimView } from "./sim-calc";
 import { swapTexts } from "./swap-texts";
 import { TraitInfo } from "./trait-info";
+import type { FeatureView } from "./feature-view";
 import { WEAPON_FRAME } from "./weapon-picker";
 
 /** A smaller value: label left, value right. */
@@ -70,6 +71,8 @@ export interface SecondaryPanelProps {
   weapon: Weapon | null;
   names: ArmNames;
   traitView: TraitView | null;
+  /** The effects of the weapon's mechanics by section (feature-view.ts). */
+  features: FeatureView | null;
   inventory: { list: InventoryItem[] };
   modCtx: Signal<NoSerialize<ModContext> | undefined>;
   modStatus: Signal<"loading" | "ready" | "error">;
@@ -247,6 +250,10 @@ export const SecondaryPanel = component$<SecondaryPanelProps>((props) => {
               <TraitInfo
                 key={`sec-trait-${w.id}`}
                 view={props.traitView}
+                features={props.features}
+                sim={props.sim}
+                modViews={props.modViews}
+                modPrefix={SECONDARY_MODS}
                 result={null}
                 override={null}
                 psi={0}
@@ -283,6 +290,10 @@ export interface MeleePanelProps {
   weapon: MeleeWeapon | null;
   names: ArmNames & { speed: string; reach: string };
   traitView: TraitView | null;
+  /** The effects of the weapon's mechanics by section (feature-view.ts). */
+  features: FeatureView | null;
+  /** The last simulation (activity of the trait's effects). */
+  sim: Signal<SimView | null>;
   inventory: { list: InventoryItem[] };
   /** The hits on an ice cube with the build's values (a plain copy; null: no weapon or no build). */
   killCheck: KillCheck | null;
@@ -470,6 +481,8 @@ export const MeleePanel = component$<MeleePanelProps>((props) => {
               <TraitInfo
                 key={`melee-trait-${w.id}`}
                 view={props.traitView}
+                features={props.features}
+                sim={props.sim}
                 result={null}
                 override={null}
                 psi={0}

@@ -87,6 +87,12 @@ import {
 import { killCheck, meleeInput, simKillOf } from "./kill-calc";
 import { computeFood, type FoodResult, type FoodView } from "./food-view";
 import {
+  classifyFeatureEffects,
+  featureInfoKey,
+  featureSources,
+  type FeatureMode,
+} from "./feature-modes";
+import {
   customValue,
   isModelEffect,
   slotView,
@@ -158,6 +164,17 @@ export interface EffectInfo {
   value?: number;
 }
 
+/** An effect of a weapon's features in the result of a simulation: its mode and its activity. */
+export interface FeatureInfo {
+  mode: FeatureMode;
+  /** Share of the fight with the effect active (0..1). */
+  active?: number;
+  /** Mean stacks while active. */
+  stacks?: number;
+  /** Mean value over the fight (fraction). */
+  value?: number;
+}
+
 /**
  * Key of a mod effect in EffectInfo maps ("mod:helmet:core:0"); the weapon mod of the secondary
  * weapon has the prefix "mod2" ("mod2:weapon:core:0").
@@ -191,6 +208,11 @@ export interface SimPlan {
   statusGate?: Record<string, string>;
   /** Roots bound to the weapon (its trait and its weapon mod): they run while it is in hand. */
   boundRoots: SimRoot[];
+  /**
+   * Effects of the weapon traits that the simulation follows (the weapon features, see
+   * feature-modes.ts): their mode by key (featureInfoKey). Missing in older plans: none.
+   */
+  features?: Record<string, FeatureMode>;
   /** Names of the buffs of the program by id (for the switches of the result). */
   buffNames: Record<string, string>;
   /** Names of the weapons of the loadout (only with a secondary or melee weapon). */
@@ -338,6 +360,30 @@ export function sharedPrograms(
     queue = run.catch(() => {});
     return run;
   };
+}
+
+/**
+ * The analysis of a weapon trait's tree as the simulation runs it (null: the trait has no tree):
+ * for the weapon features of the calculator (feature-view.ts). `switching`: the fight has weapon
+ * switches; `kills`: the kills of the melee kill switch.
+ */
+export async function traitSupportOf(
+  c: Pick<SimContext, "keywords" | "getTable">,
+  buffId: number,
+  opts: { switching?: boolean; kills?: AttackInfo[] } = {},
+): Promise<TreeSupport | null> {
+  const keywordBuffs = new Map<number, string>(
+    c.keywords.data.list.map((k) => [k.buffId, k.spec.id]),
+  );
+  const root = { buffId, level: 1 };
+  const program = await programOf(
+    c.keywords.ev,
+    [root],
+    keywordBuffs,
+    c.getTable ?? tableByKey,
+  );
+  const key = buffKey(buffId, 1);
+  return program.buffs[key]?.tree ? analyzeBuff(program, key, opts) : null;
 }
 
 /** A root runs completely, partly (some branches are not run) or not at all. */
@@ -1105,6 +1151,24 @@ export async function simPlan(
     trackNames.kw = tv?.keywordName || kw!.spec.id;
   }
 
+  // ---- the weapon features (feature-modes.ts): the fight follows the effects of the trait's tree
+  const features: Record<string, FeatureMode> = {};
+  if (w.trait?.buffId && traitRuns && traitSupport && !c.lean) {
+    const own = await c.keywords.ev.evaluate(w.trait.buffId, 1);
+    const arm = prefix === SECONDARY_MODS ? "secondary" : "main";
+    classifyFeatureEffects(own.effects, w.trait.buffId, traitSupport).forEach(
+      (x, i) => {
+        if (!x.watch) return;
+        const id = featureInfoKey(arm, x.key);
+        const e = own.effects[i];
+        features[id] = x.mode;
+        watch.push({ id, attr: e.attr, sources: featureSources(e) });
+        const st = statusOfBucket(e.bucket);
+        if (st) statusGate[id] = st;
+      },
+    );
+  }
+
   const input: SimInput = {
     base: numbers.input,
     totals: numbers.totals,
@@ -1166,6 +1230,7 @@ export async function simPlan(
     buffNames,
     armNames: {},
     killInfo,
+    features,
   };
 }
 
@@ -1344,6 +1409,8 @@ export interface SimView extends SimResult {
   armNames: Partial<Record<ArmKey, string>>;
   /** Mode and activity of every effect of the calculator (keys: see SimPlan.modes). */
   effectInfo: Record<string, EffectInfo>;
+  /** Mode and activity of the followed effects of the weapon features (keys: SimPlan.features). */
+  featureInfo: Record<string, FeatureInfo>;
   /** The buffs that the kills cast (SimResult.killBuffs): effect name and changes. */
   killInfo: Record<string, KillBuffInfo>;
 }
@@ -1396,6 +1463,22 @@ export async function runPlan(
         active: (info.active ?? 1) * share,
       };
   }
+  // the effects of the weapon features: their activity (against a status: while the target has it)
+  const featureInfo: Record<string, FeatureInfo> = {};
+  for (const key in plan.features ?? {}) {
+    const st = plan.statusGate?.[key];
+    const share = !st
+      ? 1
+      : st === "all"
+        ? anyStatusShare(r.statusShare)
+        : (r.statusShare[st as TargetStatus] ?? 0);
+    const x = r.effectStats?.[key];
+    featureInfo[key] = {
+      mode: plan.features![key],
+      ...x,
+      ...(x ? { active: x.active * share } : {}),
+    };
+  }
   // names only of the buffs that a switch ended (the view stays small)
   const buffNames: Record<string, string> = {};
   for (const sw of r.swaps)
@@ -1413,6 +1496,7 @@ export async function runPlan(
     effects: plan.effects,
     trackNames: plan.trackNames,
     effectInfo,
+    featureInfo,
     buffNames,
     armNames: plan.armNames,
     killInfo,
@@ -1529,6 +1613,7 @@ export async function loadoutPlan(
   const buffNames = { ...main.buffNames };
   const trackNames = { ...main.trackNames };
   const killInfo = { ...main.killInfo };
+  const features = { ...main.features };
   const track = [...main.input.track];
   const armNames: Partial<Record<ArmKey, string>> = {
     main: names.get(w.id) ?? w.id,
@@ -1586,6 +1671,12 @@ export async function loadoutPlan(
     for (const k in p2.statusGate)
       if (own(k)) statusGate[k] = p2.statusGate![k];
     watch.push(...(p2.input.watch ?? []).filter((x) => own(x.id)));
+    // the weapon features of the secondary weapon (its trait's effects)
+    for (const k in p2.features) {
+      features[k] = p2.features[k];
+      if (p2.statusGate?.[k]) statusGate[k] = p2.statusGate[k];
+    }
+    watch.push(...(p2.input.watch ?? []).filter((x) => !!p2.features?.[x.id]));
     for (const m of p2.input.muted ?? []) muted.add(m);
     Object.assign(buffNames, p2.buffNames);
     for (const e of p2.effects)
@@ -1660,6 +1751,21 @@ export async function loadoutPlan(
           bound: true,
           arm: "melee",
         });
+        // the weapon features of the melee weapon (its trait's effects)
+        if (!c.lean) {
+          const own = await c.keywords.ev.evaluate(mel.trait.buffId, 1);
+          classifyFeatureEffects(own.effects, mel.trait.buffId, sup).forEach(
+            (x, i) => {
+              if (!x.watch) return;
+              const id = featureInfoKey("melee", x.key);
+              const e = own.effects[i];
+              features[id] = x.mode;
+              watch.push({ id, attr: e.attr, sources: featureSources(e) });
+              const st = statusOfBucket(e.bucket);
+              if (st) statusGate[id] = st;
+            },
+          );
+        }
       }
       const nm = (await getTable("data/buff_level_data").catch(
         () => ({}),
@@ -1730,6 +1836,7 @@ export async function loadoutPlan(
     buffNames,
     armNames,
     killInfo,
+    features,
   };
 }
 
