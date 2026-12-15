@@ -316,7 +316,8 @@ export function featureViewOf(x: FeatureInput): FeatureView {
 /**
  * The weapon features of a weapon of the loadout (null without a trait buff). `switching`: the fight
  * has weapon switches (a secondary or melee weapon); `kills`: the kills of the melee kill switch.
- * The same analysis of the trait's tree as the simulation plan (sim-calc.ts traitSupportOf).
+ * The same analysis of the trait's tree as the simulation plan (sim-calc.ts traitSupportOf, with the
+ * keyword buff of a gun as a proc).
  */
 export async function loadFeatureView(
   c: KeywordContext,
@@ -332,6 +333,11 @@ export async function loadFeatureView(
     traitSupportOf({ keywords: c, getTable: opts.getTable }, buff, {
       switching: opts.switching,
       kills: opts.kills,
+      // a gun's plan procs its keyword (its branches behind checks of the trait run then)
+      procs:
+        arm !== "melee" && w.trait?.keywordBuffId
+          ? [w.trait.keywordBuffId]
+          : [],
     }),
   ]);
   const k = tv.keyword ? c.data.byId.get(tv.keyword) : undefined;

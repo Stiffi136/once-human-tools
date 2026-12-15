@@ -220,20 +220,22 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
   const effectRow = (key: string) => {
     const e = f!.effects[key];
     const x = e.effect;
+    // the plan of the last run decides a followed effect (the same analysis of the tree)
+    const mode = sim?.featureInfo?.[featureInfoKey(arm, key)]?.mode ?? e.mode;
     let status: Status = "text";
     let note = "";
-    if (e.mode === "simulated") {
+    if (mode === "simulated") {
       status = "simulated";
       note = sim
         ? texts.simulated(simInfo(key), x.maxStacks)
         : t("calc.effect.simPending@@from the next run");
-    } else if (e.mode === "calculated") {
+    } else if (mode === "calculated") {
       status = "calculated";
       note =
         e.origin === "keyword"
           ? t("calc.feat.formula@@part of the keyword formula")
           : t("calc.feat.always@@always active");
-    } else if (e.mode === "undecided") {
+    } else if (mode === "undecided") {
       const info = simInfo(key);
       if (info && (info.active ?? 0) > 0) {
         status = "assumed";

@@ -370,20 +370,35 @@ export function sharedPrograms(
 export async function traitSupportOf(
   c: Pick<SimContext, "keywords" | "getTable">,
   buffId: number,
-  opts: { switching?: boolean; kills?: AttackInfo[] } = {},
+  opts: {
+    switching?: boolean;
+    kills?: AttackInfo[];
+    /** The keyword buffs that the fight procs (the plan of a gun: its keyword; melee: none). */
+    procs?: number[];
+  } = {},
 ): Promise<TreeSupport | null> {
   const keywordBuffs = new Map<number, string>(
     c.keywords.data.list.map((k) => [k.buffId, k.spec.id]),
   );
-  const root = { buffId, level: 1 };
+  const procs = opts.procs ?? [];
+  const roots = [
+    { buffId, level: 1 },
+    ...procs.map((id) => ({ buffId: id, level: 1 })),
+  ];
   const program = await programOf(
     c.keywords.ev,
-    [root],
+    roots,
     keywordBuffs,
     c.getTable ?? tableByKey,
   );
   const key = buffKey(buffId, 1);
-  return program.buffs[key]?.tree ? analyzeBuff(program, key, opts) : null;
+  return program.buffs[key]?.tree
+    ? analyzeBuff(program, key, {
+        switching: opts.switching,
+        kills: opts.kills,
+        procs,
+      })
+    : null;
 }
 
 /** A root runs completely, partly (some branches are not run) or not at all. */

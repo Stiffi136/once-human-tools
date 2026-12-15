@@ -267,6 +267,27 @@ describe.skipIf(!haveGameData)("weapon features with the game data", () => {
     expect(count.rows).toBeGreaterThan(count["text:seeList"] ?? 0);
   });
 
+  it("the panel and the plan of the simulation classify the trait's effects alike (every gun)", async () => {
+    let followed = 0;
+    for (const w of g.weapons.values()) {
+      const v = views.get(w.id)?.f;
+      if (!v) continue;
+      const b = defaultBuild();
+      b.weaponId = w.id;
+      b.sim.duration = "5";
+      const sim = (await simOfBuild(g, b))!;
+      const want: Record<string, string> = {};
+      for (const k in v.effects)
+        if (v.effects[k].watch)
+          want[featureInfoKey("main", k)] = v.effects[k].mode;
+      const got: Record<string, string> = {};
+      for (const k in sim.featureInfo) got[k] = sim.featureInfo[k].mode;
+      expect(got, w.id).toEqual(want);
+      followed += Object.keys(got).length;
+    }
+    expect(followed).toBeGreaterThan(50);
+  });
+
   it("SN700 - Finale: the trigger, Reverb's hit parts, the last bullet, the extra triggers in the list", () => {
     const { f } = views.get(FINALE)!;
     expect(f.treeTrigger).toBe(true);
