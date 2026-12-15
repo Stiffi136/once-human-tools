@@ -62,7 +62,8 @@ type Status = "simulated" | "calculated" | "scenario" | "assumed" | "text";
 
 /** One row of a section: name and value of each part, conditions, the status and its note. */
 function FeatureRow(p: {
-  parts: { label: string; value: string }[];
+  /** Name, value (turquoise: a value of the game data) and plain words after it. */
+  parts: { label: string; value: string; after?: string }[];
   conditions: string[];
   status: Status;
   note: string;
@@ -85,6 +86,8 @@ function FeatureRow(p: {
               {x.value && (
                 <span class="text-data-ref tabular-nums">{x.value}</span>
               )}
+              {x.after && " "}
+              {x.after && <span>{x.after}</span>}
             </span>
           ))}
         </span>
@@ -266,11 +269,12 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
     if (!p) return null;
     let status: Status = "text";
     let value = "";
+    let after = "";
     let note = "";
     let slider = false;
     if (treeTrigger) {
       status = "simulated";
-      value = t("calc.feat.byTree@@by the trait's logic tree");
+      after = t("calc.feat.byTree@@by the trait's logic tree");
       if (!sim) note = t("calc.effect.simPending@@from the next run");
       else if (!loadoutRun) {
         const count = n1(sim.procs);
@@ -285,17 +289,17 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
         );
     } else if (hasOverride) {
       status = "assumed";
-      const chance = p1(props.override ?? 0);
-      value = t("calc.feat.perShot@@{{chance}} per shot", { chance: chance });
+      value = p1(props.override ?? 0);
+      after = t("calc.feat.perShotText@@per shot");
       note = t("calc.feat.ownChance@@your chance per shot");
       slider = true;
     } else if (trig.kind === "chance" || trig.kind === "hit") {
       status = "calculated";
-      const chance = p1(trig.chance);
-      value =
-        trig.kind === "hit"
-          ? t("calc.feat.everyHit@@every hit")
-          : t("calc.feat.perShot@@{{chance}} per shot", { chance: chance });
+      if (trig.kind === "hit") after = t("calc.feat.everyHit@@every hit");
+      else {
+        value = p1(trig.chance);
+        after = t("calc.feat.perShotText@@per shot");
+      }
       note = trig.usesChanceBonus
         ? t(
             "calc.feat.chanceData@@from the game data; trigger chance bonuses multiply it",
@@ -303,8 +307,8 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
         : t("calc.feat.chanceDataFixed@@from the game data");
     } else if (!props.loadout) {
       status = "assumed";
-      const chance = p1(0);
-      value = t("calc.feat.perShot@@{{chance}} per shot", { chance: chance });
+      value = p1(0);
+      after = t("calc.feat.perShotText@@per shot");
       note = t(
         "calc.feat.chanceSpecial@@the trigger depends on counters, reloads, crits or cooldowns: set your chance per shot (every 3 hits = 33 %)",
       );
@@ -326,6 +330,7 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
                 kwName: kwName,
               }),
               value,
+              after,
             },
           ]}
           conditions={[]}
@@ -365,21 +370,19 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
     const dur = `${n1(r?.duration ?? p.duration)} s`;
     const tick = `${n2(r?.tick || p.tick)} s`;
     const stacks = String(r?.maxStacks ?? p.stacks);
-    const parts: { label: string; value: string }[] = [];
+    const parts: { label: string; value: string; after?: string }[] = [];
     if (p.kind === "hit")
       parts.push({
         label: t("calc.feat.hit@@Hit"),
-        value: t("calc.feat.ofAttack@@{{base}} of Attack (weapon DMG)", {
-          base: base,
-        }),
+        value: base,
+        after: t("calc.feat.ofAttackText@@of Attack (weapon DMG)"),
       });
     else if (p.kind === "dot")
       parts.push(
         {
           label: t("calc.feat.tick@@Tick"),
-          value: t("calc.feat.ofPsi@@{{base}} of Psi Intensity", {
-            base: base,
-          }),
+          value: base,
+          after: t("calc.feat.ofPsiText@@of Psi Intensity"),
         },
         { label: t("calc.feat.every@@every"), value: tick },
         { label: t("calc.feat.duration@@duration"), value: dur },
@@ -394,7 +397,8 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
     else if (p.kind === "burst")
       parts.push({
         label: t("calc.feat.perTrigger@@Per trigger"),
-        value: t("calc.feat.ofPsi@@{{base}} of Psi Intensity", { base: base }),
+        value: base,
+        after: t("calc.feat.ofPsiText@@of Psi Intensity"),
       });
     else if (p.id === "bullseye")
       parts.push(
