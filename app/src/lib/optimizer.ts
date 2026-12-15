@@ -226,6 +226,8 @@ export interface OptGene {
   keys?: boolean[];
   /** Armor: the current build's part is Key Gear. */
   currentKey?: boolean;
+  /** The slot is pinned (its one option is the build's item): never a wildcard. */
+  pinned?: boolean;
 }
 
 /**
@@ -239,6 +241,12 @@ export interface OptSpace {
 }
 
 export type Genome = number[];
+
+/**
+ * A gene value for an empty place (no mod, no part, no hide, override, calibration, dish or drink).
+ * The search never sets it; only the wildcard check (findWildcards) rates it.
+ */
+export const EMPTY_GENE = -2;
 
 export const genomeKey = (g: Genome): string => g.join(",");
 
@@ -254,19 +262,22 @@ const withGene = (g: Genome, i: number, o: number): Genome => {
   return out;
 };
 
+/** The set of a gene's value (-1: the current build's part; EMPTY_GENE: none). */
+const setOf = (gene: OptGene, o: number): number =>
+  (o === -1 ? gene.currentSet : o >= 0 ? gene.sets?.[o] : 0) ?? 0;
+
 /** Pieces of a set in a genome. */
 export function setPieces(space: OptSpace, g: Genome, set: number): number {
   let n = 0;
   space.genes.forEach((gene, i) => {
     if (gene.kind !== "armor") return;
-    const s = g[i] < 0 ? (gene.currentSet ?? 0) : (gene.sets?.[g[i]] ?? 0);
-    if (s === set) n++;
+    if (setOf(gene, g[i]) === set) n++;
   });
   return n;
 }
 
 /** The option of a gene is Key Gear (-1: the current build's part). */
-const isKey = (gene: OptGene, o: number): boolean => (o < 0 ? !!gene.currentKey : !!gene.keys?.[o]);
+const isKey = (gene: OptGene, o: number): boolean => (o === -1 ? !!gene.currentKey : o >= 0 && !!gene.keys?.[o]);
 
 /** Key Gear in a genome. */
 export const keyCount = (space: OptSpace, g: Genome): number =>
@@ -281,7 +292,7 @@ export const meetsSetRule = (space: OptSpace, g: Genome, rule: OptSettings["setM
 
 /** The exclusion key of a gene's value (-1: the current build's item). */
 const exclOf = (gene: OptGene, o: number): string | null =>
-  (o < 0 ? gene.currentExcl : gene.excl?.[o]) ?? null;
+  (o === -1 ? gene.currentExcl : o >= 0 ? gene.excl?.[o] : null) ?? null;
 
 /** No group holds one exclusion key twice (see OptGene.group). */
 export function exclusionsOk(space: OptSpace, g: Genome): boolean {
@@ -306,7 +317,7 @@ export const validGenome = (space: OptSpace, g: Genome, rule: OptSettings["setMi
 
 /** The hide family of a gene's value (0: none or no hide gene). */
 const familyOf = (gene: OptGene, o: number): number =>
-  (o < 0 ? gene.currentFamily : gene.families?.[o]) ?? 0;
+  (o === -1 ? gene.currentFamily : o >= 0 ? gene.families?.[o] : 0) ?? 0;
 
 /** Hides of a family in a genome. */
 export const familyPieces = (space: OptSpace, g: Genome, family: number): number =>
@@ -326,7 +337,7 @@ export function fixKeyGear(space: OptSpace, g: Genome, keep = -1): Genome | null
   const pieces = new Map<number, number>();
   space.genes.forEach((gene, i) => {
     if (gene.kind !== "armor") return;
-    const set = out[i] < 0 ? (gene.currentSet ?? 0) : (gene.sets?.[out[i]] ?? 0);
+    const set = setOf(gene, out[i]);
     if (set) pieces.set(set, (pieces.get(set) ?? 0) + 1);
   });
   const top = [...pieces].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? 0;
@@ -353,7 +364,7 @@ export function enforceSetRule(space: OptSpace, g0: Genome, rule: OptSettings["s
   const out = [...g];
   for (let i = 0; i < space.genes.length && !meetsSetRule(space, out, rule); i++) {
     const gene = space.genes[i];
-    const cur = out[i] < 0 ? gene.currentSet : gene.sets?.[out[i]];
+    const cur = setOf(gene, out[i]);
     if (gene.kind !== "armor" || cur === rule!.set) continue;
     const o = gene.sets?.indexOf(rule!.set) ?? -1;
     if (o >= 0) out[i] = o;
@@ -454,7 +465,7 @@ export const RANK_MIN = 0.8;
 // ---------------------------------------------------------------- search
 
 export interface SearchProgress {
-  phase: "check" | "seeds" | "search" | "final" | "polish";
+  phase: "check" | "seeds" | "search" | "final" | "polish" | "wildcards";
   /** Builds rated so far (all levels). */
   evaluated: number;
   /** Restart (1-based) of the local search, and their number. */
@@ -546,7 +557,7 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
       ? genomeKey
       : (g: Genome): string =>
           `${g.map((v, i) => (fillIdx.includes(i) ? "*" : v)).join(",")}|${fillIdx
-            .map((i) => (g[i] < 0 ? `c${i}` : `o${space.genes[i].excl?.[g[i]] ?? g[i]}`))
+            .map((i) => (g[i] === -1 ? `c${i}` : g[i] < 0 ? "e" : `o${space.genes[i].excl?.[g[i]] ?? g[i]}`))
             .sort()
             .join(",")}`;
   const memo = new Map<string, { genome: Genome; v: number }>();
@@ -1078,4 +1089,175 @@ export async function rankCheck(
     byKind,
     ms: now() - t0,
   };
+}
+
+// ---------------------------------------------------------------- wildcards
+
+/**
+ * Largest difference (a fraction of the result's score) that counts as "no difference" in the
+ * wildcard check. The check rates at the final level (the full simulation with expected values,
+ * reproducible), where an option without effect gives the same score to the last digit; 0.1 % lets
+ * through what no player can see (a rounding of a stack, an HP bonus that moves a threshold by a
+ * hair) and is far below the precision of the model (its assumptions).
+ */
+export const WILDCARD_TOLERANCE = 0.001;
+
+/** A place of a result where the choice makes no difference. */
+export interface WildcardGene {
+  /** Index of the gene. */
+  gene: number;
+  /** "free": any item or none; "set": any part of the set `set` (the set counts, the part's own effects do not). */
+  kind: "free" | "set";
+  set?: number;
+  /**
+   * The gene's value in the build to take over: -1 keeps the current build's item, EMPTY_GENE is a
+   * placeholder (an empty place), an option is the result's part (a set piece that the build needs).
+   */
+  value: number;
+  /** Largest difference of the options to the result's score (fraction). */
+  spread: number;
+}
+
+export interface WildcardResult {
+  wildcards: WildcardGene[];
+  /** The genome to take over: the result with the values of the wildcard genes. */
+  genome: Genome;
+  /** Its score at the final level. */
+  score: number;
+  /** Builds rated by the check. */
+  rated: number;
+}
+
+/**
+ * The wildcards of a result (see docs/research.md, "Build optimizer: wildcards"): per gene (not the
+ * pinned ones) at the final level, with the rules of the search (Key Gear, set rule, exclusions;
+ * an option that breaks them is no choice):
+ *  1. free: the empty place, the current build's item and every option of the gene give the result's
+ *     score within `tolerance` (a fraction of it). Then the item there makes no difference: the
+ *     current build's item stays (value -1) when it may (the rules), else a placeholder;
+ *  2. set (armor): not free, but every other part of the same set in this slot (and the current
+ *     build's part, if it is of that set) gives the same score: only the set counts. The current
+ *     part stays when it is of the set, else the result's part.
+ * The wildcards together must keep the score too: while the genome with all of them differs by
+ * more than the tolerance, the one with the largest own difference (ties: the later gene) leaves.
+ * Deterministic: fixed orders, the scores of the final level.
+ */
+export async function findWildcards(
+  space: OptSpace,
+  scorer: OptScorer,
+  genome: Genome,
+  score: number,
+  opts: { setMin?: OptSettings["setMin"]; tolerance?: number; stop?: () => boolean; chunk?: number } = {},
+): Promise<WildcardResult> {
+  const rule = opts.setMin ?? null;
+  const tol = (opts.tolerance ?? WILDCARD_TOLERANCE) * Math.abs(score);
+  const chunk = Math.max(1, opts.chunk ?? 48);
+  const memo = new Map<string, number>([[genomeKey(genome), score]]);
+  let rated = 0;
+  const none: WildcardResult = { wildcards: [], genome: [...genome], score, rated: 0 };
+  const rate = async (list: Genome[]): Promise<number[]> => {
+    const todo: Genome[] = [];
+    const keys = new Set<string>();
+    for (const g of list) {
+      const k = genomeKey(g);
+      if (!memo.has(k) && !keys.has(k)) {
+        keys.add(k);
+        todo.push(g);
+      }
+    }
+    if (todo.length) {
+      const v = await scorer.score(todo, "final");
+      rated += todo.length;
+      todo.forEach((g, i) => memo.set(genomeKey(g), v[i]));
+    }
+    return list.map((g) => memo.get(genomeKey(g))!);
+  };
+  const dev = (v: number) => Math.abs(v - score);
+  /** The result with value `o` in gene `i`, or null when it breaks a rule (or is the result). */
+  const alt = (i: number, o: number): Genome | null => {
+    if (o === genome[i]) return null;
+    const g = withGene(genome, i, o);
+    return validGenome(space, g, rule) ? g : null;
+  };
+  /** Every alternative within the tolerance (rated in chunks; the first one outside ends it). */
+  const allWithin = async (list: Genome[]): Promise<{ ok: boolean; spread: number }> => {
+    let spread = 0;
+    for (let k = 0; k < list.length; k += chunk) {
+      if (opts.stop?.()) return { ok: false, spread };
+      const v = await rate(list.slice(k, k + chunk));
+      for (const x of v) {
+        spread = Math.max(spread, dev(x));
+        if (dev(x) > tol) return { ok: false, spread };
+      }
+    }
+    return { ok: true, spread };
+  };
+  const genes = space.genes.map((g, i) => (g.pinned ? -1 : i)).filter((i) => i >= 0);
+  // stage 1 for every gene at once: the empty place and the current build's item
+  const empty = new Map<number, Genome | null>();
+  const keep = new Map<number, Genome | null>();
+  for (const i of genes) {
+    empty.set(i, alt(i, EMPTY_GENE));
+    keep.set(i, alt(i, -1));
+  }
+  await rate([...genes.flatMap((i) => [empty.get(i), keep.get(i)])].filter((g): g is Genome => !!g));
+  if (opts.stop?.()) return none;
+  const found: WildcardGene[] = [];
+  const within = (g: Genome | null | undefined) => !!g && dev(memo.get(genomeKey(g))!) <= tol;
+  for (const i of genes) {
+    const gene = space.genes[i];
+    const e = empty.get(i);
+    const kp = keep.get(i);
+    // the current build's item (-1): the result itself, or it must keep the score when it may stay
+    const keepOk = genome[i] === -1 || (!!kp && within(kp));
+    const keepBad = genome[i] !== -1 && !!kp && !within(kp);
+    if (e && within(e) && !keepBad) {
+      const list: Genome[] = [];
+      for (let o = 0; o < gene.size; o++) {
+        const g = alt(i, o);
+        if (g) list.push(g);
+      }
+      const r = await allWithin(list);
+      if (opts.stop?.()) return none;
+      if (r.ok) {
+        const spread = Math.max(r.spread, dev(memo.get(genomeKey(e))!), kp ? dev(memo.get(genomeKey(kp))!) : 0);
+        found.push({ gene: i, kind: "free", value: keepOk ? -1 : EMPTY_GENE, spread });
+        continue;
+      }
+    }
+    // armor: any part of the same set
+    if (gene.kind !== "armor") continue;
+    const set = setOf(gene, genome[i]);
+    if (!set) continue;
+    const list: Genome[] = [];
+    for (let o = 0; o < gene.size; o++) {
+      if (gene.sets?.[o] !== set) continue;
+      const g = alt(i, o);
+      if (g) list.push(g);
+    }
+    const curOfSet = genome[i] !== -1 && (gene.currentSet ?? 0) === set && !!kp;
+    if (curOfSet) list.push(kp!);
+    if (!list.length) continue;
+    const r = await allWithin(list);
+    if (opts.stop?.()) return none;
+    if (r.ok) found.push({ gene: i, kind: "set", set, value: curOfSet || genome[i] === -1 ? -1 : genome[i], spread: r.spread });
+  }
+  // together: the genome to take over must keep the score
+  const take = (list: WildcardGene[]) => {
+    const g = [...genome];
+    for (const w of list) g[w.gene] = w.value;
+    return g;
+  };
+  let list = [...found];
+  for (;;) {
+    const g = take(list);
+    const ok = validGenome(space, g, rule);
+    const v = ok ? (await rate([g]))[0] : NaN;
+    if (ok && dev(v) <= tol) return { wildcards: list.map((w) => ({ ...w, spread: w.spread / Math.max(Math.abs(score), 1e-12) })), genome: g, score: v, rated };
+    if (!list.length) return { ...none, rated };
+    // the one with the largest own difference leaves (ties: the later gene)
+    let worst = 0;
+    for (let k = 1; k < list.length; k++) if (list[k].spread >= list[worst].spread) worst = k;
+    list = list.filter((_, k) => k !== worst);
+  }
 }

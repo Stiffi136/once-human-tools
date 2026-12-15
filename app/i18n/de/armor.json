@@ -166,6 +166,7 @@
       "shotgun": "Schrotflinte",
       "smg": "MP",
       "sniper": "Präzisionsgewehr"
-    }
+    },
+    "wildEmpty": "Beliebiges Teil: Der Platz „{{slot}}“ macht keinen Schadensunterschied (vom Optimierer gefunden). Setze ein beliebiges Teil ein."
   }
 }

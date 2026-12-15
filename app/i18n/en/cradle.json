@@ -42,6 +42,8 @@
     "unequip": "Unequip",
     "use": "Use cradle",
     "useHint": "Off: the equipped overrides stay chosen, but they do not count in the result, the simulation and the comparison.",
-    "used": "{{n}}/{{m}} equipped"
+    "used": "{{n}}/{{m}} equipped",
+    "wildCount": "{{n}} × any",
+    "wildHint": "{{n}} slots make no damage difference (found by the optimizer): any override there, or none. The mark ends when you change the overrides."
   }
 }

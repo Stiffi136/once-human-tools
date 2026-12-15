@@ -10,6 +10,7 @@ import {
 } from "@builder.io/qwik";
 import { scenarioOf, type ScenarioState } from "../../lib/scenario";
 import { cn } from "@qwik-ui/utils";
+import { WildcardBadge } from "./wildcard-badge";
 import { LuBan, LuX } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import {
@@ -110,6 +111,8 @@ export interface CradlePanelProps {
   weaponTraits?: Signal<number[]>;
   /** The automatic max stamina of the build (the scenario's max stamina is empty), see buildMaxStamina. */
   autoMaxStamina?: Signal<number>;
+  /** Places of the section that are wildcards ("any", lib/wildcards.ts): their number. */
+  wildcards?: number;
 }
 
 /**
@@ -129,9 +132,11 @@ export const CradlePanel = component$<CradlePanelProps>(
     autoDistance,
     weaponTraits,
     autoMaxStamina,
+    wildcards,
   }) => {
     const t = inlineTranslate();
     const unNote = unavailableNoter();
+    const wildN = wildcards ?? 0;
     const fn = useFormatNumber();
     const condLabel = conditionLabeler();
     const texts = effectTexts(fn);
@@ -592,6 +597,17 @@ export const CradlePanel = component$<CradlePanelProps>(
               n: usedCount,
               m: limit,
             })}
+          </span>
+        )}
+        {wildN > 0 && (
+          <span q:slot="actions" data-cradle-wild={String(wildN)}>
+            <WildcardBadge
+              label={t("cradle.wildCount@@{{n}} × any", { n: wildN })}
+              title={t(
+                "cradle.wildHint@@{{n}} slots make no damage difference (found by the optimizer): any override there, or none. The mark ends when you change the overrides.",
+                { n: wildN },
+              )}
+            />
           </span>
         )}
         <label

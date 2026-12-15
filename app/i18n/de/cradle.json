@@ -42,6 +42,8 @@
     "unequip": "Ablegen",
     "use": "Wiege nutzen",
     "useHint": "Aus: Die ausgerüsteten Überbrückungen bleiben gewählt, zählen aber nicht im Ergebnis, in der Simulation und im Vergleich.",
-    "used": "{{n}}/{{m}} ausgerüstet"
+    "used": "{{n}}/{{m}} ausgerüstet",
+    "wildCount": "{{n}} × beliebig",
+    "wildHint": "{{n}} Plätze machen keinen Schadensunterschied (vom Optimierer gefunden): dort ein beliebiger Override oder keiner. Die Markierung endet, wenn du die Overrides änderst."
   }
 }

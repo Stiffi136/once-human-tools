@@ -69,6 +69,8 @@ import { GameText } from "./game-text";
 import { MAIN_MODS, modEffectKey, type SimView } from "./sim-calc";
 import { InventoryButton } from "./inventory-button";
 import { SlotGlyph } from "./slot-glyph";
+import { WildcardBadge } from "./wildcard-badge";
+import type { WildcardMark } from "../../lib/wildcards";
 
 const MOD_TINT = "var(--color-primary)";
 
@@ -100,6 +102,8 @@ export interface ModPanelProps {
   embedded?: boolean;
   /** Prefix of the effect keys in the simulation (default "mod"; the secondary weapon: "mod2"). */
   effectPrefix?: string;
+  /** The wildcards of the slots ("any": no damage difference, lib/wildcards.ts) by slot, the ones that hold. */
+  wildcards?: Record<string, WildcardMark>;
 }
 
 export const ModPanel = component$<ModPanelProps>(
@@ -115,6 +119,7 @@ export const ModPanel = component$<ModPanelProps>(
     autoDistance,
     weaponTraits,
     autoMaxStamina,
+    wildcards,
   }) => {
     const t = inlineTranslate();
     const unNote = unavailableNoter();
@@ -361,6 +366,12 @@ export const ModPanel = component$<ModPanelProps>(
     const c = ctx.value;
     const activeSlotName = s ? slotLabel[s.slot] : "";
     const count = list.value.length;
+    // the active slot is a wildcard ("any", see lib/wildcards.ts)
+    const activeWild = !!s && !!wildcards?.[s.slot];
+    const wildLabel = t("opt.wild.any@@Any");
+    const wildHint = t(
+      "opt.wild.hint@@Makes no damage difference (found by the optimizer): keep your item there or put any one in. The mark ends when you set another item.",
+    );
 
     const effectInfo = sim?.value?.effectInfo;
     const prefix = effectPrefix ?? MAIN_MODS;
@@ -449,14 +460,23 @@ export const ModPanel = component$<ModPanelProps>(
               const isActive = i === active.value;
               // plain text of the tab (family of the mod, as on its card): no child component
               const tabVariant = sv ? sv.variant || sv.frameName || "" : "";
+              const wild = !!wildcards?.[x.slot];
               return (
                 <button
                   key={x.slot}
                   type="button"
-                  title={sv ? `${sv.name} · ${sv.variant}` : undefined}
+                  title={
+                    sv
+                      ? `${sv.name} · ${sv.variant}${wild ? ` · ${wildHint}` : ""}`
+                      : wild
+                        ? wildHint
+                        : undefined
+                  }
                   aria-pressed={isActive}
+                  data-mod-wild={wild ? x.slot : undefined}
                   class={cn(
-                    "focus-visible:ring-ring flex min-w-0 flex-col items-center gap-1 rounded-md border px-1.5 pt-2 pb-1.5 text-center transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
+                    "focus-visible:ring-ring relative flex min-w-0 flex-col items-center gap-1 rounded-md border px-1.5 pt-2 pb-1.5 text-center transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
+                    wild && !isActive && "border-sky-400/40",
                     isActive
                       ? "border-primary bg-primary/10"
                       : "bg-background hover:border-zinc-600",
@@ -466,6 +486,13 @@ export const ModPanel = component$<ModPanelProps>(
                     active.value = i;
                   }}
                 >
+                  {wild && (
+                    <WildcardBadge
+                      label={wildLabel}
+                      title={wildHint}
+                      class="absolute top-1 right-1"
+                    />
+                  )}
                   {sv ? (
                     <GameIcon
                       key={`${x.slot}:${x.code}`}
@@ -496,10 +523,16 @@ export const ModPanel = component$<ModPanelProps>(
                             "font-medium",
                             qualityOf(MOD_QUALITY, sv.quality).text,
                           )
-                        : "text-muted-foreground/60",
+                        : wild
+                          ? "font-medium text-sky-300"
+                          : "text-muted-foreground/60",
                     )}
                   >
-                    {sv ? sv.name : t("calc.mod.emptySlot@@Empty")}
+                    {sv
+                      ? sv.name
+                      : wild
+                        ? wildLabel
+                        : t("calc.mod.emptySlot@@Empty")}
                   </span>
                   <span
                     data-mod-tab-variant=""
@@ -524,11 +557,23 @@ export const ModPanel = component$<ModPanelProps>(
         )}
 
         {c && s && !v && (
-          <div class="bg-background/60 flex items-center gap-3 rounded-md border border-dashed px-4 py-3">
+          <div
+            class={cn(
+              "bg-background/60 flex items-center gap-3 rounded-md border border-dashed px-4 py-3",
+              activeWild && "border-sky-400/40",
+            )}
+            data-mod-wild-empty={activeWild ? s.slot : undefined}
+          >
+            {activeWild && <WildcardBadge label={wildLabel} title={wildHint} />}
             <span class="text-muted-foreground text-sm">
-              {t("calc.mod.emptyNamed@@No mod in the slot “{{slot}}”.", {
-                slot: activeSlotName,
-              })}
+              {activeWild
+                ? t(
+                    "calc.mod.wildEmpty@@Any mod: the slot “{{slot}}” makes no damage difference (found by the optimizer). Put any mod there.",
+                    { slot: activeSlotName },
+                  )
+                : t("calc.mod.emptyNamed@@No mod in the slot “{{slot}}”.", {
+                    slot: activeSlotName,
+                  })}
             </span>
             <Button
               size="sm"
@@ -565,10 +610,13 @@ export const ModPanel = component$<ModPanelProps>(
                     {v.name}
                     {v.shiny && " ✦"}
                   </span>
-                  <span class="text-muted-foreground text-xs">
+                  <span class="text-muted-foreground flex items-center gap-1.5 text-xs">
                     {activeSlotName}
                     {(v.variant || v.frameName) &&
                       ` · ${v.variant || v.frameName}`}
+                    {activeWild && (
+                      <WildcardBadge label={wildLabel} title={wildHint} />
+                    )}
                   </span>
                 </div>
               </div>

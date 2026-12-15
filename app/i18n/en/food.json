@@ -34,6 +34,8 @@
     "totalNone": "no bonuses yet",
     "totalOff": "none (the food is off)",
     "use": "Use food",
-    "useHint": "Off: the food stays chosen, but it does not count in the result, the simulation and the comparison."
+    "useHint": "Off: the food stays chosen, but it does not count in the result, the simulation and the comparison.",
+    "wildCount": "{{n}} × any",
+    "wildHint": "{{n}} food or drink places make no damage difference (found by the optimizer): any dish or drink there, or none. The mark ends when you change the food."
   }
 }

@@ -66,6 +66,8 @@ import type { RichView } from "./rich-view";
 import { armorEffectKey, type SimView } from "./sim-calc";
 import { InventoryButton } from "./inventory-button";
 import { SlotGlyph } from "./slot-glyph";
+import { WildcardBadge } from "./wildcard-badge";
+import type { Wildcards } from "../../lib/wildcards";
 
 /** Flat values (Psi Intensity, stacks) are shown as numbers, the rest as percent. */
 const isAbsolute = (bucket: string) => isAbsoluteBucket(bucket as Bucket);
@@ -104,6 +106,8 @@ export interface ArmorPanelProps {
   weaponTraits?: Signal<number[]>;
   /** The automatic max stamina of the build (the scenario's max stamina is empty), see buildMaxStamina. */
   autoMaxStamina?: Signal<number>;
+  /** The wildcards of the build that hold ("armor:top", "hide:mask"; lib/wildcards.ts activeWildcards). */
+  wildcards?: Wildcards;
 }
 
 export const ArmorPanel = component$<ArmorPanelProps>(
@@ -118,10 +122,21 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     autoDistance,
     weaponTraits,
     autoMaxStamina,
+    wildcards,
   }) => {
     const t = inlineTranslate();
     const unNote = unavailableNoter();
     // text helpers: the inline plugin wants params as `key: variable` pairs
+    const wildLabel = t("opt.wild.any@@Any");
+    const wildSetLabel = t("opt.wild.anyOfSet@@Any of the set");
+    const wildHint = t(
+      "opt.wild.hint@@Makes no damage difference (found by the optimizer): keep your item there or put any one in. The mark ends when you set another item.",
+    );
+    const wildSetHint = (set: string) =>
+      t(
+        "opt.wild.setHint@@Only the set counts here: any part of the set “{{set}}” gives the same damage. Keep yours or put another part of the set there.",
+        { set: set },
+      );
     const piecesText = (n: number, m: number) =>
       t("armor.pieces@@{{n}} of {{m}} pieces", { n: n, m: m });
     const hidesText = (n: number, m: number) =>
@@ -360,6 +375,21 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     const activeSlotName = s ? slotLabel[s.slot] : "";
     const count = list.value.length;
     const hideCount = hideList.value.length;
+    /** The wildcard of an armor slot: its badge texts (null: none). */
+    const wildOf = (slot: string) => {
+      const m = wildcards?.[`armor:${slot}`];
+      if (!m) return null;
+      const setName = m.set ? (c?.setNames.get(m.set) ?? String(m.set)) : "";
+      return setName
+        ? {
+            kind: "set" as const,
+            label: wildSetLabel,
+            title: wildSetHint(setName),
+          }
+        : { kind: "any" as const, label: wildLabel, title: wildHint };
+    };
+    const activeWild = s ? wildOf(s.slot) : null;
+    const hideWild = !!s && !!wildcards?.[`hide:${s.slot}`];
     // Plain copies for props of child components: `part.hide.rich` in JSX is a store prop that
     // keeps the value of the slot that was shown first when the slot tab changes (the text and the
     // badge of another slot's hide appeared next to the effects of this one).
@@ -550,14 +580,21 @@ export const ArmorPanel = component$<ArmorPanelProps>(
             const pv = v?.parts[i];
             const pvIcons = pv ? [...pv.icons] : [];
             const isActive = i === active.value;
+            const wild = wildOf(x.slot);
             return (
               <button
                 key={x.slot}
                 type="button"
-                title={pv ? `${pv.name} · ${pv.setName}` : undefined}
+                title={
+                  pv
+                    ? `${pv.name} · ${pv.setName}${wild ? ` · ${wild.title}` : ""}`
+                    : wild?.title
+                }
                 aria-pressed={isActive}
+                data-armor-wild={wild ? `${x.slot}:${wild.kind}` : undefined}
                 class={cn(
-                  "focus-visible:ring-ring flex min-w-0 flex-col items-center gap-1 rounded-md border px-1.5 pt-2 pb-1.5 text-center transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
+                  "focus-visible:ring-ring relative flex min-w-0 flex-col items-center gap-1 rounded-md border px-1.5 pt-2 pb-1.5 text-center transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
+                  wild && !isActive && "border-sky-400/40",
                   isActive
                     ? "border-primary bg-primary/10"
                     : "bg-background hover:border-zinc-600",
@@ -568,6 +605,14 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                   active.value = i;
                 }}
               >
+                {wild && (
+                  <WildcardBadge
+                    kind={wild.kind}
+                    label={wildLabel}
+                    title={wild.title}
+                    class="absolute top-1 right-1"
+                  />
+                )}
                 {pv ? (
                   <GameIcon
                     key={`${x.slot}:${x.id}`}
@@ -596,10 +641,16 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                           "font-medium",
                           qualityOf(ITEM_QUALITY, pv.quality).text,
                         )
-                      : "text-muted-foreground/70",
+                      : wild
+                        ? "font-medium text-sky-300"
+                        : "text-muted-foreground/70",
                   )}
                 >
-                  {pv ? pv.name : t("armor.emptySlot@@Empty")}
+                  {pv
+                    ? pv.name
+                    : wild
+                      ? wildLabel
+                      : t("armor.emptySlot@@Empty")}
                 </span>
               </button>
             );
@@ -616,11 +667,25 @@ export const ArmorPanel = component$<ArmorPanelProps>(
         )}
 
         {c && s && !part && (
-          <div class="bg-background/60 flex items-center gap-3 rounded-md border border-dashed px-4 py-3">
+          <div
+            class={cn(
+              "bg-background/60 flex items-center gap-3 rounded-md border border-dashed px-4 py-3",
+              activeWild && "border-sky-400/40",
+            )}
+            data-armor-wild-empty={activeWild ? s.slot : undefined}
+          >
+            {activeWild && (
+              <WildcardBadge label={wildLabel} title={activeWild.title} />
+            )}
             <span class="text-muted-foreground text-sm">
-              {t("armor.emptyNamed@@No part in the slot “{{slot}}”.", {
-                slot: activeSlotName,
-              })}
+              {activeWild
+                ? t(
+                    "armor.wildEmpty@@Any part: the slot “{{slot}}” makes no damage difference (found by the optimizer). Put any part there.",
+                    { slot: activeSlotName },
+                  )
+                : t("armor.emptyNamed@@No part in the slot “{{slot}}”.", {
+                    slot: activeSlotName,
+                  })}
             </span>
             <Button
               size="sm"
@@ -678,11 +743,18 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                   >
                     {part.name}
                   </span>
-                  <span class="text-muted-foreground text-xs">
+                  <span class="text-muted-foreground flex items-center gap-1.5 text-xs">
                     {activeSlotName} ·{" "}
                     {part.key
                       ? t("armor.keyGear@@Key Gear")
                       : part.setName || t("armor.noSet@@No set")}
+                    {activeWild && (
+                      <WildcardBadge
+                        kind={activeWild.kind}
+                        label={activeWild.label}
+                        title={activeWild.title}
+                      />
+                    )}
                   </span>
                 </div>
               </div>
@@ -819,6 +891,11 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                   <span class="text-muted-foreground text-xs font-medium">
                     {t("armor.hide@@Hide")}
                   </span>
+                  {hideWild && (
+                    <span data-armor-hide-wild>
+                      <WildcardBadge label={wildLabel} title={wildHint} />
+                    </span>
+                  )}
                   {part.hide && (
                     <KindBadge
                       key={`${rowKey}:${part.hide.id}`}

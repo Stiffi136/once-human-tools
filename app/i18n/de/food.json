@@ -34,6 +34,8 @@
     "totalNone": "noch keine Boni",
     "totalOff": "keine (das Essen ist aus)",
     "use": "Essen nutzen",
-    "useHint": "Aus: Das Essen bleibt gewählt, zählt aber nicht im Ergebnis, in der Simulation und im Vergleich."
+    "useHint": "Aus: Das Essen bleibt gewählt, zählt aber nicht im Ergebnis, in der Simulation und im Vergleich.",
+    "wildCount": "{{n}} × beliebig",
+    "wildHint": "{{n}} Essens- oder Getränkeplätze machen keinen Schadensunterschied (vom Optimierer gefunden): dort ein beliebiges Gericht oder Getränk oder keines. Die Markierung endet, wenn du das Essen änderst."
   }
 }

@@ -60,6 +60,11 @@ import {
   type WeaponItem,
 } from "../../lib/builds";
 import {
+  activeWildcards,
+  modWildcards,
+  wildcardCount,
+} from "../../lib/wildcards";
+import {
   cacheKeys,
   gameText,
   localize,
@@ -1644,6 +1649,7 @@ export const Calculator = component$(() => {
                 modStatus={modStatus}
                 modViews={secModViews}
                 sim={simView}
+                modWildcards={modWildcards(build, "secMod")}
                 onPick$={$(() => {
                   pickingSecondary.value = true;
                 })}
@@ -1901,6 +1907,7 @@ export const Calculator = component$(() => {
             inventory={inventory}
             views={modViews}
             sim={simView}
+            wildcards={modWildcards(build, "mod")}
           />
           <ArmorPanel
             autoDistance={autoDistance}
@@ -1913,6 +1920,7 @@ export const Calculator = component$(() => {
             result={armorResult}
             sim={simView}
             labels={bucketLabels(bucketLabel)}
+            wildcards={activeWildcards(build)}
           />
           <CradlePanel
             autoDistance={autoDistance}
@@ -1925,6 +1933,7 @@ export const Calculator = component$(() => {
             result={cradleResult}
             sim={simView}
             labels={bucketLabels(bucketLabel)}
+            wildcards={wildcardCount(build, "cradle")}
           />
 
           <DeviationPanel
@@ -1951,6 +1960,7 @@ export const Calculator = component$(() => {
             result={foodResult}
             sim={simView}
             labels={bucketLabels(bucketLabel)}
+            wildcards={wildcardCount(build, "food")}
           />
 
           {/* 4: target */}

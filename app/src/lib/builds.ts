@@ -5,7 +5,7 @@
  * A build is everything the calculator needs: the weapon (tier, stars), the mods of the 7
  * slots, the 6 armor parts (with their hides), the cradle overrides, the combat deviation, the
  * effect settings, the manual bonuses and the target. It is plain JSON. Fields added later (hides,
- * cradle, simulation, target, loadout, deviation, scenario) are optional in stored data: older builds get the
+ * cradle, simulation, target, loadout, deviation, scenario, wildcards) are optional in stored data: older builds get the
  * defaults (the default target is the training dummy of older versions, the secondary and melee
  * weapon are off and there is no deviation, so their numbers stay the same).
  * Removed fields are ignored (sim.view: the result always shows the simulation now).
@@ -27,6 +27,7 @@ import { calibItemOf, calibKey, defaultCalibState, restoreCalibState, type Calib
 import { defaultFoodState, restoreFoodState, type FoodState } from "./food";
 import { defaultAmmoState, restoreAmmoState, type AmmoState } from "./ammo";
 import { defaultScenarioState, restoreScenarioState, type ScenarioState } from "./scenario";
+import { restoreWildcards, type Wildcards } from "./wildcards";
 import {
   ENEMY_CLASSES,
   RESIST_ELEMENTS,
@@ -698,6 +699,11 @@ export interface BuildData {
    * (`bonuses.distance`) as the distance.
    */
   scenario: ScenarioState;
+  /**
+   * Places that make no damage difference ("Any", set by the build optimizer; see lib/wildcards.ts).
+   * Added later: older builds have none. A mark ends when the user sets another item there.
+   */
+  wildcards: Wildcards;
 }
 
 export const defaultBuild = (): BuildData => ({
@@ -716,6 +722,7 @@ export const defaultBuild = (): BuildData => ({
   ammo: defaultAmmoState(),
   food: defaultFoodState(),
   scenario: defaultScenarioState(),
+  wildcards: {},
 });
 
 /** A complete, independent build from stored or imported data (broken parts get defaults). */
@@ -742,6 +749,8 @@ export function restoreBuild(raw: unknown): BuildData {
     isObject(raw.bonuses) ? raw.bonuses.distance : undefined,
     isObject(raw.sim) ? raw.sim.hitRate : undefined,
   );
+  // only the marks whose place still has their item
+  out.wildcards = restoreWildcards(raw.wildcards, out);
   return out;
 }
 

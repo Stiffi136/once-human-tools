@@ -96,7 +96,8 @@
       "final": "Volle Simulation der besten Builds",
       "polish": "Feinschliff mit der vollen Simulation",
       "search": "Lokale Suche",
-      "seeds": "Startpunkte (Set-Kombinationen)"
+      "seeds": "Startpunkte (Set-Kombinationen)",
+      "wildcards": "Prüfe die Plätze ohne Unterschied (Wildcards)"
     },
     "pieces": "Teile",
     "pins": "Behalten (anheften)",
@@ -155,6 +156,20 @@
     "variants": "+{{n}} gleichwertige Varianten",
     "variantsHint": "Andere Builds mit derselben Bewertung, z. B. dieselben Set-Teile in anderen Plätzen.",
     "why": "Warum er gewinnt",
+    "wild": {
+      "any": "Beliebig",
+      "anyOfSet": "Beliebig aus dem Set",
+      "hint": "Macht keinen Schadensunterschied (vom Optimierer gefunden): Behalte dein Item oder setze ein beliebiges ein. Die Markierung endet, wenn du ein anderes Item setzt.",
+      "hintOpt": "Macht keinen Schadensunterschied (weniger als {{tol}} % in der vollen Simulation): Beim Übernehmen bleibt dein Item dort, oder ein Platzhalter „Beliebig“ kommt hin. Setze ein beliebiges Item ein.",
+      "setHint": "Hier zählt nur das Set: Jedes Teil des Sets „{{set}}“ gibt denselben Schaden. Behalte deins oder setze ein anderes Teil des Sets ein."
+    },
+    "wildCount": "{{n}} × beliebig",
+    "wildKeep": "bleibt: macht keinen Unterschied",
+    "wildKeepSet": "bleibt: beliebiges Teil des Sets „{{set}}“",
+    "wildPlaceholder": "Platzhalter: setze ein beliebiges Item ein",
+    "wildProgress": "(Ergebnis {{i}} von {{n}})",
+    "wildStats": "Wildcard-Prüfung: {{n}} Builds mit der vollen Simulation.",
+    "wildTitle": "Beliebiges Item: kein Schadensunterschied",
     "withAssumptions": "Annahmen zählen"
   }
 }

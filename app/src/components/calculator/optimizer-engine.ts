@@ -33,7 +33,7 @@ import {
 import { cradleBonuses } from "../../lib/cradle";
 import { withAmmo } from "../../lib/ammo";
 import { foodBonuses, foodLimit, type FoodKind } from "../../lib/food";
-import { foodPlaces } from "./optimizer-axes";
+import { foodPlaces, stripWildcards } from "./optimizer-axes";
 import { modDetails, MOD_SLOTS, type ModSlot } from "../../lib/mods";
 import { ARMOR_SLOTS, type ArmorSlot } from "../../lib/armor";
 import { calibFromInventory, type OptCategory } from "../../lib/optimizer";
@@ -346,6 +346,8 @@ export class OptEngine implements OptScorer {
   ): Promise<OptEngine> {
     if (!g.keywords || !g.mods || !g.armor)
       throw new Error("the game data has no keywords, mods or armor");
+    // a place marked "any" (a wildcard of an earlier search) counts as empty and free
+    base = stripWildcards(base, g.food?.data);
     // the scenario's distance for every rating (an empty one: the automatic distance of the guns)
     // and its max stamina (an empty one: the build's, again for each genome in buildOf)
     // the rating "kill": every fight ends with the kill of the build's enemy
@@ -654,7 +656,13 @@ export class OptEngine implements OptScorer {
       const { list, n } = await modOptions(slot, pinned, cur);
       // the current item stays a start unless only inventory items may be used
       add(
-        { key: `mod:${slot}`, kind: "mod", slot, size: list.length },
+        {
+          key: `mod:${slot}`,
+          kind: "mod",
+          slot,
+          size: list.length,
+          ...(pinned ? { pinned } : {}),
+        },
         list,
         pinned ? 0 : invMods ? this.indexOfMod(list, cur) : -1,
         n,
@@ -739,6 +747,7 @@ export class OptEngine implements OptScorer {
           // Key Gear: one piece at a time (a hard rule, see lib/optimizer.ts meetsSetRule)
           keys: list.map((x) => keyOf(x.id)),
           currentKey: keyOf(cur.id),
+          ...(pinned ? { pinned } : {}),
         },
         list,
         pinned
@@ -1254,8 +1263,9 @@ export class OptEngine implements OptScorer {
     let places: Record<FoodKind, (string | null)[]> | null = null;
     this.space.genes.forEach((gene, i) => {
       const k = genome[i];
-      if (k < 0) return;
-      const o = opts[i][k];
+      if (k === -1) return;
+      // EMPTY_GENE: the place emptied (the wildcard check)
+      const o = k >= 0 ? opts[i][k] : emptyOption(gene, b);
       if (o.kind === "mod" && gene.kind === "mod") {
         const m = b.mods.find((x) => x.slot === gene.slot)!;
         if (m.code === o.code && m.level === o.level && m.shiny === o.shiny)
@@ -1616,6 +1626,38 @@ export class OptEngine implements OptScorer {
     for (let i = 0; i < b.cradle.slots.length && added.length; i++)
       if (!b.cradle.slots[i]) b.cradle.slots[i] = added.shift()!;
     return b;
+  }
+}
+
+/** The option of an empty place of a gene (the value EMPTY_GENE, see lib/optimizer.ts). */
+function emptyOption(gene: OptGene, b: BuildData): OptOption {
+  switch (gene.kind) {
+    case "mod":
+    case "secMod": {
+      const m =
+        gene.kind === "mod"
+          ? b.mods.find((x) => x.slot === gene.slot)
+          : b.loadout.secondary.mods[0];
+      return {
+        kind: "mod",
+        code: null,
+        level: m?.level ?? MAX_MOD_LEVEL,
+        shiny: false,
+      };
+    }
+    case "armor":
+      return { kind: "armor", id: null, tier: 5, star: 1, hide: null, set: 0 };
+    case "hide":
+      return { kind: "hide", hide: null };
+    case "cradle":
+      return { kind: "cradle", id: null };
+    case "calib":
+      return {
+        kind: "calib",
+        calib: { print: "", attack: null, sub: "", subValue: null },
+      };
+    case "food":
+      return { kind: "food", id: null };
   }
 }
 

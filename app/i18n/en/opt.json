@@ -96,7 +96,8 @@
       "final": "Full simulation of the best builds",
       "polish": "Fine tuning with the full simulation",
       "search": "Local search",
-      "seeds": "Starts (set combinations)"
+      "seeds": "Starts (set combinations)",
+      "wildcards": "Checking the slots that make no difference (wildcards)"
     },
     "pieces": "Pieces",
     "pins": "Keep (pin)",
@@ -155,6 +156,20 @@
     "variants": "+{{n}} equal variants",
     "variantsHint": "Other builds with the same score, e.g. the same set pieces in other slots.",
     "why": "Why it wins",
+    "wild": {
+      "any": "Any",
+      "anyOfSet": "Any of the set",
+      "hint": "Makes no damage difference (found by the optimizer): keep your item there or put any one in. The mark ends when you set another item.",
+      "hintOpt": "Makes no damage difference (less than {{tol}} % in the full simulation): taking the build over keeps your item there or puts a placeholder “Any”. Put any item there.",
+      "setHint": "Only the set counts here: any part of the set “{{set}}” gives the same damage. Keep yours or put another part of the set there."
+    },
+    "wildCount": "{{n}} × any",
+    "wildKeep": "stays: it makes no difference",
+    "wildKeepSet": "stays: any part of the set “{{set}}”",
+    "wildPlaceholder": "placeholder: put any item there",
+    "wildProgress": "(result {{i}} of {{n}})",
+    "wildStats": "Wildcard check: {{n}} builds with the full simulation.",
+    "wildTitle": "Any item: no damage difference",
     "withAssumptions": "assumptions count"
   }
 }

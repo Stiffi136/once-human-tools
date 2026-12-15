@@ -45,6 +45,7 @@ import { swapTexts } from "./swap-texts";
 import { TraitInfo } from "./trait-info";
 import type { FeatureView } from "./feature-view";
 import { WEAPON_FRAME } from "./weapon-picker";
+import type { WildcardMark } from "../../lib/wildcards";
 
 /** A smaller value: label left, value right. */
 const StatRow = component$<{ label: string; value: string }>(
@@ -78,6 +79,8 @@ export interface SecondaryPanelProps {
   modStatus: Signal<"loading" | "ready" | "error">;
   modViews: Signal<(SlotView | null)[]>;
   sim: Signal<SimView | null>;
+  /** The wildcard of its weapon mod ("any", lib/wildcards.ts) by slot. */
+  modWildcards?: Record<string, WildcardMark>;
   onPick$: QRL<() => void>;
 }
 
@@ -276,6 +279,7 @@ export const SecondaryPanel = component$<SecondaryPanelProps>((props) => {
               sim={props.sim}
               embedded
               effectPrefix={SECONDARY_MODS}
+              wildcards={props.modWildcards}
             />
           </div>
         </>

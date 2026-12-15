@@ -56,9 +56,11 @@ import {
   MAX_BURST_TAIL,
   OPT_BUDGETS,
   OPT_CATEGORIES,
+  findWildcards,
   rankCheck,
   restoreOptSettings,
   searchBuilds,
+  WILDCARD_TOLERANCE,
   type Genome,
   type OptAxis,
   type OptGene,
@@ -67,6 +69,7 @@ import {
   type RankCheck,
   type SearchProgress,
   type SearchResult,
+  type WildcardResult,
 } from "../../lib/optimizer";
 import type { SourceSplit } from "../../lib/simulation";
 import { Dialog } from "../common/dialog";
@@ -78,7 +81,8 @@ import type { ArmorContext } from "./armor-view";
 import type { CalibContext } from "./calibration-view";
 import type { CradleContext } from "./cradle-view";
 import type { FoodContext } from "./food-view";
-import { partKey } from "./optimizer-axes";
+import { applyWildcards, partKey } from "./optimizer-axes";
+import { WildcardBadge } from "./wildcard-badge";
 import { optLabels, type ItemLabel } from "./optimizer-labels";
 import type { EffectiveValues } from "./build-calc";
 import { fieldClass } from "./effect-controls";
@@ -144,6 +148,20 @@ interface ResultView {
   build: BuildData;
   /** Slots whose item differs from result #1, with the item here ("Mod: Helmet: Fortune's Favor"). */
   diff: string[];
+  /** The places where the choice makes no difference ("any"), as the build to take over marks them. */
+  wildcards: WildcardView[];
+}
+
+/** A wildcard of a result: a place where any item gives the same score (lib/optimizer.ts findWildcards). */
+interface WildcardView {
+  /** Place key of the mark ("mod:helmet", "cradle:5", see lib/wildcards.ts). */
+  key: string;
+  slot: string;
+  kind: OptGeneKind;
+  /** The item that stays there (empty: a placeholder). */
+  item: ItemLabel;
+  /** Armor: only the set counts, its name. */
+  setName: string;
 }
 
 interface RunInfo {
@@ -173,6 +191,8 @@ interface RunInfo {
   autoDistance: number;
   /** Its max stamina when the field was empty (the build's, see buildMaxStamina). */
   autoMaxStamina: number;
+  /** Builds that the wildcard check rated (full simulation). */
+  wildRated: number;
 }
 
 export interface OptimizerDialogProps {
@@ -321,6 +341,9 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
     search: t("opt.phase.search@@Local search"),
     final: t("opt.phase.final@@Full simulation of the best builds"),
     polish: t("opt.phase.polish@@Fine tuning with the full simulation"),
+    wildcards: t(
+      "opt.phase.wildcards@@Checking the slots that make no difference (wildcards)",
+    ),
   };
   const levelLabel: Record<string, string> = {
     fast: t("opt.level.fast@@average model"),
@@ -398,15 +421,69 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
             evaluated: x.evaluated + rank.samples * 2,
           }),
       });
-      // the details: the current build and the results; the share of every changed slot
+      // the wildcards: the places of each result where the choice makes no difference
+      const wilds: WildcardResult[] = [];
+      for (const [k, x] of r.ranked.entries()) {
+        progress.value = {
+          phase: "wildcards",
+          evaluated:
+            (progress.value?.evaluated ?? 0) + (wilds.at(-1)?.rated ?? 0),
+          restart: k + 1,
+          restarts: r.ranked.length,
+          best: x.final,
+          elapsedMs: performance.now() - started.value,
+        };
+        wilds.push(
+          await findWildcards(space, p, x.genome, x.final, {
+            setMin: s.setMin,
+            stop: () => stop.value,
+          }),
+        );
+      }
+      // the details: the current build and the results (with their wildcards); the share of every changed slot
       const cur = space.genes.map(() => -1);
-      const [cd, ...ds] = await Promise.all(
-        [cur, ...r.ranked.map((x) => x.genome)].map((g) => p!.detail(g)),
+      const [cd, ...ds0] = await Promise.all(
+        [cur, ...wilds.map((x) => x.genome)].map((g) => p!.detail(g)),
       );
       const foodData = props.foodCtx.value?.data;
       // the hide of a part is a gene of its own when the hides are optimized
       const hideGenes = new Set(
         space.genes.filter((x) => x.kind === "hide").map((x) => x.slot),
+      );
+      const armorData = props.armorCtx.value?.data;
+      const keyGear = (id: string) => !!armorData?.partById.get(id)?.key;
+      // the builds to take over: a wildcard keeps the item of the build on screen and is marked
+      const takeOver = ds0.map((d, k) =>
+        applyWildcards(
+          d.build,
+          base,
+          space.genes,
+          wilds[k].wildcards,
+          foodData,
+          hideGenes,
+          keyGear,
+        ),
+      );
+      // results that are the same build after their wildcards: one result (the others are its variants)
+      const firstOf = new Map<string, number>();
+      const keepIdx: number[] = [];
+      const extra = new Map<number, number>();
+      takeOver.forEach((b, k) => {
+        const key = JSON.stringify(b);
+        const at = firstOf.get(key);
+        if (at === undefined) {
+          firstOf.set(key, k);
+          keepIdx.push(k);
+        } else extra.set(at, (extra.get(at) ?? 0) + 1 + r.ranked[k].variants);
+      });
+      const ranked = keepIdx.map((k) => ({
+        ...r.ranked[k],
+        genome: wilds[k].genome,
+        variants: r.ranked[k].variants + (extra.get(k) ?? 0),
+      }));
+      const ds = keepIdx.map((k) => ({ ...ds0[k], build: takeOver[k] }));
+      const wildGenes = keepIdx.map(
+        (k) => new Set(wilds[k].wildcards.map((w) => w.gene)),
       );
       const keyOf = (b: BuildData, gene: OptGene) =>
         partKey(b, gene, foodData, !hideGenes.has(gene.slot));
@@ -416,22 +493,22 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
       const cradleGenes = space.genes
         .map((gene, i) => (gene.kind === "cradle" ? i : -1))
         .filter((i) => i >= 0);
-      /** The changed genes of a result, the cradle as one change (its genes together). */
-      const changed = (genome: Genome, b: BuildData) => {
+      /** The changed genes of a result, the cradle as one change (its genes together); not its wildcards. */
+      const changed = (genome: Genome, b: BuildData, wild: Set<number>) => {
         const out: { gene: OptGene; genes: number[] }[] = [];
         space.genes.forEach((gene, i) => {
-          if (gene.kind === "cradle" || genome[i] < 0) return;
+          if (gene.kind === "cradle" || genome[i] === -1 || wild.has(i)) return;
           if (keyOf(base, gene) !== keyOf(b, gene))
             out.push({ gene, genes: [i] });
         });
-        const cg = cradleGenes.filter((i) => genome[i] >= 0);
+        const cg = cradleGenes.filter((i) => genome[i] !== -1 && !wild.has(i));
         if (cg.length && cradleSet(base).join() !== cradleSet(b).join())
           out.push({ gene: space.genes[cg[0]], genes: cg });
         return out;
       };
       const loo: Genome[] = [];
-      r.ranked.forEach((x, k) => {
-        for (const { genes } of changed(x.genome, ds[k].build)) {
+      ranked.forEach((x, k) => {
+        for (const { genes } of changed(x.genome, ds[k].build, wildGenes[k])) {
           const g = [...x.genome];
           for (const i of genes) g[i] = -1;
           loo.push(g);
@@ -464,7 +541,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         bottoms: t("calc.mod.slot.bottoms@@Bottoms"),
         shoes: t("calc.mod.slot.shoes@@Shoes"),
       };
-      const slotName = (gene: OptGene) => {
+      const slotName = (gene: Pick<OptGene, "kind" | "slot">) => {
         const name = slotOf[gene.slot] ?? gene.slot;
         switch (gene.kind) {
           case "mod":
@@ -488,49 +565,68 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         }
       };
       let at = 0;
-      const views: ResultView[] = r.ranked.map((x, k) => {
+      const setNames = props.armorCtx.value?.setNames;
+      const views: ResultView[] = ranked.map((x, k) => {
         const d: OptDetail = ds[k];
-        const ch = changed(x.genome, d.build).map(({ gene }): ChangeView => {
-          const share = d.score > 0 ? (d.score - looScores[at++]) / d.score : 0;
-          if (gene.kind === "cradle") {
-            // the overrides that leave and the ones that come
-            const before = cradleSet(base);
-            const after = cradleSet(d.build);
-            const list = (b: BuildData, ids: string[]) =>
-              ids.map((id) =>
-                labels(b, {
-                  kind: "cradle",
-                  slot: String(b.cradle.slots.indexOf(id)),
-                }),
-              );
-            const fromList = list(
-              base,
-              before.filter((id) => !after.includes(id)),
-            );
-            const toList = list(
-              d.build,
-              after.filter((id) => !before.includes(id)),
-            );
+        const wildcards = Object.entries(d.build.wildcards).map(
+          ([key, m]): WildcardView => {
+            const [kind, ...rest] = key.split(":");
+            const place = { kind: kind as OptGeneKind, slot: rest.join(":") };
             return {
-              key: "cradle",
+              key,
+              slot: slotName(place),
+              kind: place.kind,
+              item: labels(d.build, place),
+              setName: m.set ? (setNames?.get(m.set) ?? String(m.set)) : "",
+            };
+          },
+        );
+        const ch = changed(x.genome, d.build, wildGenes[k]).map(
+          ({ gene }): ChangeView => {
+            const share =
+              d.score > 0 ? (d.score - looScores[at++]) / d.score : 0;
+            if (gene.kind === "cradle") {
+              // the overrides that leave and the ones that come
+              const before = cradleSet(base);
+              const after = cradleSet(d.build);
+              const list = (b: BuildData, ids: string[]) =>
+                ids.map((id) =>
+                  labels(b, {
+                    kind: "cradle",
+                    slot: String(b.cradle.slots.indexOf(id)),
+                  }),
+                );
+              const fromList = list(
+                base,
+                before.filter((id) => !after.includes(id)),
+              );
+              const toList = list(
+                d.build,
+                after.filter((id) => !before.includes(id)),
+              );
+              return {
+                key: "cradle",
+                slot: slotName(gene),
+                kind: gene.kind,
+                from:
+                  fromList[0] ?? labels(base, { kind: "cradle", slot: "-1" }),
+                to:
+                  toList[0] ?? labels(d.build, { kind: "cradle", slot: "-1" }),
+                fromList,
+                toList,
+                share,
+              };
+            }
+            return {
+              key: gene.key,
               slot: slotName(gene),
               kind: gene.kind,
-              from: fromList[0] ?? labels(base, { kind: "cradle", slot: "-1" }),
-              to: toList[0] ?? labels(d.build, { kind: "cradle", slot: "-1" }),
-              fromList,
-              toList,
+              from: labels(base, gene),
+              to: labels(d.build, gene),
               share,
             };
-          }
-          return {
-            key: gene.key,
-            slot: slotName(gene),
-            kind: gene.kind,
-            from: labels(base, gene),
-            to: labels(d.build, gene),
-            share,
-          };
-        });
+          },
+        );
         const lead = d.score - cd.score;
         const leadOff =
           d.scoreNoAssumptions !== null && cd.scoreNoAssumptions !== null
@@ -569,6 +665,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
             .sort((a, b) => Math.abs(b.to - b.from) - Math.abs(a.to - a.from)),
           build: d.build,
           diff: [],
+          wildcards,
         };
       });
       // what the other results do differently from #1
@@ -577,12 +674,15 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         views.forEach((v, k) => {
           if (k === 0) return;
           const b2 = ds[k].build;
-          for (const gene of space.genes)
+          space.genes.forEach((gene, i) => {
             if (
               gene.kind !== "cradle" &&
+              !wildGenes[0].has(i) &&
+              !wildGenes[k].has(i) &&
               keyOf(b2, gene) !== keyOf(first, gene)
             )
               v.diff.push(`${slotName(gene)}: ${labels(b2, gene).name}`);
+          });
           if (
             cradleGenes.length &&
             cradleSet(b2).join() !== cradleSet(first).join()
@@ -627,6 +727,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         scenario: runScenario,
         autoDistance: runAuto,
         autoMaxStamina: runMaxStamina,
+        wildRated: wilds.reduce((n, w) => n + w.rated, 0),
       };
       status.value = "done";
     } catch (e) {
@@ -760,6 +861,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
       ? fn(ev.fast + ev.short + ev.sim + ev.final + inf.rank.samples * 2)
       : "";
   const runSecs = inf ? fn(inf.ms / 1000, { maximumFractionDigits: 1 }) : "";
+  const wildRatedText = fn(inf?.wildRated ?? 0);
   const workersUsed = inf?.workers ?? 0;
   const coarseName = inf ? levelLabel[inf.rank.chosen] : "";
   const coarseCount =
@@ -848,6 +950,11 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
   const rAuto = !!inf && isAutoDistance(inf.scenario);
   const rOwn = !!inf && !sameScenario(inf.scenario, props.build.scenario);
   const shinyOn = settings.caps.shiny;
+  const wildTol = fn(WILDCARD_TOLERANCE * 100, { maximumFractionDigits: 2 });
+  const wildHint = t(
+    "opt.wild.hintOpt@@Makes no damage difference (less than {{tol}} % in the full simulation): taking the build over keeps your item there or puts a placeholder “Any”. Put any item there.",
+    { tol: wildTol },
+  );
 
   return (
     <Dialog
@@ -1598,7 +1705,9 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                         ? phaseLabel[pg.phase] +
                           (pg.phase === "search" && pg.restarts
                             ? ` ${t("opt.restart@@(start {{i}} of {{n}})", { i: restartI, n: restartN })}`
-                            : "")
+                            : pg.phase === "wildcards" && pg.restarts
+                              ? ` ${t("opt.wildProgress@@(result {{i}} of {{n}})", { i: restartI, n: restartN })}`
+                              : "")
                         : ""}
                   </span>
                   <span
@@ -1713,6 +1822,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                     ` ${t("opt.endedTime@@Stopped at the time limit: the best builds so far.")}`}
                   {inf.result.ended === "stop" &&
                     ` ${t("opt.endedStop@@Stopped: the best builds so far.")}`}
+                  {` ${t("opt.wildStats@@Wildcard check: {{n}} builds with the full simulation.", { n: wildRatedText })}`}
                 </p>
                 {rankN > 0 ? (
                   <p data-opt-rank>
@@ -1773,6 +1883,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                 const assumed = r.assumed;
                 const same = Math.abs(r.delta) <= Math.abs(inf.current) * 1e-9;
                 const tailText = r.tail !== null ? fn(Math.round(r.tail)) : "";
+                const wildN = r.wildcards.length;
                 return (
                   <div
                     key={`${r.rank}-${r.score}`}
@@ -1846,6 +1957,13 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                             n: variants,
                           })}
                         </span>
+                      )}
+                      {wildN > 0 && (
+                        <WildcardBadge
+                          label={t("opt.wildCount@@{{n}} × any", { n: wildN })}
+                          title={wildHint}
+                          class="text-[11px] leading-5"
+                        />
                       )}
                       <div class="ml-auto flex items-center gap-1.5">
                         <Button
@@ -2051,6 +2169,87 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                                 })}
                               </tbody>
                             </table>
+                          )}
+                          {wildN > 0 && (
+                            <div class="mt-3" data-opt-wildcards>
+                              <p class={sectionTitle}>
+                                {t(
+                                  "opt.wildTitle@@Any item: no damage difference",
+                                )}
+                              </p>
+                              <table class="w-full">
+                                <tbody>
+                                  {r.wildcards.map((w) => {
+                                    const icon = itemIcon(
+                                      w.item,
+                                      `${r.rank}:wild:${w.key}:${w.item.name}`,
+                                      w.kind,
+                                    );
+                                    const setName = w.setName;
+                                    const itemName = w.item.name;
+                                    return (
+                                      <tr
+                                        key={w.key}
+                                        class="border-b border-dashed last:border-0"
+                                        data-opt-wild={w.key}
+                                      >
+                                        <td class="text-muted-foreground py-1 pr-2 align-top whitespace-nowrap">
+                                          {w.slot}
+                                        </td>
+                                        <td class="py-1 pr-2 align-top">
+                                          <WildcardBadge
+                                            kind={setName ? "set" : "any"}
+                                            label={
+                                              setName
+                                                ? t(
+                                                    "opt.wild.anyOfSet@@Any of the set",
+                                                  )
+                                                : t("opt.wild.any@@Any")
+                                            }
+                                            title={
+                                              setName
+                                                ? t(
+                                                    "opt.wild.setHint@@Only the set counts here: any part of the set “{{set}}” gives the same damage. Keep yours or put another part of the set there.",
+                                                    { set: setName },
+                                                  )
+                                                : wildHint
+                                            }
+                                          />
+                                        </td>
+                                        <td class="w-7 py-1 pr-1 align-top">
+                                          {!w.item.empty && icon}
+                                        </td>
+                                        <td class="py-1 align-top">
+                                          {w.item.empty ? (
+                                            <span class="text-muted-foreground italic">
+                                              {t(
+                                                "opt.wildPlaceholder@@placeholder: put any item there",
+                                              )}
+                                            </span>
+                                          ) : (
+                                            <>
+                                              <span class={w.item.quality}>
+                                                {itemName}
+                                              </span>
+                                              <span class="text-muted-foreground block text-[11px]">
+                                                {setName
+                                                  ? t(
+                                                      "opt.wildKeepSet@@stays: any part of the set “{{set}}”",
+                                                      { set: setName },
+                                                    )
+                                                  : t(
+                                                      "opt.wildKeep@@stays: it makes no difference",
+                                                    )}
+                                              </span>
+                                            </>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
                           )}
                         </div>
                         <div class="flex flex-col gap-2">

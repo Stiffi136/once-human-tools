@@ -166,6 +166,7 @@
       "shotgun": "Shotgun",
       "smg": "SMG",
       "sniper": "Sniper rifle"
-    }
+    },
+    "wildEmpty": "Any part: the slot “{{slot}}” makes no damage difference (found by the optimizer). Put any part there."
   }
 }
