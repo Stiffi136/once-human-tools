@@ -1533,7 +1533,9 @@ effects come from `BuffEvaluator.evaluate` of the trait buff (the trait's trees 
   (Calculated), or text only (temperature, accuracy of Power Surge).
 - **item**: a branch behind a check of a buff of another item (a weapon mod such as Shoot Out, a
   cradle or event buff) or of another weapon's trait. With the mod in the build, the header shows the
-  mod's row with the mod's status (`effectInfo` of its key); the rest is one line ("n more branches …").
+  mod's row with the mod's status (`effectInfo` of its key); so does the core effect of the weapon
+  mod of the keyword's family (Shoot Out with Fast Gunner: its effect is on a buff that the branch
+  casts, not in the trait's evaluation); the rest is one line ("n more branches …").
 
 The panel analyses the trait's tree as the plan of the fight does (`traitSupportOf`: weapon switches
 with a secondary or melee weapon, the kills of the kill switch, and for a gun its keyword buff as a
