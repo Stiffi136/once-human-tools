@@ -347,6 +347,9 @@ describe.skipIf(!haveGameData)("weapon features with the game data", () => {
     expect(extra.startValue).toBe(3);
     expect(extra.consumed).toBeGreaterThan(0);
     expect(info(1).eventBound).toBe(false);
+    // "+5 % per stack on the last bullet" has the tag "on a shot": events as well
+    expect(info(2).eventBound).toBe(true);
+    expect(info(2).onLastBullet).toBeGreaterThan(0);
     // the followed effects only watch: the same damage without them
     const bare = (await simOfBuild(g, build(FINALE), (input, st) =>
       Promise.resolve(

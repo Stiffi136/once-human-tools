@@ -3393,6 +3393,15 @@ async function slotPanelsCheck(step = "all") {
     // an effect that lasts for one shot or hit (Finale: "the last bullet triggers again") shows its
     // activations on the last bullets, not "0 % active" (SimResult.effectStats, isEventBound)
     await weaponTab(0);
+    // 30 % weakspot hits: Reverb reaches 3 stacks, so the effect activates (stays for the later compares)
+    const hits = document.getElementById("b-hr");
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    ).set.call(hits, "30");
+    hits.dispatchEvent(new Event("input", { bubbles: true }));
+    hits.dispatchEvent(new Event("change", { bubbles: true }));
+    await featuresSettled(document, "the Finale with 30 % weakspot hits");
     const finaleRow = await waitFor(
       () =>
         document.querySelector(

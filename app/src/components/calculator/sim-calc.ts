@@ -188,6 +188,13 @@ const gateEvents = <T extends EffectEventInfo>(x: T, share: number): T =>
         consumed: (x.consumed ?? 0) * share,
       };
 
+/**
+ * The effect has the condition "on a shot" (shoot_once_checker): it holds for one shot, so its
+ * watch is tagged `shot` and the result shows its activations (SimWatch.shot).
+ */
+const shotTag = (e: AttrEffect): { shot?: true } =>
+  e.conditions.some((c) => c.id === "shoot_once_checker") ? { shot: true } : {};
+
 /** An effect in the result of a simulation: its mode and, if simulated, its activity. */
 export interface EffectInfo extends EffectEventInfo {
   mode: EffectMode;
@@ -940,7 +947,8 @@ export async function simPlan(
       modes[key] = "simulated";
       simulatedRoots.add(root!);
       if (!on) for (const x of sources) muted.add(`${x}|${e.attr}`);
-      else if (conditional(e)) watch.push({ id: key, attr: e.attr, sources });
+      else if (conditional(e))
+        watch.push({ id: key, attr: e.attr, sources, ...shotTag(e) });
       return false;
     }
     modes[key] = staticMode(key, e);
@@ -1257,7 +1265,12 @@ export async function simPlan(
         const id = featureInfoKey(arm, x.key);
         const e = own.effects[i];
         features[id] = x.mode;
-        watch.push({ id, attr: e.attr, sources: featureSources(e) });
+        watch.push({
+          id,
+          attr: e.attr,
+          sources: featureSources(e),
+          ...shotTag(e),
+        });
         const st = statusOfBucket(e.bucket);
         if (st) statusGate[id] = st;
       },
@@ -1862,7 +1875,12 @@ export async function loadoutPlan(
               const id = featureInfoKey("melee", x.key);
               const e = own.effects[i];
               features[id] = x.mode;
-              watch.push({ id, attr: e.attr, sources: featureSources(e) });
+              watch.push({
+                id,
+                attr: e.attr,
+                sources: featureSources(e),
+                ...shotTag(e),
+              });
               const st = statusOfBucket(e.bucket);
               if (st) statusGate[id] = st;
             },

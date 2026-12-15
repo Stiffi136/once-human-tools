@@ -485,6 +485,8 @@ export interface SimWatch {
   attr: string;
   /** "buff:node" of the changes (all steps of a course). */
   sources: string[];
+  /** The effect is tagged "on a shot" (it holds for one shot): shown by its events (see isEventBound). */
+  shot?: boolean;
 }
 
 /** Events of a followed effect in one run (the sums behind EffectStat). */
@@ -531,7 +533,7 @@ export interface EffectStat {
   startStacks: number;
   /** Mean value of an activation when it starts (fraction; a flat count like extra triggers as is). */
   startValue: number;
-  /** Activations that started on the last bullet of a magazine. */
+  /** Activations that started on the last bullet of a magazine, on the shot before it (that arms the last bullet) or up to 0.5 s after one of them. */
   onLastBullet: number;
   /** Last bullets in the fight (of the weapon the effect belongs to): the "y" of "x of y last bullets". */
   lastBullets: number;
@@ -547,8 +549,8 @@ export interface EffectStat {
 }
 
 /**
- * The rule that decides which figure an effect gets. An effect is event-bound when its
- * activations are shorter than `EVENT_LIFE` s on average (the 0.1 s sampling of the uptime cannot
+ * The rule that decides which figure an effect gets. An effect is event-bound when its tags say so
+ * (`tagged`: the condition "on a shot", SimWatch.shot), or when its activations are shorter than `EVENT_LIFE` s on average (the 0.1 s sampling of the uptime cannot
  * tell them), or when half of its activations or more are used up by a shot or hit ("until the
  * next hit", "for the next shots") and its stacks do not grow after the start (a buff that builds
  * up stacks over time, like Reverb, is a lasting buff). Everything else is a lasting buff with
@@ -556,12 +558,16 @@ export interface EffectStat {
  * of the fight ends stays one.
  */
 export const EVENT_LIFE = 0.5;
+/** Seconds after a shot in which an activation still counts for that shot (a tree's delay). */
+const SHOT_LINGER = 0.5;
 export function isEventBound(a: {
+  tagged: boolean;
   activations: number;
   lifetime: number;
   consumedByShot: number;
   grows: boolean;
 }): boolean {
+  if (a.tagged) return true;
   if (a.activations <= 0) return false;
   return a.lifetime < EVENT_LIFE || (!a.grows && a.consumedByShot >= a.activations / 2);
 }
@@ -1297,8 +1303,13 @@ function runOnce(
   };
   rt = new TreeRuntime(input.program, host, new Set(input.muted ?? []));
   // the activations of the followed effects (statistics only)
-  /** The shot that runs now: its bullet is the last of the magazine, or an ordinary one (null: none). */
-  let shotKind: "last" | "shot" | null = null;
+  /**
+   * The shot that runs now (null: none): "last" is the last bullet of the magazine and "arming" the
+   * one before it (a tree that checks the magazine after the shot sets the bonus of the last bullet there).
+   */
+  let shotKind: "last" | "arming" | "shot" | null = null;
+  /** The latest shot (also after it ran): a tree starts a change a moment after its shot (a delay). */
+  let lastShot = { at: -Infinity, kind: "shot" as "last" | "arming" | "shot" };
   if (watchBySource.size)
     rt.onAttr = (r, ev) => {
       if (now >= fightEnd) return;
@@ -1318,7 +1329,8 @@ function runOnce(
             e.stacks += r.stacks;
             e.value += value;
             e.since = now;
-            if (shotKind === "last") e.onLast++;
+            const kind = shotKind ?? (now - lastShot.at <= SHOT_LINGER ? lastShot.kind : null);
+            if (kind === "last" || kind === "arming") e.onLast++;
           }
           e.live.add(r);
         } else if (e.live.delete(r) && !e.live.size) {
@@ -2131,7 +2143,8 @@ function runOnce(
     }
     if (arm.clip > 0) {
       if (!arm.melee) out.lastBullets[arm.key] += arm.clip === 1 ? 1 : 0;
-      shotKind = arm.clip === 1 ? "last" : "shot";
+      shotKind = arm.clip === 1 ? "last" : arm.clip === 2 ? "arming" : "shot";
+      lastShot = { at: now, kind: shotKind };
       try {
         shoot(arm);
       } finally {
@@ -2739,6 +2752,7 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
       consumed: ev((e) => e.consumed),
       lifetime,
       eventBound: isEventBound({
+        tagged: "shot" in w && !!w.shot,
         activations: starts,
         lifetime,
         consumedByShot: ev((e) => e.byShot),

@@ -1457,9 +1457,9 @@ kinds; the rule is the same everywhere (`sim-calc.ts` `classify`, `EffectMode`; 
   again": set on the last bullet, used up by the next Shrapnel hit, 0 % to 17 % active but +30 %
   damage on its hits). `EffectStat` also counts, per run, the activations (off → on; a new record
   of a stacked change at the same moment is the same activation), the stacks and the value at the
-  start, the activations on the last bullet of a magazine (`onLastBullet` of `lastBullets`), the
+  start, the activations on the last bullet of a magazine, on the shot before it (a tree that checks the magazine after the shot arms the last bullet there) or up to 0.5 s after one of them (`onLastBullet` of `lastBullets`), the
   activations that a shot or hit used up (`consumed`) and their mean life. The rule
-  `isEventBound` (`simulation.ts`): the mean life is below 0.5 s, **or** half of the activations
+  `isEventBound` (`simulation.ts`): the effect has the condition "on a shot" (`shoot_once_checker`, `SimWatch.shot`: also with 0 activations), **or** the mean life is below 0.5 s, **or** half of the activations
   or more end by a shot or hit (the tree removed the buff or its weapon hits ran out while a shot
   ran) and the stacks do not grow after the start (Reverb builds up: lasting). Those effects show
   "Activations: 2 (on 2 of 6 last bullets), Ø 3 stacks" (`effect-texts.ts`, all rows through
