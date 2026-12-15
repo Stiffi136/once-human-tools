@@ -23,6 +23,8 @@ data from your own game installation, so the numbers match the game.
 - **Replay:** plays the simulated fight in real time with damage numbers, buffs and an event log.
 - **Enemies:** the enemies of the game data as the target (HP, body parts, immunity phases,
   time to kill).
+- **Share links:** a link with a build in its address, to open, save or compare; no server and
+  no account.
 - **Knowledge base:** a page for every weapon, mod, armor part, set, buff and item, plus articles.
 - **Your own game data in the browser:** pick your game folder and the app reads it locally;
   nothing is uploaded. Until then the site uses a built-in snapshot of the game data. English and
@@ -61,6 +63,7 @@ builds; it then works with the visitor's own game data only.
 | [docs/research.md](docs/research.md) | research notes on the game's mechanics and formulas |
 | [docs/data-format.md](docs/data-format.md) | formats of the game files and the extracted data |
 | [docs/data-snapshot.md](docs/data-snapshot.md) | the built-in data snapshot |
+| [docs/sharing.md](docs/sharing.md) | share links: address, payload format, limits |
 | [docs/knowledge-base.md](docs/knowledge-base.md) | writing knowledge base texts |
 | [docs/in-game-checks.md](docs/in-game-checks.md) | numbers that only the game can confirm |
 | [AGENTS.md](AGENTS.md) | rules for AI agents working in this repository |

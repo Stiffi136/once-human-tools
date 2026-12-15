@@ -26,7 +26,7 @@ Fan project. Not affiliated with Starry Studio or NetEase.
 | `app/` | Web app (Qwik + TypeScript, static site for GitHub Pages) |
 | `tools/` | Python reference tools: extract the game data to JSON |
 | `wasm/` | Build of the zstd decoder (`zstd.wasm`) from the official zstd source |
-| `docs/` | [Data format](data-format.md), [research notes](research.md), [knowledge base guide](knowledge-base.md), [data snapshot](data-snapshot.md), [in-game checks](in-game-checks.md) |
+| `docs/` | [Data format](data-format.md), [research notes](research.md), [knowledge base guide](knowledge-base.md), [data snapshot](data-snapshot.md), [share links](sharing.md), [in-game checks](in-game-checks.md) |
 | `gamefiles/` | Local copy of game files for development (not in git) |
 | `snapshot/` | Worktree of the branch `data-snapshot`: the game data snapshot of the site (not on `main`). May be a symlink to a worktree outside the repository (`../work/snapshot`); the tools follow it |
 
@@ -87,14 +87,14 @@ base path (`BASE_PATH`, `/once-human-tools/`).
   base: `components/kb/paths.ts`). Do not write a route as a string in a component. `langPath` of
   `speak-config.ts` gives the same page in another language.
 - **The landing page stays small.** It is static text and loads no calculator code, no worker and no
-  file of the data snapshot (about 320 kB without compression in 26 requests, the largest script is
-  the Qwik core with 53 kB; the calculator page loads megabytes). For this: its module and the layout
+  file of the data snapshot (27 requests, about 320 kB without compression and 95 kB with gzip; the largest
+  script is the Qwik core with 53 kB; the calculator page loads megabytes). For this: its module and the layout
   import nothing of `components/calculator`, `components/kb`, `components/data-panel` or `lib/`
   (`tests/routes.test.ts` checks it); the game version of the built-in data is a constant of the
   build (`lib/snapshot-info.ts`), not a request; its links are plain `<a>` and the header links have
   `prefetch={false}` there, because a visible Qwik City `<Link>` loads the code of its page at once.
 - **Shared builds with the old address.** The calculator was at `/` before. A link with the fragment
-  of a shared build (`#b=…`) that opens the landing page goes on to the calculator with the same
+  of a shared build (`#b=…`, see [sharing](sharing.md)) that opens the landing page goes on to the calculator with the same
   fragment (`/#b=…` to `/calculator/#b=…`, also under `/de/`): a small script in the head of the
   landing page (`shareRedirectScript`), before the page is shown. Saved builds and the inventory are
   in `localStorage` of the origin and do not depend on the address.
@@ -145,7 +145,10 @@ effects", off by default) assumes that the player breaks own ice cubes (Sticky I
 kill: the kill effects of the logic trees run (the Kukri's Wilderness Hunter, Ferocious Charge, …),
 before the fight and in a kill cycle of the plan; the result shows the kills and the uptime of the
 kill buffs (see [research notes](research.md#melee-kill-trigger)). A build can be saved under a
-name, and two builds can be compared (the result shows the difference to build B). The
+name, and two builds can be compared (the result shows the difference to build B). "Share link"
+(build bar) copies a link with the build on screen in the hash of the calculator page
+(`/calculator/#b=1.<payload>`, no server); opening it shows the dialog "Shared build" with "Save as a
+new build and load it", "Compare as B" and "Discard" (see [sharing](sharing.md)). The
 target (training dummy, normal, elite, leader, boss; species; status; DMG reduction and
 resistances) decides which bonuses count and which checks of an enemy class hold (see [research notes](research.md#target)).
 The target can be an enemy of the game data (775 enemies: search, codex icon, class, species; mode,
@@ -250,6 +253,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `kb/` | knowledge base: registry of the kinds (loaders, fields, texts), resolver, data source (see [guide](knowledge-base.md)) |
 | `optimizer.ts` | build optimizer: settings, the deterministic search over mods, armor and the axes of phase 2 (starts from set combinations, hide families and a greedy cradle, local search with candidate passes, finalists), exclusions, rank check of the rating levels, the wildcard check of the results (the workers and the game data: `components/calculator/optimizer-engine.ts`, `opt-client.ts`) |
 | `mod-collection.ts` | the mod collection of the game (tabs, groups per core effect, tiles per mod: the order tables, or derived from the mods), the mods of the inventory for the quick add view (best copy, one entry per mod), the game's tile order |
+| `share.ts` | share links: a build as the hash of the calculator's address (`#b=1.<payload>`), reading with limits and migration (see [sharing](sharing.md)) |
 | `builds.ts` | builds (with secondary and melee weapon, the plan of the switches and the combat deviation), saved builds and inventory (also melee weapons and deviations): data, `localStorage` (with migration), export / import |
 | `wildcards.ts` | the wildcards of a build ("Any", set by the optimizer): the marks, which hold while their place keeps its item |
 
@@ -408,7 +412,7 @@ the main weapon (a lower DPS), another one on the secondary weapon, tab switches
 page, no ammunition in the inventory, back to the best. New build (step "newbuild"): fills every area (mods, armor, cradle, weapons, calibration, deviation, food), clicks "New empty build", loads a saved build, loads it over another filled build and starts a new build again; after each action all sections and the build bar must equal a fresh page with the stored state, and no error may be logged. Food (step "food"): search, filter, two items, a replaced food, the
 Chef switch, "Use food", compared with a fresh page. Melee kill trigger (step "kill"): the Kukri,
 the kill switch, swing times and the ice cube check, the melee tab compared with a fresh page, the kill
-settings of the manual plan, the kills and the kill buff in the result (manual and automatic plan). Plan (step "plan"): changes the secondary, main and melee weapon, the secondary's mod and calibration, its use switch, the kill switch and the deviation, with the automatic and the manual plan; after each change the plan text, the timeline strip, the DPS, the skill plan and the kills must equal a fresh page. Weapon features (step "features"): SN700 - Finale (its shot-bound extra triggers show activations, not % active), AWS.338 - Bullseye and the Kukri, then other main weapons, another secondary weapon and the kill switch; every section has rows with a status or a reason, and the three tabs equal a fresh page. Replay (step "replay"): opens the replay of the result, plays, pauses, jumps on the timeline, steps, plays 4 × as fast; the damage at the end is the total damage of the result; a click on a row of the log jumps; one random fight. Enemy (step "enemy"): the picker, Calamity Owl with its phase, players, level, own HP, the time to kill with and without the phase, the replay with the enemy (HP bar, lock, kill), no weakspot part, another enemy, the optimizer's "Time to kill", then two searches with mixed sources (armor from the inventory and mods the best possible, and the reverse: switches, hint for an empty category, limits, the sources in the result), back to the dummy; each compared with a fresh page. Quick add of the mods (step "quickadd"): the inventory dialog's "Quick add mods", the tabs and the first helmet groups of the game, a level by click (13, gold), the shiny switch, another level (one entry of the mod), Escape, typed digits, S, the arrows, Del, "Sort as in the game", a tab switch, the list of the inventory dialog, the optimizer's count of the own mods (mods from the inventory), a fresh page. Wildcards (step "wildcards"): a new empty build with a main weapon, a search of 20 s, the places "Any" of result #1, "Save as build" and "Take over" write the marks, the mod and armor tiles and the counts of the cradle and the food show them, compared with a fresh page, an override in a marked cradle slot ends its mark, a second search. Then it chooses the main, secondary
+settings of the manual plan, the kills and the kill buff in the result (manual and automatic plan). Plan (step "plan"): changes the secondary, main and melee weapon, the secondary's mod and calibration, its use switch, the kill switch and the deviation, with the automatic and the manual plan; after each change the plan text, the timeline strip, the DPS, the skill plan and the kills must equal a fresh page. Weapon features (step "features"): SN700 - Finale (its shot-bound extra triggers show activations, not % active), AWS.338 - Bullseye and the Kukri, then other main weapons, another secondary weapon and the kill switch; every section has rows with a status or a reason, and the three tabs equal a fresh page. Replay (step "replay"): opens the replay of the result, plays, pauses, jumps on the timeline, steps, plays 4 × as fast; the damage at the end is the total damage of the result; a click on a row of the log jumps; one random fight. Enemy (step "enemy"): the picker, Calamity Owl with its phase, players, level, own HP, the time to kill with and without the phase, the replay with the enemy (HP bar, lock, kill), no weakspot part, another enemy, the optimizer's "Time to kill", then two searches with mixed sources (armor from the inventory and mods the best possible, and the reverse: switches, hint for an empty category, limits, the sources in the result), back to the dummy; each compared with a fresh page. Quick add of the mods (step "quickadd"): the inventory dialog's "Quick add mods", the tabs and the first helmet groups of the game, a level by click (13, gold), the shiny switch, another level (one entry of the mod), Escape, typed digits, S, the arrows, Del, "Sort as in the game", a tab switch, the list of the inventory dialog, the optimizer's count of the own mods (mods from the inventory), a fresh page. Wildcards (step "wildcards"): a new empty build with a main weapon, a search of 20 s, the places "Any" of result #1, "Save as build" and "Take over" write the marks, the mod and armor tiles and the counts of the cradle and the food show them, compared with a fresh page, an override in a marked cradle slot ends its mark, a second search. Share links (step "share"): fills every area, "Share link" makes the link (the calculator page with `#b=1.…`, its length shown), a new empty build; a page with the link shows the dialog of the shared build: "Discard", "Compare as B", a broken link, the German page, the link with the old address of the calculator (the landing page sends it on); then the link in this tab: "Save as a new build and load it" gives the original build, compared with a fresh page (see [sharing](sharing.md)). Then it chooses the main, secondary
 and melee weapon (and the secondary's mod) and compares the weapon tabs with fresh pages. It also clicks the tier and star
 buttons of the weapon tabs and the armor slots and checks that exactly one button of a group is
 marked and that it is the stored value (steps "segmented" and "armor-segmented" run this alone). Start it like this (own port, never 5174):
@@ -443,6 +447,7 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('replay');")
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('enemy');")); // enemy of the target, replay, optimizer, about 60 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('wildcards');")); // optimizer wildcards, take over, about 60 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('quickadd');")); // quick add of the mods (inventory), about 15 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('share');")); // share links: make, open, old address, save, about 60 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('newbuild');")); // new build, load a build, about 3 min
 ```
 
