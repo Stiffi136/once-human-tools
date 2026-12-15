@@ -2594,12 +2594,17 @@ secondary, melee) were not checked for a "unique" rule.
 Code: `app/src/lib/optimizer.ts` (settings, search, rank check; no framework code),
 `app/src/components/calculator/optimizer-engine.ts` (options, prefilter, builds, ratings with the game
 data), `opt.worker.ts` + `opt-client.ts` (worker pool), `optimizer-dialog.tsx` (UI, button "Optimize" in
-the build bar); tests in `app/tests/optimizer.test.ts`. Settings in `localStorage` `oh-optimizer-v1`.
+the build bar), `optimizer-axes.ts` (the part of a build that a gene holds, the food places) and
+`optimizer-labels.ts` (names, rarity and icons of the changes); tests in `app/tests/optimizer.test.ts`
+(phase 1) and `app/tests/optimizer-p2.test.ts` (phase 2, the burst's damage over time). Settings in
+`localStorage` `oh-optimizer-v1`.
 
 Phase 1 finds the 7 mods (weapon mod and 6 armor mods) and the 6 armor parts of a build (with the set
-bonuses: whole sets, 4 + 2, 3 + 3, 4 + 1 + 1, no set, …). Everything else stays as in the build: the
-weapons (main, secondary, melee), calibrations, cradle, deviation, food, target, manual bonuses, the
-combat scenario and the simulation settings.
+bonuses: whole sets, 4 + 2, 3 + 3, 4 + 1 + 1, no set, …). Phase 2 adds, each with a switch "optimize
+too" (`OptSettings.axes`, default on; off: as in the build), the hides, the cradle overrides, the
+calibrations, the food and the secondary weapon's mod (see "Phase 2: the axes"). Everything else stays
+as in the build: the weapons (main, secondary, melee), the deviation, the target, manual bonuses, the
+combat scenario, the simulation settings and the settings of the effects.
 
 **Combat scenario** (see "Combat scenario"): every rating uses the scenario of the search (player HP,
 shield and stamina, time in the air, height, hits from behind, distance; at first the build's). An effect that the scenario decides counts with its share
@@ -2638,9 +2643,15 @@ Fortune's Favor with its crit bonuses and the full weakspot damage (KAM - Pionee
   (heavy attacks and kills with the melee weapon, opening shots of the secondary weapon, deviation
   skills; the plan and the skill timings are searched for the most burst damage). Off: a cold start
   (main weapon only, plan `MAIN_ONLY`, no deviation skills). The result shows the seconds of the burst
-  (last shot + one shot interval).
-- **Cradle** switch (default on): off rates the build with `cradle.on = false`. The cradle is not
-  optimized; "Take over" keeps the user's cradle.
+  (last shot + one shot interval, or the last tick of the damage over time).
+- **Burst with its damage over time** (`OptSettings.burstTail`, default 10 s, 0 = off; the simulation's
+  `BurstSettings.tail`): the ticks of the main weapon's damage over time that the magazine put on the
+  target (Burn stacks, Frost Vortex traps; Pyroclasm Starter) still count after the last shot, until they
+  end, at most `burstTail` s. In this tail there are no new shots, no switches, no new keyword procs and
+  no other damage (deviation hits, delayed hits, the secondary weapon); the loop ends when the main
+  weapon has no stacks left. The details show the part of the tail (the same fight without it).
+- **Cradle** switch (default on): off rates the build with `cradle.on = false` (and the cradle axis is
+  off); "Take over" keeps the user's cradle then.
 - **Assumptions** (see "Simulated effects and assumptions"): by default only what the simulation
   and the combat scenario decide counts: every conditional effect (a condition, a duration, stacks or a
   course) gets uptime 0; a simulated effect and one that the scenario decides ignore the uptime, so only
@@ -2666,10 +2677,10 @@ it (the user's plan, "auto" searches it).
   within the limits (default T5, ★6).
 - **Inventory only**: the mods and armor parts of `oh-inventory-v1` with their own level, shine, tier,
   stars and hide. A slot without an inventory item stays empty (the current item is no option).
-- **Hides** (decision): a hide is crafted into its part. Best possible: the hide of each slot stays as
-  in the build (the new part is assumed to be crafted with it), so the hide set bonuses stay; hides are
-  not optimized (only the mask has damage effects; a free choice would multiply the space by about 50
-  per slot). Inventory: the part comes with its own hide, so the hide set bonuses follow the chosen
+- **Hides** (decision): a hide is crafted into its part (`ArmorItem.hide`: the inventory keeps it with
+  the part). Best possible: with the hide axis on, the hide of each part is a gene of its own (phase 2);
+  off, it stays as in the build (the new part is assumed to be crafted with it). Inventory: the part
+  comes with its own hide, so the hide is no axis of its own; the hide set bonuses follow the chosen
   parts and count.
 - **Pins**: a pinned slot has one option, the item of the build. **Set rule**: "set X with at least N
   pieces"; the starts are repaired to meet it, moves that break it are not rated; an impossible rule is
@@ -2677,6 +2688,27 @@ it (the user's plan, "auto" searches it).
 - A changed slot starts with the default settings of its effects (as in the calculator: a new mod
   clears the settings of the slot, a new part those of `part:<slot>` and `hide:<slot>`; set settings
   stay by set).
+
+### Phase 2: the axes
+
+| Axis (gene kind) | Genes | Options (best possible) | Inventory | Rules |
+|---|---|---|---|---|
+| hides (`hide`) | one per armor slot that is not pinned | every hide with an effect for the slot (svn 2464723: 60–62); prefilter: one per family and effect signature, the highest stat bonus (HP and Psi Intensity of the part): helmet 8, mask 40, top 9, gloves 8, bottoms 8, shoes 8 | no gene (the hide belongs to its part) | the family of the hide in this slot (`buff_sub_tags`), only families whose set bonus has an effect of the damage model (cow: text only); a set needs 4 hides |
+| cradle (`cradle`) | one per slot of the list (8) | the overrides of the scenario list of the build (`cradleListOf`: the list with the most of the build's overrides, else the default list; 25 overrides), all unlock stages (an end-game character), without the overrides that have no effect of the damage model for one of the guns (weapon type of the main and the secondary weapon): 12 for SN700 - Finale, 13 for KAM - Pioneer, plus "empty" | the same (overrides are unlocked, not items) | an override and a buff once (exclusion group `cradle`); the order of the slots does not count (see Search) |
+| calibrations (`calib`) | main weapon; the secondary weapon when it is used | "none" and every blueprint of the gun's weapon type × every sub-attribute, the rolls at the limit `caps.calibRoll` (1 = maximum; 0.75, 0.5, 0.25, 0 = minimum): 45 for snipers, 53 for rifles, 61 for pistols | the calibrations of the inventory's copies of the gun, with their tier and stars (no copy: no gene, the build's calibration stays); one copy for one gun (group `weaponItem`) | the blueprint must fit the weapon type (`printsFor`) |
+| food (`food`) | one food and one drink place; the Chef of the build (`food.chef`): two of each | "none" and the dishes / drinks with an effect of the damage model (prefilter by dominance): 22 food, 4 drinks | the same (food is no inventory item) | a buff once (group `food`, `_unique_check`); "Use food" off: no gene |
+| secondary weapon's mod (`secMod`) | when the secondary weapon is used and the burst is not a cold start | "empty" and every weapon mod (as the main weapon's) | "empty" and the inventory's weapon mods; one item in one weapon (group `weaponMod` with the main weapon's mod) | it counts only when the plan uses the weapon (the build's plan below `final`, the user's or the automatic plan at `final`) |
+
+The rules of the assumptions (see Rating) hold for the new items: a new override, dish, calibration
+style or secondary weapon mod gets the uptime of the switch "Count assumptions" (off: 0 for an
+assumption), as the mods. Since phase 2 they also hold for the build's own calibrations and the
+secondary weapon's mod (phase 1 counted a conditional calibration style with its setting). A
+calibration changes the gun: each genome gets its calibrated guns (cached by calibration) and, with an
+automatic distance, its own distance (a range style changes the full-damage range). "Take over" takes
+the result with the settings of the calculator: a new item starts with its default settings, so an
+assumption that the search rated at 0 % counts at 100 % in the calculator until it is set (example:
+Finale with the inventory, 13,916 DPS in the optimizer without assumptions, 15,366 in the calculator;
+the optimizer with every assumption at 100 % gives 15,366 too).
 
 ### Prefilter
 
@@ -2696,9 +2728,12 @@ with a buff and its own sub-attributes (184 · 109 · 92 · 160 · 96 · 118 · 
 
 ### Search
 
-Genes: 7 mod slots and 6 armor slots, one option index each (-1 = the item of the current build:
-the start in the best mode, "keep" in the explanation). Deterministic: fixed orders, ties keep the
-earlier option, the samples come from a seeded generator (`seededRandom`).
+Genes: 7 mod slots and 6 armor slots and the genes of phase 2, one option index each (-1 = the item
+of the current build: the start in the best mode, "keep" in the explanation). Deterministic: fixed
+orders, ties keep the earlier option, the samples come from a seeded generator (`seededRandom`).
+Rules of a genome (`validGenome`): Key Gear, the set rule and the exclusions (`OptGene.group`,
+`excl`: two genes of a group never hold the same key: an override or its buff, a dish buff, an
+inventory item).
 
 1. **Rank check**: a greedy pass of the average model gives a good build; per slot up to 16 of its
    options in that build (seeded sample) are rated at `fast`, `short` and `sim`. Spearman's rho per
@@ -2706,20 +2741,40 @@ earlier option, the samples come from a seeded generator (`seededRandom`).
    `sim`. Per slot, because the local search picks the best option of one slot: a random sample of
    whole builds ranks well (rho 0.93–0.98) even when the average model misses the special mechanics
    that decide among the good builds.
-2. **Starts**: the current build, every set in all its slots, and for the 6 best sets the pairs 4 + 2
-   and 3 + 3 (slots that only the first set has, then the shared ones).
-3. **Local search** from the 4 best distinct starts: one slot at a time (every option), then pairs of
+   The rank check reports rho per kind of gene too (`RankCheck.byKind`); the rule is the same for all
+   genes, so a new axis that the cheap level orders badly (one cradle slot: rho 0.34) keeps the search
+   at `sim`.
+2. **Starts**: the current build, every set in all its slots, for the 6 best sets the pairs 4 + 2
+   and 3 + 3 (slots that only the first set has, then the shared ones), every hide family in all slots
+   that have one, and the **greedy cradle**: from the best start the cradle slots emptied and filled
+   one after the other with their best override (it is a start of its own; the local search swaps).
+3. **Local search** from the 4 best distinct starts: one gene at a time (every option), then pairs of
    armor slots into one of the 8 best sets (a set bonus needs 2 or more pieces: one move of a single
-   part cannot reach it), until nothing improves (at most 6 passes). Ratings are kept by genome.
-4. **Finalists**: the 30 best builds of everything rated, at `final`.
-5. **Polish**: the best final build, slot by slot, its 3 best options of the coarse level at `final`.
+   part cannot reach it) and 4 hides into one family (every 4 of the hide slots that have one: a hide
+   set needs 4), until nothing improves (at most 6 full passes). **Candidate passes**: after a full
+   pass each gene keeps its 12 best options of that scan (none when all were equal, e.g. a hide whose
+   stat bonus does not count); the next passes try only these (at most 4 in a row), and a full pass
+   checks the whole neighbourhood again when they find nothing. Ratings are kept by genome; the cradle
+   slots are a set: a permutation of the same overrides is the same build (one key, one rating).
+4. **Finalists**: the 30 best builds of everything rated, at `final`. Builds with the same coarse score
+   differ in parts that do not count (a hide without effect, the mod of an unused weapon): the one with
+   the fewest changes from the start is the finalist, the others are its variants.
+5. **Polish**: the best final build, gene by gene, its 3 best options of the coarse level at `final`.
 6. Results: the 5 best; builds with the same score (the same set pieces in other slots, an armor star
-   that changes nothing) are variants of one result.
+   that changes nothing, the variants of 4.) are variants of one result. "Take over" keeps the
+   overrides that stay in their cradle slots.
 
 A space of at most 256 builds (pins, a small inventory) is rated completely at `final`: the exact
-optimum. The time limit (default 30 s) and "Stop" cut the search; the best builds so far are rated at
-`final` (at least 8). The search then depends on the speed of the computer: only a search that ends by
-itself is reproducible.
+optimum. The time limit (default 30 s) and "Stop" cut the search; the coarse search ends at 80 % of the
+time limit, the rest is for the finalists at `final` (30; a stop: at least 8; the polish only after a
+search that ended by itself). The search then depends on the speed of the computer: only a search that
+ends by itself is reproducible.
+
+The dialog lists the changes per gene with the icons of the calculator (mods tinted, armor, hides,
+calibration blueprints, food; the cradle as one change: the overrides that leave and the ones that
+come, with their round icons or letters) and the share of each change (the score with the build's part
+instead); the cradle's share is that of all its slots. "Why it wins" has the damage by source, the
+static values, and in the burst the damage over time after the last shot.
 
 ### Workers
 
@@ -2746,6 +2801,33 @@ a build with four mods and six parts; best items, default settings):
 | KAM - Pioneer, burst | fast 0.94 / 0.73 | sim | 11,077 | 7.9 s | 31,264 → 149,495 |
 | Finale, inventory (16 builds) | – | complete | 16 | 0.1 s | 3,188 → 5,222 DPS |
 
+Phase 2 (production build, Chrome headless with a fresh profile and the browser of the session,
+16 cores: 6 workers; T5 ★1 weapons, 30 % weakspot hits, a build with four mods, six parts, HAMR -
+Hannya as the secondary weapon, two overrides and one dish; best items; time limit 30 s). "Phase 1" is
+the same search with every axis off (and no damage over time after the burst):
+
+| Build, mode | phase 1: level, rated, time, current → #1 | phase 2 (all axes): rank check (rho mean / lowest) | level | rated | time | current → #1 | Δ to phase 1 |
+|---|---|---|---|---|---|---|---|
+| SN700 - Finale, sustained | sim, 11,643, 21.5 s, 2,848 → 15,303 DPS | fast 0.94 / 0.34, short 0.98 / 0.78 | sim | 9,084 | 26.5 s (limit) | 2,848 → 41,269 DPS | +170 % |
+| SN700 - Finale, burst | sim, 9,917, 13.5 s, 38,261 → 252,557 | fast 0.61 / −0.73 | sim | 14,646 | 18.6 s | 38,261 → 837,973 | +232 % |
+| KAM - Pioneer, sustained | short, 12,977, 27.6 s, 2,958 → 15,648 DPS | fast 0.93 / 0.35, short 0.99 / 0.93 | short | 9,149 | 27.3 s (limit) | 2,958 → 48,108 DPS | +207 % |
+| KAM - Pioneer, burst | fast, 11,352, 2.1 s, 24,387 → 123,513 | fast 0.95 / 0.35 | sim | 15,822 | 25.0 s (limit) | 24,387 → 561,138 | +354 % |
+| Finale, inventory (52 items), sustained / burst | – | – | sim | 1,067 / 1,058 | 7.6 s / 2.0 s | 2,848 → 13,916 DPS / 38,261 → 252,723 | |
+| KAM, inventory, sustained / burst | – | – | sim | 1,598 / 1,230 | 7.5 s / 2.1 s | 2,958 → 12,474 DPS / 24,387 → 106,873 | |
+
+Rho per kind (Finale, sustained; average model, lowest; short simulation): mods 0.88 (0.61) / 0.95,
+armor 1 (0.99) / 0.95, hides 1 / 1, cradle 0.92 (0.34) / 1, calibrations 0.99 (0.98) / 1, food 0.99
+(0.98) / 0.99, secondary mod 1 / 1. The cradle has one slot that the average model orders badly; with
+it every search of phase 2 runs at `sim` (KAM burst: phase 1 at `fast` in 2.1 s). "Limit": the coarse
+search stopped at 80 % of the time limit; KAM burst with 60 s ends by itself after 35 s with the same
+#1 (561,138). A rating takes about 5 ms (Finale) or 1.4 ms (KAM) per worker in Node; the candidate
+passes cut phase 1's Finale search from 25.9 s to 21.5 s with the same result.
+
+Burst with its damage over time (ACS12 - Pyroclasm Starter, the same build, all axes): current build
+21,684 without and 23,589 with 10 s (+8.8 %); #1 261,107 without and 279,314 with (+7.0 %), of it
+20,853 Burn ticks after the last shot; phase 1 (no axes, no tail): 82,639. Finale and KAM have no
+damage over time: the tail changes nothing (test).
+
 In Node (one thread) the Finale search with the average model as the search level found 11,323 DPS,
 with the 20 s simulation 12,363, with the simulation 13,419 (empty start build): the average model
 misses the Finale's mechanics (finalists rho 0.48), which the rank check per slot detects. The
@@ -2753,9 +2835,26 @@ workers use about 400 MB each in Chrome (6 workers: about 2.5 GB more).
 
 ### Assumptions and open points
 
-- Hides, the cradle, calibrations and food are not optimized (phase 2); nor are the secondary weapon's
-  mod and the effect settings.
-- Burst: DoT ticks after the last shot do not count (a Burn weapon's burst is its damage while firing).
+- Not optimized: the weapons, the deviation and its traits, the effect settings (uptimes, stacks), the
+  Chef switch, the scenario.
+- Burst tail: only the damage over time of the main weapon's keyword counts after the last shot; trees
+  that deal damage later (own `NodeAttack` hits, traps) are not simulated anyway. A tree that would
+  proc again in the tail does not (no new procs).
+- The cradle: all unlock stages are assumed (an end-game character); the list is the one of the
+  build's overrides (as the panel); no other limits than "once" were found in the client
+  (`impCradleOverride`, `CradleUIDataModel`: slots, unlock, equip; a limit of core overrides is not in
+  the tables that were read).
+- Hide sets with conditions (Soaring Leap while airborne, Driftwood while invisible, Stag after Impact
+  DMG …) are assumptions: without "Count assumptions" no set bonus of a hide family counts (the
+  airborne share of the scenario does not decide Soaring Leap's states); the family moves only pay
+  with assumptions or the stat bonus.
+- Inventory: a gun's copy brings its tier and stars with its calibration; a gun without a copy keeps
+  the build's calibration. The current item is no option (as phase 1): the secondary weapon's
+  calibration can change with a share of 0 %.
+- Many genes tie in a mode (hides whose stat bonus does not count, the mod of an unused weapon): the
+  results then name hundreds of "equal variants".
+- With all axes the default 30 s are often reached (the coarse search stops at 80 %); a longer time
+  limit lets the search end by itself.
 - The prefilter assumes that more of an attribute never lowers the damage.
 - The rank check sees the region of the greedy build of the average model; a level that orders that
   region well can still miss a far region (the polish at `final` softens it).
