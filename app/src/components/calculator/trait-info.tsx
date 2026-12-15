@@ -1,6 +1,6 @@
 import { component$, type Signal } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
-import { LuAlertTriangle } from "@qwikest/icons/lucide";
+import { LuAlertTriangle, LuListTree } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import type { AttrEffect } from "../../lib/buff-effects";
 import type { KeywordResult } from "../../lib/damage";
@@ -618,10 +618,6 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
 
   const emptyText = (s: FeatureSection) => {
     switch (s.empty) {
-      case "seeList":
-        return t(
-          "calc.feat.seeList@@no effect matched to this text: see “Effects of this mechanic” below",
-        );
       case "notRun":
         return t(
           "calc.feat.notRun@@no value of the damage model, or a part that the simulation cannot run (own damage hits, areas, orbs …)",
@@ -639,6 +635,25 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
     }
   };
 
+  /** How the effects of the list under the text count (simulated, calculated, not counted). */
+  const listStatus = (() => {
+    if (!f) return "";
+    const modes = new Set(
+      f.loose.map(
+        (k) =>
+          sim?.featureInfo?.[featureInfoKey(arm, k)]?.mode ?? f.effects[k].mode,
+      ),
+    );
+    const out: string[] = [];
+    if (modes.has("simulated"))
+      out.push(t("calc.feat.listSimulated@@simulated"));
+    if (modes.has("calculated"))
+      out.push(t("calc.feat.listCalculated@@calculated"));
+    if ([...modes].some((m) => m !== "simulated" && m !== "calculated"))
+      out.push(t("calc.feat.listNotCounted@@partly not counted"));
+    return out.join(" · ");
+  })();
+
   /** The rows of a section, or why it has none. */
   const sectionRows = (s: FeatureSection, header: boolean) => (
     <ul class="mt-1 flex flex-col">
@@ -647,7 +662,26 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
       {s.trigger && triggerRow()}
       {s.effects.map(effectRow)}
       {header && itemRows()}
-      {s.empty && (
+      {s.empty === "seeList" && (
+        <li
+          class="flex flex-wrap items-center gap-2 py-0.5 text-xs"
+          data-feature-empty="seeList"
+        >
+          <span
+            class="text-muted-foreground bg-muted/60 inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium whitespace-nowrap"
+            title={t(
+              "calc.feat.listHint@@The calculator has these effects, but cannot match them to one sentence of the text.",
+            )}
+          >
+            <LuListTree class="size-3" />
+            {t("calc.feat.inList@@Effect in the list below")}
+          </span>
+          {listStatus && (
+            <span class="text-muted-foreground text-pretty">{listStatus}</span>
+          )}
+        </li>
+      )}
+      {s.empty && s.empty !== "seeList" && (
         <li
           class="flex flex-wrap items-center gap-2 py-0.5 text-xs"
           data-feature-empty={s.empty}

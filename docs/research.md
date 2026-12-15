@@ -1518,7 +1518,9 @@ Code: `app/src/components/calculator/feature-modes.ts` (how an effect counts), `
 
 The trait text is shown in sections: the keyword title (`[Shrapnel]` and its line) and each
 paragraph. Each section has the rows of its effects in the style of the mod cards (attribute or
-bucket, the value in turquoise, conditions, a status), or one "Text only" line with the reason. The
+bucket, the value in turquoise, conditions, a status), or one line with the reason: "Text only" when
+the paragraph is not in the model, or the neutral mark "Effect in the list below" (with the status of
+the list: simulated, calculated) when the list "Effects of this mechanic" has effects. The
 effects come from `BuffEvaluator.evaluate` of the trait buff (the trait's trees and the keyword tree):
 
 - **trait**: a change of the trait's trees. Simulated when the trait's tree runs and every change node

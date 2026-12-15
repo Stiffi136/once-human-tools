@@ -445,6 +445,8 @@ export const ModPanel = component$<ModPanelProps>(
               const sv = views.value[i];
               const svIcon = sv?.icon ?? "";
               const isActive = i === active.value;
+              // plain text of the tab (family of the mod, as on its card): no child component
+              const tabVariant = sv ? sv.variant || sv.frameName || "" : "";
               return (
                 <button
                   key={x.slot}
@@ -484,17 +486,25 @@ export const ModPanel = component$<ModPanelProps>(
                     {slotLabel[x.slot]}
                   </span>
                   <span
+                    title={sv ? sv.name : undefined}
                     class={cn(
-                      "w-full truncate text-xs leading-tight",
+                      "block h-4 w-full truncate text-xs leading-4",
                       sv
                         ? cn(
                             "font-medium",
                             qualityOf(MOD_QUALITY, sv.quality).text,
                           )
-                        : "text-muted-foreground/70",
+                        : "text-muted-foreground/60",
                     )}
                   >
                     {sv ? sv.name : t("calc.mod.emptySlot@@Empty")}
+                  </span>
+                  <span
+                    data-mod-tab-variant=""
+                    title={sv ? tabVariant : undefined}
+                    class="text-muted-foreground block h-3.5 w-full truncate text-[11px] leading-3.5"
+                  >
+                    {tabVariant}
                   </span>
                 </button>
               );

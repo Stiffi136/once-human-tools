@@ -112,6 +112,12 @@ async function slotPanelsCheck(step = "all") {
   const tiles = (doc, title) => [
     ...section(doc, title).querySelectorAll("button[aria-pressed]"),
   ];
+  /** The lines of a slot tile (mods: slot, name, family of the mod; empty slot: slot, "Empty"). */
+  const tileText = (b) =>
+    [...b.querySelectorAll("span")]
+      .map((x) => norm(x.textContent))
+      .filter(Boolean)
+      .join(" | ");
   const box = (doc, title) =>
     section(doc, title).querySelector("div.bg-background\\/60");
   const buttonByText = (root, re) =>
@@ -605,7 +611,10 @@ async function slotPanelsCheck(step = "all") {
           );
           tiles(doc, p.title)[i].click();
           await sleep(500);
-          (out[p.title] ??= {})[i] = signature(doc, p.title);
+          (out[p.title] ??= {})[i] = {
+            ...signature(doc, p.title),
+            tile: tileText(tiles(doc, p.title)[i]),
+          };
         }
       }
     } finally {
@@ -644,8 +653,33 @@ async function slotPanelsCheck(step = "all") {
       for (const i of order) {
         tiles(document, p.title)[i].click();
         await sleep(450);
-        const d = diff(signature(document, p.title), expected[p.title]?.[i]);
+        const d = diff(
+          {
+            ...signature(document, p.title),
+            tile: tileText(tiles(document, p.title)[i]),
+          },
+          expected[p.title]?.[i],
+        );
         if (d) bad.push(`slot ${i}: ${d}`);
+      }
+      // the tiles keep one height; a filled mod tile has slot, name and family (3 lines)
+      const heights = new Set(
+        tiles(document, p.title).map((b) => b.offsetHeight),
+      );
+      check(
+        `${label}: ${p.title}: all slot tiles are equally high`,
+        heights.size === 1,
+        [...heights],
+      );
+      if (p.title === "Mods") {
+        const lines = slots.map(
+          (i) => tileText(tiles(document, p.title)[i]).split(" | ").length,
+        );
+        check(
+          `${label}: Mods: filled tiles show slot, name and family`,
+          lines.every((n) => n === 3),
+          lines,
+        );
       }
       check(
         `${label}: ${p.title}: ${order.length} visits match a fresh page`,
@@ -2740,6 +2774,20 @@ async function slotPanelsCheck(step = "all") {
               ),
           )
           .map((x) => `tab ${i} section ${x.id}`),
+      );
+      const misleading = (
+        document.querySelectorAll('[data-feature-empty="seeList"]').length
+          ? [
+              ...document.querySelectorAll('[data-feature-empty="seeList"]'),
+            ].filter((x) => /Text only|Nur Text/.test(x.textContent))
+          : []
+      ).length;
+      check(
+        name(
+          `${title}: a paragraph with its effect in the list has no "Text only" mark`,
+        ),
+        misleading === 0,
+        misleading,
       );
       check(
         name(`${title}: every section has rows with a status or a reason`),
