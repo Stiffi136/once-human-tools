@@ -183,6 +183,9 @@ needs only the indexes (about 215 MB for all archives), not the 100 GB.
 | | `icon_equip` | HUD silhouette, e.g. `icon_memory_pipe_wp.png` |
 | | `forge_icon` | forge list, e.g. `icon_pipe_new.png` |
 | `new_mod_property_data[mod_code]` | `icon_path` | mod, e.g. `icon_mods_cbt2_bl2.png` (only about 35 different ones) |
+| `buff_level_data[(buff, level)]` | `icon_path` | buff, e.g. `debuff_fire.png` (206 different names; 3 rows without `.png`) |
+| `client_data/effect_keyword_tab_config_data[n]` | `icon_path` | keyword per `buff_tag_id` (301 Burn … 312 Shrapnel), a full path, e.g. `ui/dynamic_texpack/control_library_v2/meme_cbt2_tab_icon_burn.png` |
+| (script `ui_auto/ui_ui_3d_pc_hurt_font_ui_dm_hurt_font`) | `sprite_path` | element of a damage number: `card_new_ui_v2/common_v4_icon_{fire,ice,radiation,explosion}_1.png` (`ELEMENT_ICONS`) |
 
 The tier items of a weapon share the icons of the blueprint's first item (one exception
 in 1,157 items). The archive entry for `<name>.png` is `<folder>/<name>.pvr` (path with
@@ -200,6 +203,20 @@ hud_main_ui/hud_firearms_silhouette_icon/
 (and the folders of armor, hides, cradle overrides and combat deviations, see `ICON_FOLDERS` in
 `icons.ts`; the deviations' `deviation_base_data.pal_icon` are in
 `contain_system_ui/containment_icon/`.)
+
+**Buffs, keywords, elements** (checked with the index collection `oh-npk-indexes.tar.gz`, game
+version 2464723): all 206 buff icon names are found, each in one folder only, after the older
+folders: `hud_main_ui/buff_hud_icon/` (75), `all_icon_res/sub_icon/` (33), `hud_main_ui/buff_ui/`
+(25), `all_icon_res/mods_icon_cbt2/` (18, already a folder) and its `skill_buff_icon/` (15),
+`hud_main_ui/buff_cizhui_hud_icon/` (17), `hive_ui_v3/tactics_squad_skill/` (9),
+`hud_main_ui/buff_tower_sky/tower_sky_boss/`, `node_hud_island_ui/`, `lifestage_hud_area_res/` (4
+each), `all_icon_res/abnormal_skill_icon/`, `all_icon_res/skill_icon/neck_passive_skill/`,
+`all_icon_res/mods_icon/` (1 each). The 9 keyword icons are in `control_library_v2/` (copies in
+`ui/texpack/fx_vx_pc/fx_common/keyword/` are no icon folder), the 4 element icons in
+`card_new_ui_v2/`. The 219 new icons are in 14 archives; 11 of them hold icons already, 3 are new:
+`res_normal_pack_137.npk`, `res_normal_pack_232.npk`, `res_normal_pack_255.npk` (1 icon each). Most
+are 64x64 px (PVR 4,676 bytes); all 219 together are 1.25 MB of PVR data, about 0.4 MB of PNG
+(estimate with the ratio PNG / PVR of the 965 icons of the pack: 0.31).
 
 **Compression.** All icon entries have `flags` 3 (zstd without a dictionary).
 
@@ -220,12 +237,15 @@ background, dark grey weapons). Mod icons are white silhouettes with alpha: the 
 them (`GameIcon` with `tint`).
 
 **In the app.** `app/src/lib/icons.ts` collects the names from the tables (973 names for
-game version 2464723; 965 of them exist, in 48 of the `res_normal_pack_N.npk` archives), reads the
+game version 2464723 before the buff icons; 965 of them exist, in 48 of the `res_normal_pack_N.npk`
+archives; with the 206 buff, 9 keyword and 4 element icons about 1,192 names, 1,184 of them in 51
+archives), reads the
 archive indexes (a few at a time, only entries in the icon folders with a wanted name), unpacks
 and decodes the icons, and encodes PNG (own encoder, no canvas needed). The PNG bytes go into the
 IndexedDB store `icons` under `icon/<name without extension>`, e.g. `icon/icon_source_sniper_m82`;
 the record `sources` of the same store holds the `.pvr` and `.pvr.meta` entries (archive, path,
-`crc`, size) each icon was made from. All icons together are about 10–12 MB. A new extraction
+`crc`, size) each icon was made from. All icons together are about 15 MB (14.8 MB for the 965
+icons of game version 2464723; the buff, keyword and element icons add about 0.4 MB). A new extraction
 replaces the stored icons; without resource archives in the chosen folder the old icons (and their
 sources) stay. An icon whose `.pvr` and `.pvr.meta` entries have the same path, `crc` and size as
 before is not decoded again (`icon-cache.ts`: from the active own version or the snapshot). The

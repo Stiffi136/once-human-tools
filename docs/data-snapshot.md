@@ -113,7 +113,9 @@ Sizes of game version 2464723 (no icons yet), compressed / unpacked:
 | total | 5,363 of 16,155 keys, and 2 text packs | 15.3 / 46.5 |
 
 The full extraction is 163 MB in IndexedDB. The icons add about 965 files of 3–40 KB (median
-16 KB), about 10–12 MB (estimate from the 250 icons of `gamefiles/oh-icons.tar`: 3.9 MB).
+16 KB), 14.8 MB (the pack of game version 2464723), and the 219 buff, keyword and element icons
+about 0.4 MB more (most of them 64x64 px, 1–2 KB each; estimate from their PVR sizes in the index
+collection).
 
 ## 4. Workflow: a new game version
 
@@ -302,9 +304,9 @@ the same game version: the snapshot first). "Compare" runs `computeDiff` in `dif
 
 ## 10. Icons from the browser (icon pack)
 
-The 48 resource archives with icons are 15.8 GB. Instead of copying them, the person reads the game
-folder in the browser once, and the data page of the **dev server** exports the icons as one file
-of about 10–12 MB. The generator takes that file. Prerequisite: the dev server (`npm run dev`, mode
+The 51 resource archives with icons are more than 15.8 GB (the 48 archives of the icons before the
+buff icons: 15.8 GB). Instead of copying them, the person reads the game folder in the browser once,
+and the data page of the **dev server** exports the icons as one file of about 15 MB. The generator takes that file. Prerequisite: the dev server (`npm run dev`, mode
 `ssr`); the production build and GitHub Pages have no export (section "Advanced" and its code are
 only in the dev server: `icon-export-panel.dev.tsx`, a stub in a build, see `devOnly` in
 `vite.config.ts`).
@@ -313,15 +315,36 @@ Workflow for an agent (the steps in the browser are the person's):
 
 1. The person opens the data page of the dev server and reads the game folder with its resource
    archives ("Read my own game data"; Chrome or Edge: the folder picker). The section "Icons" shows
-   "965 of 973" or so. Icons stored by an older app have no archive entries: then "Read everything
-   again" first.
+   "1,184 of 1,192" or so (before the buff icons: "965 of 973"). Icons stored by an older app have no
+   archive entries, and own data read by an app without the buff icons lacks them: then "Read
+   everything again" (a full reading; an incremental reading from a snapshot without the keyword
+   table `client/effect_keyword_tab_config_data` would not want the 9 keyword icons).
 2. In "Advanced (dev server only)": "Export icon pack". The browser saves `oh-icons-<svn>.tar`.
 3. Put the file into `gamefiles/` next to `script.npk` (the same game version). On a host with
    SELinux give it the label of the other game files:
    `sudo chcon --reference=script.npk gamefiles/oh-icons-<svn>.tar`.
 4. In `app/`: `npm run snapshot:update` (section 4). The log says
    `icons from oh-icons-<svn>.tar: N of M wanted icons`, then the wanted icons that the pack lacks
-   (the game lacks 8 of them: a report, no error), and the size row `icons`.
+   (the game lacks 8 of them: a report, no error), and the size row `icons`. An older pack (without
+   the buff, keyword and element icons) still works: the generator lists the 219 icons it lacks, and
+   the app shows its glyphs for them.
+
+**After a change of the wanted icons** (new names or folders in `icons.ts`, e.g. the buff, keyword
+and element icons): the snapshot's icons come only from a new export.
+
+1. The person starts the dev server of the new app, opens the data page, reads the game folder with
+   its resource archives and clicks "Read everything again" (a full reading).
+2. "Export icon pack" (Advanced): `oh-icons-<svn>.tar`.
+3. The file goes to `gamefiles/` (it replaces the older pack of the same version), then
+   `sudo chcon --reference=script.npk gamefiles/oh-icons-<svn>.tar`.
+4. The agent runs `npm run snapshot:update` in `app/`: the log line `icons from …: N of M wanted
+   icons` must show the new icons (1,184 of 1,192 for game version 2464723).
+
+The buff icons needed no `SNAPSHOT_SCHEMA` and no `EXTRACT_SCHEMA` change: the pack layout and the
+blobs are the same, and every new icon is optional (a missing one shows the glyph or placeholder).
+The replay also reads the client table `client/effect_keyword_tab_config_data` (the keyword icons);
+the key selection keeps it from then on (a literal key in `replay-calc.ts`), a snapshot of an older
+app lacks it, and the keyword tiles then have only the icons of the buff column.
 
 The pack (`icon-pack.ts`): an uncompressed tar (PNG is compressed already; `tar.ts`, no library)
 with `manifest.json` first: `format` `once-human-tools/icon-pack`, `version`, `createdAt`, `app`

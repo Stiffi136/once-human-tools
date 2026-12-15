@@ -1933,8 +1933,25 @@ the input of the run) and logs one run. "One random fight" logs a run in the ran
   the target; Fast Gunner and Fortress Warfare on the player), the other statuses of the target kind
   "status" (Power Surge, a status of the target section), the buffs of the deviation skills "skill".
 - Names: `buff_level_data` `buff_name` of the buff, and the name of the root whose tree casts it
-  (`analyzeBuff(...).buffs`). `icon_path` of the buff is in the data of the replay, but the icon pack
-  of the app has no buff icons yet: the tiles show a glyph per kind.
+  (`analyzeBuff(...).buffs`).
+- Icons of the tiles (`replay-tiles.ts`; `replay-view.tsx` renders the tiles once with `GameIcon`,
+  the glyph of the kind is its fallback): a buff its `buff_level_data` `icon_path`; a keyword or a
+  status the icon of the game's buff column, then the keyword icon of the mod screen
+  (`client_data/effect_keyword_tab_config_data` `icon_path` per `buff_tag_id`). The buff column icon
+  (`columnIcon` in `replay-calc.ts`): the icon of the keyword buff, else the first buff of its
+  family (1102xxxxx …) with an icon that the column of the unit shows: Burn `debuff_fire.png`
+  (110200000), Power Surge `debuff_lightning.png` (110305000), Frost Vortex `debuff_ice.png`
+  (110401000), The Bull's Eye `debuff_weakness_down.png` (110500000), Fortress Warfare
+  `skill_buff_bcdy_m.png` (110600100), Fast Gunner `skill_buff_dyxhddx_d.png` (110900100); Unstable
+  Bomber has none (only the keyword icon). Statuses without a keyword: frozen `debuff_ice.png`
+  (110403100, the frozen state of Frost Vortex), Tearer `buff_boss_affix_23.png` (111000000 = the
+  `buff` of tag 308 bleeding). The skill buffs of the deviations keep the glyph.
+- Counts (game version 2464723): 1,185 buffs have an `icon_path` (206 different files); the knowledge
+  base lists 1,666 buffs, 1,156 of them with an icon (194 files). The closure of the snapshot reaches
+  688 buffs with an icon (140 files): the upper bound of what a replay can show. All of them are
+  in the icon pack (`collectIconNames`: every level of `buff_level_data`).
+- Without an icon (an older snapshot or icon pack, a buff without `icon_path`) a tile shows the glyph
+  of its kind; GameIcon loads an icon only when the tile becomes visible.
 
 Tests: a run with the log has the numbers of the run without it; the sum of the hits is the total
 damage (also by source and by weapon); the stacks and spans of the log agree with the samples of the
@@ -1960,7 +1977,10 @@ Scripts: `ui/PanelFlapNumber` (the numbers, "flap numbers" or "jump words" in th
   these font styles are in the UI resources, not in the script data** (the scripts only name the
   keys). The replay uses the colours as players describe them: white normal, orange crit, red
   weakspot, a light blue with the icon of the element for status damage (`DAMAGE_COLOURS` in
-  `replay-numbers.ts`; sky blue, because turquoise means "value of the game data" in the app).
+  `replay-numbers.ts`; sky blue, because turquoise means "value of the game data" in the app). The
+  element icon is the game's (`ELEMENT_ICONS` in `icons.ts`: `common_v4_icon_fire_1.png`, `…_ice_1`,
+  `…_radiation_1` for electric, `…_explosion_1`; the player loads the ones of the fight and the scene
+  draws them with `drawImage`), else a glyph of the scene in the colour of the element.
 - **Movement** (`flap_number_data`, key (jump_word_sub_no, is_crit); `shoot_const.
   WEAPON_TYPE_JUMP_WORD_MAP`: damage over time 97, a status burst 98, melee 99, the guns 100 to 105):
   a pop from `S1` to `S2` in `T_SCALE` s (crit: larger), `T1` ≈ 0.7 s until the fade, `T5` = 0.2 s of
@@ -2005,8 +2025,9 @@ Scripts: `ui/PanelFlapNumber` (the numbers, "flap numbers" or "jump words" in th
   the weakspot share of the weapon (as the simulation).
 - The pellets of a shot are equal parts of the shot's damage in the log (in the random mode a shot's
   pellets can have different outcomes; the log has their sum and "crit" if one of them crits).
-- The colours of the numbers are not the game's font styles (see above); the buff tiles have no game
-  icons (the icon pack has none).
+- The colours of the numbers are not the game's font styles (see above). The buff, keyword and
+  element icons were checked only by name in the index collection (`oh-npk-indexes.tar.gz`) and with
+  synthetic archives: the real pictures come with the next icon pack.
 - The replay of a result of the build optimizer: take the result as build B ("Compare as B"), then
   the replay button of B. The optimizer's burst rating (first magazine) has no replay of its own.
 
