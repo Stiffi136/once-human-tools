@@ -32,13 +32,19 @@ const STANDALONE =
  * Magic numbers and internal identifiers in the text that a reader sees:
  *  - a number with 4 digits or more, or with a thousands separator ("1183", "1,183", "1.183")
  *  - a snake_case identifier ("buff_599002500", "final_dam_add_rate", "formula_data/damage_formula")
+ * ISO dates of community sources ("2025-06-19") are allowed.
  */
 const MAGIC_NUMBER =
   /(?<![\w.,])(?:\d{4,}|[1-9]\d{0,2}(?:[,.]\d{3})+)(?![\w]|[,.]\d)/;
 const IDENTIFIER = /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/;
+/** An ISO date (year-month or year-month-day) of a community source: allowed. */
+const ISO_DATE =
+  /(?<![\w.,-])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?(?![\w-])/g;
 
 /** The first magic number or identifier in a text, with the rule it breaks. */
 export function magicIn(text: string): string | null {
+  // a date of an external source ("2025-06", "2024-09-27") is no game value
+  text = text.replace(ISO_DATE, " ");
   const id = IDENTIFIER.exec(text);
   if (id)
     return `"${id[0]}" is an internal identifier. Use an <EntityLink> with a name, or a placeholder; name sources only in <Sources>`;

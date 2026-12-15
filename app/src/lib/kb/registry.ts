@@ -78,6 +78,78 @@ export interface KbWeapon {
   /** Name of the trait: the name of its buff ("Wilderness Hunter"), else of the trait record. */
   traitName: GameText;
   traitText: KbTextValue | null;
+  /** The fire cycle of a gun (gun_base_params_data), null for melee weapons. */
+  cycle: FireCycle | null;
+  /** Changes of the Rapid Shot Style of the weapon type by buff level (1 rare, 2 epic, 3 legendary). */
+  rapid: Record<number, CycleChange>;
+}
+
+/**
+ * The time between two shots (dcs_extend shoot scripts): the fire step lasts the interval of the fire
+ * mode / (1 + Fire Rate); a gun with a bolt (pump) pulls it after every n-th shot, unless the magazine is
+ * empty, for plug_time × (1 − Bolt-pulling Speed); while a pull is due, the fire step is × (1 − Post-Fire
+ * Delay reduction). No shot during the pull or before the interval has passed.
+ */
+export interface FireCycle {
+  /** Interval of the default fire mode (s): single, burst (bullets × burst interval + single) or auto. */
+  interval: number;
+  /** Seconds of a bolt pull; 0 = no bolt. */
+  bolt: number;
+  /** A bolt pull after every n-th shot; 0 = no bolt. */
+  shotsPerBolt: number;
+}
+
+/** Changes of the cycle (fractions): Fire Rate, Bolt-pulling Speed, Post-Fire Delay reduction. */
+export interface CycleChange {
+  fireRate: number;
+  boltSpeed: number;
+  postFire: number;
+}
+
+/**
+ * Seconds of a shot that pulls the bolt and the mean seconds per shot (over n shots).
+ * `cancel`: the rest of the fire step is skipped (the pull starts right after the shot; the
+ * interval still holds): the lower limit of an animation cancel.
+ */
+export function fireCycleTime(c: FireCycle, ch: Partial<CycleChange> = {}, cancel = false): { boltShot: number; mean: number } {
+  const i = c.interval / (1 + Math.min(5, Math.max(-0.9, ch.fireRate ?? 0)));
+  if (!c.bolt || !c.shotsPerBolt) return { boltShot: i, mean: i };
+  const p = c.bolt * (1 - Math.min(0.999, Math.max(-10, ch.boltSpeed ?? 0)));
+  const pf = Math.min(0.8, Math.max(0, ch.postFire ?? 0));
+  const boltShot = Math.max(i, (cancel ? 0 : i * (1 - pf)) + p);
+  return { boltShot, mean: (boltShot + (c.shotsPerBolt - 1) * i) / c.shotsPerBolt };
+}
+
+function cycleOf(g: Row | undefined): FireCycle | null {
+  if (!g) return null;
+  const mode = num(g.default_shoot_mode);
+  const single = num(g.single_time_interval);
+  const interval =
+    mode === 3 ? num(g.auto_time_interval) : mode === 2 ? num(g.burst_bullet_interval) * num(g.burst_bullet_num) + single : single;
+  if (!(interval > 0)) return null;
+  const n = num(g.shoot_time_to_trigger_plug);
+  const bolt = n > 0 ? num(g.plug_time) : 0;
+  return { interval, bolt, shotsPerBolt: bolt > 0 ? n : 0 };
+}
+
+/** The style changes of the Rapid Shot blueprints (style 2) per weapon type and buff level. */
+function rapidByType(prints: CalibPrint[]): Map<number, Record<number, CycleChange>> {
+  const out = new Map<number, Record<number, CycleChange>>();
+  for (const p of prints) {
+    if (p.styleId !== 2 || p.seasonal) continue;
+    const sum = (attr: string) => p.effect.effects.filter((e) => e.attr === attr).reduce((s, e) => s + e.value, 0);
+    const ch: CycleChange = {
+      fireRate: sum("weapon_rpm_add_rate"),
+      boltSpeed: sum("weapon_plug_speed_add_rate"),
+      postFire: sum("weapon_shootbackswing_plug_time_reduce"),
+    };
+    for (const t of p.weaponTypes) {
+      const m = out.get(t) ?? {};
+      m[p.level] = ch;
+      out.set(t, m);
+    }
+  }
+  return out;
 }
 
 const starOf = (w: KbWeapon, star: number): WeaponStar | undefined =>
@@ -85,13 +157,16 @@ const starOf = (w: KbWeapon, star: number): WeaponStar | undefined =>
 const tiersOf = (w: KbWeapon) => (w.gun ?? w.melee)!.tiers;
 
 const loadKbWeapons = shared(async (ctx): Promise<KbWeapon[]> => {
-  const [guns, melee, blueprints, items, levels] = await Promise.all([
+  const [guns, melee, blueprints, items, levels, gunBase, calibs] = await Promise.all([
     loadWeapons(ctx.getTable),
     loadMeleeWeapons(ctx.getTable).catch(() => [] as MeleeWeapon[]),
     tableOf(ctx, "data/gun_blueprint_data"),
     tableOf(ctx, "data/item_data"),
     tableOf(ctx, "data/buff_level_data"),
+    tableOf(ctx, "data/gun_base_params_data"),
+    loadCalibrations(ctx.getTable, ctx.ev).catch(() => null),
   ]);
+  const rapid = rapidByType(calibs?.prints ?? []);
   const out: KbWeapon[] = [];
   const add = (gun: Weapon | null, m: MeleeWeapon | null) => {
     const w = (gun ?? m)!;
@@ -111,6 +186,8 @@ const loadKbWeapons = shared(async (ctx): Promise<KbWeapon[]> => {
       flavor: item.short_desc ?? "",
       traitName: buff?.buff_name ?? w.trait?.name ?? "",
       traitText: buff ? { text: buff.buff_desc ?? "", values: strings(buff.desc_value) } : null,
+      cycle: gun ? cycleOf(gunBase[gun.gunNo]) : null,
+      rapid: gun ? (rapid.get(gun.weaponType) ?? {}) : {},
     });
   };
   for (const g of guns) add(g, null);
@@ -126,6 +203,28 @@ const gunField = (
   format,
   get: (w) => (w.gun ? get(w.gun) : null),
   source: (w) => ({ table: "gun_base_params_data", row: w.gun?.gunNo, column }),
+});
+
+const cycleSource = (column: string) => (w: KbWeapon) => ({ table: "gun_base_params_data", row: w.gun?.gunNo, column });
+
+/** Seconds or shots per minute of the cycle, with the Rapid Shot Style of the level (0: without). */
+const cycleField = (
+  what: "time" | "rpm",
+  rapid: boolean,
+  cancel: boolean,
+): KbFieldDef<KbWeapon> => ({
+  format: what === "time" ? "s" : "number",
+  variants: rapid ? ["level"] : undefined,
+  get: (w, v) => {
+    if (!w.cycle) return null;
+    if (cancel && !w.cycle.bolt) return null;
+    const ch = rapid ? w.rapid[v.level] : undefined;
+    if (rapid && !ch) return null;
+    const t = fireCycleTime(w.cycle, ch, cancel);
+    const s = cancel ? t.boltShot : t.mean;
+    return what === "time" ? Math.round(s * 1000) / 1000 : Math.round((600 / s)) / 10;
+  },
+  source: cycleSource("plug_time"),
 });
 
 const weaponKind: KbKindDef<KbWeapon> = {
@@ -178,6 +277,27 @@ const weaponKind: KbKindDef<KbWeapon> = {
     falloffFull: gunField((g) => g.falloff?.fullRange ?? null, "m", "dis_damage_value1"),
     falloffMin: gunField((g) => g.falloff?.minRange ?? null, "m", "dis_damage_value2"),
     falloffFactor: gunField((g) => g.falloff?.minFactor ?? null, "pct", "dis_damage_value2"),
+    shotInterval: {
+      format: "s",
+      get: (w) => w.cycle?.interval ?? null,
+      source: cycleSource("single_time_interval"),
+    },
+    boltTime: {
+      format: "s",
+      get: (w) => (w.cycle?.bolt ? w.cycle.bolt : null),
+      source: cycleSource("plug_time"),
+    },
+    shotsPerBolt: {
+      format: "number",
+      get: (w) => (w.cycle?.shotsPerBolt ? w.cycle.shotsPerBolt : null),
+      source: cycleSource("shoot_time_to_trigger_plug"),
+    },
+    shotCycle: cycleField("time", false, false),
+    cycleRpm: cycleField("rpm", false, false),
+    rapidCycle: cycleField("time", true, false),
+    rapidRpm: cycleField("rpm", true, false),
+    cancelRpm: cycleField("rpm", false, true),
+    rapidCancelRpm: cycleField("rpm", true, true),
     heavyRate: { format: "x", get: (w) => w.melee?.heavyRate ?? null },
     comboRates: {
       format: "text",
@@ -221,6 +341,9 @@ const weaponKind: KbKindDef<KbWeapon> = {
     "falloffFull",
     "falloffMin",
     "falloffFactor",
+    "shotInterval",
+    "boltTime",
+    "shotsPerBolt",
     "heavyRate",
     "comboRates",
     "speed",
@@ -607,6 +730,16 @@ const foodKind: KbKindDef<FoodItem> = {
   ],
 };
 
+/** A change of the style buff (its own logic tree): the sum of the changes of one attribute, null if none. */
+const styleField = (attr: string): KbFieldDef<CalibPrint> => ({
+  format: "pct",
+  get: (c) => {
+    const xs = c.effect.effects.filter((e) => e.attr === attr);
+    return xs.length ? Math.round(xs.reduce((s, e) => s + e.value, 0) * 10000) / 10000 : null;
+  },
+  source: (c) => ({ table: "buff_level_data", row: `(${c.buffId}, ${c.level})`, column: "params" }),
+});
+
 const calibrationKind: KbKindDef<CalibPrint> = {
   kind: "calibration",
   load: async (ctx) => (await loadCalibrations(ctx.getTable, ctx.ev)).prints,
@@ -623,6 +756,11 @@ const calibrationKind: KbKindDef<CalibPrint> = {
     attackMax: { format: "pct", get: (c) => c.attack?.max ?? null },
     subs: { format: "number", get: (c) => c.subs.length },
     seasonal: { format: "text", get: (c) => (c.seasonal ? "enum:yes" : "enum:no") },
+    fireRate: styleField("weapon_rpm_add_rate"),
+    boltSpeed: styleField("weapon_plug_speed_add_rate"),
+    postFireDelay: styleField("weapon_shootbackswing_plug_time_reduce"),
+    reloadEff: styleField("weapon_reload_time_reduce"),
+    styleAttack: styleField("attack"),
   },
   texts: {
     style: {

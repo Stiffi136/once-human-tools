@@ -1,0 +1,139 @@
+---
+title: Fire cycle, Rapid Shot Style and animation canceling
+summary: How the game times the shots of a gun (fire interval, Post-Fire Delay, bolt pull), what the Rapid Shot Style changes, and what an animation cancel can and cannot skip.
+tags: [mechanics, fire rate, calibration, sniper]
+related:
+  [
+    calibration:30399160,
+    calibration:30399125,
+    weapon:13512301,
+    weapon:13521401,
+    weapon:13241201,
+    attr:weapon_plug_speed_add_rate,
+    attr:weapon_shootbackswing_plug_time_reduce,
+    attr:weapon_rpm_add_rate,
+  ]
+---
+
+The fire rate on a weapon card is not one timer. The shoot scripts of the game split the time between two shots into a fire step and, for bolt-action rifles and pump shotguns, a bolt pull. Fire Rate, Bolt-pulling Speed and the Post-Fire Delay change different parts. This explains why the Rapid Shot Style doubles the shots of a bolt-action sniper, but adds only a little to a pump shotgun.
+
+## The fire cycle
+
+Each gun has a fire interval and, if it has a bolt or a pump, a bolt pull after every n-th shot:
+
+```
+I = fire interval / (1 + Fire Rate)
+P = bolt pull × (1 − Bolt-pulling Speed)
+
+shot that pulls the bolt:   time = max( I,  I × (1 − Post-Fire Delay reduction) + P )
+other shot:                 time = I
+fire rate on the card     = 60 / (fire interval + bolt pull / shots per bolt pull)
+```
+
+The rules of the scripts:
+
+- No shot while the bolt pull runs, and no shot before the interval has passed since the last shot.
+- The Post-Fire Delay reduction shortens the fire step only when a bolt pull follows it.
+- Fire Rate shortens only the fire step. It does not shorten the bolt pull. The weapon card applies Fire Rate to the whole cycle, so it shows more than a bolt-action rifle really fires.
+- The last round of a magazine pulls no bolt: the reload follows, and after the reload the count starts again.
+- A shot that you press shortly before the end of the bolt pull is kept and fires right after it.
+
+| Gun                                                          | Fire interval                                   | Bolt pull                                   | Shots per bolt pull                             | Seconds per shot                             | Fire rate                              |
+| ------------------------------------------------------------ | ----------------------------------------------- | ------------------------------------------- | ----------------------------------------------- | -------------------------------------------- | -------------------------------------- |
+| <EntityLink of="weapon:13512301">SN700 - Finale</EntityLink> | <V of="weapon:13512301" field="shotInterval" /> | <V of="weapon:13512301" field="boltTime" /> | <V of="weapon:13512301" field="shotsPerBolt" /> | <V of="weapon:13512301" field="shotCycle" /> | <V of="weapon:13512301" field="rpm" /> |
+| <EntityLink of="weapon:13521401">AWS.338</EntityLink>        | <V of="weapon:13521401" field="shotInterval" /> | <V of="weapon:13521401" field="boltTime" /> | <V of="weapon:13521401" field="shotsPerBolt" /> | <V of="weapon:13521401" field="shotCycle" /> | <V of="weapon:13521401" field="rpm" /> |
+| <EntityLink of="weapon:13241201">S870</EntityLink>           | <V of="weapon:13241201" field="shotInterval" /> | <V of="weapon:13241201" field="boltTime" /> | <V of="weapon:13241201" field="shotsPerBolt" /> | <V of="weapon:13241201" field="shotCycle" /> | <V of="weapon:13241201" field="rpm" /> |
+| <EntityLink of="weapon:13221101">DP12</EntityLink>           | <V of="weapon:13221101" field="shotInterval" /> | <V of="weapon:13221101" field="boltTime" /> | <V of="weapon:13221101" field="shotsPerBolt" /> | <V of="weapon:13221101" field="shotCycle" /> | <V of="weapon:13221101" field="rpm" /> |
+
+Semi-automatic snipers, bows and crossbows have no bolt pull: their cycle is the fire interval (and the reload).
+
+The attributes have limits in the game data:
+
+| Attribute                                                                                                        | Maximum                                                            |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| <EntityLink of="attr:weapon_rpm_add_rate" icon={false}>Fire Rate</EntityLink>                                    | <V of="attr:weapon_rpm_add_rate" field="max" />                    |
+| <EntityLink of="attr:weapon_plug_speed_add_rate" icon={false}>Bolt-pulling Speed</EntityLink>                    | <V of="attr:weapon_plug_speed_add_rate" field="max" />             |
+| <EntityLink of="attr:weapon_shootbackswing_plug_time_reduce" icon={false}>Post-Fire Delay reduction</EntityLink> | <V of="attr:weapon_shootbackswing_plug_time_reduce" field="max" /> |
+
+## Rapid Shot Style
+
+The sniper blueprint describes its style like this:
+
+<Quote of="calibration:30399160" text="style" />
+
+| Blueprint                                                              | Fire Rate                                        | Bolt-pulling Speed                                | Post-Fire Delay reduction                             | Reload Efficiency                                 | Attack                                              |
+| ---------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------- |
+| <EntityLink of="calibration:30399154">Rapid Sniper</EntityLink>        | —                                                | <V of="calibration:30399154" field="boltSpeed" /> | <V of="calibration:30399154" field="postFireDelay" /> | <V of="calibration:30399154" field="reloadEff" /> | <V of="calibration:30399154" field="styleAttack" /> |
+| <EntityLink of="calibration:30399157">Rapid Sniper</EntityLink>        | —                                                | <V of="calibration:30399157" field="boltSpeed" /> | <V of="calibration:30399157" field="postFireDelay" /> | <V of="calibration:30399157" field="reloadEff" /> | <V of="calibration:30399157" field="styleAttack" /> |
+| <EntityLink of="calibration:30399160">Rapid Sniper</EntityLink>        | —                                                | <V of="calibration:30399160" field="boltSpeed" /> | <V of="calibration:30399160" field="postFireDelay" /> | <V of="calibration:30399160" field="reloadEff" /> | <V of="calibration:30399160" field="styleAttack" /> |
+| <EntityLink of="calibration:30399119">12-Gauge</EntityLink>            | <V of="calibration:30399119" field="fireRate" /> | —                                                 | —                                                     | —                                                 | <V of="calibration:30399119" field="styleAttack" /> |
+| <EntityLink of="calibration:30399122">12-Gauge</EntityLink>            | <V of="calibration:30399122" field="fireRate" /> | —                                                 | —                                                     | —                                                 | <V of="calibration:30399122" field="styleAttack" /> |
+| <EntityLink of="calibration:30399125">12-Gauge</EntityLink>            | <V of="calibration:30399125" field="fireRate" /> | —                                                 | —                                                     | —                                                 | <V of="calibration:30399125" field="styleAttack" /> |
+| <EntityLink of="calibration:30399141">Rapid Assault Rifle</EntityLink> | <V of="calibration:30399141" field="fireRate" /> | —                                                 | —                                                     | <V of="calibration:30399141" field="reloadEff" /> | <V of="calibration:30399141" field="styleAttack" /> |
+| <EntityLink of="calibration:30399144">Rapid Assault Rifle</EntityLink> | <V of="calibration:30399144" field="fireRate" /> | —                                                 | —                                                     | <V of="calibration:30399144" field="reloadEff" /> | <V of="calibration:30399144" field="styleAttack" /> |
+| <EntityLink of="calibration:30399147">Rapid Assault Rifle</EntityLink> | <V of="calibration:30399147" field="fireRate" /> | —                                                 | —                                                     | <V of="calibration:30399147" field="reloadEff" /> | <V of="calibration:30399147" field="styleAttack" /> |
+
+The rows go from rare to legendary. The shotgun style has a second value that speeds up raising the gun before a shot; it does not change the cycle:
+
+<Quote of="calibration:30399125" text="style" />
+
+Pistols and light machine guns have their own variants: <EntityLink of="calibration:30399109">P22</EntityLink> (<Quote of="calibration:30399109" text="style" inline />) and <EntityLink of="calibration:30399172">Rapid Machine Gun</EntityLink> (<Quote of="calibration:30399172" text="style" inline />).
+
+### What it does to the shots per minute
+
+With the formula above (rare, epic, legendary):
+
+| Gun                                                          | Without                                     | Rare                                                  | Epic                                                  | Legendary                                             |
+| ------------------------------------------------------------ | ------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------- |
+| <EntityLink of="weapon:13512301">SN700 - Finale</EntityLink> | <V of="weapon:13512301" field="cycleRpm" /> | <V of="weapon:13512301" field="rapidRpm" level={1} /> | <V of="weapon:13512301" field="rapidRpm" level={2} /> | <V of="weapon:13512301" field="rapidRpm" level={3} /> |
+| <EntityLink of="weapon:13521401">AWS.338</EntityLink>        | <V of="weapon:13521401" field="cycleRpm" /> | <V of="weapon:13521401" field="rapidRpm" level={1} /> | <V of="weapon:13521401" field="rapidRpm" level={2} /> | <V of="weapon:13521401" field="rapidRpm" level={3} /> |
+| <EntityLink of="weapon:13241201">S870</EntityLink>           | <V of="weapon:13241201" field="cycleRpm" /> | <V of="weapon:13241201" field="rapidRpm" level={1} /> | <V of="weapon:13241201" field="rapidRpm" level={2} /> | <V of="weapon:13241201" field="rapidRpm" level={3} /> |
+| <EntityLink of="weapon:13221101">DP12</EntityLink>           | <V of="weapon:13221101" field="cycleRpm" /> | <V of="weapon:13221101" field="rapidRpm" level={1} /> | <V of="weapon:13221101" field="rapidRpm" level={2} /> | <V of="weapon:13221101" field="rapidRpm" level={3} /> |
+| <EntityLink of="weapon:13531101">M82A1</EntityLink>          | <V of="weapon:13531101" field="cycleRpm" /> | <V of="weapon:13531101" field="rapidRpm" level={1} /> | <V of="weapon:13531101" field="rapidRpm" level={2} /> | <V of="weapon:13531101" field="rapidRpm" level={3} /> |
+
+Example: the legendary sniper style takes the SN700 - Finale from <V of="weapon:13512301" field="shotCycle" /> to <V of="weapon:13512301" field="rapidCycle" level={3} /> per shot. On a pump shotgun the Fire Rate shortens only the fire step, so the gain is much smaller than the percentage. On a semi-automatic sniper like the M82A1 the sniper style changes nothing in the cycle: it has no bolt pull, so only the Reload Efficiency and the Attack malus remain.
+
+The Attack malus of the style is a change of the Attack by a share of its base value, like the Attack roll of the blueprint and the Attack bonuses of mods. These changes add up to one sum, so the malus weighs less when a build has a lot of Attack bonus.
+
+## Animation canceling
+
+Players fire faster with bolt-action rifles when they cancel the animation right after a shot (see the community observations below). The shoot scripts explain what this skips:
+
+- When you leave the aim, the over-the-shoulder view, the shooting state or a sprint while a bolt pull is due, the game starts the bolt pull at once. The rest of the fire step (the Post-Fire Delay) is skipped.
+- The bolt pull itself cannot be skipped. If something interrupts it, a switch of weapons or a sprint, the game starts it again from the beginning when you come back. A weapon switch therefore saves nothing.
+- The interval since the last shot still applies.
+
+So the limit is: time per shot = max(I, P). It does not depend on the Post-Fire Delay reduction.
+
+| Gun                                                          | Fire rate, limit of a cancel                 | With the legendary Rapid Shot Style                         |
+| ------------------------------------------------------------ | -------------------------------------------- | ----------------------------------------------------------- |
+| <EntityLink of="weapon:13512301">SN700 - Finale</EntityLink> | <V of="weapon:13512301" field="cancelRpm" /> | <V of="weapon:13512301" field="rapidCancelRpm" level={3} /> |
+| <EntityLink of="weapon:13521401">AWS.338</EntityLink>        | <V of="weapon:13521401" field="cancelRpm" /> | <V of="weapon:13521401" field="rapidCancelRpm" level={3} /> |
+| <EntityLink of="weapon:13241201">S870</EntityLink>           | <V of="weapon:13241201" field="cancelRpm" /> | <V of="weapon:13241201" field="rapidCancelRpm" level={3} /> |
+
+<Callout kind="assumption">
+  The limit needs a cancel at the very moment of the shot. A real player needs
+  some time to react, so the real fire rate lies between the normal value and
+  the limit. Which state a short tap of a movement key ends, and how the game
+  reacts to a high latency, is not clear from the scripts.
+</Callout>
+
+## Community observations
+
+These are reports of players and of the developers, not values of the game data.
+
+- Technique: tap a movement key right after the shot, or leave the aim and aim again, or switch crouch off and on. It works with the bolt-action snipers and with double-barrel pump shotguns. Players say it is "easily 2x the fire speed" ([Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fdixwn/reload_speed_testing_heavy_vs_lightweight), [Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fjfo4l/any_way_to_animation_cancel_while_sniping), [Reddit, 2024-10](https://reddit.com/r/OnceHumanOfficial/comments/1gem5tz/hard_treant_bingo_build_new_player_so_i_have_no)). At that time the sniper style had no Post-Fire Delay reduction yet. That fits the limit above: the cancel skipped the whole fire step.
+- The setting that lets a sprint interrupt the bolt pull changes which cancel works ([Reddit, 2024-09](https://reddit.com/r/OnceHumanOfficial/comments/1fr2rc2/small_issue_with_sprint_to_interrupt_gun_cocking), [video, 2024-09-27](https://www.youtube.com/watch?v=dhCoTc41bt0)).
+- The developers added the Post-Fire Delay to the sniper style in the update of 2025-06-19: "Post-Fire Delay refers to the length of the animation between firing and cocking a bolt-action sniper rifle" ([Devs Talk, 2025-06](https://reddit.com/r/OnceHumanOfficial/comments/1le6yia/devs_talk_balance_adjustments_and_starfall)).
+- Guides of 2026-09 still show the cancel with movement and zoom, so it is not patched ([video, 2026-09-25](https://youtube.com/watch?v=zsfu8RxnlcQ), [video](https://youtube.com/watch?v=zJzOWld3hQI)). The developers have not called it an exploit; players disagree whether it is one.
+
+<Sources of="weapon:13512301 weapon:13521401 weapon:13241201 weapon:13221101 weapon:13531101 calibration:30399154 calibration:30399157 calibration:30399160 calibration:30399125 attr:weapon_rpm_add_rate attr:weapon_plug_speed_add_rate attr:weapon_shootbackswing_plug_time_reduce">
+  Game scripts: dcs_extend/component/shoot/SubCompGunParamsServer
+  (update_shoot_interval, _update_shoot_plug_time),
+  dcs_extend/component/shoot_new/pawn/CompShootBase (on_fire_imp, on_plug_imp),
+  CompShootPlayerClient (_check_base_condition_valid, exit_relate_state,
+  _recover_broken_plug_when_relate_state_exit),
+  shoot_new/gun/SubCompGunRuntimeParamsBase (_update_shoot_num_to_trigger_plug),
+  common/shoot_utility (get_gun_shoot_interval). Logic trees of the style buffs
+  303500100, 303200300, 303400100.
+</Sources>

@@ -35,6 +35,13 @@ This guide is for AI agents that write or change KB texts or the KB code. Follow
   field="hpPsiFactor" />`). The only place for tables, rows and ids as text is `<Sources>` (and the
   attributes of the components). `kb:check` fails on 4-digit numbers and snake_case names in the text.
 - MUST NOT: speculate without marking it. MUST NOT invent mechanics, ids, keys or translations.
+- Community sources (guides, Reddit, Steam, videos, developer posts outside the game data) MAY be named,
+  but only in their own section ("Community observations" / "Community-Beobachtungen") at the end of the
+  text, as plain Markdown links (`[Reddit, 2024-09](https://…)`) with the date as `YYYY-MM` or `YYYY-MM-DD`.
+  They are not game data: never in `<V>` or turquoise, never the source of a value, and a statement that
+  rests only on them is an observation or `<Callout kind="assumption">`. Keep a short quote of such a source
+  in quotation marks, unchanged (no `<Quote>`). ISO dates are the only 4-digit numbers that `kb:check` allows
+  in the text.
 - MUST NOT: copy game data (tables, JSON, translated texts, icons) into the repository or the build.
   `gamefiles/` stays local. The only game data of the site is the snapshot of the branch
   `data-snapshot`, made by its generator ([data snapshot](data-snapshot.md)); never by hand, never on
@@ -136,6 +143,15 @@ Source: `app/src/lib/kb/registry.ts`. `kb:find` prints the values of one entity.
 | `falloffFull` | m | — | full damage up to (guns) |
 | `falloffMin` | m | — | minimum damage from (guns) |
 | `falloffFactor` | pct | — | damage factor at the minimum (guns) |
+| `shotInterval` | s | — | fire interval of the default fire mode (guns; burst: bullets × burst interval + single interval) |
+| `boltTime` | s | — | time of a bolt pull or pump (guns with a bolt) |
+| `shotsPerBolt` | number | — | a bolt pull after every n-th shot (guns with a bolt) |
+| `shotCycle` | s | — | mean seconds per shot: fire interval + bolt pull / shots per bolt pull (60 / fire rate) |
+| `cycleRpm` | number | — | shots per minute of the cycle (60 / seconds per shot, not rounded like the card) |
+| `rapidCycle` | s | level | mean seconds per shot with the Rapid Shot Style of the weapon type (level 1 rare, 2 epic, 3 legendary; see the fire cycle article) |
+| `rapidRpm` | number | level | shots per minute with the Rapid Shot Style of the level |
+| `cancelRpm` | number | — | shots per minute if the fire step before each bolt pull is skipped: 60 / max(interval, bolt pull) (guns with a bolt) |
+| `rapidCancelRpm` | number | level | the same with the Rapid Shot Style of the level |
 | `heavyRate` | x | — | heavy attack factor (melee) |
 | `comboRates` | text | — | light combo factors (melee) |
 | `speed` | text | — | attack speed text (melee) |
@@ -190,6 +206,11 @@ Texts: `bonus1`, `bonus2`, `bonus3`, `bonus4`.
 | `attackMax` | pct | — | Attack roll up to |
 | `subs` | number | — | sub-attributes in the pool |
 | `seasonal` | text | — | seasonal (UI label) |
+| `fireRate` | pct | — | Fire Rate of the style (its logic tree; `—` if none) |
+| `boltSpeed` | pct | — | Bolt-pulling Speed of the style |
+| `postFireDelay` | pct | — | Post-Fire Delay reduction of the style |
+| `reloadEff` | pct | — | Reload Efficiency of the style |
+| `styleAttack` | pct | — | Attack change of the style (share of the base value) |
 
 Texts: `style`.
 
@@ -419,7 +440,8 @@ related: [formula:damage, attr:crit_rate]
 <Sources of="formula:damage attr:crit_rate" />
 ```
 
-Examples in the repository: `weapon/kukri`, `mod/ferocious-charge`, `articles/damage-formula`.
+Examples in the repository: `weapon/kukri`, `mod/ferocious-charge`, `articles/damage-formula`,
+`articles/fire-cycle` (a formula from the game scripts, values of several kinds, community observations).
 
 ## 6. Finding ids, fields and quote keys
 

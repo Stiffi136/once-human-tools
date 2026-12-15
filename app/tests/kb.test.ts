@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { formatNumber, parseRef } from "../src/lib/kb/format";
 import { KbResolver } from "../src/lib/kb/resolve";
-import { KB_REGISTRY } from "../src/lib/kb/registry";
+import { KB_REGISTRY, fireCycleTime } from "../src/lib/kb/registry";
 import { KB_KINDS } from "../src/lib/kb/types";
 import { checkData, checkStructure, formatProblems } from "../scripts/kb/check";
 import { nodeSource } from "../scripts/kb/node-source";
@@ -143,6 +143,8 @@ It deals 1,183 or 1.183 damage.
 <EntityLink of="attr:crit_rate">crit_rate</EntityLink>
 
 <Callout kind="note">A 12345 and a [link](/kb/articles/a_b-c/).</Callout>
+
+Patch of 2025, not a date: 2024-13.
 `,
     );
     const hits = checkStructure([bad])
@@ -157,6 +159,7 @@ It deals 1,183 or 1.183 damage.
       [15, '"1,183"'],
       [17, '"crit_rate"'],
       [19, '"12345"'],
+      [21, '"2025"'],
     ]);
   });
 
@@ -166,6 +169,8 @@ It deals 1,183 or 1.183 damage.
       "en",
       `${head}
 At tier 5 and star 6 the value is <V of="weapon:13910401" field="attack" tier={5} />. It is 1 to 5 times, 2.5 ×, ×1.25, 99 % or 1,5 s.
+
+A community video of 2024-09-27, a patch of 2025-06.
 
 [damage formula](/kb/articles/damage-formula/) and <EntityLink of="buff:599002500" icon={false}>Increase Attack</EntityLink>.
 
@@ -230,6 +235,38 @@ At tier 5 and star 6 the value is <V of="weapon:13910401" field="attack" tier={5
         for (const c of t.columns)
           expect(d.fields[c], `${k}.${c}`).toBeDefined();
     }
+  });
+});
+
+describe("fire cycle", () => {
+  const sn700 = { interval: 0.5, bolt: 1, shotsPerBolt: 1 };
+  it("adds the bolt pull to the fire step; Fire Rate shortens only the fire step", () => {
+    expect(fireCycleTime(sn700).mean).toBeCloseTo(1.5);
+    expect(fireCycleTime(sn700, { fireRate: 0.2 }).mean).toBeCloseTo(
+      0.5 / 1.2 + 1,
+    );
+  });
+  it("Bolt-pulling Speed and Post-Fire Delay shorten the shot that pulls the bolt", () => {
+    expect(
+      fireCycleTime(sn700, { boltSpeed: 0.5, postFire: 0.5 }).mean,
+    ).toBeCloseTo(0.75);
+  });
+  it("a cancel skips the fire step, the interval stays", () => {
+    expect(fireCycleTime(sn700, {}, true).boltShot).toBeCloseTo(1);
+    expect(fireCycleTime(sn700, { boltSpeed: 0.9 }, true).boltShot).toBeCloseTo(
+      0.5,
+    );
+  });
+  it("a pump that pulls every second shot, and a gun without a bolt", () => {
+    expect(
+      fireCycleTime({ interval: 0.355, bolt: 0.4333, shotsPerBolt: 2 }).mean,
+    ).toBeCloseTo(0.355 + 0.4333 / 2);
+    expect(
+      fireCycleTime(
+        { interval: 0.71, bolt: 0, shotsPerBolt: 0 },
+        { boltSpeed: 0.5 },
+      ).mean,
+    ).toBeCloseTo(0.71);
   });
 });
 
