@@ -892,7 +892,13 @@ export async function simPlan(
     const ids = root ? closureOf.get(root) : undefined;
     const st = statusOfBucket(e.bucket);
     if (st) statusGate[key] = st;
+    // a status on the player that no item of the build gives (Drifter Gauntlets without Dual Fury):
+    // off by the scenario, also where the root runs
+    const offSelf =
+      e.conditions.some((c) => c.id === "selfStatus") &&
+      scenarioRule(e, sc)?.share === 0;
     const simulated =
+      !offSelf &&
       !!ids &&
       sources.length > 0 &&
       // (stacks of the time in the air: the fight has no phases in the air, the scenario's share)

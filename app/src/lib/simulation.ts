@@ -51,6 +51,7 @@ import {
   TreeRuntime,
   type AttrLimit,
   type BuffInst,
+  KEYWORD_AREA_STATE,
   KEYWORD_HIT_EVENTS,
   RELOAD_STATE,
   SHOOT_STATE,
@@ -1198,13 +1199,17 @@ function runOnce(
       const a = held?.kwp?.id === kw ? held : arms.find((x) => x.kwp?.id === kw);
       if (a && a.trigger === "tree") proc(a, holder);
     },
-    trapKeyword: multi
-      ? (kw) => {
-          // only the melee weapon's trap (Fortress Warfare of the Long Axe); guns as before
-          const a = arms.find((x) => x.melee && x.kwp?.id === kw);
-          if (a) proc(a, "enemy");
-        }
-      : undefined,
+    // the area of a keyword (Fortress Warfare): a proc of the weapon in hand, else of the weapon with
+    // this keyword (the melee weapon's area before the fight: Long Axe); a gun's only when its trait's
+    // tree triggers the keyword. Assumption: the player stays in the area for the keyword's duration
+    trapKeyword: (kw) => {
+      const a = [handArm(), ...arms].find((x) => x.kwp?.id === kw && (x.melee || x.trigger === "tree"));
+      if (!a) return;
+      proc(a, "enemy");
+      // the state of the area on the player (KEYWORD_AREA_STATE) for as long as the keyword lasts
+      const state = KEYWORD_AREA_STATE[kw] ? rt.def(KEYWORD_AREA_STATE[kw]!) : null;
+      if (state && a.kwBuffUntil > now) rt.addBuff(state, "self", "self", 1, a.kwBuffUntil - now);
+    },
     schedule: (at, fn) => timers.add(at, fn),
     get holdsMelee() {
       return handArm().melee;

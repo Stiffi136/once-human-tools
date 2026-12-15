@@ -339,7 +339,8 @@ export type ScenarioAxis =
   | "status"
   | "keyword"
   | "combat"
-  | "hit";
+  | "hit"
+  | "selfStatus";
 
 export function scenarioAxis(c: Condition): ScenarioAxis | null {
   switch (c.id) {
@@ -376,6 +377,8 @@ export function scenarioAxis(c: Condition): ScenarioAxis | null {
       return c.classes?.length ? "target" : null;
     case "targetStatus":
       return c.status ? "status" : null;
+    case "selfStatus":
+      return c.traits ? "selfStatus" : null;
     case "buff":
       // a keyword's buff (the target's mark or Burn, the player's Fortress Warfare …)
       return c.buffs?.length && c.buffs.every((b) => keywordFamily(b) !== null) ? "keyword" : null;
@@ -533,6 +536,14 @@ export function conditionRule(
       const all = ENEMY_PROTOTYPES.every(ok);
       if (all || !ENEMY_PROTOTYPES.some(ok)) return { share: all ? 1 : 0, decided: true };
       return null;
+    }
+    case "selfStatus": {
+      // a status on the player (Burn: Drifter Gauntlets): only the weapon traits that put it on the
+      // player give it (Dual Fury). With such a weapon in hand the simulation runs it (the static
+      // values: an assumption); without one nothing in the build gives it: off. Unknown weapon: null
+      if (!sc.traits) return null;
+      if ((c.traits ?? []).some((b) => sc.traits!.includes(b))) return null;
+      return { share: 0, decided: true };
     }
     case "weapon": {
       // the buff of a weapon trait: only the weapon with that trait gives it (unknown weapon: null,

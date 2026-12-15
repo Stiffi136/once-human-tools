@@ -1486,14 +1486,13 @@ Result (game version svn 2464723, test "runs most weapon traits completely"):
 
 | | completely | partly | note |
 |---|---|---|---|
-| weapon traits with a tree | 27 of 58 | 31 | 48 of 56 keyword traits trigger their keyword in the tree (the rest: chance of the average model) |
+| weapon traits with a tree | 42 of 58 | 16 | 56 of 56 keyword traits trigger their keyword in the tree (before 27 / 31 / 48: see "Weapon traits that ran in part") |
 | mod core effects with a conditional effect, own tree | weapon 6 of 10, armor 23 of 30 | 4, 7 | weapon core effects in the keyword trees stay averages |
 | armor set bonuses with a buff and a conditional effect | 15 of 27 | 12 | temperature, shields, turrets, ... |
 
-Most traits that run only partly have own damage nodes (`NodeAttack`, `NodeAttackBox`:
-explosions, chain lightning) or areas and traps (`NodeBuffCreateTrap`: Fortress Warfare
-traits trigger their keyword there, so they use the chance of the average model), or orbs to
-pick up (`NodeCreateEngineBall`).
+Most traits that run only partly have own damage nodes (`NodeAttack`: explosions, chain
+lightning, projectiles), summons and zones, or orbs to pick up (`NodeCreateEngineBall`); see
+"Weapon traits that ran in part".
 
 Example SN700 - Finale (tier 5, star 1, magazine 5, 40 RPM, reload 3.6 s, no mods or armor,
 30 % weakspot hits, 60 s, expected values; numbers before the shot cycle and the reload of the
@@ -1858,6 +1857,78 @@ sets, hides and cradle 224 → 191 (armor mods 111 → 89: Turret Enhancement; a
 Mask; cradle 23 → 13: Deviation Master, the weapon-type overrides); all items 263 → 230. Weapon mods
 on a weapon of their own keyword: 36 → 20 of 56 (left: Shatter Them All, Shield Breaker,
 Multi-Bounce, Bounce Rampage). No gun without mods changes.
+
+### Weapon traits that ran in part (package A)
+
+Code: `app/src/lib/sim-tree.ts` (`HIT_TASKS`, `keywordCopyOf`, `KEYWORD_AREA_STATE`, `absentBuffs`,
+`deadPort`, `vecLenKnown`, `boxCamp`, `analyzeBuff`, `TreeRuntime`), `app/src/lib/simulation.ts`
+(`trapKeyword`), `app/src/lib/buff-effects.ts` (`selfStatusTraits`, condition `selfStatus`),
+`app/src/lib/scenario.ts` (axis `selfStatus`), `sim-calc.ts` (`classifyOne`), `cond-labels.ts`
+(`selfStatusOffNoter`), `armor-panel.tsx`; tests in `app/tests/partial-traits.test.ts`.
+
+A trait is "Partly simulated" (`sim-calc.ts` `statusOf`) when `analyzeBuff` finds a node the runtime
+does not know, an unknown checker or property (`blockedOf`). Before this package (main a501724) 34 of
+59 guns and 12 of 19 melee weapons were partial; now **18 guns** and 12 melee weapons (their own
+damage nodes: package B). The causes that are done:
+
+| Cause | Nodes | Guns | What the simulation does now |
+|---|---|---|---|
+| Enhanced hit event | `NodeAttackEventPro` (`merge_attack_checker`) | SOCR - The Last Valor | a hit event with the counts of the attack's hits (`damage_amount` 1, `crit_attack_cnt`, `weak_attack_cnt`, `nml_attack_cnt`; one attack per shot) |
+| Copy of a keyword buff | cast of 110130000 ("keyword effect") | MG4 - Conflicting Memories | a buff of the keyword's family with its tags and sub-tags and nearly the same tree (`COPY_SIMILARITY` 0.8 of the node types) is the keyword: its cast is a proc |
+| Fortress Warfare area | `NodeBuffCreateTrap` with 110600000 | DB12 - Raining Cash, S870 - Sandstorm, FP9 - Additional Rules, M416 - Autumn Equinox, AWS.338 - Black Panther, MGL | a proc of the weapon (as the Long Axe's area); the area's state 110600100 (tag 305) on the player for the keyword's duration |
+| Branches of other items | anything behind a check that a buff exists which no tree of the program has | R500 - Memento, MG4 - Wrath Of Hades (Fast Pursuit's branch in the Fast Gunner tree), ACS12 - Corrosion, SOCR - Outsider (Magnetic Moment Top's pull in the Power Surge buff 110305000), parts of others | not followed by the analysis; the runtime never ran them either (no DPS change) |
+| Value and cosmetic nodes | `NodeCalcVecLen`, `NodeRandomNumber`, `NodeBreakHitInfo`, `NodeGetTargetBBIdData`, `NodeHeatSourceActive`, `NodeSetupDisability`, `NodeAttack` on the player, `NodeAttackBox` | DBSG - Doombringer, DE.50 - Jaws, KV-SBR - Little Jaws, Flamethrower, Dual Fury, DE.50 - Wildfire | distance of a hit to the holder (the scenario's), the mean of a random position, the unit of a box's hit, the keyword's victim ("hit_id"); temperature and freezing skipped; HP loss of the player skipped (fixed HP) |
+
+**The box of one target** (`NodeAttackBox`, `label_camp_rule` 0: the attacker's enemies): the fight
+has one target, which is in every box on a hit position or on the target, and in a box on the player
+within its size at the scenario's distance; "process" runs once with its `hit_info`, "hit" once
+(`len_hit_list` 1), else "miss". An assumption: in the game the box may hit more units (Memory Storm,
+the spread of The Bull's Eye). Boxes of other camps stay unknown nodes.
+
+**Branches of other items** (`absentBuffs`): a buff that no tree of the program casts, that no unknown
+node gives (a particle, `buffIdsOf`), outside the keyword families and not of a deviation skill. With
+the item in the fight (its buff in the program) the branch counts again (Corrosion with Magnetic
+Moment Top's buff: `NodeAttackBox` of camp 4, partial).
+
+**Assumptions** (also in docs/in-game-checks.md): the player stays in the Fortress Warfare area, and
+its state lasts the keyword's 5.11 s, not the trap's `duration` (10 s for Raining Cash, Autumn
+Equinox, Additional Rules, Black Panther and the Long Axe; 20 s for Sandstorm; MGL: 1 s with
+`duration_with_buff`); `NodeAttackEventPro` merges the pellets of a shot into one attack.
+
+Guns without mods (T5 ★1, 30 % weakspot hits, Psi Intensity 550, 60 s, expected values), the only
+changes of the 99 guns:
+
+| Gun | Before → now (DPS) | Why |
+|---|---|---|
+| SOCR - The Last Valor | 1,611 → 2,008 (+24.6 %) | Shrapnel every 4 hits (before never), 81 procs in 306 shots |
+| MG4 - Conflicting Memories | 1,592 → 2,246 (+41.1 %) | Shrapnel every 6 hits (before never), 77 procs in 450 shots |
+| MGL | 905 → 1,484 (+64.0 %) | Fortress Warfare after 6 hits, "refill 1 grenade every 1 s" in the area |
+| DB12 - Raining Cash | 2,858 → 3,410 (+19.3 %) | Fortress Warfare after a reload (CD 10 s): Crit Rate +30 % active 34 % |
+| FP9 - Additional Rules | 1,889 → 2,093 (+10.8 %) | Fortress Warfare on hit (CD 10 s), Crit Rate +15 % |
+| M416 - Autumn Equinox | 1,781 → 1,872 (+5.1 %) | Fortress Warfare after 7 hits (CD 15 s) |
+| KVD - Boom! Boom! | 2,632 → 2,676 (+1.7 %) | the explosion's box applies Burn (its damage: package B) |
+
+DBSG - Doombringer: 16 → 44 procs of The Bull's Eye within 8 m, the same DPS (its uptime was full).
+With the Long Axe as melee weapon: KAM - Pioneer the same (1,774), DB12 - Raining Cash 3,791 → 4,015.
+Item effects (every item alone on KAM - Pioneer): no mode changes but Drifter Gauntlets (below).
+
+**A status on the player** (condition `selfStatus`): `debuff_type_checker` on the holder (its buffs
+with the tag `debuff_type`, 301 Burn). The runtime follows the tags of the player's buffs. Of the
+calculator's items only Drifter Gauntlets ("When you are affected by Burn, gain Weapon DMG +15 % and
+Crit Rate +15 %", buff 364003000, 2 effects) checks it; the other 13 trees with the checker belong
+to no item (dungeon and monster buffs, debuff types 151, 161, 162, 171). The only item that puts a
+status on the player is a weapon trait: Dual Fury's Burn state 353202100 (tag 301, "continuously
+losing HP, Attack +20 %, Vulnerability +10 %, lasting 8 s"; 6 s in the data), cast on the holder (`selfStatusTraits`: casts on
+the holder of buffs outside the keyword families with a status tag, of all traits). Enemies can burn
+the player in the game, but the target of the calculator does not attack: no source.
+
+- With Dual Fury in hand: simulated from the Burn state (active 95 %; Dual Fury 3,663 → 4,321 DPS
+  with the gauntlets).
+- Without a source: off by the scenario (`scenarioRule` share 0, also where the root runs), the row
+  says "off: needs Burn on you; no source in the build". Before an assumption at 100 % (KAM - Pioneer
+  with the gauntlets 1,982 → 1,660 DPS, the gloves' own stats only).
+- The weapon in hand decides (`Scenario.traits`): Dual Fury as the secondary weapon does not count
+  (a limit).
 
 ### Target and status
 
@@ -2242,8 +2313,9 @@ the end), and the custom event `axe_field` with no cooldown buff 599003700 (10 s
 after 1 s `NodeBuffCreateTrap` with 110600000 (the Fortress Warfare area, 5.11 s). Allies inside
 get 110600100 every 0.5 s (0.6 s life): `attack_type_dam_add_rate_remote` (Weapon DMG of guns) and
 `_melee` = `keyword_base_multiplier_armed` (0.2) × stacks. The simulation takes the trap of a
-melee keyword as a proc (Weapon DMG +20 % for 5.11 s for every gun); traps of gun traits stay as
-before (the chance of the average model).
+melee keyword as a proc (Weapon DMG +20 % for 5.11 s for every gun), and so are the traps of gun
+traits; the area's state 110600100 is on the player for the keyword's duration (see "Weapon traits
+that ran in part").
 
 The melee damage is rough: Attack of the tier × star × heavy factor, with the weapon's crit values
 and the build's crit bonuses, through the damage formula as a bullet (attack type remote, no

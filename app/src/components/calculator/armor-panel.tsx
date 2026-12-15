@@ -40,6 +40,7 @@ import { Button, Skeleton } from "../ui";
 import { MAIN_ATTR } from "./bucket-labels";
 import {
   conditionLabeler,
+  selfStatusOffNoter,
   conditionLabels,
   unavailableNoter,
 } from "./cond-labels";
@@ -343,6 +344,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
     /** Name of a bucket (from the calculator); without a name the id is shown. */
     const bucketLabel = (b: string) => labels?.[b] ?? b;
     const condLabel = conditionLabeler();
+    const selfOff = selfStatusOffNoter();
     const texts = effectTexts(fn);
 
     const state = build.armor;
@@ -451,7 +453,11 @@ export const ArmorPanel = component$<ArmorPanelProps>(
             !!x.course?.length
           }
           mode={info?.mode}
-          simText={texts.simulated(info, x.maxStacks, mean)}
+          simText={
+            (info?.mode === "scenario" && !(info.active ?? 0)
+              ? selfOff(x)
+              : null) ?? texts.simulated(info, x.maxStacks, mean)
+          }
           fixedStacks={info?.mode === "scenario" && info.stacks !== undefined}
           onChange$={$((next: EffectSetting) => {
             // the members of a course row share the setting

@@ -150,6 +150,7 @@
       "scenarioOn": "on",
       "scenarioShare": "{{pct}} %",
       "scenarioStacks": "{{count}} stacks",
+      "selfStatusOff": "off: needs {{status}}; no source in the build",
       "simActive": "{{pct}} % active",
       "simMean": "Ø {{mean}} · {{pct}} % active",
       "simPending": "from the next run",

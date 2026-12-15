@@ -26,7 +26,13 @@ Status of all rows below: `open` (game version 2464723).
 | R500 - Memento without mods | about +59 % (1 round per Fast Gunner proc) | research.md (assumption package 2) |
 | DBSG - Doombringer without mods | about +30 % (Attack up to 3 stacks) | research.md (assumption package 2) |
 | G17 - Hazardous Object, DE.50 - Wildfire | +8.4 % / +5.4 % (a buff cast again counts as added) | research.md (assumption package 2) |
-| SOCR - The Last Valor | Shrapnel every 4 hits, a crit counts as 2 hits | planned fix: partial simulation, package A |
+| SOCR - The Last Valor | Shrapnel every 4 hits, a crit counts as 2 hits, after a crit 2 Shrapnel triggers for 1 s; about +25 % DPS without mods (before: no Shrapnel) | research.md "Weapon traits that ran in part" |
+| MG4 - Conflicting Memories without mods | Shrapnel every 6 weapon hits (buff 110130000 counts as a Shrapnel proc), +2 body parts; about +41 % DPS | research.md "Weapon traits that ran in part" |
+| Fortress Warfare of gun traits (DB12 - Raining Cash, MGL, FP9 - Additional Rules, M416 - Autumn Equinox) | the area is a proc; the player stays in it; the state lasts the keyword's 5.11 s, not the trap's 10 s (Sandstorm 20 s); about +19 / +64 / +11 / +5 % DPS | research.md "Weapon traits that ran in part" |
+| DBSG - Doombringer: chance of The Bull's Eye by distance | 80 % within 8 m (distance hit – player), 30 % beyond | research.md "Weapon traits that ran in part" |
+| DE.50 - Wildfire on one target without The Bull's Eye | the spread box finds the main target: it gets The Bull's Eye and the "+25 % Weapon DMG if no target" buff does not start | research.md "Weapon traits that ran in part" |
+| Dual Fury with Drifter Gauntlets: how long Burn lies on you | the Burn state (353202100: 6 s in the data, 8 s in the text, after 4 full hits) counts as "affected by Burn": the gauntlets' +15 % active about 95 % of a fight | research.md "Weapon traits that ran in part" |
+| Drifter Gauntlets without Dual Fury | no item of the build puts Burn on you: off (enemies' Burn on you is not modelled) | research.md "Weapon traits that ran in part" |
 | SN700 - Finale: last bullet with 3 or 4 Reverb stacks | 3 or 4 extra Shrapnel triggers | research.md "Weapon features" |
 
 ## Mods, armor, calibrations

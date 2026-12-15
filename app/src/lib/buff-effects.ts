@@ -71,6 +71,11 @@ export interface Condition {
    */
   status?: string;
   /**
+   * "selfStatus": a status on the player (debuff_type_checker on the holder, `value` its tag: 301
+   * Burn, "When you are affected by Burn …", Drifter Gauntlets); `traits`: the weapon traits whose
+   * trees put a buff with that tag on the player (Dual Fury's Burn state), the only sources of items.
+   */
+  /**
    * "enemyClass": the unit prototypes of unit_prototype_checker (0 player, 1 normal, 2 elite, 3 boss,
    * 5 leader; `negate`: none of them); `self`: the check is on the player, not on the enemy.
    */
@@ -202,10 +207,21 @@ function checkerCondition(
   unit: "self" | "enemy" | null = null,
   /** The buffs with a sub tag (buff_sub_tags) that a build can have, null: not known. */
   tagBuffs: ((tag: number) => number[]) | null = null,
+  /** The weapon traits that put a buff with a tag on the player (selfStatusTraits), null: not known. */
+  selfStatus: ((tag: number) => number[]) | null = null,
 ): Condition | null {
   const type = String(c.type ?? "");
   const p = (c.params ?? {}) as Obj;
   switch (type) {
+    case "debuff_type_checker":
+      // a status on the player (the holder; a check of another unit stays a plain condition)
+      if (unit === "self" && !onTarget && p.check_exist !== false && num(p.debuff_type))
+        return {
+          id: "selfStatus",
+          value: num(p.debuff_type),
+          ...(selfStatus ? { traits: selfStatus(num(p.debuff_type)) } : {}),
+        };
+      return { id: type };
     case "attack_checker":
       return { id: "hit" };
     case "attacked_checker":
@@ -311,6 +327,7 @@ function nodeCondition(
   traits: TraitBuffs | null = null,
   unit: "self" | "enemy" | null = null,
   tagBuffs: ((tag: number) => number[]) | null = null,
+  selfStatus: ((tag: number) => number[]) | null = null,
 ): Condition[] | null {
   switch (type) {
     case "NodeAttackEvent":
@@ -337,7 +354,7 @@ function nodeCondition(
     case "NodeBuffCheckerTask": {
       const of = (key: string, op: string) => {
         const list = ((p[key] as Obj[] | undefined) ?? [])
-          .map((c) => checkerCondition(c, selfBuff, onTarget, traits, unit, tagBuffs))
+          .map((c) => checkerCondition(c, selfBuff, onTarget, traits, unit, tagBuffs, selfStatus))
           .filter((c): c is Condition => !!c);
         // "any of" (op 0) checks of weapon trait buffs or of other buffs: one condition with all of them
         if (num(p[op], 1) !== 0) return list;
@@ -382,6 +399,41 @@ export class BuffEvaluator {
 
   private traitData: Promise<TraitBuffs> | null = null;
   private subTagData: Promise<Map<number, number[]>> | null = null;
+
+  private selfStatusData: Promise<Map<number, number[]>> | null = null;
+
+  /**
+   * The weapon traits whose trees put a buff with a tag on the player (a cast on the holder of a buff
+   * outside the keyword families, buff_tag), by tag: Dual Fury (353202000) casts its Burn state
+   * 353202100 (tag 301) on the player. No other item of the calculator puts a status on the player.
+   */
+  selfStatusTraits(): Promise<Map<number, number[]>> {
+    this.selfStatusData ??= (async () => {
+      const [traits, bd] = await Promise.all([this.traitBuffs(), this.loadBuffData()]);
+      const out = new Map<number, number[]>();
+      for (const trait of traits.keys()) {
+        const tree = await this.treeOf(trait, 1).catch(() => null);
+        for (const n of Object.values(tree?.nodes ?? {})) {
+          const ep = (n.effect_params ?? {}) as Obj;
+          if (ep.type !== "NodeCastBuffToTarget") continue;
+          const id = num(((ep.params ?? {}) as Obj).buff_id);
+          if (!id || (id >= 110000000 && id < 111000000)) continue;
+          // the holder: no target pin, or NodeGetHolderUid
+          const pin = ((n.in_data_pin ?? {}) as Obj).target_uid as Value[] | undefined;
+          const src = Array.isArray(pin) ? tree!.nodes[String(num(pin[0]))] : null;
+          if (src && ((src.effect_params ?? {}) as Obj).type !== "NodeGetHolderUid") continue;
+          const tags = ((bd[`(${id}, 1)`]?.buff_params as Obj | undefined)?.buff_tag as Value[] | undefined) ?? [];
+          for (const t of Array.isArray(tags) ? tags : []) {
+            const l = out.get(num(t)) ?? [];
+            if (!l.includes(trait)) l.push(trait);
+            out.set(num(t), l);
+          }
+        }
+      }
+      return out;
+    })();
+    return this.selfStatusData;
+  }
 
   /** The buffs of each sub tag (buff_params.buff_sub_tags of buff_data). */
   private subTags(): Promise<Map<number, number[]>> {
@@ -734,6 +786,12 @@ export class BuffEvaluator {
       }
       return null;
     };
+    // the weapon traits that put a status on the player (read only when the tree checks one)
+    const checksSelf = Object.values(tree.nodes).some((x) =>
+      JSON.stringify(x.effect_params?.params ?? {}).includes('"debuff_type_checker"'),
+    );
+    const selfMap = checksSelf ? await this.selfStatusTraits() : null;
+    const selfStatus = selfMap ? (tag: number) => selfMap.get(tag) ?? [] : null;
     const airLinger = airStackRatio(tree.nodes);
     const bp = (info?.buff_params ?? {}) as Obj;
     const life = num(bp.life_time, -1);
@@ -968,7 +1026,7 @@ export class BuffEvaluator {
       const onTarget = !!n.in_data_pin?.target_id && castTarget(n, "target_id") !== target;
       // the unit of a check: its target_id pin, else the holder
       const unit = n.in_data_pin?.target_id ? castTarget(n, "target_id") : target;
-      let own = nodeCondition(type, p, buffId, onTarget, traits, unit, tagBuffs);
+      let own = nodeCondition(type, p, buffId, onTarget, traits, unit, tagBuffs, selfStatus);
       // "has stacks" of a buff whose stacks the time in the air builds (cradle Tactical Leap)
       if (airLinger && type === "NodeChecker" && hasOwnStacks(p))
         own = [...(own ?? []), { id: "state", value: AIR_STATE, linger: airLinger }];

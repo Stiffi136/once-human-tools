@@ -77,6 +77,17 @@ export function conditionLabeler(): ConditionLabel {
     3: t("armor.class.boss@@Boss"),
     5: t("armor.class.leader@@Leader"),
   };
+  // the tags of the statuses (keyword_status_id) that a check of the player can ask for
+  const selfStatusName = (tag: number | undefined): string =>
+    tag === 301
+      ? t("calc.target.status.burn@@Burn")
+      : tag === 302
+        ? t("calc.target.status.surge@@Power Surge")
+        : tag === 303
+          ? t("calc.target.status.vortex@@Frost Vortex")
+          : tag === 304
+            ? t("calc.target.status.mark@@The Bull's Eye")
+            : t("armor.cond.status@@a status");
   return (c) => {
     const n = c.value ?? "?";
     switch (c.id) {
@@ -139,6 +150,12 @@ export function conditionLabeler(): ConditionLabel {
       case "targetStatus":
       case "debuff_type_checker":
         return t("armor.cond.targetStatus@@status effect");
+      case "selfStatus": {
+        const status = selfStatusName(c.value);
+        return t("armor.cond.selfStatus@@{{status}} on you", {
+          status: status,
+        });
+      }
       case "keyword":
         return t("armor.cond.keyword@@keyword trigger");
       case "counter":
@@ -238,6 +255,26 @@ export const conditionLabels = (
   label: ConditionLabel,
   conditions: Condition[],
 ): string[] => [...new Set(conditions.map(label))];
+
+/**
+ * Text of an effect that the scenario turns off because it needs a status on the player that no item
+ * of the build gives (Drifter Gauntlets without Dual Fury), else null. Call it in a component.
+ */
+export function selfStatusOffNoter(): (
+  e: Pick<AttrEffect, "conditions">,
+) => string | null {
+  const t = inlineTranslate();
+  const label = conditionLabeler();
+  return (e) => {
+    const c = e.conditions.find((x) => x.id === "selfStatus");
+    if (!c) return null;
+    const status = label(c);
+    return t(
+      "calc.effect.selfStatusOff@@off: needs {{status}}; no source in the build",
+      { status: status },
+    );
+  };
+}
 
 /**
  * Note of an effect that needs a buff no build can have (AttrEffect.unavailable, see

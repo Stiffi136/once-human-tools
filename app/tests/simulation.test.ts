@@ -604,10 +604,11 @@ describe.skipIf(!haveGameData)("simulation of real weapons", () => {
       if (!s.unsupported.length) full++;
       if (s.castsKeyword) keywordByTree++;
     }
-    // game version svn 2464723: 27 of 58 traits completely, 48 trigger their keyword in a tree
+    // game version svn 2464723: 42 of 58 traits completely, 56 trigger their keyword in a tree
+    // (before package A of the partial simulation: 27 and 48)
     expect(withTree).toBeGreaterThanOrEqual(50);
-    expect(full).toBeGreaterThanOrEqual(25);
-    expect(keywordByTree).toBeGreaterThanOrEqual(45);
+    expect(full).toBeGreaterThanOrEqual(40);
+    expect(keywordByTree).toBeGreaterThanOrEqual(54);
   });
 
   it("keeps old builds: the simulation settings get defaults", () => {
