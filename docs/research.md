@@ -1751,9 +1751,9 @@ Starter: "Scenario: off", before an assumption at 100 % in the calculator and 50
 | Precise Rush (2400018) | R500 - Hunter | +11.2 % | +9.8 % |
 | Shoot Out | KAM - Pioneer, ACS12 - Pyroclasm Starter | +22 % | 0 (off) |
 
-Not linked: branches behind an event of the keyword logic (a custom event at each bounce, at the
-explosion of Unstable Bomber, at a Frost Vortex trap): Cryo Blast, Boomerang Bullet, Super Charged,
-Multi-Bounce stay assumptions on their weapons. Trait buffs are gates too: R500 - Memento ("When Fast
+Branches behind the hit events of the keyword (a custom event at each bounce, at the explosion of
+Unstable Bomber, at a Frost Vortex) are linked since package 3 (see "Turrets, weapon type, hit events
+…"). Trait buffs are gates too: R500 - Memento ("When Fast
 Gunner is triggered, 1 round is reloaded", 354101000 in the Fast Gunner tree) 1,463 → 2,329 DPS. MG4
 - Wrath of Hades loads the secondary weapon in the same way (`NodeGetHoldItemAttr` `hand_hold_type`
 1): rounds for the other gun do not go into the magazine in hand (no change, 1,485).
@@ -1779,9 +1779,81 @@ cradle 268 → 224; all items 320 → 263 (weapon mods 56 → 20, sets 45 → 40
 are off now ("Scenario: off"); on a weapon of their own keyword 36 of 56 weapon mod effects stay
 assumptions (before 56).
 
-Limits: keyword branches behind events of the keyword logic; a buff that another root casts is not
+Limits: a buff that another root casts is not
 seen by the analysis of a root (its checks count as decided); the shoot state has no pauses; the
 deviation's own hits are no hit events for the trees.
+
+### Turrets, weapon type, hit events and other decided conditions (package 3)
+
+Code: `app/src/lib/buff-effects.ts` (`facility`, `ownStaticValue`, `airDistParams`),
+`app/src/lib/sim-tree.ts` (`hold_item_check`, `summer_checker`, `DEVIATION_SUMMON`,
+`KEYWORD_HIT_EVENTS`, `linkedTree`), `app/src/lib/simulation.ts` (`proc`, `bucketDeltas`),
+`app/src/lib/scenario.ts` (`airDistStacks`), `app/src/lib/armor.ts` (`withoutBonus`),
+`cond-labels.ts`; tests in `app/tests/package3.test.ts`.
+
+**Turret Enhancement** ("Facilities DMG +10 %", core effect of 11 glove mods; the shiny effect
+589838000 "+2 %"): the tree casts its buff (589520100) on `NodeGetHolderTurretUid`, the turret that
+the player controls, while the player is on it (`turret_control_checker`). The evaluator took that
+target as the holder: Attack +10 % of the player, an assumption at 100 % in the calculator (KAM -
+Pioneer with the mod: −10.7 % DPS now). A cast on the turret makes the effects text only
+(`AttrEffect.facility`, "applies to turrets and facilities", German "gilt für Geschütztürme und
+Anlagen"); they never reach a bucket of the player, also not in the optimizer. Other casts on other
+units (all trees, `target_uid` of `NodeCastBuffToTarget`): only these two buffs use the turret; the
+Snow Panther Set's sentries ("sentry turrets deal +50 % more DMG") are on the target side and text
+only already; Breaker Style's "Building DMG" is outside the model.
+
+**The weapon in hand** (`hold_item_check`: `hold_type` 1 a gun with `weapon_type` = `hold_sub_type`,
+2 a melee weapon; `check_negate`): decided by the runtime with the weapon in hand (a switch
+re-checks it). Heavy Weapon Mastery and Automatic Weapon Enhancement (cradle: "+15 % / +20 % when
+holding …") are simulated now (the same numbers; with a secondary weapon of another type only while
+the right gun is in hand).
+
+**Viper Mask** ("Unstable Bomber's range +50 %. For every 2 % range bonus, coefficient +1 %"):
+`NodeRelateAttrChange` with the mask's own range as the source. Before an assumption with the cap
+(+200 %: DE.50 - Jaws +42.1 % DPS); now a static +25 % (`ownStaticValue`: the source that the same
+tree gives without a condition; DE.50 - Jaws +5.3 %). More range from other items is not counted.
+
+**Gravity Tide Set (3) in the average model**: `airDistParams` reads the metres per stack
+(`NodeSetAirDistParam` 5 m) and the seconds per lost stack (the loop of the degrading dispel, 5 s)
+into the condition; `airDistStacks` gives the mean stacks of a fight of 60 s from 0 (a stack every
+5 m at the time in the air × 3.75 m/s, one lost every 5 s, at most 12; rounded). KAM - Pioneer, T5
+★1, 30 % weakspot hits (average model / simulation): 25 % in the air 2,399 → 1,760 / 1,761, 50 %
+2,399 → 1,898 / 1,919, 100 % 2,399 → 2,071 / 2,073. The 4-piece "+15 % above 8 stacks" checks the
+buff of the 4-piece bonus: with 3 pieces it is text only now (`withoutBonus`: a check of the buff of
+a bonus that the pieces do not reach); with 4 pieces it stays an assumption × (share > 0).
+
+**Hit events of the keywords**: the keyword's buff gets an event from its hits ("hit_blast": the
+Unstable Bomber explodes, "hit_proj": a Bounce hit, "hit_frost": a Frost Vortex). The simulation sends
+it at the proc (Bounce: at each of its hits) to the linked copy, which is on the player now (the
+branches check the player's buffs on their holder). Weapon mods on a weapon of their keyword:
+
+| Mod | Weapon | Before (assumption) | Now |
+|---|---|---|---|
+| Super Charged | DE.50 - Jaws | +6.5 % | +4.3 % (Ø 5.5 of 6 stacks) |
+| Cryo Blast | KV-SBR - Icy Rain | +6.7 % | +4.4 % (Ø 3.1 of 5, active 85 %) |
+| Boomerang Bullet | MPS5 - Blue Tiger | +2.7 % | +2.7 % (Ø 9.9 of 10) |
+
+In a linked tree a check of a buff keeps the branch where it holds, and inside a kept branch every
+branch (Cryo Blast: "without Snowline Elite Vest" is the other branch of the vest's check).
+
+**Deviation present** (`summer_checker` with `summer_entity_type` 4): the build's combat deviation
+(`SimInput.summons`). Deviation Master (cradle 4006, 4023: "while a Deviation is present, DMG against
+bosses and elites +50 %"): simulated; without a deviation in the build off (KAM - Pioneer −33.3 %
+against the training dummy). With the target's class not set, the fight took the sum of the class
+bonuses (+150 %); `bucketDeltas` now takes the highest one, as `sumBuckets` does.
+
+**Not done**: the target's shield (Shield Breaker) needs a value of the target section; energy, sanity
+and carry weight (hides, food, Raid Set) need values of the scenario; Bounce Rampage needs the number
+of targets; Shatter Them All and Multi-Bounce scale with the hit parts and bounces of the keyword
+model. The weapon traits' branches behind undecided checks ("silent zeros": 15 guns, 4 melee
+weapons) show as "undecided, not counted" in the weapon features (see "Weapon features in the
+calculator"); their numbers stay (0).
+
+**Assumptions before and after** (every item alone on KAM - Pioneer as above): mods, armor parts,
+sets, hides and cradle 224 → 191 (armor mods 111 → 89: Turret Enhancement; armor parts 5 → 4: Viper
+Mask; cradle 23 → 13: Deviation Master, the weapon-type overrides); all items 263 → 230. Weapon mods
+on a weapon of their own keyword: 36 → 20 of 56 (left: Shatter Them All, Shield Breaker,
+Multi-Bounce, Bounce Rampage). No gun without mods changes.
 
 ### Target and status
 
@@ -2910,7 +2982,8 @@ one buff for all mods of its suffix).
 | stamina: a state (threshold in points or %, levels per stamina lost, a share of the stamina) | 16 (1 / 1 / 0 / 13 / 0 / 0 / 0 / 1 / 0): Power of Striving, Falcon Set, 12 hides, the hide set Impacter, Wrench | scenario: stamina (see "Stamina"); Impacter and Wrench: text only |
 | stamina: an event (sprinting, rolling / vaulting, a sidestep, a dash) | 14 (0 / 1 / 1 / 6 / 2 / 1 / 2 / 1 / 0) | assumption (see "Stamina") |
 | sanity, temperature, food / water, carry weight | 12, 17, 11, 6 | assumption |
-| dream zone, survival values, scene, weather, day / night, team, Deviant Power, deviation summoned | 28, 13, 6, 3, 4, 8, 7, 8 | assumption (no optimizable mod or part) |
+| dream zone, survival values, scene, weather, day / night, team, Deviant Power | 28, 13, 6, 3, 4, 8, 7 | assumption (no optimizable mod or part) |
+| deviation summoned (`summer_checker`, entity type 4) | 8 | simulated: the build's combat deviation (Deviation Master) |
 | reload state (`enter_state_checker` / `state_checker` 18) | 10 | simulated (see "Reload state and elemental hits") |
 | throw (`enter_state` 68), shooting, dying | 2, 3, 4 | assumption |
 | a miss (`NodeBulletMissEvent` / `bullet_miss_checker`, `NodeAttackEmptyEvent`) | 5 (0 / 0 / 0 / 0 / 0 / 0 / 1 / 2 / 0; calibrations 2): Frugal Style (pistol, sniper rifle), the traits of Memento and Brahminy (a shot that hits no enemy), the deviation trait Efficient Rapid Fire (Deviant Power) | scenario: hit rate (see "Hit rate"); simulated |
@@ -3202,7 +3275,8 @@ Air phases: the scenario has a share of time, no phases; after each step the sim
 landing (`check_avatar_is_ground`), so the 4-piece "stop decaying after 30 m in one stay in the air"
 never holds (assumption, the low side). The 4-piece buff 370164000 has an empty tree: the plan now
 puts such marks of the build on the player (`isMarker`), so the 3-piece tree finds it. Static values
-and the average model: an assumption with uptime × (share > 0), as before.
+and the average model: the mean stacks of a fight of 60 s (`airDistStacks`, see "Turrets, weapon
+type, hit events …"); the 4-piece bonus as an assumption with uptime × (share > 0).
 
 Equilibrium (KAM - Pioneer, T5 ★1, 30 % weakspot hits, 60 s; stacks while active):
 
