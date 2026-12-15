@@ -418,6 +418,8 @@ export async function simPlan(
     bound?: boolean;
   };
   const candidates: Candidate[] = [];
+  /** Roots that run only for their rounds (NodeAddAmmunition), without an effect of the damage model. */
+  const ammoRoots = new Set<SimRoot>();
   if (w.trait?.buffId) {
     candidates.push({
       root: { buffId: w.trait.buffId, level: 1 },
@@ -496,6 +498,7 @@ export async function simPlan(
           continue;
         // one root object: the modes and the closure of the root are kept by it
         const root = { buffId, level: level || 1 };
+        if (ammo) ammoRoots.add(root);
         armorEntries.push({ source: bonus.source, root });
         candidates.push({
           root,
@@ -931,8 +934,10 @@ export async function simPlan(
       if (v.attr === "custom") modValues.push(v);
   }
   // a root that runs but whose effects are all assumptions (airborne, HP threshold): averages
+  // (a root for its rounds only stays simulated: Renegade Set (4))
   for (const [root, eff] of listed)
-    if (!simulatedRoots.has(root)) eff.status = "average";
+    if (!simulatedRoots.has(root) && !ammoRoots.has(root))
+      eff.status = "average";
   // a root whose conditional effects the scenario decides (and none is simulated or an assumption)
   for (const [root, eff] of entryOf) {
     const m = rootModes.get(root) ?? [];

@@ -204,6 +204,10 @@ describe.skipIf(!haveGameData)(
       const three = await shots(3, "30");
       const four = await shots(4, "30");
       expect(four.shots).toBeGreaterThan(three.shots);
+      // the bonus runs for its rounds: simulated, not an average
+      expect(four.effects.find((x) => x.name.endsWith("(4)"))?.status).toBe(
+        "simulated",
+      );
       // no weakspot hits: no extra rounds
       expect((await shots(4, "0")).shots).toBe((await shots(3, "0")).shots);
       // every hit on a weakspot: the cap of 30 % (12 rounds of 40) after each reload: 40, then 52 per
