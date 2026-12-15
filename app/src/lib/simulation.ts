@@ -51,6 +51,7 @@ import {
   TreeRuntime,
   type AttrLimit,
   type BuffInst,
+  KEYWORD_HIT_EVENTS,
   RELOAD_STATE,
   SHOOT_STATE,
   WEAPON_SWITCH_STATE,
@@ -59,7 +60,16 @@ import {
   type SimProgram,
   type Unit,
 } from "./sim-tree";
-import { ANY_TARGET, countsAgainst, DUMMY_TARGET, STATUS_OF_KEYWORD, TARGET_STATUSES, type TargetKind, type TargetStatus } from "./target";
+import {
+  ANY_TARGET,
+  countsAgainst,
+  DUMMY_TARGET,
+  STATUS_OF_KEYWORD,
+  TARGET_STATUSES,
+  targetAttr,
+  type TargetKind,
+  type TargetStatus,
+} from "./target";
 import { targetWith, type TargetDelta } from "./deviations";
 import { LogSink, type LogBuffState, type SimLog } from "./sim-log";
 
@@ -177,6 +187,8 @@ export interface SimInput {
    * the result). Missing: none.
    */
   devDebuffs?: { key: string; target: TargetDelta; duration: number }[];
+  /** The player's summons in the fight (summer_checker; 4: the combat deviation); missing: none. */
+  summons?: number[];
   /**
    * The character of the combat scenario (see lib/scenario.ts): the player's HP in % for the HP
    * checks of the trees (missing: full HP, as in older versions); the distance to the target in m
@@ -662,9 +674,21 @@ function bucketDeltas(
 ): Partial<Record<ModelBucket, number>> {
   const d: Partial<Record<ModelBucket, number>> = {};
   const add = (b: ModelBucket, v: number) => (d[b] = (d[b] ?? 0) + v);
+  // DMG against a class or species with the target's class or species not set: the highest one
+  // counts, not their sum (as sumBuckets; Deviation Master: +50 % against bosses, elites and leaders)
+  const anyOf = new Map<string, number>();
   for (const c of rt.attrChanges("self", weaponHit)) {
     // DMG against another enemy class or species than the target's
     if (!countsAgainst(c.attr, target)) continue;
+    const ta = targetAttr(c.attr);
+    if (
+      ta &&
+      c.flat &&
+      ((ta.family === "class" && target.enemyClass === "any") || (ta.family === "species" && target.species === "any"))
+    ) {
+      anyOf.set(ta.key, (anyOf.get(ta.key) ?? 0) + c.flat);
+      continue;
+    }
     if (c.flat) {
       const b = bucketOf(c.attr);
       if (b !== "other") {
@@ -683,6 +707,7 @@ function bucketDeltas(
       }
     }
   }
+  if (anyOf.size) add("enemyDmg", Math.max(...anyOf.values()));
   // a vulnerability debuff on the target
   for (const c of rt.attrChanges("enemy", weaponHit)) {
     if (c.attr === "hurt_deepen_rate" && c.flat) add("vulnerability", Math.abs(c.flat) >= 10 ? c.flat / 100 : c.flat);
@@ -983,6 +1008,7 @@ function runOnce(
   };
   const host: RuntimeHost = {
     ...(input.scenario ? { playerHp: input.scenario.playerHp } : {}),
+    ...(input.summons ? { summons: input.summons } : {}),
     ...(input.scenario?.distance !== undefined ? { distance: input.scenario.distance } : {}),
     ...(input.scenario?.targetClass !== undefined ? { targetClass: input.scenario.targetClass } : {}),
     // metres in the air per second: the time in the air × the run speed (char_property_data run_speed)
@@ -1169,7 +1195,13 @@ function runOnce(
     if (def) rt.addBuff(def, holder, "self", 1, k.duration > 0 ? k.duration : def.life);
     // the keyword's branches behind checks of the build's buffs (weapon mods): each proc runs them
     const linked = def?.linked ? input.program.buffs[def.linked] : undefined;
-    if (linked) rt.addBuff(linked, holder, "self", 1, linked.life);
+    // (on the player: the branches check the player's buffs on their holder, as Cryo Blast in the
+    // Frost Vortex tree)
+    if (linked) rt.addBuff(linked, "self", "self", 1, linked.life);
+    // the hit event of the keyword for its buff (the explosion of Unstable Bomber, a Frost Vortex;
+    // Bounce: each of its hits, below)
+    const hitEvent = KEYWORD_HIT_EVENTS[kwp.id];
+    if (linked && hitEvent && kwp.id !== "bounce") rt.emit({ kind: "custom", name: hitEvent, unit: "self", data: null });
     // the status on the target (Burn, Power Surge, Frost Vortex, mark) lasts as the keyword buff
     if (arm.kwStatus) {
       const life = k.duration > 0 ? k.duration : (kwp.statusLife ?? def?.life ?? 0);
@@ -1200,6 +1232,7 @@ function runOnce(
         const weak = kwp.kind === "hit" && streams.chance("kwweak", weakNow);
         const dmg = s.mode === "random" ? keywordHit(k.hit, crit, weak) : k.perTick;
         deal(i < baseHits ? "keyword" : "extra", dmg, arm, crit, weak);
+        if (linked && hitEvent && kwp.id === "bounce") rt.emit({ kind: "custom", name: hitEvent, unit: "self", data: null });
         rt.emit({
           kind: "attack",
           attacker: "self",

@@ -129,6 +129,46 @@ describe.skipIf(!haveGameData)("package 3 with the game data", () => {
     }
   });
 
+  it("the hit events of a keyword (explosion, Bounce hit, Frost Vortex) run the linked branches of weapon mods", async () => {
+    const weaponMod = (code: string) => (b: BuildData) => {
+      b.mods.find((x) => x.slot === "weapon")!.code = code;
+    };
+    for (const [weapon, code, min] of [
+      ["13112301", "2400021", 4], // DE.50 - Jaws, Super Charged: "+5 % for 3 s, up to 6"
+      ["13311201", "2400006", 2], // KV-SBR - Icy Rain, Cryo Blast: "+4 %, up to 5, 4 s"
+      ["13321201", "2400015", 8], // MPS5 - Blue Tiger, Boomerang Bullet: "+2 % chance, up to 10, 5 s"
+    ] as const) {
+      const v = (await simOfBuild(g, build(weapon, weaponMod(code))))!;
+      const info = v.effectInfo["mod:weapon:core:0"];
+      expect(info.mode).toBe("simulated");
+      expect(info.active).toBeGreaterThan(0.5);
+      expect(info.stacks).toBeGreaterThan(min);
+    }
+  });
+
+  it("Deviation Master: on while the build's combat deviation is out; the highest class bonus against an unset class", async () => {
+    const master = (dev: boolean, cls: "any" | "boss") => (b: BuildData) => {
+      b.cradle.slots[0] = "4006";
+      b.target.enemyClass = cls;
+      if (dev)
+        b.deviation = { ...b.deviation, id: "99000001", on: true, traits: [] };
+    };
+    const none = (await simOfBuild(g, build(PIONEER, master(false, "boss"))))!;
+    expect(none.effectInfo["cradle:4006:0"]).toMatchObject({
+      mode: "simulated",
+      active: 0,
+    });
+    const boss = (await simOfBuild(g, build(PIONEER, master(true, "boss"))))!;
+    expect(boss.effectInfo["cradle:4006:0"]).toMatchObject({
+      mode: "simulated",
+      active: 1,
+    });
+    // +50 % against bosses, elites and leaders: against the training dummy (class not set) once
+    const any = (await simOfBuild(g, build(PIONEER, master(true, "any"))))!;
+    expect(any.dps).toBeCloseTo(boss.dps, 6);
+    expect(boss.dps / none.dps).toBeCloseTo(1.5, 2);
+  });
+
   it("Viper Mask: its own Unstable Bomber range +50 % gives +25 % coefficient (static), not the cap of +200 %", async () => {
     const e = await new BuffEvaluator(getTable).evaluate(362008000, 1);
     const coef = e.effects.find((x) => x.attr === "skill_dam_base_dam_blast")!;

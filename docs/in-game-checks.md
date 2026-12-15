@@ -43,6 +43,7 @@ Status of all rows below: `open` (game version 2464723).
 | Turret Enhancement (gloves, "Facilities DMG +10 %") | no change of the gun's damage; only the turret that the player controls gets the Attack | research.md "Turrets, weapon type, hit events" (package 3) |
 | Viper Mask with DE.50 - Jaws | Unstable Bomber coefficient +25 % from the mask's own +50 % range (before: the cap +200 %), about +5 % DPS instead of +42 % | research.md "Turrets, weapon type, hit events" (package 3) |
 | Gravity Tide Set (3) in the average model | Upper Hand stacks on average over 60 s: about 1 at 25 % in the air, 5 at 50 %, 10 at 100 % (before 12); the 4-piece +15 % only with 4 pieces | research.md "Turrets, weapon type, hit events" (package 3) |
+| Super Charged, Cryo Blast, Boomerang Bullet | the keyword's hit event at each proc (Bounce: each hit) builds the stacks: Ø 5.5 of 6, 3.1 of 5, 9.9 of 10 | research.md "Turrets, weapon type, hit events" (package 3) |
 
 ## Deviations and melee
 
@@ -53,6 +54,7 @@ Status of all rows below: `open` (game version 2464723).
 | Activity rating and the cooldown of the battle skill | cooldown / (rating / 10 + 0.5): rating 5 gives 15 s, rating 1 gives 25 s | research.md "Combat deviations" |
 | Kukri kill with an ice cube | the kill counts and gives the trait buff; the cube has 2.5 × Psi Intensity HP | research.md "Melee kill trigger" |
 | Melee swing to hit | light about 0.5 s, heavy about 1 s | research.md "Melee kill trigger" |
+| Deviation Master (cradle 4006, 4023) | +50 % against bosses and elites only while the combat deviation is out (without one: −33 % DPS against the old model); against an unset class once | research.md "Turrets, weapon type, hit events" (package 3) |
 
 ## Enemies
 

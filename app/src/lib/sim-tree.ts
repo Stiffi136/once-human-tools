@@ -267,6 +267,7 @@ const SUPPORTED_CHECKERS = new Set([
   "buff_tag_type_checker",
   "state_checker",
   "hold_item_check",
+  "summer_checker",
 ]);
 
 /** Checkers that never fire in the simulation (one target that does not die, no states). */
@@ -354,6 +355,9 @@ function assumedChecker(
   if (!SUPPORTED_CHECKERS.has(t)) return true;
   // the weapon in hand: a gun of a type or a melee weapon (other kinds of items: not known)
   if (t === "hold_item_check") return num(p.hold_type) !== 1 && num(p.hold_type) !== 2;
+  // a summon of the player: the combat deviation (entity type 4) is known from the build
+  if (t === "summer_checker")
+    return !list(p.summer_entity_type).length || !list(p.summer_entity_type).every((x) => num(x) === DEVIATION_SUMMON);
   if (t === "define_property_value_checker")
     return !PROPERTIES.has(String(p.check_property)) || undecided("prop:" + String(p.check_property));
   if (t === "kill_checker") return !killFires(p.check_args, kills);
@@ -604,6 +608,18 @@ export const LINKED_SUFFIX = "#linked";
 /** Life of the copy of a keyword buff without a life time of its own (an instant buff). */
 const LINKED_MOMENT = 0.05;
 
+/**
+ * The events that a keyword's buff gets from its hits ("hit_blast": the Unstable Bomber explodes,
+ * "hit_proj": a Bounce hit, "hit_frost": a Frost Vortex): the simulation sends them at the proc (each
+ * Bounce hit), so the branches behind them are linked too (Super Charged, Boomerang Bullet, Cryo Blast).
+ */
+export const KEYWORD_HIT_EVENTS: Partial<Record<string, string>> = {
+  bomber: "hit_blast",
+  bounce: "hit_proj",
+  vortex: "hit_frost",
+};
+const HIT_EVENT_NAMES = new Set(Object.values(KEYWORD_HIT_EVENTS));
+
 /** Flow and timer nodes on the way from the entry to a linked branch (no event of the keyword logic). */
 const LINK_PATH = new Set([
   "NodeBuffNone",
@@ -614,15 +630,18 @@ const LINK_PATH = new Set([
   "NodeBuffDelayTask",
 ]);
 
+/** A node on the way to a linked branch: flow and timers, the hit events of the keyword (KEYWORD_HIT_EVENTS). */
+const onLinkPath = (n: SimNode): boolean =>
+  LINK_PATH.has(n.type) || (n.type === "NodeCustomEvent" && HIT_EVENT_NAMES.has(String(n.params.custom_event ?? "")));
+
 /**
  * The branches of a keyword's tree (or of one of its sub-buffs) behind a check that another
  * item's buff exists (`buff_checker` of a buff outside the keyword families: a weapon mod, an
- * armor part, a cradle override), reached from the entry through flow and timer nodes only:
- * those nodes, the branches with everything they do, the data nodes they read, and the casts of
- * sub-buffs of the keyword that have such branches themselves. The keyword's own logic (its
- * damage, traps, events) stays out: the damage model does it. A branch behind an event of the
- * keyword logic (a custom event of each Bounce, of a Frost Vortex trap) is not linked: the
- * simulation does not send those events. null: no such branch.
+ * armor part, a cradle override), reached from the entry through flow and timer nodes and the hit
+ * events of the keyword (KEYWORD_HIT_EVENTS): those nodes, the branches with everything they do (of
+ * a check: where it holds), the data nodes they read, and the casts of sub-buffs of the keyword that
+ * have such branches themselves. The keyword's own logic (its damage, traps, other events) stays
+ * out: the damage model does it. null: no such branch.
  */
 async function linkedTree(
   ev: BuffEvaluator,
@@ -648,7 +667,7 @@ async function linkedTree(
         const n = nodes[String(x)];
         if (!n || reach.has(x)) continue;
         reach.add(x);
-        if (LINK_PATH.has(n.type)) for (const port in n.out) stack.push(...n.out[port]);
+        if (onLinkPath(n)) for (const port in n.out) stack.push(...n.out[port]);
       }
       // the targets: checks of another item's buff, casts of sub-buffs of the keyword with branches
       const targets = new Set<number>();
@@ -678,22 +697,34 @@ async function linkedTree(
       // keep: the targets with everything after them, the nodes of `reach` that lead to a target,
       // and the data nodes that the kept nodes read
       const keep = new Set<number>();
-      const after = [...targets];
+      // (inside: behind another target, the whole branch)
+      const inner = new Set<number>();
+      const down = [...targets].flatMap((x) => Object.values(nodes[String(x)]?.out ?? {}).flat());
+      while (down.length) {
+        const y = down.pop()!;
+        if (inner.has(y) || !nodes[String(y)]) continue;
+        inner.add(y);
+        down.push(...Object.values(nodes[String(y)].out).flat());
+      }
+      const after: [number, boolean][] = [...targets].map((x) => [x, inner.has(x)]);
       while (after.length) {
-        const x = after.pop()!;
+        const [x, inside] = after.pop()!;
         if (keep.has(x) || !nodes[String(x)]) continue;
         keep.add(x);
-        // a target's own outputs; behind a cast of a sub-buff nothing else of the keyword logic
+        // a target's own outputs; behind a cast of a sub-buff nothing else of the keyword logic; a
+        // check of a buff: the branch where it holds (inside a kept branch: every branch)
         const n = nodes[String(x)];
-        if (n.type === "NodeCastBuffToTarget" && targets.has(x) && isKeywordFamily(num(n.params.buff_id))) continue;
-        for (const port in n.out) after.push(...n.out[port]);
+        if (n.type === "NodeCastBuffToTarget" && !inside && isKeywordFamily(num(n.params.buff_id))) continue;
+        for (const port in n.out)
+          if (inside || n.type !== "NodeBuffCheckerTask" || port === "True")
+            after.push(...n.out[port].map((y): [number, boolean] => [y, true]));
       }
       const leads = (x: number, seen = new Set<number>()): boolean => {
         if (keep.has(x)) return true;
         if (seen.has(x) || !reach.has(x)) return false;
         seen.add(x);
         const n = nodes[String(x)];
-        return LINK_PATH.has(n.type) && Object.values(n.out).some((l) => l.some((y) => leads(y, seen)));
+        return onLinkPath(n) && Object.values(n.out).some((l) => l.some((y) => leads(y, seen)));
       };
       for (const x of reach) if (!keep.has(x) && leads(x)) keep.add(x);
       const data = (x: number) => {
@@ -748,6 +779,9 @@ export interface TreeSupport {
    */
   assumed: string[];
 }
+
+/** summer_entity_type of the combat deviation (summer_checker: "while a Deviation is present"). */
+export const DEVIATION_SUMMON = 4;
 
 /**
  * Buffs of the combat deviations' skills (55xxxxxxx, e.g. 550000181 Mitsuko's Guidance): their trees
@@ -1142,6 +1176,8 @@ export interface RuntimeHost {
   trapKeyword?(keyword: string, source: string): void;
   /** The player's HP in % of the maximum (the combat scenario; missing: 100, full HP). */
   playerHp?: number;
+  /** Entity types of the player's summons in the fight (4: the combat deviation of the build); missing: none. */
+  summons?: readonly number[];
   /**
    * The player is in combat (CompBattleInfoServer: from a hit, for out_of_fight_time 6 s after
    * the last one); missing: always in combat. fight_status_checker reads it (state 1 in combat,
@@ -1808,6 +1844,11 @@ export class TreeRuntime {
         );
       case "switch_gun_checker":
         return ev?.kind === "switch" && unit === "self";
+      case "summer_checker": {
+        // a summon of the player (Deviation Master: "while a Deviation is present"): state 1 present, 0 absent
+        const has = list(p.summer_entity_type).some((x) => this.host.summons?.includes(num(x)));
+        return unit === "self" && has === (num(p.summer_state, 1) !== 0);
+      }
       case "hold_item_check": {
         // the weapon in hand: hold_type 1 a gun of weapon_type hold_sub_type (0: any gun), 2 a melee weapon
         const melee = !!this.host.holdsMelee;

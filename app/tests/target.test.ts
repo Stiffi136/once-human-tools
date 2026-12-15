@@ -15,6 +15,7 @@ import {
   type GameContext,
 } from "../src/components/calculator/build-calc";
 import { cradleContext } from "../src/components/calculator/cradle-view";
+import { deviationContext } from "../src/components/calculator/deviation-view";
 import { modContext } from "../src/components/calculator/mod-view";
 import { simOfBuild } from "../src/components/calculator/sim-calc";
 import { loadArmor } from "../src/lib/armor";
@@ -26,6 +27,7 @@ import {
   type BuildData,
 } from "../src/lib/builds";
 import { loadCradle } from "../src/lib/cradle";
+import { loadDeviations } from "../src/lib/deviations";
 import {
   computeDamage,
   NO_KEYWORD_BONUSES,
@@ -549,13 +551,15 @@ describe.skipIf(!haveGameData)("a real build against several targets", () => {
 
   it("loads the game data", async () => {
     const ev = new BuffEvaluator(getTable);
-    const [weapons, keywords, mods, armor, cradle] = await Promise.all([
-      loadWeapons(getTable),
-      loadKeywords(getTable),
-      loadMods(getTable),
-      loadArmor(getTable, ev),
-      loadCradle(getTable, ev),
-    ]);
+    const [weapons, keywords, mods, armor, cradle, deviations] =
+      await Promise.all([
+        loadWeapons(getTable),
+        loadKeywords(getTable),
+        loadMods(getTable),
+        loadArmor(getTable, ev),
+        loadCradle(getTable, ev),
+        loadDeviations(getTable, ev, []),
+      ]);
     g = {
       weapons: new Map(weapons.map((w) => [w.id, w])),
       weaponNames: new Map(),
@@ -564,19 +568,22 @@ describe.skipIf(!haveGameData)("a real build against several targets", () => {
       mods: modContext(mods, ev, null, keywords),
       armor: armorContext(armor, null),
       cradle: cradleContext(cradle, null),
+      deviation: deviationContext(deviations, null, keywords),
       getTable,
     };
   });
 
   it("class bonuses of the cradle count only against their class", async () => {
     // ACS12 - Pyroclasm Starter (Burn) with the cradle override 4006 (DMG vs elites, leaders
-    // and bosses +50 %, its condition switched on)
+    // and bosses +50 % "while a Deviation is present": the simulation needs the build's combat
+    // deviation)
     const b = restoreBuild({
       weaponId: "13234301",
       tier: 5,
       star: 1,
       bonuses: { psi: "400", weakspotHitRate: "30" },
       cradle: { slots: ["4006"] },
+      deviation: { id: "99000001", on: true },
     });
     const at = async (t: Partial<BuildData["target"]>) => {
       const x: BuildData = { ...b, target: { ...defaultTarget(), ...t } };

@@ -27,6 +27,7 @@ import { anyStatusShare, type TargetStatus } from "../../lib/target";
 import {
   analyzeBuff,
   buffKey,
+  DEVIATION_SUMMON,
   killOf,
   loadSimProgram,
   staticLimits,
@@ -1237,6 +1238,8 @@ export async function simPlan(
     ...(staticCaps.length ? { limits: staticCaps } : {}),
     ...(devResult?.skills.length ? { skills: devResult.skills } : {}),
     ...(devDebuffs.length ? { devDebuffs } : {}),
+    // the combat deviation of the build is out (Deviation Master: "while a Deviation is present")
+    ...(devView ? { summons: [DEVIATION_SUMMON] } : {}),
     scenario: {
       playerHp: sc.playerHp,
       distance: sc.distance,
