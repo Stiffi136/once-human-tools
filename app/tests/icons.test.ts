@@ -336,7 +336,9 @@ describe("index search in a synthetic archive", () => {
 describe.skipIf(!fs.existsSync(TAR) || !fs.existsSync(WASM))(
   "real icons (gamefiles/oh-icons.tar)",
   () => {
-    const entries = readTar(TAR);
+    const entries = fs.existsSync(TAR)
+      ? readTar(TAR)
+      : new Map<string, never>();
     const base = "ui/dynamic_texpack/all_icon_res/";
     const m82 = base + "weapon_icon_v2/icon_source_sniper_m82.pvr";
     const mod = base + "mods_icon_cbt2/mods_new/icon_mods_cbt2_bl2.pvr";
