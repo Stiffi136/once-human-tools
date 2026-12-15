@@ -341,8 +341,16 @@ export function sharedPrograms(
 }
 
 /** A root runs completely, partly (some branches are not run) or not at all. */
+/** What the runtime cannot do in a tree: unknown nodes, checkers that never hold because it does not know them. */
+const blockedOf = (s: TreeSupport): string[] => [
+  ...s.unsupported,
+  ...s.never.filter(
+    (x) => x.startsWith("checker:") || x.startsWith("property:"),
+  ),
+];
+
 function statusOf(s: TreeSupport): SimStatus {
-  return s.unsupported.length ? "partial" : "simulated";
+  return blockedOf(s).length ? "partial" : "simulated";
 }
 
 const notesOf = (s: TreeSupport): string[] => [...s.unsupported, ...s.never];
@@ -697,7 +705,8 @@ export async function simPlan(
     ? await c.program(allRoots, keywordBuffs)
     : await programOf(c.keywords.ev, allRoots, keywordBuffs, getTable);
 
-  // ---- which roots run: the trait always (its supported branches); mods and armor only completely
+  // ---- which roots run: every root, as the weapon trait, in part when the runtime cannot do some of
+  // its nodes (what follows them is an assumption: TreeSupport.assumed)
   const roots: SimRoot[] = [];
   // the entry of each root that runs in the effect list (not the trait)
   const listed = new Map<SimRoot, SimEffect>();
@@ -713,7 +722,7 @@ export async function simPlan(
     const runs =
       cand.source === "trait"
         ? !!program.buffs[buffKey(cand.root.buffId, 1)]?.tree
-        : !support.unsupported.length && !cand.skip();
+        : !cand.skip();
     if (cand.source === "trait") traitSupport = support;
     if (runs) {
       roots.push(cand.root);
@@ -1640,7 +1649,7 @@ export async function loadoutPlan(
           kills,
         });
         // the area of the melee keyword (Fortress Warfare) is a proc here (trapKeyword)
-        const unsupported = sup.unsupported.filter(
+        const unsupported = blockedOf(sup).filter(
           (x) => !(x === "NodeBuffCreateTrap" && kw?.params.kind === "buff"),
         );
         effects.push({

@@ -288,15 +288,17 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
     // Set (1): Magazine Capacity +10 %, 8 → 9 rounds
     expect(e.numbers.r.totalSustainedDps).toBeCloseTo(3033.803778291782, 6);
     // before 3,018.67 DPS: the Bastille Set (1) bonus ran in the simulation and counted in the static
-    // values too (the root of a set bonus was two objects: its closure was not found)
-    expect(e.sim!.dps).toBeCloseTo(3082.4190569536, 6);
-    expect(e.sim!.total).toBeCloseTo(184945.143417216, 4);
+    // values too (the root of a set bonus was two objects: its closure was not found); before
+    // 3,082.42: the Bastille Set (3) state (after a reload, kept up by hits) was an assumption at
+    // 100 %, now its tree runs in part (the heal items never fire)
+    expect(e.sim!.dps).toBeCloseTo(3045.8560856416, 6);
+    expect(e.sim!.total).toBeCloseTo(182751.365138496, 4);
     expect(e.sim!.reloadSeconds).toBeCloseTo(2.57945 / 1.15, 9);
     expect(e.sim!.effectInfo["armor:set:1012:1:0"]).toMatchObject({
       mode: "simulated",
     });
-    expect(e.sim!.effectInfo["armor:set:1012:3:1"]).toEqual({
-      mode: "assumed",
+    expect(e.sim!.effectInfo["armor:set:1012:3:1"]).toMatchObject({
+      mode: "simulated",
     });
     expect(e.sim!.effectInfo["mod:weapon:sub0:0"]).toEqual({ mode: "static" });
   });

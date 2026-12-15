@@ -311,9 +311,27 @@ export function hpChecker(c: Obj): boolean {
  * fight (`kills`, see killOf) is simulated; so is an HP check of the player (`onPlayer`: the node
  * checks the player), with the HP of the scenario.
  */
-function assumedChecker(c: Obj, switching: boolean, kills: readonly AttackInfo[], onPlayer: boolean): boolean {
+function assumedChecker(
+  c: Obj,
+  switching: boolean,
+  kills: readonly AttackInfo[],
+  onPlayer: boolean,
+  /**
+   * State that the simulation does not decide (see analyzeBuff): a key of the buff's blackboard
+   * ("bb:<key>") that only undecided paths write, a buff ("buff:<id>") that only undecided paths
+   * of the closure cast or give, a buff of a deviation skill (a buff that no tree of the program
+   * casts is decided otherwise: the build does not have it).
+   */
+  undecided: (key: string) => boolean = () => false,
+): boolean {
   const t = String(c.type ?? "");
   const p = objOf(c.params);
+  if (t === "bb_data_checker") return undecided("bb:" + String(p.key ?? ""));
+  if ((t === "buff_checker" || t === "attacker_buff_checker" || t === "change_buff_checker") && num(p.buff_id))
+    if (undecided("buff:" + num(p.buff_id))) return true;
+  // a checker the runtime does not know is never true (a heal item, a turret, water, …): an assumption
+  if (!SUPPORTED_CHECKERS.has(t)) return true;
+  if (t === "define_property_value_checker") return !PROPERTIES.has(String(p.check_property));
   if (t === "kill_checker") return !killFires(p.check_args, kills);
   if (t === "enter_state_checker") return !simulatedState(p, switching);
   if (t === "state_checker") return !!p.in_state && !followedState(num(p.state), switching);
@@ -328,8 +346,9 @@ function assumedList(
   switching: boolean,
   kills: readonly AttackInfo[],
   onPlayer: boolean,
+  undecided?: (key: string) => boolean,
 ): boolean {
-  const l = list(cs).map((c) => assumedChecker(objOf(c), switching, kills, onPlayer));
+  const l = list(cs).map((c) => assumedChecker(objOf(c), switching, kills, onPlayer, undecided));
   if (!l.length) return false;
   return op === 1 ? l.some(Boolean) : l.every(Boolean);
 }
@@ -523,9 +542,15 @@ export async function loadSimProgram(
 
 /** What a buff's trees need that the simulation does not have. */
 export interface TreeSupport {
-  /** Node types and checkers ("checker:<type>") the interpreter does not run. */
+  /**
+   * Node types the interpreter does not run (the root still runs in part: what follows them is an
+   * assumption, see `assumed`).
+   */
   unsupported: string[];
-  /** Events that never happen in the simulation: "kill", "state". */
+  /**
+   * Events and checks that never hold in the simulation: "kill", "state", "assume", checkers the
+   * runtime does not know ("checker:<type>"), properties it does not follow ("property:<name>").
+   */
   never: string[];
   /** Keyword buffs the trees cast on a path of supported nodes. */
   castsKeyword: boolean;
@@ -533,11 +558,47 @@ export interface TreeSupport {
   buffs: string[];
   /**
    * Attribute changes ("buff:node") that the simulation cannot decide: they are reached only
-   * behind a kill, a state (airborne, rolling, ...) or an assumed character value (HP, stamina).
+   * behind a kill, a state (airborne, rolling, ...), an assumed character value (HP, stamina), an
+   * unknown checker or a node the runtime cannot do (an unknown node, a value it cannot compute).
    * The calculator counts them with the user's uptime and mutes them in the simulation.
    */
   assumed: string[];
 }
+
+/**
+ * Buffs of the combat deviations' skills (55xxxxxxx, e.g. 550000181 Mitsuko's Guidance): their trees
+ * do not run in the fight, so a check of them is undecided (an assumption), not "never".
+ */
+const isDeviationBuff = (id: number): boolean => id >= 550000000 && id < 560000000;
+
+/** The state that checkers read: keys of the buff's blackboard and buffs (see analyzeBuff). */
+function stateReads(buffId: number, cs: Value[]): string[] {
+  const out: string[] = [];
+  for (const c of cs) {
+    const o = objOf(c);
+    const p = objOf(o.params);
+    const t = String(o.type ?? "");
+    if (t === "bb_data_checker") out.push(`bb:${buffId}:${String(p.key ?? "")}`);
+    else if ((t === "buff_checker" || t === "attacker_buff_checker" || t === "change_buff_checker") && num(p.buff_id))
+      out.push(`buff:${num(p.buff_id)}`);
+  }
+  return out;
+}
+
+/** Buff ids in the params of a node the runtime does not know (a particle that gives a buff, a trap). */
+function buffIdsOf(p: Obj): number[] {
+  const out: number[] = [];
+  for (const k in p) {
+    if (!k.includes("buff")) continue;
+    const v = p[k];
+    for (const x of Array.isArray(v) ? v : [v]) if (typeof x === "number" && x > 0) out.push(x);
+  }
+  return out;
+}
+
+/** Nodes that write a key of the buff's blackboard, and nodes that read one (analyzeBuff). */
+const BB_WRITES = new Set(["NodeBBSaveFloatData", "NodeBBSaveIntData", "NodeBBSaveIdData", "NodeBBChangeIntData", "NodeBBChangeFloatData"]);
+const BB_LOADS = new Set(["NodeBBLoadFloatData", "NodeBBLoadIntData", "NodeBBLoadIdData"]);
 
 /** Nodes that change attributes (sources of AttrEffect and AttrRecord). */
 const CHANGE_NODES = new Set(["NodeChangeAttr", "NodeChangeAttrInputValue", "NodeWeaponEffect"]);
@@ -599,113 +660,189 @@ export function analyzeBuff(
   const switching = !!opts.switching;
   // the kills of the fight (the melee kill cycle; none: the target does not die)
   const kills = opts.kills ?? [];
-  const unsupported = new Set<string>();
-  const never = new Set<string>();
-  const seenBuffs = new Set<string>();
-  const visitedBuffs = new Set<string>();
-  const simChanges = new Set<string>();
-  const assumedChanges = new Set<string>();
-  let castsKeyword = false;
-  // sim: the path so far is one the simulation can decide (no assumed checker on it); onEnemy:
-  // the buff is on the target (its holder checks are checks of the target)
-  const visitBuff = (key: string, sim: boolean, onEnemy = false) => {
-    if (visitedBuffs.has(`${key}/${sim}/${onEnemy}`)) return;
-    visitedBuffs.add(`${key}/${sim}/${onEnemy}`);
-    seenBuffs.add(key);
-    const def = program.buffs[key];
-    const tree = def?.tree;
-    if (!tree) return;
-    const seen = new Set<string>();
-    const checkers = (cs: Value | undefined, onPlayer: boolean) => {
-      for (const c of list(cs)) {
-        const o = objOf(c);
-        const t = String(o.type ?? "");
-        const p = objOf(o.params);
-        if (!SUPPORTED_CHECKERS.has(t)) unsupported.add("checker:" + t);
-        else if (t === "enter_state_checker" && simulatedState(p, switching)) continue;
-        else if (t === "state_checker" && followedState(num(p.state), switching)) continue;
-        else if (t === "kill_checker" && killFires(p.check_args, kills)) continue;
-        else if (NEVER.has(t)) never.add(t === "kill_checker" ? "kill" : "state");
-        else if (t === "define_property_value_checker" && !PROPERTIES.has(String(p.check_property)))
-          unsupported.add("property:" + String(p.check_property));
-        else if (t === "state_checker" && p.in_state) never.add("state");
-        else if (t === "attr_value_checker" || t === "attr_percent_comp_checker") {
-          const a = String(t === "attr_value_checker" ? p.attribute : p.attribute_l);
-          if (!(a in (t === "attr_value_checker" ? CHARACTER_VALUE : CHARACTER_PERCENT)))
-            unsupported.add(`attribute ${a}`);
-          else if (!(onPlayer && hpChecker(o))) never.add("assume");
+  const rootId = program.buffs[rootKey]?.id ?? 0;
+  /**
+   * One walk of the trees. `undecided`: keys of state that only undecided paths make: blackboard
+   * keys ("bb:<buff>:<key>") and buffs ("buff:<id>"); a check of them, or a value read from them,
+   * is an assumption too.
+   */
+  const walk = (undecided: Set<string>) => {
+    const unsupported = new Set<string>();
+    const never = new Set<string>();
+    const seenBuffs = new Set<string>();
+    const visitedBuffs = new Set<string>();
+    const simChanges = new Set<string>();
+    const assumedChanges = new Set<string>();
+    // state written after the start (blackboard keys, buffs cast), and what of it a path that the
+    // simulation decides writes
+    const writes = new Set<string>();
+    const simWrites = new Set<string>();
+    let castsKeyword = false;
+    // sim: the path so far is one the simulation can decide (no assumed checker on it); onEnemy:
+    // the buff is on the target (its holder checks are checks of the target)
+    const visitBuff = (key: string, sim: boolean, onEnemy = false) => {
+      if (visitedBuffs.has(`${key}/${sim}/${onEnemy}`)) return;
+      visitedBuffs.add(`${key}/${sim}/${onEnemy}`);
+      seenBuffs.add(key);
+      const def = program.buffs[key];
+      const tree = def?.tree;
+      if (!tree) return;
+      const seen = new Set<string>();
+      const checkers = (cs: Value | undefined, onPlayer: boolean) => {
+        for (const c of list(cs)) {
+          const o = objOf(c);
+          const t = String(o.type ?? "");
+          const p = objOf(o.params);
+          // an unknown checker never fires (its paths are assumptions); the root still runs
+          if (!SUPPORTED_CHECKERS.has(t)) never.add("checker:" + t);
+          else if (t === "enter_state_checker" && simulatedState(p, switching)) continue;
+          else if (t === "state_checker" && followedState(num(p.state), switching)) continue;
+          else if (t === "kill_checker" && killFires(p.check_args, kills)) continue;
+          else if (NEVER.has(t)) never.add(t === "kill_checker" ? "kill" : "state");
+          else if (t === "define_property_value_checker" && !PROPERTIES.has(String(p.check_property)))
+            never.add("property:" + String(p.check_property));
+          else if (t === "state_checker" && p.in_state) never.add("state");
+          else if (t === "attr_value_checker" || t === "attr_percent_comp_checker") {
+            const a = String(t === "attr_value_checker" ? p.attribute : p.attribute_l);
+            if (!(a in (t === "attr_value_checker" ? CHARACTER_VALUE : CHARACTER_PERCENT)))
+              unsupported.add(`attribute ${a}`);
+            else if (!(onPlayer && hpChecker(o))) never.add("assume");
+          }
         }
-      }
+      };
+      /** Visit a data node and its inputs; false: a value the runtime cannot compute. */
+      const visitData = (id: number, depth: number): boolean => {
+        const n = tree.nodes[String(id)];
+        if (!n || depth > 20) return true;
+        // a distance of the player to the object of a kill or to the target of a hit (the scenario's)
+        const dist = n.type === "NodeCompareVector" ? distanceNode(tree, n) : null;
+        const knownDistance = dist === "hit" || (dist === "kill" && kills.length > 0);
+        let ok = true;
+        if (!UTILITY.has(n.type) && !COSMETIC.has(n.type) && !TASK.has(n.type) && !knownDistance) {
+          unsupported.add(n.type);
+          ok = false;
+        }
+        // a value of the blackboard that only an undecided path writes
+        if (BB_LOADS.has(n.type) && undecided.has(`bb:${def.id}:${String(n.params.bb_key ?? "")}`)) ok = false;
+        for (const k in n.pins) {
+          const l = n.pins[k];
+          if (Array.isArray(l) && l.length >= 2 && l[1] === "utility" && !visitData(num(l[0]), depth + 1)) ok = false;
+        }
+        return ok;
+      };
+      // entry: on the entry flow of the root (no task before it): a write there is the start value of
+      // a key, no change that a check of the key could follow
+      // deps: the state ("bb:<buff>:<key>", "buff:<id>") that the checks on the path to the node read:
+      // a write behind a check of the same state does not decide it (it needs the state first)
+      const visit = (
+        id: number,
+        supportedPath: boolean,
+        simPath: boolean,
+        entry = false,
+        deps: ReadonlySet<string> = new Set(),
+      ) => {
+        if (seen.has(`${id}/${simPath}/${entry}`)) return;
+        seen.add(`${id}/${simPath}/${entry}`);
+        const n = tree.nodes[String(id)];
+        if (!n) return;
+        let ok = supportedPath;
+        if (COSMETIC.has(n.type)) return;
+        // what the runtime cannot do on this node: an unknown node, a value it cannot compute, a
+        // reset it never sees, a damage type or body part of a hit
+        let known = FLOW.has(n.type) || TASK.has(n.type) || EFFECT.has(n.type);
+        if (!known) {
+          unsupported.add(n.type);
+          ok = false;
+        }
+        for (const k in n.pins) {
+          const l = n.pins[k];
+          if (Array.isArray(l) && l.length >= 2 && l[1] === "utility" && !visitData(num(l[0]), 0)) known = false;
+        }
+        if (n.type === "NodeWeaponEffect" && (n.params.override_attack_type || list(n.params.trigger_checker).length)) {
+          unsupported.add("NodeWeaponEffect (damage type)");
+          known = false;
+        }
+        if (n.params.check_args && list(objOf(n.params.check_args).hit_part).length) {
+          unsupported.add("hit part");
+          known = false;
+        }
+        if (list(n.params.reset_checker).some((c) => !SUPPORTED_CHECKERS.has(String(objOf(c).type ?? "")))) known = false;
+        if (CHANGE_NODES.has(n.type)) (simPath && known ? simChanges : assumedChanges).add(`${def.id}:${id}`);
+        // an unknown node that changes something itself (NodeRelateAttrChange): never simulated
+        else if (!FLOW.has(n.type) && !TASK.has(n.type) && !EFFECT.has(n.type)) assumedChanges.add(`${def.id}:${id}`);
+        if (BB_WRITES.has(n.type) && !entry) {
+          const k = `bb:${def.id}:${String(n.params.bb_key ?? "")}`;
+          writes.add(k);
+          if (simPath && known && !deps.has(k)) simWrites.add(k);
+        }
+        // buffs: a cast (from the start on, it exists), or a buff that an unknown node gives
+        const castId = n.type === "NodeCastBuffToTarget" ? num(n.params.buff_id) : 0;
+        const given = castId ? [castId] : FLOW.has(n.type) || TASK.has(n.type) || EFFECT.has(n.type) ? [] : buffIdsOf(n.params);
+        for (const b of given) {
+          if (b === rootId || program.buffs[buffKey(b, 1)]?.keyword) continue;
+          writes.add(`buff:${b}`);
+          if (castId && simPath && known && !deps.has(`buff:${b}`)) simWrites.add(`buff:${b}`);
+        }
+        const isUndecided = (key: string) =>
+          key.startsWith("bb:")
+            ? undecided.has(`bb:${def.id}:${key.slice(3)}`)
+            : undecided.has(key) || isDeviationBuff(Number(key.slice(5)));
+        // the outputs of a node with an assumed checker (or a kill event) are assumptions; so are the
+        // outputs of a node the runtime cannot do (the root runs in part, as a weapon trait)
+        const killOk = n.type !== "NodeKillEvent" || killFires(n.params.check_args, kills);
+        // the node checks the player: its holder on the player, no target_id of another unit
+        const onPlayer = checksUnit(tree, n, onEnemy ? "enemy" : "self") === "self";
+        const simOut =
+          simPath &&
+          known &&
+          killOk &&
+          !assumedList(n.params.trigger_checker, num(n.params.trigger_op, 1), switching, kills, onPlayer, isUndecided) &&
+          !assumedList(n.params.condition, num(n.params.condition_op, 1), switching, kills, onPlayer, isUndecided);
+        if (!killOk) never.add("kill");
+        checkers(n.params.trigger_checker, onPlayer);
+        checkers(n.params.condition, onPlayer);
+        checkers(n.params.reset_checker, onPlayer);
+        if (n.type === "NodeCastBuffToTarget") {
+          const sub = num(n.params.buff_id);
+          const lv = n.params.mapping_buff ? def.level : num(n.params.buff_lv, 1) || 1;
+          const subKey = program.buffs[buffKey(sub, lv)] ? buffKey(sub, lv) : buffKey(sub, 1);
+          const subDef = program.buffs[subKey];
+          if (subDef?.keyword) castsKeyword ||= ok;
+          else if (subDef?.keywordSub) unsupported.add(`keyword effect ${sub}`);
+          else visitBuff(subKey, simOut, castUnit(tree, n, onEnemy ? "enemy" : "self") === "enemy");
+        }
+        const entryOut = entry && FLOW.has(n.type);
+        const read = stateReads(def.id, [...list(n.params.trigger_checker), ...list(n.params.condition)]);
+        const depsOut = read.length ? new Set([...deps, ...read]) : deps;
+        for (const port in n.out) for (const x of n.out[port]) visit(x, ok, simOut, entryOut, depsOut);
+      };
+      visit(tree.entry, true, sim, key === rootKey);
     };
-    const visitData = (id: number, depth: number) => {
-      const n = tree.nodes[String(id)];
-      if (!n || depth > 20) return;
-      // a distance of the player to the object of a kill or to the target of a hit (the scenario's)
-      const dist = n.type === "NodeCompareVector" ? distanceNode(tree, n) : null;
-      const knownDistance = dist === "hit" || (dist === "kill" && kills.length > 0);
-      if (!UTILITY.has(n.type) && !COSMETIC.has(n.type) && !TASK.has(n.type) && !knownDistance)
-        unsupported.add(n.type);
-      for (const k in n.pins) {
-        const l = n.pins[k];
-        if (Array.isArray(l) && l.length >= 2 && l[1] === "utility") visitData(num(l[0]), depth + 1);
-      }
+    visitBuff(rootKey, true);
+    return {
+      support: {
+        unsupported: [...unsupported].sort(),
+        never: [...never].sort(),
+        assumed: [...assumedChanges].filter((x) => !simChanges.has(x)).sort(),
+        castsKeyword,
+        buffs: [...seenBuffs],
+      },
+      writes,
+      simWrites,
     };
-    const visit = (id: number, supportedPath: boolean, simPath: boolean) => {
-      if (seen.has(`${id}/${simPath}`)) return;
-      seen.add(`${id}/${simPath}`);
-      const n = tree.nodes[String(id)];
-      if (!n) return;
-      let ok = supportedPath;
-      if (COSMETIC.has(n.type)) return;
-      if (CHANGE_NODES.has(n.type)) (simPath ? simChanges : assumedChanges).add(`${def.id}:${id}`);
-      // the outputs of a node with an assumed checker (or a kill event) are assumptions
-      const killOk = n.type !== "NodeKillEvent" || killFires(n.params.check_args, kills);
-      // the node checks the player: its holder on the player, no target_id of another unit
-      const onPlayer = checksUnit(tree, n, onEnemy ? "enemy" : "self") === "self";
-      const simOut =
-        simPath &&
-        killOk &&
-        !assumedList(n.params.trigger_checker, num(n.params.trigger_op, 1), switching, kills, onPlayer) &&
-        !assumedList(n.params.condition, num(n.params.condition_op, 1), switching, kills, onPlayer);
-      if (!FLOW.has(n.type) && !TASK.has(n.type) && !EFFECT.has(n.type)) {
-        unsupported.add(n.type);
-        ok = false;
-      }
-      if (!killOk) never.add("kill");
-      if (n.type === "NodeWeaponEffect" && (n.params.override_attack_type || list(n.params.trigger_checker).length))
-        unsupported.add("NodeWeaponEffect (damage type)");
-      checkers(n.params.trigger_checker, onPlayer);
-      checkers(n.params.condition, onPlayer);
-      checkers(n.params.reset_checker, onPlayer);
-      if (n.params.check_args) {
-        const a = objOf(n.params.check_args);
-        if (list(a.hit_part).length) unsupported.add("hit part");
-      }
-      for (const k in n.pins) {
-        const l = n.pins[k];
-        if (Array.isArray(l) && l.length >= 2 && l[1] === "utility") visitData(num(l[0]), 0);
-      }
-      if (n.type === "NodeCastBuffToTarget") {
-        const sub = num(n.params.buff_id);
-        const lv = n.params.mapping_buff ? def.level : num(n.params.buff_lv, 1) || 1;
-        const subKey = program.buffs[buffKey(sub, lv)] ? buffKey(sub, lv) : buffKey(sub, 1);
-        const subDef = program.buffs[subKey];
-        if (subDef?.keyword) castsKeyword ||= ok;
-        else if (subDef?.keywordSub) unsupported.add(`keyword effect ${sub}`);
-        else visitBuff(subKey, simOut, castUnit(tree, n, onEnemy ? "enemy" : "self") === "enemy");
-      }
-      for (const port in n.out) for (const x of n.out[port]) visit(x, ok, simOut);
-    };
-    visit(tree.entry, true, sim);
   };
-  visitBuff(rootKey, true);
-  return {
-    unsupported: [...unsupported].sort(),
-    never: [...never].sort(),
-    assumed: [...assumedChanges].filter((x) => !simChanges.has(x)).sort(),
-    castsKeyword,
-    buffs: [...seenBuffs],
-  };
+  // a key of the blackboard is decided when a decided path writes it after the start (its start
+  // value alone changes nothing that a check could follow), a buff when a decided path casts it; a
+  // write behind a check of the same state does not count. What only undecided paths write (behind a
+  // kill, an unknown node, a check of undecided state) is undecided, and so are the checks of it:
+  // walk again until no state is new. (A buff that another root casts is not seen here.)
+  const undecided = new Set<string>();
+  for (let i = 0; ; i++) {
+    const r = walk(undecided);
+    const add = [...r.writes].filter((x) => !r.simWrites.has(x) && !undecided.has(x));
+    if (!add.length || i >= 12) return r.support;
+    for (const x of add) undecided.add(x);
+  }
 }
 
 // ---------------------------------------------------------------- runtime
