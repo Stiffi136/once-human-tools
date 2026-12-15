@@ -266,6 +266,7 @@ const SUPPORTED_CHECKERS = new Set([
   "target_buff_tag_checker",
   "buff_tag_type_checker",
   "state_checker",
+  "hold_item_check",
 ]);
 
 /** Checkers that never fire in the simulation (one target that does not die, no states). */
@@ -351,6 +352,8 @@ function assumedChecker(
     if (undecided("buff:" + num(p.buff_id))) return true;
   // a checker the runtime does not know is never true (a heal item, a turret, water, …): an assumption
   if (!SUPPORTED_CHECKERS.has(t)) return true;
+  // the weapon in hand: a gun of a type or a melee weapon (other kinds of items: not known)
+  if (t === "hold_item_check") return num(p.hold_type) !== 1 && num(p.hold_type) !== 2;
   if (t === "define_property_value_checker")
     return !PROPERTIES.has(String(p.check_property)) || undecided("prop:" + String(p.check_property));
   if (t === "kill_checker") return !killFires(p.check_args, kills);
@@ -1125,6 +1128,8 @@ export interface RuntimeHost {
   schedule(at: number, fn: () => void): void;
   /** weapon_type of the weapon in hand (2 shotgun, 5 sniper rifle, ... for NodeWeaponEffect). */
   readonly weaponType: number;
+  /** The weapon in hand is a melee weapon (hold_item_check hold_type 2); missing: a gun. */
+  readonly holdsMelee?: boolean;
   /**
    * The fight has weapon switches: the runtime follows the weapon switch state (enter and
    * leave), state_checker of that state and switch_gun_checker (see WEAPON_SWITCH_STATE).
@@ -1803,6 +1808,14 @@ export class TreeRuntime {
         );
       case "switch_gun_checker":
         return ev?.kind === "switch" && unit === "self";
+      case "hold_item_check": {
+        // the weapon in hand: hold_type 1 a gun of weapon_type hold_sub_type (0: any gun), 2 a melee weapon
+        const melee = !!this.host.holdsMelee;
+        const kind = num(p.hold_type);
+        const sub = num(p.hold_sub_type);
+        const ok = kind === 2 ? melee : kind === 1 && !melee && (!sub || sub === this.host.weaponType);
+        return unit === "self" && ok !== !!p.check_negate;
+      }
       case "shoot_once_checker":
         return ev?.kind === "shoot" && unit === "self" && p.is_fire !== false;
       case "reload_once_suc_checker":
@@ -1901,6 +1914,9 @@ export class TreeRuntime {
         return ev.kind === "state" && followedState(ev.state, !!this.host.switching);
       case "switch_gun_checker":
         return ev.kind === "switch";
+      case "hold_item_check":
+        // a switch begins, the next weapon is drawn
+        return ev.kind === "switch" || (ev.kind === "state" && ev.state === WEAPON_SWITCH_STATE);
       case "attack_empty_checker":
         return ev.kind === "miss";
       case "define_property_value_checker":

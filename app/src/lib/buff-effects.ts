@@ -1049,6 +1049,15 @@ export class BuffEvaluator {
             const cond: Condition = lost
               ? { id: "hpLow", value: num(p.src_standard_value), step: num(p.tar_standard_value) }
               : { id: src === "hp" ? "hpLow" : "scaling" };
+            // the source is a value that this buff gives itself without a condition (Viper Mask: its
+            // own Unstable Bomber range +50 % → +25 % coefficient): that value, as a static effect
+            // (more range from other items is not counted: a limit)
+            const own = !here.length && src !== "hp" ? ownStaticValue(tree.nodes, src) : 0;
+            if (own > 0 && num(p.src_standard_value) > 0) {
+              const steps = Math.floor(own / num(p.src_standard_value) + 1e-9);
+              push(String(p.tar_attr), Math.min(max, steps * num(p.tar_standard_value)), 0, 0, here, false);
+              break;
+            }
             push(String(p.tar_attr), max, 0, 0, dedupe([...here, cond]), false);
             break;
           }
@@ -1654,6 +1663,25 @@ export function effectValue(e: AttrEffect, setting: EffectSetting, sc?: Scenario
 /** Effects that the calculator can use: model bucket and on the player. */
 export function modelEffects(effect: BuffEffect): AttrEffect[] {
   return effect.effects.filter((e) => e.bucket !== "other" && e.target === "self");
+}
+
+/**
+ * What a tree changes of an attribute without a condition (NodeChangeAttr of plain values that a
+ * NodeBuffNone starts), 0 if nothing.
+ */
+function ownStaticValue(nodes: Record<string, TreeNode>, attr: string): number {
+  let sum = 0;
+  for (const id in nodes) {
+    const ep = nodes[id].effect_params;
+    if (ep?.type !== "NodeChangeAttr") continue;
+    const entry = Object.values(nodes).some(
+      (n) => n.effect_params?.type === "NodeBuffNone" && Object.values(n.event_action ?? {}).some((l) => l.includes(Number(id))),
+    );
+    if (!entry || nodes[id].in_data_pin?.extra_level) continue;
+    for (const c of (ep.params?.change_attr as Obj[] | undefined) ?? [])
+      if (c.attribute === attr && num(c.value_type, 1) === 1) sum += num(c.value);
+  }
+  return sum;
 }
 
 /** Minimal shape of a mod entry (see mods.ts EntryLevel). */

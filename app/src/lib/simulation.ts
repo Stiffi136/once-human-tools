@@ -1024,6 +1024,9 @@ function runOnce(
         }
       : undefined,
     schedule: (at, fn) => timers.add(at, fn),
+    get holdsMelee() {
+      return handArm().melee;
+    },
     get weaponType() {
       return handArm().weaponType;
     },

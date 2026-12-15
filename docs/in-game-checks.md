@@ -41,6 +41,7 @@ Status of all rows below: `open` (game version 2464723).
 | Starfall Fox Skin and other "not in combat" effects | only the first shot; combat ends 6 s after the last hit | research.md "Combat scenario" |
 | Glide Pants | Reload efficiency +100 % for 2 s after a slide, with every weapon | research.md "Reload efficiency" |
 | Turret Enhancement (gloves, "Facilities DMG +10 %") | no change of the gun's damage; only the turret that the player controls gets the Attack | research.md "Turrets, weapon type, hit events" (package 3) |
+| Viper Mask with DE.50 - Jaws | Unstable Bomber coefficient +25 % from the mask's own +50 % range (before: the cap +200 %), about +5 % DPS instead of +42 % | research.md "Turrets, weapon type, hit events" (package 3) |
 
 ## Deviations and melee
 

@@ -79,4 +79,28 @@ describe.skipIf(!haveGameData)("package 3 with the game data", () => {
       9,
     );
   });
+
+  it("Heavy Weapon Mastery: the weapon in hand decides (hold_item_check), simulated, the same numbers", async () => {
+    const cradle = (on: boolean) => (b: BuildData) => {
+      b.cradle.slots[0] = "5002";
+      if (!on)
+        for (const k of ["cradle:5002:0", "cradle:5002:1"])
+          b.cradle.effects[k] = { on: false, stacks: 0, uptime: 1 };
+    };
+    const v = (await simOfBuild(g, build(PIONEER, cradle(true))))!;
+    // "Damage +15 % when wielding assault rifles, shotguns or heavy weapons": KAM - Pioneer is a rifle
+    expect(v.effectInfo["cradle:5002:0"]).toMatchObject({
+      mode: "simulated",
+      active: 1,
+    });
+    const off = (await simOfBuild(g, build(PIONEER, cradle(false))))!;
+    expect(v.dps / off.dps).toBeCloseTo(1.15, 2);
+  });
+
+  it("Viper Mask: its own Unstable Bomber range +50 % gives +25 % coefficient (static), not the cap of +200 %", async () => {
+    const e = await new BuffEvaluator(getTable).evaluate(362008000, 1);
+    const coef = e.effects.find((x) => x.attr === "skill_dam_base_dam_blast")!;
+    expect(coef.value).toBeCloseTo(0.25, 9);
+    expect(coef.conditions).toEqual([]);
+  });
 });
