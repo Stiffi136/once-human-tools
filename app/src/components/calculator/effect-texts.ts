@@ -18,7 +18,10 @@ export interface EffectTexts {
   stackDecay(e: AttrEffect): string;
   /**
    * Activity of a simulated effect in the last run ("Ø 3.2 stacks · 78 % active"); `mean`: the
-   * mean value over the fight for a course ("Ø +10.9 % · 100 % active").
+   * mean value over the fight for a course ("Ø +10.9 % · 100 % active"). An effect bound to a
+   * shot or hit (EffectInfo.eventBound, rule: isEventBound in simulation.ts) gets its events
+   * instead of the uptime: "Activations: 2 (on 2 of 6 last bullets), Ø 3 stacks"; without
+   * activation counts (older results) the uptime as before.
    */
   simulated(
     info: EffectInfo | undefined,
@@ -116,6 +119,35 @@ export function effectTexts(fn: FormatNumber): EffectTexts {
       if (!info || info.active === undefined)
         return t("calc.effect.simPending@@from the next run");
       const pct = n1(info.active * 100);
+      if (!mean && info.eventBound && info.activations !== undefined) {
+        const count = n1(info.activations);
+        const onLast = info.onLastBullet ?? 0;
+        const bullets = info.lastBullets ?? 0;
+        const withStacks = maxStacks > 1 && (info.startStacks ?? 0) > 0;
+        const stacks = n1(info.startStacks ?? 0);
+        // most activations on the last bullet of a magazine: say on how many of them
+        if (bullets > 0 && onLast >= info.activations / 2) {
+          const last = n1(onLast);
+          const mags = n1(bullets);
+          return withStacks
+            ? t(
+                "calc.effect.simLastStacks@@Activations: {{count}} (on {{last}} of {{mags}} last bullets), Ø {{stacks}} stacks",
+                { count: count, last: last, mags: mags, stacks: stacks },
+              )
+            : t(
+                "calc.effect.simLast@@Activations: {{count}} (on {{last}} of {{mags}} last bullets)",
+                { count: count, last: last, mags: mags },
+              );
+        }
+        return withStacks
+          ? t(
+              "calc.effect.simEventStacks@@Activations: {{count}}, Ø {{stacks}} stacks",
+              { count: count, stacks: stacks },
+            )
+          : t("calc.effect.simEvent@@Activations: {{count}}", {
+              count: count,
+            });
+      }
       if (mean)
         return t("calc.effect.simMean@@Ø {{mean}} · {{pct}} % active", {
           mean: mean,

@@ -338,6 +338,15 @@ describe.skipIf(!haveGameData)("weapon features with the game data", () => {
     expect(extra.mode).toBe("simulated");
     expect(sim.procHits!.count).toBeGreaterThan(1);
     expect(sim.extraHits).toBeGreaterThan(0);
+    // so it is shown by its events: activations on the last bullets (of all the last bullets of
+    // the fight), 3 extra triggers each; Reverb builds up stacks over time: a lasting buff
+    expect(extra.eventBound).toBe(true);
+    expect(extra.activations).toBeGreaterThan(0);
+    expect(extra.onLastBullet).toBe(extra.activations);
+    expect(extra.lastBullets).toBeGreaterThan(extra.activations!);
+    expect(extra.startValue).toBe(3);
+    expect(extra.consumed).toBeGreaterThan(0);
+    expect(info(1).eventBound).toBe(false);
     // the followed effects only watch: the same damage without them
     const bare = (await simOfBuild(g, build(FINALE), (input, st) =>
       Promise.resolve(

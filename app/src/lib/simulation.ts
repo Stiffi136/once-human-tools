@@ -487,6 +487,36 @@ export interface SimWatch {
   sources: string[];
 }
 
+/** Events of a followed effect in one run (the sums behind EffectStat). */
+interface EffectEvents {
+  starts: number;
+  stacks: number;
+  value: number;
+  onLast: number;
+  consumed: number;
+  /** Consumed while a shot was running. */
+  byShot: number;
+  /** Seconds of the finished activations. */
+  life: number;
+  /** Records of the activation that are live (empty: the effect is off) and when it started. */
+  live: Set<unknown>;
+  since: number;
+  /**
+   * The last record went away at `at`: the activation ends if no record starts at the same
+   * moment (a stacked effect is replaced by a new record when its stacks change).
+   */
+  ended: { at: number; consumed: boolean; byShot: boolean } | null;
+}
+
+/** An activation that ended is counted: its life, and whether a shot or hit used it up. */
+function settleEvents(e: EffectEvents): void {
+  if (!e.ended) return;
+  e.life += e.ended.at - e.since;
+  if (e.ended.consumed) e.consumed++;
+  if (e.ended.byShot) e.byShot++;
+  e.ended = null;
+}
+
 /** Activity of a followed effect in the fight. */
 export interface EffectStat {
   /** Share of the fight with the effect active (0..1). */
@@ -495,6 +525,45 @@ export interface EffectStat {
   stacks: number;
   /** Mean value over the fight (fraction as in AttrEffect.value, e.g. 0.1 = +10 %). */
   value: number;
+  /** Activations in the fight (the effect goes from off to on; more stacks of a live effect do not count). */
+  activations: number;
+  /** Mean stacks of an activation when it starts. */
+  startStacks: number;
+  /** Mean value of an activation when it starts (fraction; a flat count like extra triggers as is). */
+  startValue: number;
+  /** Activations that started on the last bullet of a magazine. */
+  onLastBullet: number;
+  /** Last bullets in the fight (of the weapon the effect belongs to): the "y" of "x of y last bullets". */
+  lastBullets: number;
+  /** Activations that a shot or hit used up (the tree removed them, or their weapon hits ran out). */
+  consumed: number;
+  /** Mean seconds an activation lasted (an open one counts to the end of the fight). */
+  lifetime: number;
+  /**
+   * The effect is bound to a shot or hit, not to time: "% active" misleads, so show the events
+   * (see eventBound). Else it is a lasting buff and "Ø stacks · % active" is the figure.
+   */
+  eventBound: boolean;
+}
+
+/**
+ * The rule that decides which figure an effect gets. An effect is event-bound when its
+ * activations are shorter than `EVENT_LIFE` s on average (the 0.1 s sampling of the uptime cannot
+ * tell them), or when half of its activations or more are used up by a shot or hit ("until the
+ * next hit", "for the next shots") and its stacks do not grow after the start (a buff that builds
+ * up stacks over time, like Reverb, is a lasting buff). Everything else is a lasting buff with
+ * "Ø stacks · % active": one that only the clock (expiry), a weapon switch, a reload or the end
+ * of the fight ends stays one.
+ */
+export const EVENT_LIFE = 0.5;
+export function isEventBound(a: {
+  activations: number;
+  lifetime: number;
+  consumedByShot: number;
+  grows: boolean;
+}): boolean {
+  if (a.activations <= 0) return false;
+  return a.lifetime < EVENT_LIFE || (!a.grows && a.consumedByShot >= a.activations / 2);
 }
 
 /** Damage by source. */
@@ -708,6 +777,10 @@ interface RunOut {
   statusTime: Partial<Record<TargetStatus, number>>;
   /** Followed effects: seconds active, integral of the stacks (while active) and of the value. */
   effectTime: Record<string, { active: number; stacks: number; value: number }>;
+  /** Followed effects: their activations (see EffectStat). */
+  effectEvents: Record<string, EffectEvents>;
+  /** Last bullets of a magazine shot per weapon. */
+  lastBullets: Record<ArmKey, number>;
   byWeapon: Record<ArmKey, number>;
   preFight: number;
   swaps: SimSwap[];
@@ -956,6 +1029,8 @@ function runOnce(
     missing: new Set(),
     statusTime: {},
     effectTime: {},
+    effectEvents: {},
+    lastBullets: { main: 0, secondary: 0, melee: 0 },
     byWeapon: { main: 0, secondary: 0, melee: 0 },
     preFight: 0,
     swaps: [],
@@ -973,6 +1048,7 @@ function runOnce(
   const watchBySource = new Map<string, SimWatch[]>();
   for (const w of input.watch ?? []) {
     out.effectTime[w.id] = { active: 0, stacks: 0, value: 0 };
+    out.effectEvents[w.id] = { starts: 0, stacks: 0, value: 0, onLast: 0, consumed: 0, byShot: 0, life: 0, live: new Set(), since: 0, ended: null };
     for (const src of w.sources) watchBySource.set(src, [...(watchBySource.get(src) ?? []), w]);
   }
   for (const d of input.devDebuffs ?? []) out.effectTime[d.key] = { active: 0, stacks: 0, value: 0 };
@@ -1220,6 +1296,37 @@ function runOnce(
     switching: multi,
   };
   rt = new TreeRuntime(input.program, host, new Set(input.muted ?? []));
+  // the activations of the followed effects (statistics only)
+  /** The shot that runs now: its bullet is the last of the magazine, or an ordinary one (null: none). */
+  let shotKind: "last" | "shot" | null = null;
+  if (watchBySource.size)
+    rt.onAttr = (r, ev) => {
+      if (now >= fightEnd) return;
+      for (const w of watchBySource.get(r.source) ?? []) {
+        const ch = r.changes.filter((c) => c.attr === w.attr);
+        if (!ch.length) continue;
+        const value = ch.reduce((a, c) => a + changeFraction(c), 0);
+        if (Math.abs(value) < 1e-9) continue;
+        const e = out.effectEvents[w.id];
+        if (ev === "start") {
+          // a record that starts at the moment the last one went away: the activation goes on
+          const goesOn = !!e.ended && e.ended.at === now;
+          if (goesOn) e.ended = null;
+          else settleEvents(e);
+          if (!goesOn && !e.live.size) {
+            e.starts++;
+            e.stacks += r.stacks;
+            e.value += value;
+            e.since = now;
+            if (shotKind === "last") e.onLast++;
+          }
+          e.live.add(r);
+        } else if (e.live.delete(r) && !e.live.size) {
+          const used = ev === "removed" || ev === "used";
+          e.ended = { at: now, consumed: used, byShot: used && !!shotKind };
+        }
+      }
+    };
 
   /** Values of the buff keywords at this moment for the hits of a weapon (null: no buff keyword). */
   const buffValues = (arm: Arm): KeywordBuffValues | null => {
@@ -2022,7 +2129,15 @@ function runOnce(
       // the cast keeps the hands busy: shoot afterwards
       if (nextShot > now + 1e-9) return;
     }
-    if (arm.clip > 0) shoot(arm);
+    if (arm.clip > 0) {
+      if (!arm.melee) out.lastBullets[arm.key] += arm.clip === 1 ? 1 : 0;
+      shotKind = arm.clip === 1 ? "last" : "shot";
+      try {
+        shoot(arm);
+      } finally {
+        shotKind = null;
+      }
+    }
     // empty magazine without a reload (ammunition taken by a tree, or back from a switch): reload now
     else startReload(arm, 0);
   };
@@ -2201,6 +2316,12 @@ function runOnce(
     if (log) logStep(log);
   }
   now = fightEnd;
+  // activations still open at the end of the fight last until then
+  for (const id in out.effectEvents) {
+    const e = out.effectEvents[id];
+    settleEvents(e);
+    if (e.live.size) e.life += fightEnd - e.since;
+  }
   if (segment) (segment as SimSegment).to = fightEnd;
   for (const m of rt.missing) out.missing.add(m);
   if (out.enemy) {
@@ -2601,10 +2722,28 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
     const active = outs.reduce((a, o) => a + (o.effectTime[w.id]?.active ?? 0), 0) / n;
     const stacks = outs.reduce((a, o) => a + (o.effectTime[w.id]?.stacks ?? 0), 0) / n;
     const value = outs.reduce((a, o) => a + (o.effectTime[w.id]?.value ?? 0), 0) / n;
+    const ev = (f: (e: EffectEvents) => number) => outs.reduce((a, o) => a + (o.effectEvents[w.id] ? f(o.effectEvents[w.id]) : 0), 0) / n;
+    const starts = ev((e) => e.starts);
+    const lastKey: ArmKey = w.id.startsWith("feat:secondary") || w.id.startsWith("mod2:") ? "secondary" : "main";
+    const lifetime = starts > 0 ? ev((e) => e.life) / starts : 0;
+    const startStacks = starts > 0 ? ev((e) => e.stacks) / starts : 0;
     effectStats[w.id] = {
       active: Math.min(1, active / span),
       stacks: active > 0 ? stacks / active : 0,
       value: value / span,
+      activations: starts,
+      startStacks,
+      startValue: starts > 0 ? ev((e) => e.value) / starts : 0,
+      onLastBullet: ev((e) => e.onLast),
+      lastBullets: outs.reduce((a, o) => a + o.lastBullets[lastKey], 0) / n,
+      consumed: ev((e) => e.consumed),
+      lifetime,
+      eventBound: isEventBound({
+        activations: starts,
+        lifetime,
+        consumedByShot: ev((e) => e.byShot),
+        grows: active > 0 && stacks / active > startStacks + 0.1,
+      }),
     };
   }
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();

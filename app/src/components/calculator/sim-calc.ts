@@ -53,6 +53,7 @@ import {
   type SimSettings,
   type SimTrack,
   type SimWatch,
+  type EffectStat,
 } from "../../lib/simulation";
 import type { GetTable, MeleeWeapon, Weapon } from "../../lib/weapons";
 import { PSI_INTENSITY } from "../../lib/armor";
@@ -156,8 +157,39 @@ const NOT_IN_FIGHT = new Set([
   "staminaLost",
 ]);
 
+/**
+ * The events of a simulated effect (EffectStat): activations, stacks and value at the start,
+ * activations on the last bullet, last bullets of the fight, used-up activations, mean life.
+ * `eventBound` tells that the effect is bound to a shot or hit: show the events, not "% active"
+ * (see isEventBound in simulation.ts).
+ */
+export type EffectEventInfo = Partial<
+  Pick<
+    EffectStat,
+    | "activations"
+    | "startStacks"
+    | "startValue"
+    | "onLastBullet"
+    | "lastBullets"
+    | "consumed"
+    | "lifetime"
+    | "eventBound"
+  >
+>;
+
+/** The events of an effect that is only active while the target has a status: scaled by the share. */
+const gateEvents = <T extends EffectEventInfo>(x: T, share: number): T =>
+  x.activations === undefined
+    ? x
+    : {
+        ...x,
+        activations: x.activations * share,
+        onLastBullet: (x.onLastBullet ?? 0) * share,
+        consumed: (x.consumed ?? 0) * share,
+      };
+
 /** An effect in the result of a simulation: its mode and, if simulated, its activity. */
-export interface EffectInfo {
+export interface EffectInfo extends EffectEventInfo {
   mode: EffectMode;
   /** Simulated: share of the fight with the effect active (0..1). */
   active?: number;
@@ -168,7 +200,7 @@ export interface EffectInfo {
 }
 
 /** An effect of a weapon's features in the result of a simulation: its mode and its activity. */
-export interface FeatureInfo {
+export interface FeatureInfo extends EffectEventInfo {
   mode: FeatureMode;
   /** Share of the fight with the effect active (0..1). */
   active?: number;
@@ -1523,7 +1555,10 @@ export async function runPlan(
     const info = effectInfo[key];
     if (!info) continue;
     if (info.mode === "simulated")
-      effectInfo[key] = { ...info, active: (info.active ?? 1) * share };
+      effectInfo[key] = gateEvents(
+        { ...info, active: (info.active ?? 1) * share },
+        share,
+      );
     else if (info.mode === "scenario" && (info.active ?? 0) > 0)
       effectInfo[key] = {
         mode: "simulated",
@@ -1542,7 +1577,7 @@ export async function runPlan(
     const x = r.effectStats?.[key];
     featureInfo[key] = {
       mode: plan.features![key],
-      ...x,
+      ...(x ? gateEvents(x, share) : {}),
       ...(x ? { active: x.active * share } : {}),
     };
   }

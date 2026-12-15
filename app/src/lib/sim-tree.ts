@@ -1427,6 +1427,13 @@ export interface LiveRecord {
   stacks: number;
 }
 
+/**
+ * Why a live attribute change ended (statistics of the effects): its buff ran out ("expired"), a
+ * weapon switch ended it ("switch"), its weapon hits were used up ("used"), or the tree took it
+ * away (a node that removes the buff, a replacement: "removed").
+ */
+export type AttrEnd = "expired" | "switch" | "used" | "removed";
+
 type Effect = AttrRecord | LimitRecord | { kind: "cast"; inst: BuffInst } | { kind: "task"; task: Task };
 
 export class BuffInst {
@@ -1568,6 +1575,10 @@ export class TreeRuntime {
   readonly casts = new Map<number, number>();
   /** States the player is in (only with host.switching: the weapon switch). */
   private states = new Set<number>();
+  /** Cause for the attribute changes that end in the current removeBuff (see AttrEnd). */
+  private endCause: AttrEnd = "removed";
+  /** The host follows when an attribute change starts and ends (statistics only; no effect on the fight). */
+  onAttr: ((r: LiveRecord, ev: "start" | AttrEnd) => void) | null = null;
 
   /**
    * `muted`: attribute changes ("buff:node|attribute") that do not count: effects the user switched off,
@@ -1660,7 +1671,7 @@ export class TreeRuntime {
       this.emit({ kind: "buff", id: inst.def.id, unit: inst.unit, added: null, tags: inst.def.tags });
       return;
     }
-    this.removeBuff(inst);
+    this.removeBuff(inst, "expired");
   }
 
   /**
@@ -1673,7 +1684,7 @@ export class TreeRuntime {
       for (const b of [...this.units[unit]])
         if (b.alive && b.def.switchEnds) {
           ended.push(b.def.id);
-          this.removeBuff(b);
+          this.removeBuff(b, "switch");
         }
     return ended;
   }
@@ -1688,11 +1699,17 @@ export class TreeRuntime {
     return this.units[unit];
   }
 
-  removeBuff(inst: BuffInst): void {
+  removeBuff(inst: BuffInst, cause: AttrEnd = "removed"): void {
     if (!inst.alive) return;
     inst.alive = false;
-    for (const t of [...inst.tasks]) this.killTask(t);
-    this.clear(inst.effects);
+    const outer = this.endCause;
+    this.endCause = cause;
+    try {
+      for (const t of [...inst.tasks]) this.killTask(t);
+      this.clear(inst.effects);
+    } finally {
+      this.endCause = outer;
+    }
     this.units[inst.unit] = this.units[inst.unit].filter((b) => b !== inst);
     this.emit({ kind: "buff", id: inst.def.id, unit: inst.unit, added: false, tags: inst.def.tags });
   }
@@ -1754,6 +1771,7 @@ export class TreeRuntime {
       if (r.weapon.left <= 0) {
         this.attrs.self.delete(r);
         this.version++;
+        this.onAttr?.(r, "used");
       }
     }
   }
@@ -1778,7 +1796,10 @@ export class TreeRuntime {
     const list = effects.splice(0);
     for (const e of list) {
       if (e.kind === "attr") {
-        if (this.attrs[e.unit].delete(e)) this.version++;
+        if (this.attrs[e.unit].delete(e)) {
+          this.version++;
+          this.onAttr?.(e, this.endCause);
+        }
       } else if (e.kind === "limit") {
         if (this.limits[e.unit].delete(e)) this.version++;
       } else if (e.kind === "cast") this.removeBuff(e.inst);
@@ -2673,6 +2694,7 @@ export class TreeRuntime {
     const rec: AttrRecord = { kind: "attr", unit: inst.unit, changes: live, weapon, source, stacks };
     this.attrs[inst.unit].add(rec);
     this.version++;
+    this.onAttr?.(rec, "start");
     this.record(ctx, inst, rec);
   }
 }

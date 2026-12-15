@@ -224,9 +224,25 @@ describe("tree interpreter", () => {
       },
     };
     const r = simulate(
-      { ...input(program, [1]), track: [{ key: buffKey(2, 1), id: 2 }] },
+      {
+        ...input(program, [1]),
+        track: [{ key: buffKey(2, 1), id: 2 }],
+        watch: [
+          {
+            id: "stacks",
+            attr: "attack_type_dam_add_rate_remote",
+            sources: ["2:2"],
+          },
+        ],
+      },
       settings({ duration: 3 }),
     );
+    // stacks that build up and stay until the reload: one lasting activation (uptime), no events
+    const st = r.effectStats.stacks;
+    expect(st.activations).toBe(1);
+    expect(st.eventBound).toBe(false);
+    expect(st.active).toBeGreaterThan(0.5);
+    expect(st.startStacks).toBe(1);
     // shots 1..10 in the first second: bonus 0, +10 %, +20 %, +30 % … (the hit adds the stack after its damage)
     const avg = computeDamage(BASE).averageShot;
     const first = avg * (1 + 1.1 + 1.2 + 1.3 * 7);
@@ -311,10 +327,19 @@ describe("tree interpreter", () => {
         base: { ...BASE, keyword: SHRAPNEL_KW },
         keywordBuffId: 9,
         keywordStatus: 312,
+        watch: [{ id: "last", attr: "attack", sources: ["1:2"] }],
       }),
       settings({ duration: 9 }),
     );
     const avg = computeDamage(BASE).averageShot;
+    // the statistics of the followed effect: 3 activations on the 3 last bullets; the reload ends
+    // the bonus (no shot or hit uses it up), so it stays a lasting buff with an uptime
+    const last = r.effectStats.last;
+    expect(last.activations).toBe(3);
+    expect(last.onLastBullet).toBe(3);
+    expect(last.lastBullets).toBe(3);
+    expect(last.eventBound).toBe(false);
+    expect(last.active).toBeGreaterThan(0.5);
     // 3 magazines in 9 s, 30 shots: 3 last bullets with double damage
     expect(r.split.weapon).toBeCloseTo(avg * 33, 6);
     expect(r.procs).toBe(10);
@@ -362,9 +387,14 @@ describe("tree interpreter", () => {
       {
         ...input(program, [1], { base: { ...BASE, critRate: 1 } }),
         track: [{ key: buffKey(2, 1), id: 2 }],
+        watch: [{ id: "short", attr: "crit_dam_rate", sources: ["2:1"] }],
       },
       settings({ duration: 1 }),
     );
+    // a buff of 0.25 s is shown by its activation, not by the share of the 0.1 s samples
+    expect(r.effectStats.short.activations).toBe(1);
+    expect(r.effectStats.short.lifetime).toBeCloseTo(0.25, 6);
+    expect(r.effectStats.short.eventBound).toBe(true);
     // hit at 0 s -> buff 2 from 0.5 s to 0.75 s: the shots at 0.5, 0.6, 0.7 crit for +100 %
     const avg = computeDamage({ ...BASE, critRate: 1 }).averageShot;
     expect(r.split.weapon).toBeCloseTo(avg * 7 + avg * 2 * 3, 6);
