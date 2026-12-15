@@ -21,8 +21,12 @@ import { seededRandom } from "./simulation";
 
 // ---------------------------------------------------------------- settings
 
-/** Burst: the damage of the first magazine; sustained: the DPS of the fight (with reloads). */
-export type OptMode = "burst" | "sustained";
+/**
+ * Burst: the damage of the first magazine; sustained: the DPS of the fight (with reloads); kill: the
+ * time to kill the enemy of the build's target (lib/enemies.ts; the score is its HP per second to the
+ * kill, a fight that does not kill within 600 s: its DPS).
+ */
+export type OptMode = "burst" | "sustained" | "kill";
 
 /** Where the items come from: the inventory (with their real values) or the best version of every item. */
 export type OptSource = "best" | "inventory";
@@ -103,7 +107,7 @@ export function restoreOptSettings(raw: unknown): OptSettings {
   const d = DEFAULT_OPT_SETTINGS;
   const out: OptSettings = { ...d, caps: { ...d.caps }, axes: { ...d.axes }, pins: { mods: [], armor: [] }, setMin: null };
   if (!isObject(raw)) return out;
-  if (raw.mode === "burst" || raw.mode === "sustained") out.mode = raw.mode;
+  if (raw.mode === "burst" || raw.mode === "sustained" || raw.mode === "kill") out.mode = raw.mode;
   if (raw.source === "best" || raw.source === "inventory") out.source = raw.source;
   for (const k of ["prep", "cradle", "assumptions"] as const) if (typeof raw[k] === "boolean") out[k] = raw[k] as boolean;
   out.assumedUptime = clampNum(raw.assumedUptime, 0, 1, d.assumedUptime);

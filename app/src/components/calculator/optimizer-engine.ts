@@ -265,8 +265,10 @@ export interface OptDetail {
   score: number;
   dps: number;
   total: number;
-  /** Seconds of the burst (first magazine, with the damage over time after it) or of the fight. */
+  /** Seconds of the burst (first magazine, with the damage over time after it), to the kill, or of the fight. */
   seconds: number;
+  /** Rating "kill": the second of the kill (null: not killed within the limit). */
+  killAt?: number | null;
   /** Burst: the damage over time after the last shot that counts (null: not counted). */
   tail: number | null;
   split: SourceSplit;
@@ -313,6 +315,8 @@ export class OptEngine implements OptScorer {
   private off: Promise<OptEngine> | null = null;
   /** The scenario of the build as given (results keep it; the ratings use the resolved distance). */
   private scenarioState: ScenarioState | null = null;
+  /** The enemy of the build as the user set it (the rating "kill" ends each fight at the kill). */
+  private enemyState: BuildData["target"]["enemy"] = null;
   /**
    * The max stamina of the scenario is automatic: each genome gets its own (the hides follow the
    * parts in the inventory mode), see buildMaxStamina.
@@ -342,8 +346,20 @@ export class OptEngine implements OptScorer {
       throw new Error("the game data has no keywords, mods or armor");
     // the scenario's distance for every rating (an empty one: the automatic distance of the guns)
     // and its max stamina (an empty one: the build's, again for each genome in buildOf)
-    const e = new OptEngine(g, resolveScenario(g, base), settings);
+    // the rating "kill": every fight ends with the kill of the build's enemy
+    const b0 =
+      settings.mode === "kill" && base.target.enemy
+        ? {
+            ...base,
+            target: {
+              ...base.target,
+              enemy: { ...base.target.enemy, untilKill: true },
+            },
+          }
+        : base;
+    const e = new OptEngine(g, resolveScenario(g, b0), settings);
     e.scenarioState = { ...base.scenario };
+    e.enemyState = base.target.enemy ? { ...base.target.enemy } : null;
     e.autoMaxStamina = isAutoMaxStamina(base.scenario);
     e.autoDistance = isAutoDistance(base.scenario);
     e.inventory = inventory;
@@ -379,6 +395,7 @@ export class OptEngine implements OptScorer {
         : undefined,
       program: this.program,
       lean: true,
+      enemies: g.enemies ?? null,
     };
     const secId = b.loadout?.secondary.weaponId;
     const sec0 = secId ? g.weapons.get(secId) : undefined;
@@ -990,7 +1007,12 @@ export class OptEngine implements OptScorer {
       const found = await modOptions("weapon", false, cur);
       // an empty slot is an option too: a mod can change the secondary weapon's keyword for the worse
       const list: OptModOption[] = [
-        { kind: "mod", code: null, level: cur?.level ?? MAX_MOD_LEVEL, shiny: false },
+        {
+          kind: "mod",
+          code: null,
+          level: cur?.level ?? MAX_MOD_LEVEL,
+          shiny: false,
+        },
         ...found.list.filter((x) => x.code),
       ];
       const n = found.n + 1;
@@ -1558,7 +1580,8 @@ export class OptEngine implements OptScorer {
       score: this.settings.mode === "burst" ? r.total : r.dps,
       dps: r.dps,
       total: r.total,
-      seconds: r.burst?.seconds ?? r.settings.duration,
+      seconds: r.burst?.seconds ?? r.kill?.at ?? r.settings.duration,
+      ...(this.settings.mode === "kill" ? { killAt: r.kill?.at ?? null } : {}),
       tail,
       split: r.split,
       eff: fast.numbers.eff,
@@ -1574,6 +1597,7 @@ export class OptEngine implements OptScorer {
   cleanBuild(genome: Genome): BuildData {
     const b = cloneBuild(this.buildOf(genome, "final", false));
     if (this.scenarioState) b.scenario = { ...this.scenarioState };
+    if (this.enemyState) b.target.enemy = { ...this.enemyState };
     // the order of the cradle slots has no effect: the overrides that stay keep their slots
     const before = this.base.cradle.slots;
     const after = b.cradle.slots;

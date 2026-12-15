@@ -122,6 +122,8 @@ interface ResultView {
   dps: number;
   total: number;
   seconds: number;
+  /** Rating "kill": the second of the kill (null: not killed within 600 s). */
+  killAt: number | null;
   /** Burst: the damage over time after the last shot (null: not counted). */
   tail: number | null;
   delta: number;
@@ -145,6 +147,8 @@ interface RunInfo {
   current: number;
   currentDps: number;
   currentSeconds: number;
+  /** Rating "kill": the second of the current build's kill (null: not killed). */
+  currentKill: number | null;
   mode: OptSettings["mode"];
   rank: RankCheck;
   result: Omit<SearchResult, "ranked">;
@@ -256,6 +260,9 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
       }
       loaded.value = true;
     }
+    // the rating "kill" needs an enemy of the game data in the build's target
+    if (open && settings.mode === "kill" && !props.build.target.enemy)
+      settings.mode = "sustained";
     if (!open) {
       stop.value = true;
       pool.value?.dispose();
@@ -526,6 +533,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
           dps: d.dps,
           total: d.total,
           seconds: d.seconds,
+          killAt: d.killAt ?? null,
           tail: d.tail,
           delta: lead,
           deltaPct: cd.score > 0 ? lead / cd.score : 0,
@@ -594,6 +602,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         current: cd.score,
         currentDps: cd.dps,
         currentSeconds: cd.seconds,
+        currentKill: cd.killAt ?? null,
         mode: s.mode,
         rank,
         result: rest,
@@ -640,6 +649,13 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
   current.scenario = { ...scenario };
   const outdated = !!inf && inf.base !== JSON.stringify(current);
   const burst = inf?.mode === "burst";
+  // the rating "kill": the time to kill the build's enemy (the score is its HP per second)
+  const killMode = inf?.mode === "kill";
+  const hasEnemy = !!props.build.target.enemy;
+  const curKill =
+    inf && inf.currentKill !== null
+      ? fn(inf.currentKill, { maximumFractionDigits: 1 })
+      : "";
   const scoreText = (x: number) => fn(Math.round(x));
   const pct = (x: number, digits = 1) =>
     `${x >= 0 ? "+" : "−"}${fn(Math.abs(x * 100), { maximumFractionDigits: digits })} %`;
@@ -941,15 +957,40 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   >
                     {t("opt.sustained@@Sustained: DPS")}
                   </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.mode === "kill"}
+                    disabled={!hasEnemy}
+                    title={
+                      hasEnemy
+                        ? ""
+                        : t(
+                            "opt.killNeedsEnemy@@Choose an enemy of the game data in the target section first.",
+                          )
+                    }
+                    class={cn(
+                      optionBtn(settings.mode === "kill"),
+                      !hasEnemy && "cursor-not-allowed opacity-50",
+                    )}
+                    data-opt-mode="kill"
+                    onClick$={() => (settings.mode = "kill")}
+                  >
+                    {t("opt.kill@@Time to kill")}
+                  </button>
                 </div>
                 <p class="text-muted-foreground mt-1 text-[11px] leading-snug text-pretty">
                   {settings.mode === "burst"
                     ? t(
                         "opt.burstHint2@@The damage of the first magazine, from the first to the last shot, and the damage over time that it started (below).",
                       )
-                    : t(
-                        "opt.sustainedHint@@The DPS of the fight with reloads, over the duration of the simulation settings.",
-                      )}
+                    : settings.mode === "kill"
+                      ? t(
+                          "opt.killHint@@The time to kill the enemy of the target section (its HP and immunity phases): each fight ends with the kill, at most 600 s. The faster kill wins.",
+                        )
+                      : t(
+                          "opt.sustainedHint@@The DPS of the fight with reloads, over the duration of the simulation settings.",
+                        )}
                 </p>
               </div>
               {settings.mode === "burst" && (
@@ -1544,13 +1585,19 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                 <p>
                   {t("opt.currentBuild@@Current build")}:{" "}
                   <span class={DATA_REF_CLASS} data-opt-current>
-                    {scoreText(inf.current)}
+                    {killMode
+                      ? curKill
+                        ? `${curKill} s`
+                        : t("opt.notKilled@@not killed")
+                      : scoreText(inf.current)}
                   </span>{" "}
                   {burst
                     ? t("opt.burstUnit@@damage in {{s}} s (first magazine)", {
                         s: curSecs,
                       })
-                    : t("opt.dpsUnit@@DPS")}
+                    : killMode
+                      ? t("opt.killUnit@@to kill")
+                      : t("opt.dpsUnit@@DPS")}
                   {" · "}
                   {inf.assumptions
                     ? t("opt.withAssumptions@@assumptions count")
@@ -1666,7 +1713,11 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                         class={cn(DATA_REF_CLASS, "text-base")}
                         data-opt-score
                       >
-                        {scoreText(r.score)}
+                        {killMode
+                          ? r.killAt !== null
+                            ? `${secs} s`
+                            : t("opt.notKilled@@not killed")
+                          : scoreText(r.score)}
                       </span>
                       <span class="text-muted-foreground text-xs">
                         {burst
@@ -1674,7 +1725,9 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                               "opt.burstUnit@@damage in {{s}} s (first magazine)",
                               { s: secs },
                             )
-                          : t("opt.dpsUnit@@DPS")}
+                          : killMode
+                            ? t("opt.killUnit@@to kill")
+                            : t("opt.dpsUnit@@DPS")}
                       </span>
                       <span
                         class={cn(
@@ -1689,7 +1742,11 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                       >
                         {same
                           ? t("opt.same@@as now")
-                          : `${pct(r.deltaPct)} (${r.delta >= 0 ? "+" : "−"}${fn(Math.round(Math.abs(r.delta)))})`}
+                          : killMode &&
+                              r.killAt !== null &&
+                              inf.currentKill !== null
+                            ? `${r.killAt <= inf.currentKill ? "−" : "+"}${fn(Math.abs(r.killAt - inf.currentKill), { maximumFractionDigits: 1 })} s`
+                            : `${pct(r.deltaPct)} (${r.delta >= 0 ? "+" : "−"}${fn(Math.round(Math.abs(r.delta)))})`}
                       </span>
                       {r.depends && (
                         <span

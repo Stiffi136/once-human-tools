@@ -63,6 +63,10 @@
     "hint2": "Finds the best mods and armor parts for the weapon of this build, and with the switches below also the hides, the cradle overrides, the calibrations, the food and the secondary weapon's mod. The weapons, the deviation, the target, the bonuses and the settings of the simulation stay as they are.",
     "inventory": "Inventory only",
     "inventoryHint2": "Only your own mods ({{mods}}), armor parts ({{armor}}) and guns ({{guns}}) with their level, shine, tier, stars, hide and calibration. A slot without an item of the inventory stays empty; a gun without a copy in the inventory keeps its calibration. The cradle and the food are not items: they are chosen freely.",
+    "kill": "Time to kill",
+    "killHint": "The time to kill the enemy of the target section (its HP and immunity phases): each fight ends with the kill, at most 600 s. The faster kill wins.",
+    "killNeedsEnemy": "Choose an enemy of the game data in the target section first.",
+    "killUnit": "to kill",
     "level": {
       "fast": "average model",
       "final": "simulation",
@@ -80,6 +84,7 @@
     "noSetRule": "– no rule –",
     "noWeapon": "Choose a weapon first: the optimizer keeps it and finds its mods and armor.",
     "none": "none",
+    "notKilled": "not killed",
     "open": "Optimize",
     "openHint": "Find the best mods and armor parts for this weapon.",
     "options": "Options per slot after the prefilter: {{list}}.",
