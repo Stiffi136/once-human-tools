@@ -223,6 +223,21 @@ export const CompareDialog = component$<CompareDialogProps>((props) => {
           </span>
           <span class="text-muted-foreground text-pretty">
             <span class="text-foreground">
+              {t("ammo.heading@@Ammunition")}:
+            </span>{" "}
+            <span data-cmp-ammo={letter}>
+              {[
+                e.ammo || "–",
+                e.ammo2
+                  ? `${t("calc.swap.secondary@@Secondary weapon")}: ${e.ammo2}`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </span>
+          <span class="text-muted-foreground text-pretty">
+            <span class="text-foreground">
               {t("food.heading@@Food and drinks")}:
             </span>{" "}
             {e.foodOff && (

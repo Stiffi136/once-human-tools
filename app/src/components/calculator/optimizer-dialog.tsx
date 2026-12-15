@@ -840,7 +840,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
       size="lg"
       title={t("opt.title@@Optimize build")}
       description={t(
-        "opt.hint2@@Finds the best mods and armor parts for the weapon of this build, and with the switches below also the hides, the cradle overrides, the calibrations, the food and the secondary weapon's mod. The weapons, the deviation, the target, the bonuses and the settings of the simulation stay as they are.",
+        "opt.hint2@@Finds the best mods and armor parts for the weapon of this build, and with the switches below also the hides, the cradle overrides, the calibrations, the food and the secondary weapon's mod. The weapons with their ammunition, the deviation, the target, the bonuses and the settings of the simulation stay as they are.",
       )}
       closeLabel={t("calc.close@@Close")}
     >

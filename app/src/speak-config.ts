@@ -17,6 +17,7 @@ export const config: SpeakConfig = {
     "deviation",
     "calib",
     "food",
+    "ammo",
     "datastatus",
     "kb",
     "diff",

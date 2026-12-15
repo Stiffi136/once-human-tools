@@ -44,6 +44,9 @@
  * Calibrations ("calib", also in "all" after "weapons"): a blueprint on the main and the secondary
  * weapon (chooses weapons if the build has none), another sub-attribute and the lowest roll, tab
  * switches, each compared with a fresh page; the inventory item keeps the calibration; "Remove".
+ * Ammunition ("ammo", also in "all" after "calib"): the best bullet by default (its values), the
+ * lowest bullet on the main weapon (stored, a lower DPS), another one on the secondary weapon, tab
+ * switches, each compared with a fresh page; the inventory keeps no ammunition; back to the best.
  * Food ("food"): search, the drink filter, a food and a drink, a second food replaces the first,
  * the Chef switch (two foods), "Use food" off and on; the cards compared with a fresh page.
  * Melee kill trigger ("kill", also in "all" after "food"): the Kukri as the melee weapon, the switch
@@ -1569,6 +1572,207 @@ async function slotPanelsCheck(step = "all") {
       calibState("main").print === "" &&
         !calibPanel(document, "main").querySelector("[data-calib-card]"),
       JSON.stringify(calibState("main")),
+    );
+  };
+
+  // ---- ammunition (the weapon tabs "Main weapon" and "Secondary weapon")
+  const ammoState = (slot) => {
+    const b = JSON.parse(localStorage.getItem(KEY)).build;
+    return (
+      (slot === "main" ? b.ammo : b.loadout.secondary.ammo) ?? { item: "" }
+    );
+  };
+  const ammoPanel = (doc, slot) =>
+    section(doc, WEAPONS)?.querySelector(`[data-ammo-panel="${slot}"]`);
+  const ammoSignature = (doc, slot) => {
+    const c = ammoPanel(doc, slot);
+    if (!c) return null;
+    const x = c.cloneNode(true);
+    for (const n of x.querySelectorAll("q\\:template")) n.remove();
+    return signatureOf(x);
+  };
+  /** The simulated DPS of the result ("" while there is none). */
+  const simDps = (doc) => {
+    const label = [...doc.querySelectorAll("div")].find(
+      (d) =>
+        d.children.length <= 1 && /^Simulated DPS/.test(d.textContent.trim()),
+    );
+    return label ? norm(label.nextElementSibling?.textContent ?? "") : "";
+  };
+  const dpsNumber = (x) => Number(String(x).replace(/[^\d.]/g, "")) || 0;
+  /** The ammo panel of a weapon tab in a fresh page (first view: not stale). */
+  const ammoTruth = async (tab, slot) => {
+    const stored = localStorage.getItem(KEY);
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+    document.body.appendChild(frame);
+    try {
+      await new Promise((r) => {
+        frame.onload = r;
+        frame.src = location.href;
+      });
+      const doc = frame.contentDocument;
+      await waitFor(
+        () => weaponTabs(doc).length === 3,
+        "tabs in the fresh page",
+      );
+      weaponTabs(doc)[tab].click();
+      await waitFor(
+        () => ammoPanel(doc, slot)?.querySelector("[data-ammo-card]"),
+        `ammunition ${slot} in the fresh page`,
+      );
+      await sleep(1200);
+      return { sig: ammoSignature(doc, slot), dps: simDps(doc) };
+    } finally {
+      frame.remove();
+      localStorage.setItem(KEY, stored);
+    }
+  };
+  /** Wait until the simulated DPS of the page is another than `old`. */
+  const dpsChanged = (old) =>
+    waitFor(
+      () => {
+        const d = simDps(document);
+        return d && d !== old && !/…/.test(d) ? d : null;
+      },
+      "a new simulated DPS",
+      30000,
+    ).catch(() => simDps(document));
+  const visitAmmo = async (label) => {
+    const name = (x) => `${label}: ammunition: ${x}`;
+    const stored = () =>
+      JSON.parse(localStorage.getItem(KEY) ?? "{}").build ?? {
+        loadout: { secondary: {} },
+      };
+    let b = stored();
+    if (!b.weaponId || !b.loadout.secondary.weaponId) {
+      await setupWeapons(0);
+      await setUse(true);
+      b = stored();
+    }
+    await weaponTab(0);
+    const sel = await waitFor(
+      () =>
+        ammoPanel(document, "main")?.querySelector("select[data-ammo-select]"),
+      "ammunition select of the main weapon",
+    );
+    // default: the best bullet ("" in the build), its card with the values
+    if (ammoState("main").item) await setSelect(sel, "");
+    const opts = [...sel.options].map((o) => o.value);
+    const bestName = norm(
+      ammoPanel(document, "main").querySelector("[data-ammo-name]")
+        ?.textContent ?? "",
+    );
+    const values = [
+      ...ammoPanel(document, "main").querySelectorAll(
+        "[data-ammo-affixes] .text-data-ref",
+      ),
+    ].map((x) => norm(x.textContent));
+    check(
+      name("default: the best bullet, its values turquoise"),
+      opts.length > 1 &&
+        opts[0] === "" &&
+        sel.value === "" &&
+        ammoState("main").item === "" &&
+        !!bestName &&
+        values.length > 0,
+      `${opts.length} options, ${bestName}, ${values.join(" ")}`,
+    );
+    await sleep(1500);
+    const dpsBest = simDps(document);
+    // the lowest bullet: stored, another card, a lower DPS
+    await setSelect(sel, opts[opts.length - 1]);
+    const dpsLow = await dpsChanged(dpsBest);
+    const lowName = norm(
+      ammoPanel(document, "main").querySelector("[data-ammo-name]")
+        ?.textContent ?? "",
+    );
+    check(
+      name("the lowest bullet: stored, its card, a lower DPS"),
+      ammoState("main").item === opts[opts.length - 1] &&
+        lowName &&
+        lowName !== bestName &&
+        dpsNumber(dpsLow) < dpsNumber(dpsBest),
+      `${JSON.stringify(ammoState("main"))} ${lowName} ${dpsBest} -> ${dpsLow}`,
+    );
+    const t1 = await ammoTruth(0, "main");
+    check(
+      name("main: panel and DPS match a fresh page"),
+      !diff(ammoSignature(document, "main"), t1.sig) &&
+        t1.dps === simDps(document),
+      diff(ammoSignature(document, "main"), t1.sig) ||
+        `${t1.dps} / ${simDps(document)}`,
+    );
+    // secondary weapon: the second bullet of its list
+    await weaponTab(1);
+    const sel2 = await waitFor(
+      () =>
+        ammoPanel(document, "secondary")?.querySelector(
+          "select[data-ammo-select]",
+        ),
+      "ammunition select of the secondary weapon",
+    );
+    const opts2 = [...sel2.options].map((o) => o.value);
+    await setSelect(sel2, opts2[1]);
+    const t2 = await ammoTruth(1, "secondary");
+    check(
+      name("secondary: stored, matches a fresh page"),
+      ammoState("secondary").item === opts2[1] &&
+        ammoState("main").item === opts[opts.length - 1] &&
+        !diff(ammoSignature(document, "secondary"), t2.sig),
+      diff(ammoSignature(document, "secondary"), t2.sig) ||
+        JSON.stringify(ammoState("secondary")),
+    );
+    // switch back and forth: each tab shows its own bullet
+    const bad = [];
+    for (const [tab, slot, t] of [
+      [0, "main", t1],
+      [1, "secondary", t2],
+      [0, "main", t1],
+      [1, "secondary", t2],
+    ]) {
+      await weaponTab(tab);
+      await sleep(500);
+      const d = diff(ammoSignature(document, slot), t.sig);
+      if (d) bad.push(`${slot}: ${d}`);
+    }
+    check(
+      name("4 tab switches match a fresh page"),
+      !bad.length,
+      bad.slice(0, 2).join(" | "),
+    );
+    // the inventory keeps no ammunition
+    const inv = JSON.parse(localStorage.getItem("oh-inventory-v1") ?? "[]");
+    check(
+      name("the inventory keeps no ammunition"),
+      inv.every((x) => !("ammo" in x)),
+      inv.length,
+    );
+    // back to the default (best) on both guns
+    await weaponTab(1);
+    await setSelect(
+      ammoPanel(document, "secondary").querySelector(
+        "select[data-ammo-select]",
+      ),
+      "",
+    );
+    await weaponTab(0);
+    await setSelect(
+      ammoPanel(document, "main").querySelector("select[data-ammo-select]"),
+      "",
+    );
+    const dpsBack = await waitFor(
+      () => (simDps(document) === dpsBest ? dpsBest : null),
+      "the DPS of the start",
+      30000,
+    ).catch(() => simDps(document));
+    check(
+      name("back to the best bullet: stored, the DPS of the start"),
+      ammoState("main").item === "" &&
+        ammoState("secondary").item === "" &&
+        dpsBack === dpsBest,
+      `${dpsBest} / ${dpsBack}`,
     );
   };
 
@@ -3244,6 +3448,7 @@ async function slotPanelsCheck(step = "all") {
     // the buttons only (about 20 s): with the weapons of the last "weapons" step
     // calibrations (with the main and the secondary weapon) and the food
     if (step === "all" || step === "calib") await visitCalibrations("calib");
+    if (step === "all" || step === "ammo") await visitAmmo("ammo");
     if (step === "all" || step === "food") await visitFood("food");
     if (step === "all" || step === "kill") await visitKill("kill");
     if (step === "all" || step === "plan") await visitPlan("plan");

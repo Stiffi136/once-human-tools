@@ -60,7 +60,7 @@
     "evaluated": "{{n}} builds rated",
     "failed": "The optimizer stopped with an error: {{m}}",
     "finalRho": "Finalists: ρ {{r}}.",
-    "hint2": "Finds the best mods and armor parts for the weapon of this build, and with the switches below also the hides, the cradle overrides, the calibrations, the food and the secondary weapon's mod. The weapons, the deviation, the target, the bonuses and the settings of the simulation stay as they are.",
+    "hint2": "Finds the best mods and armor parts for the weapon of this build, and with the switches below also the hides, the cradle overrides, the calibrations, the food and the secondary weapon's mod. The weapons with their ammunition, the deviation, the target, the bonuses and the settings of the simulation stay as they are.",
     "inventory": "Inventory only",
     "inventoryHint2": "Only your own mods ({{mods}}), armor parts ({{armor}}) and guns ({{guns}}) with their level, shine, tier, stars, hide and calibration. A slot without an item of the inventory stays empty; a gun without a copy in the inventory keeps its calibration. The cradle and the food are not items: they are chosen freely.",
     "kill": "Time to kill",

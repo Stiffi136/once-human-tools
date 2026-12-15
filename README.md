@@ -79,7 +79,10 @@ part; one piece of Key Gear at a time, as in the game), cradle overrides, the co
 Each gun (main and secondary weapon) has a calibration: the blueprint from the game data (its
 style, an Attack roll and one sub-attribute, sliders in the range of the data, default the
 maximum); it counts only for this gun, also with switches, and stays with the gun in the
-inventory. Food and drinks: one food and one drink effect (the Chef class: two of each), with a
+inventory. Each gun also has its ammunition: the bullets of its caliber from the game data, the best one
+by default (AP Ammo: Attack and Psi Intensity +15 %, one sum with the build's), a lower one to choose; it
+belongs to the build, not to the inventory, and the optimizer keeps it
+([ammunition](docs/research.md#ammunition)). Food and drinks: one food and one drink effect (the Chef class: two of each), with a
 switch "Use food" (see [research notes](docs/research.md#calibrations) and
 [food and drinks](docs/research.md#food-and-drinks)).
 The combat deviation (one at a time, as in the game) has a Skill Rating, traits and a switch "use": its
@@ -185,6 +188,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `cradle.ts` | cradle overrides (8 slots): texts, effects, weapon-type checks |
 | `calibration.ts` | calibration blueprints: style, Attack roll, sub-attribute; the calibrated weapon |
 | `food.ts` | food and drinks with a buff: effects, slots (food / drink, Chef), rules |
+| `ammo.ts`, `ammo-chain.ts` | ammunition: the caliber of a gun, its bullets, the bonus of the chosen one |
 | `deviations.ts` | combat deviations: skill debuff by Skill Rating (behaviour trees `behavior_sco_me*`), own hits, traits, battle skill and ultimate (`behavior/player/*`, Activity Rating) |
 | `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
 | `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
@@ -332,7 +336,9 @@ level, checks the cards of the battle skill and the ultimate (labels, numbers, c
 result, Activity Rating, timing, use switch), the switch "Use deviation", the result row of its own hits and "Remove" (step
 "deviation" runs this alone). The calibrations (step "calib"): a blueprint on the main and the
 secondary weapon, sub-attribute and roll, tab switches, each compared with a fresh page, the
-inventory item and "Remove". New build (step "newbuild"): fills every area (mods, armor, cradle, weapons, calibration, deviation, food), clicks "New empty build", loads a saved build, loads it over another filled build and starts a new build again; after each action all sections and the build bar must equal a fresh page with the stored state, and no error may be logged. Food (step "food"): search, filter, two items, a replaced food, the
+inventory item and "Remove". The ammunition (step "ammo"): the best bullet by default, the lowest one on
+the main weapon (a lower DPS), another one on the secondary weapon, tab switches, each compared with a fresh
+page, no ammunition in the inventory, back to the best. New build (step "newbuild"): fills every area (mods, armor, cradle, weapons, calibration, deviation, food), clicks "New empty build", loads a saved build, loads it over another filled build and starts a new build again; after each action all sections and the build bar must equal a fresh page with the stored state, and no error may be logged. Food (step "food"): search, filter, two items, a replaced food, the
 Chef switch, "Use food", compared with a fresh page. Melee kill trigger (step "kill"): the Kukri,
 the kill switch, swing times and the ice cube check, the melee tab compared with a fresh page, the kill
 settings of the manual plan, the kills and the kill buff in the result (manual and automatic plan). Plan (step "plan"): changes the secondary, main and melee weapon, the secondary's mod and calibration, its use switch, the kill switch and the deviation, with the automatic and the manual plan; after each change the plan text, the timeline strip, the DPS, the skill plan and the kills must equal a fresh page. Weapon features (step "features"): SN700 - Finale, AWS.338 - Bullseye and the Kukri, then other main weapons, another secondary weapon and the kill switch; every section has rows with a status or a reason, and the three tabs equal a fresh page. Replay (step "replay"): opens the replay of the result, plays, pauses, jumps on the timeline, steps, plays 4 × as fast; the damage at the end is the total damage of the result; a click on a row of the log jumps; one random fight. Enemy (step "enemy"): the picker, Calamity Owl with its phase, players, level, own HP, the time to kill with and without the phase, the replay with the enemy (HP bar, lock, kill), no weakspot part, another enemy, the optimizer's "Time to kill", back to the dummy; each compared with a fresh page. Then it chooses the main, secondary
@@ -360,6 +366,7 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('replace');"
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('weapons');")); // weapon tabs, about 60 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('deviation');")); // combat deviation, about 30 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('calib');")); // calibrations, about 20 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('ammo');")); // ammunition, about 30 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('food');")); // food and drinks, about 20 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('kill');")); // melee kill trigger, about 30 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('plan');")); // plan of the switches in the result, about 2 min

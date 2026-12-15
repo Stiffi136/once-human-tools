@@ -88,6 +88,7 @@ import {
   type CalibState,
 } from "../../lib/calibration";
 import { loadFood } from "../../lib/food";
+import { ammoWeapon, loadAmmo } from "../../lib/ammo";
 import { BEHAVIOR_PREFIX, loadDeviations } from "../../lib/deviations";
 import { gameLang, routePath } from "../../speak-config";
 import { DataNotice, type DataNoticeInfo } from "../common/data-notice";
@@ -115,6 +116,8 @@ import {
 } from "./cradle-view";
 import { DeviationPanel } from "./deviation-panel";
 import { CalibrationPanel } from "./calibration-panel";
+import { AmmoPanel } from "./ammo-panel";
+import { ammoContext, type AmmoContext } from "./ammo-view";
 import { calibContext, calibName, type CalibContext } from "./calibration-view";
 import { FoodPanel } from "./food-panel";
 import {
@@ -352,6 +355,8 @@ export const Calculator = component$(() => {
   const foodCtx = useSignal<NoSerialize<FoodContext>>();
   // the enemies of the game data (lib/enemies.ts): optional, the target works without them
   const enemyCtx = useSignal<NoSerialize<EnemyContext>>();
+  const ammoCtx = useSignal<NoSerialize<AmmoContext>>();
+  const ammoStatus = useSignal<"loading" | "ready" | "error">("loading");
   const foodStatus = useSignal<"loading" | "ready" | "error">("loading");
   const foodResult = useSignal<FoodResult>(emptyFoodResult());
   const kwCtx = useSignal<NoSerialize<KeywordContext>>();
@@ -555,6 +560,19 @@ export const Calculator = component$(() => {
       void (async () => {
         try {
           const [data, keywords] = await Promise.all([
+            loadAmmo(getTable, ev),
+            keywordsLoaded,
+          ]);
+          ammoCtx.value = noSerialize(ammoContext(data, tr, keywords));
+          ammoStatus.value = "ready";
+        } catch {
+          ammoStatus.value = "error";
+          void markUnreadable("ammunition");
+        }
+      })();
+      void (async () => {
+        try {
+          const [data, keywords] = await Promise.all([
             loadFood(getTable, ev),
             keywordsLoaded,
           ]);
@@ -736,7 +754,13 @@ export const Calculator = component$(() => {
       build.target.enemyClass,
     );
     // the calibration of the main weapon (only for it; the hit rate decides Frugal Style)
-    const w = calibratedWeapon(w0, calibCtx.value?.data, build.calib, sc);
+    // and its ammunition (lib/ammo.ts: only for it)
+    const w = calibratedWeapon(
+      ammoWeapon(w0, ammoCtx.value?.data, build.ammo),
+      calibCtx.value?.data,
+      build.calib,
+      sc,
+    );
     return computeBuild(
       w,
       {
@@ -1630,6 +1654,15 @@ export const Calculator = component$(() => {
                   scenario={calibScenario}
                   sim={simView}
                 />
+                <AmmoPanel
+                  key={`ammo-secondary-${secW.id}`}
+                  ctx={ammoCtx}
+                  status={ammoStatus}
+                  state={build.loadout.secondary.ammo}
+                  gunNo={String(secW.gunNo)}
+                  slot="secondary"
+                  labels={bucketLabels(bucketLabel)}
+                />
               </div>
             )}
             {weaponTab.value === "melee" && (
@@ -1785,6 +1818,16 @@ export const Calculator = component$(() => {
                   labels={bucketLabels(bucketLabel)}
                   scenario={calibScenario}
                   sim={simView}
+                />
+
+                <AmmoPanel
+                  key={`ammo-main-${w.id}`}
+                  ctx={ammoCtx}
+                  status={ammoStatus}
+                  state={build.ammo}
+                  gunNo={String(w.gunNo)}
+                  slot="main"
+                  labels={bucketLabels(bucketLabel)}
                 />
 
                 {traitView.value && (

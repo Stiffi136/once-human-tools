@@ -1,0 +1,15 @@
+{
+  "ammo": {
+    "best": "{{name}} · {{rarity}} (beste, Standard)",
+    "bestShort": "beste des Kalibers",
+    "choose": "Munition",
+    "common": "Gewöhnlich",
+    "heading": "Munition",
+    "hint": "Die Munition des Kalibers der Waffe aus den Spieldaten. Die beste ist der Standard; wähle eine schwächere, wenn du sie nicht nutzt. Die Angriffs- und Psi-Intensitäts-Boni der Munition addieren sich mit den anderen Angriff-% und Psi-Intensität-% des Builds und zählen nur für diese Waffe. Das Inventar speichert keine Munition: Sie gehört zum Build.",
+    "loadError": "Die Munition konnte nicht gelesen werden.",
+    "loading": "Munition wird geladen …",
+    "noBonus": "Diese Munition hat keinen Bonus im Schadensmodell.",
+    "none": "Diese Waffe hat keine Munition zur Auswahl.",
+    "textEffects": "die {{count}} Effekte des Texts"
+  }
+}

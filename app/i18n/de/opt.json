@@ -60,7 +60,7 @@
     "evaluated": "{{n}} Builds bewertet",
     "failed": "Der Optimierer hat mit einem Fehler aufgehört: {{m}}",
     "finalRho": "Finalisten: ρ {{r}}.",
-    "hint2": "Findet die besten Mods und Rüstungsteile für die Waffe dieses Builds und mit den Schaltern unten auch die Felle, die Überbrückungen der Wiege, die Kalibrierungen, das Essen und den Mod der Zweitwaffe. Die Waffen, die Abweichung, das Ziel, die Boni und die Einstellungen der Simulation bleiben, wie sie sind.",
+    "hint2": "Findet die besten Mods und Rüstungsteile für die Waffe dieses Builds und mit den Schaltern unten auch die Felle, die Überbrückungen der Wiege, die Kalibrierungen, das Essen und den Mod der Zweitwaffe. Die Waffen mit ihrer Munition, die Abweichung, das Ziel, die Boni und die Einstellungen der Simulation bleiben, wie sie sind.",
     "inventory": "Nur Inventar",
     "inventoryHint2": "Nur deine eigenen Mods ({{mods}}), Rüstungsteile ({{armor}}) und Schusswaffen ({{guns}}) mit ihrer Stufe, ihrem Glanz, ihrer Stufe und ihren Sternen, ihrem Fell und ihrer Kalibrierung. Ein Platz ohne Gegenstand im Inventar bleibt leer; eine Waffe ohne Exemplar im Inventar behält ihre Kalibrierung. Wiege und Essen sind keine Gegenstände: Sie werden frei gewählt.",
     "kill": "Zeit bis Kill",

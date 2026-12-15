@@ -1,0 +1,15 @@
+{
+  "ammo": {
+    "best": "{{name}} · {{rarity}} (best, default)",
+    "bestShort": "best of the caliber",
+    "choose": "Ammunition",
+    "common": "Common",
+    "heading": "Ammunition",
+    "hint": "The bullets of the weapon's caliber from the game data. The best one is the default; choose a lower one if you do not use it. The bullet's Attack and Psi Intensity bonuses add up with the other Attack % and Psi Intensity % of the build and count only for this weapon. The inventory keeps no ammunition: it belongs to the build.",
+    "loadError": "The ammunition could not be read.",
+    "loading": "Loading the ammunition …",
+    "noBonus": "This bullet has no bonus in the damage model.",
+    "none": "This weapon has no ammunition to choose.",
+    "textEffects": "the {{count}} effects of the text"
+  }
+}
