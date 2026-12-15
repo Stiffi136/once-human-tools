@@ -2409,7 +2409,9 @@ one buff for all mods of its suffix).
 | stamina: an event (sprinting, rolling / vaulting, a sidestep, a dash) | 14 (0 / 1 / 1 / 6 / 2 / 1 / 2 / 1 / 0) | assumption (see "Stamina") |
 | sanity, temperature, food / water, carry weight | 12, 17, 11, 6 | assumption |
 | dream zone, survival values, scene, weather, day / night, team, Deviant Power, deviation summoned | 28, 13, 6, 3, 4, 8, 7, 8 | assumption (no optimizable mod or part) |
-| reload state, throw (`enter_state` 18 / 68), shooting, dying | 10, 2, 3, 4 | assumption |
+| reload state (`enter_state_checker` / `state_checker` 18) | 10 | simulated (see "Reload state and elemental hits") |
+| throw (`enter_state` 68), shooting, dying | 2, 3, 4 | assumption |
+| a miss (`NodeBulletMissEvent` / `bullet_miss_checker`, `NodeAttackEmptyEvent`) | 5 (0 / 0 / 0 / 0 / 0 / 0 / 1 / 2 / 0; calibrations 2): Frugal Style (pistol, sniper rifle), the traits of Memento and Brahminy (a shot that hits no enemy), the deviation trait Efficient Rapid Fire (Deviant Power) | scenario: hit rate (see "Hit rate"); simulated |
 | moving, crouching, rolling, swimming, aiming (scope), sprinting, dash | 6, 3, 6, 10, 3, 5, 1 | assumption (hides, traits, deviations; no mod) |
 | enemies nearby (`NodeGetAoiEntity`) | 7 (2 / 2 / 1 / 0 / 1 / 0 / 0 / 1 / 0) | enemy units (`camp_type` 8) with a check of the count (Secluded Strike: none within 7 m, Head-on Conflict: one within 7 m): scenario, distance; the count as stacks (Heavy Duty Set, per enemy within 10 m, defensive: `NodeSetBuffStack`, the stacks stay an assumption); any unit (`camp_type` 99: Burning Wrath "enemies with Burn within 20 m", Fire Rune Boots, Snow Panther Set's sentries, R500 - Hammerhead Shark's chain around the target): an assumption as before |
 | distance (`NodeDistanceDamage`) | 5 mod buffs (Distant Strike core 589317000; Wild 582401000, 582402000, 582404000, 582405000) | scenario: distance |
@@ -2624,6 +2626,43 @@ of the result, the code before and after this change):
 The numbers differ from the table "Assumptions before and after" above (1,610 → 739): that one was
 counted at the version of the combat scenario; the effects of later changes (weapon trait buffs,
 armor bonuses that ran twice) and the hides (not in that table) change the base.
+
+### Hit rate
+
+One value of the combat scenario (`Scenario.hitRate`, `ScenarioState.hitRate`, default 100 %): the
+share of the shots that hit. It was a setting of the simulation (`sim.hitRate`); `restoreBuild`
+takes an older build's value along, so older builds keep their numbers in the simulation. The
+optimizer dialog's scenario has it too.
+
+- **Simulation**: the misses are spread deterministically (the "hit" stream of the expected mode,
+  steps of the golden ratio; random in the random mode). A miss deals no damage, sends no "attack"
+  event (no effect "on hit", no keyword trigger) and sends "miss": `NodeAttackEmptyEvent`,
+  `attack_empty_checker` and now `NodeBulletMissEvent` (`bullet_miss_checker`) fire.
+- **Average model**: the damage per shot fired is the damage of a hit × the hit rate; the keyword
+  triggers (on hit) × the hit rate. Before it ignored the hit rate (the average numbers of a build
+  with a hit rate below 100 % fall: DE.50 - Wildfire at 80 % 1,432 → 1,146).
+- **Weakspot hits** are a share of the hits (both models): the simulation draws weakspot only for a
+  hit, the average model weights the hit with it. The field "Weakspot hits" of the simulation and
+  the bonus "Weakspot hits" mean the same.
+- **Frugal Style** (calibration style 303110100 pistol, 303510100 sniper rifle: "After missing a
+  shot, automatically reload 1 ammo. The next shot that hits gains Attack +15 %"): `NodeBulletMissEvent`
+  → `NodeAddAmmunition` 1 and `NodeWeaponEffect` Attack +15 % (value_type 2) for one hit
+  (`weapon_max_times` 1). Before: the evaluator did not read the event, the Attack counted always
+  (static, 100 %). Now the style buff is a root of the simulation (bound to its weapon, like a weapon
+  mod; `CalibratedWeapon.calibStyle`): the tree runs, the round comes back, the next hit gets the
+  Attack; the static values leave the simulated effect out. Static values and the average model:
+  the condition "miss" counts with the share of the misses (1 − hit rate; `calibResult` with the
+  scenario).
+
+Numbers (DE.50 - Wildfire, T5 ★1, 30 % weakspot hits, 60 s; simulation, average model in
+brackets; test `hit-rate.test.ts`):
+
+| Build | before | after |
+|---|---|---|
+| no calibration, 100 % hits | 1,891 (1,432) | 1,891 (1,432) |
+| no calibration, 80 % hits | 1,498 (1,432) | 1,498 (1,146) |
+| Frugal Pistol (★3), 100 % hits | 3,086 (2,363) | 2,810 (2,148): no miss, no Attack |
+| Frugal Pistol, 80 % hits | 2,445 (2,363) | 2,483 (1,753): 111 shots instead of 102, Attack on 12 % of the fight |
 
 ### Combat and metres in the air
 

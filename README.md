@@ -106,7 +106,7 @@ An effect behind a check of a buff that no build can have (an event buff such as
 Surge", a gun accessory) is text only, with a note (see
 [research notes](docs/research.md#checks-of-other-buffs-the-class-and-the-hp-of-the-target)). The combat
 scenario below it (your HP, shield and stamina, the time in the air, the height above the target, the hits from
-behind, the distance to the target; one value each) decides every effect that depends on one of them, in the result, the simulation, the
+behind, the distance to the target, the hit rate; one value each) decides every effect that depends on one of them, in the result, the simulation, the
 comparison and the optimizer (the distance also decides the falloff; empty: the full-damage range of
 the guns; the max stamina for checks in points, empty: 100 and the bonuses of the hides, food and
 deviation traits): effects for low and for full HP or stamina never count together, and such an effect
