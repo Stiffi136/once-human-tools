@@ -127,6 +127,15 @@ export default defineConfig((): UserConfig => {
       dataSnapshot(),
       devOnly(),
     ],
+    build: {
+      rollupOptions: {
+        treeshake: {
+          // `cn` comes from @qwik-ui/utils, whose theme helpers import "specificity" (css-tree,
+          // 150 kB). Nothing of the app uses them: without side effects they leave the bundle.
+          moduleSideEffects: (id) => !/\/node_modules\/(specificity|css-tree|mdn-data|source-map-js)\//.test(id),
+        },
+      },
+    },
     worker: {
       format: "es",
     },
