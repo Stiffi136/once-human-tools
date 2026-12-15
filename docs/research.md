@@ -1247,7 +1247,8 @@ hit", cooldowns, "a weakspot hit always triggers", extra triggers.
    effects count from the next shot. Changes made by the magazine or shot events count for
    this shot (Finale B.P. delays its last-bullet bonus by 0.2 s for this reason).
 4. Next shot after 60 / RPM (with the fire rate of this moment). After the last bullet: the
-   interval and the reload time, then "reload done" (`NodeReloadSucEvent`) and a full magazine.
+   interval, then the reload with the Reload Efficiency of the moment it begins (see "Reload
+   efficiency"), then "reload done" (`NodeReloadSucEvent`) and a full magazine.
 5. Timers (delays, loops, end of buff durations, DoT ticks) run in time order between shots.
 
 Keyword procs: a tree casts the keyword buff (`NodeCastBuffToTarget` with 110100000 …). The
@@ -1833,9 +1834,8 @@ Example: roll +50 %, Rapid Shot −10 %, a mod +10 %: × 1.50, not × 1.5 × 0.9
 
 - `calibratedWeapon(w, data, state)` gives the weapon with its calibration: the bucket values
   (roll in `attackPct`, sub-attribute, the style's bucket effects) in `calibBonuses`, which
-  `computeBuild` adds to the sum of the build; and the weapon's own values: reload time
-  / (1 + `weapon_reload_time_reduce`) (dev blog: Reload Efficiency +15 % takes 3.634 s to 3.16 s),
-  the falloff distances × (1 + `weapon_range_add_rate` / `weapon_range`), draw and holster times
+  `computeBuild` adds to the sum of the build (the style's Reload Efficiency too: one sum with the
+  build's, see "Reload efficiency"); and the weapon's own values: the falloff distances × (1 + `weapon_range_add_rate` / `weapon_range`), draw and holster times
   / (1 + `weapon_draw_speed_add_rate` / `weapon_holster_speed_add_rate`) (see "Weapon swap").
 - The calibration belongs to its weapon: the main weapon's in `build.calib`, the secondary
   weapon's in `loadout.secondary.calib`. `simOfBuild` calibrates both guns, so in a fight with
@@ -1866,6 +1866,123 @@ fire rate +20 %, 2,732 DPS (roll at its minimum, 34 %: 2,420 DPS).
   attribute is D01 `attack` with type 2, not E42 Weapon DMG). Not checked in the game.
 - The melee styles (Hard-striker, Light-striker) are not offered: the calculator has no calibration
   for the melee weapon.
+
+## Reload efficiency
+
+Code: `app/src/lib/damage.ts` (`reloadTime`, `RELOAD_EFF_MIN` / `_MAX`, `DamageInput.reloadEff`,
+`DamageResult.reloadSeconds`), `app/src/lib/mods.ts` (bucket `reloadEff` of
+`weapon_reload_time_reduce`), `app/src/lib/simulation.ts` (`startReload`, `SimResult.reloadSeconds`),
+`app/src/lib/calibration.ts` (the style's value is a bucket value of its weapon); tests in
+`app/tests/reload-efficiency.test.ts`.
+
+### Formula (game scripts)
+
+`dcs_extend/component/shoot/SubCompGunParamsServer._update_reload_loop_time` (bytecode read with
+`tools/opcode_map.py`; the same code is `dcs_extend/common/shoot_utility.get_reload_add_bullet_time_value`):
+
+```
+init   = a · v0² + b · v0 + c                 v0 = gun_base_params_data.reload_loop_affix_value
+s      = weapon_reload_speed × (1 + weapon_reload_speed_add_rate)
+server = (a · s² + b · s + c) / (1 + weapon_reload_time_reduce)      → reload_loop_time_server
+reload_loop_time_add_rate_server = (init − server) / init
+reload_add_bullet_time_server    = server × reload_loop_time_rate   (the moment the rounds go in)
+```
+
+a, b, c: `gun_reload_formula_template_data[reload_loop_template_no]` (`reload_sr`: 0.00012, −0.034,
+4.85). The client takes the reload time as front swing + `reload_loop_time_server` + back swing
+(`shoot_new/pawn/reload/SubCompReloadBase.get_reload_total_time`).
+
+- **Division**, not × (1 − x): the dev blog of 2.3.1 ("Reload Efficiency +15 %: 3.634 s → 3.16 s") is
+  the sniper template with v0 = 42: 3.634 s, / 1.15 = 3.160 s.
+- **Sources add up**: every source changes the one attribute `weapon_reload_time_reduce` (Q24,
+  `value_type` 1, a rate); the calculator sums them in the bucket `reloadEff` (mods, armor and set
+  bonuses, hides, cradle, food, deviation traits, weapon traits, the calibration of the weapon in hand).
+  A calibration's +15 % and a set's +15 % are / 1.30, not / 1.15 / 1.15.
+- **Bounds**: `char_property_data` min −0.9, max 10 (the sum is clamped; that the game clamps the
+  attribute to these values is an assumption, the code of `AttrProperty` was not read).
+- **Reload speed** (`weapon_reload_speed_add_rate`, Q12, min −10, max 99; `weapon_reload_speed`, Q19)
+  goes through the quadratic formula. No item of the calculator has it (census below): not modelled.
+- Not modelled: the swing times (22 guns have `reload_front_swing_time` / `reload_back_swing_time`;
+  the game divides the front swing by (1 + x) once more and multiplies the back swing by (1 − x)),
+  and the base time: the calculator keeps `reload_loop_time` of the table (SN700 - Finale 3.6 s), while
+  the server's `init` from the template differs for 345 of 352 guns (Finale 3.634 s; an SMG 1.92 s
+  in the table, 2.43 s from the template). Reload Efficiency divides both alike; a change of the base
+  time would change the numbers of every build (open point).
+
+### In the calculator
+
+- Average model: cycle = magazine time + `reloadTime(reloadSeconds, reloadEff)`
+  (`computeDamage`); the result shows "Magazine + reload" with the shorter time and a row
+  "Reload Efficiency +x %: 3.6 s → 3.13 s".
+- Simulation: the reload of each weapon (main and secondary) takes the time with the Reload Efficiency
+  of the moment it **begins** (after the interval of the last shot): the static value of the build plus
+  the changes of the trees at that moment (`values(arm).weapon.reloadSeconds`). A buff that ends before
+  the reload begins does not count; one that starts during the reload does not shorten it; one that a
+  reload removes ("until you reload") still counts for that reload. The result line gives the mean time of a
+  reload ("A reload takes 3.13 s on average").
+- Effect modes as everywhere (see "Simulated effects and assumptions"): static values count in both
+  models; effects of a tree that runs are simulated; events without a simulation are assumptions with
+  uptime (Glide Pants).
+- The calibration: before its own division of the weapon's reload time, now a bucket value of the
+  weapon (`calibBonuses`), so it adds up with the build; alone the numbers are the same (Rapid Sniper
+  +15 %: 3.6 s / 1.15 = 3.13 s). Each weapon keeps its own calibration.
+
+### Census (svn 2464723, all items of the calculator)
+
+`weapon_reload_time_reduce` in the effects of 871 mods (level 17, with shiny), 23 sets, 174 parts,
+71 hides, 8 hide sets, 87 cradle overrides, 112 foods, 102 deviation traits, 94 calibrations, the
+weapon traits:
+
+| Kind | Effects | Examples (game text) | Mode |
+|---|---|---|---|
+| state, always | mod sub-attribute "Reload Efficiency +9 %" (100 mods); set bonuses Renegade Set (1) +10 %, Bastille Set (2) +15 %, Ghost Link Set (2) +15 %; Compound Bow - The Burden of Betrayal "Reload Efficiency +100 %"; 18 calibration effects (Rapid Assault Rifle +7.5 / +10 %, Rapid Sniper +10 / +15 %, Light SMG and 16-Gauge (Lightweight) +24 / +32 / +40 %, Heavy SMG, Heavy Assault Rifle, 20-Gauge −7 / −10 %, Precision Crossbow −12 / −15 %) | static |
+| state with stacks | Phantom Hand (deviation trait): "The higher your Deviant Power, the faster you reload, up to +15 %" (+1.5 % × 10) | assumption (stacks, default 10) |
+| state of the fight | Work of Proficiency (helmet): "When reloading with an empty magazine, Reload Efficiency +5 % … Resets with the next reload"; DBSG - Doombringer: "When all bullets hit a non-Metas unit under The Bull's Eye … Reload Efficiency +8 % for 15 s, up to 3 stacks" | simulated |
+| event | Glide Pants: "After sliding, Reload Efficiency +100 % … for 2 s" (`skill_checker`); Agent Set (4): "After killing an enemy, gain Reload Efficiency +20 % … Lasts until you reload" | assumption (Glide Pants); simulated (Agent Set: its tree runs, without kills of the melee cycle it is off) |
+| keyword tree | Precision-shooting mask (AS16001, buff 366001000) in the tree of Fast Gunner (6 traits: R500 - Memento, ACS12 - Netherworld, MPS5 - Primal Rage, MG4 - Wrath Of Hades, MG4 - Predator, R500 - Hunter): "each Fast Gunner: Reload Efficiency +8 %, up to 10 stacks, removed on reload or switch" | not modelled (keyword trees do not run) |
+
+Total: 125 effects (100 + 3 + 1 + 18 static, 1 with stacks, 2 simulated states, 2 events) and 1 branch of a
+keyword tree. Hides, hide sets, cradle and food have none.
+
+Related attributes that do not count (reported, not changed):
+
+- "Magazine Capacity +x %" of Lonewolf Set (1) +10 %, Stormweaver Set (2) +15 %, Gravity Tide Set (2)
+  +15 % and the shiny effects of Overflow, Quick Toss and Quick Comeback (+5 %): their affix has
+  type 2 (percent of the base value), but `entryEffect` takes the bucket of `bucketOf`, not
+  `bucketOfBase`, so they stay "other". The mod sub-attributes (+12 %, +4.8 %) and the calibrations
+  count (`magazinePct`).
+- Renegade Set (4): "When reloading, for every 1 % of Weakspot hits of the previous magazine, load an
+  extra 0.6 % ammunition, up to 30 %": text only (no effect in the simulation).
+- `weapon_reload_speed_add_rate`: in 309 logic trees, none of an item of the calculator (e.g. buff
+  499006360 "+20 % for 10 s", buff 302151800 "−50 %").
+
+### Numbers before / after
+
+T5 ★1, 30 % weakspot hits, 60 s, expected values (sim DPS; tests `reload-efficiency.test.ts` and the
+"older builds" tests):
+
+| Build | before | after | why |
+|---|---|---|---|
+| KAM - Pioneer, Slow and Steady (shoes) | 2,252 | 2,367 | its sub-attribute Reload Efficiency +9 % |
+| KAM - Pioneer, Fortune's Favor | 1,755 | 1,845 | the same |
+| KAM - Pioneer, Work of Proficiency | 1,894 | 2,038 | +9 % static, +5 % at each empty reload (simulated): 2.8 s → 2.46 s |
+| KAM - Pioneer, Glide Pants | 1,660 | 2,062 | +100 % at 100 % uptime: 2.8 s → 1.4 s |
+| KAM - Pioneer, Agent Set (4) | 1,892 | 1,892 | simulated: no kills (average model 1,964 → 2,117) |
+| SN700 - Finale, Glide Pants | 1,197 | 1,544 | 3.6 s → 1.8 s (optimizer with 50 %: 1,503; before it did not pick the pants, now they rate above the plain bottoms) |
+| SN700 - Finale, Ghost Link Set (2) | — | 3.6 s → 3.13 s | |
+| SN700 - Finale, Rapid Sniper + Ghost Link Set (2) | 3.6 s / 1.15 | 3.6 s / 1.30 | one sum |
+| DBSG - Doombringer, no mods | 2,293 | 2,398 | the trait's stacks: mean reload 2.1 s → 1.94 s |
+| ACS12 - Pyroclasm Starter, Bastille Set (4) | 2,803 (average 2,791) | 3,029 (2,974) | Bastille Set (2) +15 % |
+
+### Assumptions and open points
+
+- The base reload time is `reload_loop_time` of the table, not the template of the server (above).
+- Swing times and the reload speed are not modelled; the bounds of the sum are those of
+  `char_property_data`.
+- An assumption with an uptime counts linearly in the sum: T / (1 + x + u · y), not the mean of
+  T / (1 + x + y) and T / (1 + x).
+- The rounds go in at `reload_add_bullet_time_server` (× `reload_loop_time_rate`, e.g. 0.82) in the
+  game; the simulation fills the magazine at the end of the reload.
 
 ## Food and drinks
 
@@ -2396,12 +2513,10 @@ Finale (+10 % instead of +20 %); ACS12 - Pyroclasm Starter with the Bastille par
 `calc-jobs.test.ts` 3,018.7 → 2,803.1 DPS. The measurements of the build optimizer above are from
 before.
 
-**Reload Efficiency** (`weapon_reload_time_reduce`) of armor and mods stays out of the damage model
-(decision): it is not only the Glide Pants (after a sidestep) but also Work of Proficiency (5 %,
-magazine), Agent Set (20 %, counter), Ghost Link Set (15 %, always) and a few traits; a model of it
-(reload time / (1 + x) as the calibration does, `WEAPON_STAT_ATTRS`) changes the numbers of those
-builds and belongs in one change for all of them. A scenario value "sidestep before the reload" for
-one part is not worth its control; the sidestep stays an assumption.
+**Reload Efficiency** of the pants ("after sliding, +100 % for 2 s") counts for every weapon: an
+assumption with its uptime (default 100 %: a slide right before each reload); see "Reload efficiency".
+The numbers of the table above are without it (SN700 - Finale with the pants now 1,544 DPS).
+No scenario value: the slide is an event of one part, and the uptime says the same.
 
 ### Assumptions before and after
 
@@ -2419,6 +2534,11 @@ Each mod (all 871 at level 17), armor part, whole set and cradle override alone 
 
 133 effects more are in the damage model, determined by the scenario (the Downstar highland
 attributes; before "other", not counted).
+
+Reload Efficiency (see "Reload efficiency") adds: armor parts 14 → 15 assumptions (Glide Pants),
+total 739 → 740; 2 more simulated effects (Work of Proficiency, Agent Set (4)); the static ones (mod
+sub-attribute, set bonuses, calibrations) are no assumptions. Counted from the census of the effects
+with `weapon_reload_time_reduce`, not with a new run of the table.
 
 ### Older builds (numbers before / after)
 
