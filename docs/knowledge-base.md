@@ -499,7 +499,7 @@ Examples in the repository: `weapon/kukri`, `mod/ferocious-charge`, `enemy/calam
 
 ## 6. Finding ids, fields and quote keys
 
-All commands run in `app/` and need `gamefiles/json` (README, "Python tools").
+All commands run in `app/` and need `gamefiles/json` (docs/development.md, "Python tools").
 
 | Goal | Command |
 |---|---|
@@ -576,6 +576,6 @@ from `GameIcon` (`iconUrl`, the same source). A new kind or field that reads dat
 hold yet needs a new snapshot (and a higher `SNAPSHOT_SCHEMA`); `npx vitest run tests/snapshot.test.ts`
 compares every KB page with the snapshot and with the full data.
 
-Qwik rules (README, "Qwik pitfalls"): a `component$` gets plain strings or copies as props, never an MDX
+Qwik rules (docs/development.md, "Qwik pitfalls"): a `component$` gets plain strings or copies as props, never an MDX
 document (`Content` cannot be serialized: pass `kind`/`slug`/`lang`). Links to `?id=` pages are plain
 links (`KbLink`): Qwik City drops the query of a client-side navigation to a static page.

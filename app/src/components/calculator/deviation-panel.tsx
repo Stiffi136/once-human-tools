@@ -311,7 +311,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
       />
     );
 
-    // plain copies for the children (see "Qwik pitfalls" in the README)
+    // plain copies for the children (see "Qwik pitfalls" in docs/development.md)
     const ratingShown = v ? Number(v.rating) : 5;
     const levels = c ? [...c.data.levels] : [];
     const levelShown = Number(state.level);

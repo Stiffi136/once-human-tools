@@ -30,7 +30,7 @@ const BOX: Record<KbEntitySummary["iconStyle"], Record<KbIconSize, string>> = {
 
 /**
  * The icon of an entity from the visitor's game data (inline component: the parent renders it
- * with its current values). `keyId` must change with the entity (see README, Qwik pitfalls).
+ * with its current values). `keyId` must change with the entity (see docs/development.md, Qwik pitfalls).
  */
 export const KbIcon = (props: {
   keyId: string;

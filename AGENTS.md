@@ -2,9 +2,9 @@
 
 Instructions for AI agents in this repository. Read the linked documents before you change their area.
 
-- Overview, commands, stack, browser checks: [README.md](README.md). The repository is in English.
+- Overview: [README.md](README.md). Commands, stack, code layout, browser checks: [docs/development.md](docs/development.md). The repository is in English.
 - Qwik rule for props of child components (lint rule `local/no-member-prop-to-component`):
-  [README, "Qwik pitfalls in this project"](README.md#qwik-pitfalls-in-this-project).
+  [docs/development.md, "Qwik pitfalls in this project"](docs/development.md#qwik-pitfalls-in-this-project).
 - Knowledge base texts (`app/src/content/kb`, MDX with placeholders) and KB code: follow
   [docs/knowledge-base.md](docs/knowledge-base.md) (rules, syntax, templates, workflow, `npm run kb:find`,
   `npm run kb:check`).

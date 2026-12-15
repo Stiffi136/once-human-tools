@@ -72,7 +72,7 @@ export default tseslint.config(
     },
   },
   {
-    // Qwik freezes member-access props of child components (README, "Qwik pitfalls")
+    // Qwik freezes member-access props of child components (docs/development.md, "Qwik pitfalls")
     files: ["src/**/*.tsx"],
     plugins: { local },
     rules: {

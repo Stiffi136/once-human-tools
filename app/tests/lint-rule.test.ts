@@ -1,7 +1,7 @@
 /**
  * Tests of the local ESLint rule `local/no-member-prop-to-component` (eslint-rules/). The rule
  * finds member accesses that the Qwik optimizer wraps as immutable props of a child component
- * (README, "Qwik pitfalls in this project"). The cases follow what `transformModules` of
+ * (docs/development.md, "Qwik pitfalls in this project"). The cases follow what `transformModules` of
  * @builder.io/qwik/optimizer printed for the same shapes (`_wrapProp` = reported, `_fnSignal` or
  * a plain prop = not reported); the last block has the six historical fixes (before: error,
  * after: none).
@@ -629,7 +629,7 @@ describe("local/no-member-prop-to-component: disable comment", () => {
     expect(lint(code)).toEqual([]);
   });
 
-  it("names the README section in the message", () => {
+  it("names the docs/development.md section in the message", () => {
     const [m] = lint(comp("", "<Child value={local.o.z} />"));
     expect(m.message).toContain("Qwik pitfalls in this project");
     expect(m.message).toContain("`local.o.z`");

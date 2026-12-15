@@ -14,7 +14,7 @@ export interface SegmentedProps {
  *
  * Qwik: pass `value` and `values` as plain copies (a local `const`, not `row.tier` or `res.star`)
  * and a `key` with the slot or weapon. A member of a const or of a store is an immutable prop:
- * the buttons would not follow a click. See "Qwik pitfalls in this project" in the README.
+ * the buttons would not follow a click. See "Qwik pitfalls in this project" in docs/development.md.
  */
 export const Segmented = component$<SegmentedProps>(
   ({ label, values, value, onChange$ }) => (

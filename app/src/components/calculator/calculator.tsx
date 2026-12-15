@@ -1274,7 +1274,7 @@ export const Calculator = component$(() => {
 
   // `?? null` on purpose: without it the optimizer inlines the alias into every prop as a derived
   // signal over `selected.value`, which throws when the weapon is gone (new empty build, loading a
-  // build without a weapon) and stops the render (README, "Nullable alias")
+  // build without a weapon) and stops the render (docs/development.md, "Nullable alias")
   const w = selected.value ?? null;
   const wd = weapons.value;
   const res = result.value ?? null;
@@ -1350,7 +1350,7 @@ export const Calculator = component$(() => {
     .filter((x): x is MeleeItem => x.kind === "melee")
     .map((x) => ({ ...x, kind: "weapon" }));
 
-  // secondary and melee weapon: plain copies for the panels (see "Qwik pitfalls" in the README)
+  // secondary and melee weapon: plain copies for the panels (see "Qwik pitfalls" in docs/development.md)
   const secW = selectedSecondary.value ?? null;
   const secCopy = secW ? (JSON.parse(JSON.stringify(secW)) as Weapon) : null;
   // The names for the plan panel are consts of their own, not `secNames.name`: the optimizer

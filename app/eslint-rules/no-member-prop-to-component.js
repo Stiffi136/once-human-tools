@@ -8,7 +8,7 @@
  * child that stays in place keeps the first value after the slot, tab or item changes.
  *
  * What the optimizer does with the expression of a prop (Qwik 1.20, checked with
- * `transformModules`; details in README, "Qwik pitfalls in this project"):
+ * `transformModules`; details in docs/development.md, "Qwik pitfalls in this project"):
  *
  *   - `props.a.b`, `store.a.b`, `sig.value.a`, `computed.value.a`, `useXyz().a`, and aliases of
  *     them (`const v = view.value; v.tier`)      -> `_fnSignal`, follows the source: safe
@@ -161,9 +161,9 @@ const rule = {
     schema: [],
     messages: {
       alias:
-        '`{{ name }}` is a local const that copies `{{ code }}`, and it is passed as prop `{{ prop }}` to <{{ component }}>. The Qwik optimizer inlines such a copy, so the prop is as immutable as `{{ code }}` itself: the child keeps the first value when the value changes and the child stays in place. Compute the value with a call or an operator (`String({{ code }})`, `{{ code }} ?? ""`, a function that returns it), or set a `key` per slot or item on the element. See README, "Qwik pitfalls in this project". If it is safe here, add `// eslint-disable-next-line local/no-member-prop-to-component -- reason`.',
+        '`{{ name }}` is a local const that copies `{{ code }}`, and it is passed as prop `{{ prop }}` to <{{ component }}>. The Qwik optimizer inlines such a copy, so the prop is as immutable as `{{ code }}` itself: the child keeps the first value when the value changes and the child stays in place. Compute the value with a call or an operator (`String({{ code }})`, `{{ code }} ?? ""`, a function that returns it), or set a `key` per slot or item on the element. See docs/development.md, "Qwik pitfalls in this project". If it is safe here, add `// eslint-disable-next-line local/no-member-prop-to-component -- reason`.',
       member:
-        '`{{ code }}` is passed as prop `{{ prop }}` to <{{ component }}>. The Qwik optimizer can mark a member access like this as an immutable prop: the child then keeps the first value when the slot, tab or item changes. Copy the value to a local const (`const {{ suggestion }} = {{ code }}`) and pass that, and/or set a `key` per slot or item. See README, "Qwik pitfalls in this project". If it is safe here, add `// eslint-disable-next-line local/no-member-prop-to-component -- reason`.',
+        '`{{ code }}` is passed as prop `{{ prop }}` to <{{ component }}>. The Qwik optimizer can mark a member access like this as an immutable prop: the child then keeps the first value when the slot, tab or item changes. Copy the value to a local const (`const {{ suggestion }} = {{ code }}`) and pass that, and/or set a `key` per slot or item. See docs/development.md, "Qwik pitfalls in this project". If it is safe here, add `// eslint-disable-next-line local/no-member-prop-to-component -- reason`.',
     },
   },
   create(context) {

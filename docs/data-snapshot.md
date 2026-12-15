@@ -143,7 +143,7 @@ collection).
 
 ## 4. Workflow: a new game version
 
-1. Copy the game files to `gamefiles/` (README, "Python tools"): `script.npk`, `Documents/script.npk`,
+1. Copy the game files to `gamefiles/` (docs/development.md, "Python tools"): `script.npk`, `Documents/script.npk`,
    `Documents/patch.npk`, `ONCE_HUMAN.exe`, `package__npk__version__bin`, and for the icons an icon
    pack `oh-icons-<svn>.tar` of the same game version (section 10) or the resource archives
    `res_normal_pack_N.npk` / `res_global-normal_pack_N.npk` (15.8 GB for the 48 archives with icons;
@@ -154,7 +154,7 @@ collection).
    "Snapshot: game version <svn> <package type>" (a rebuild of the same version: "… (rebuilt for app
    <commit>)"). No change: no commit.
 3. Check: `cd app && BASE_PATH=/once-human-tools/ npm run build` (the log says
-   `[snapshot] <id> (schema N) from … -> …/snapshot`), and the browser check (README).
+   `[snapshot] <id> (schema N) from … -> …/snapshot`), and the browser check (docs/development.md).
 4. Only when a person says so: `npm run snapshot:update -- --push`, then run the deploy workflow
    (Actions → "Deploy to GitHub Pages" → Run workflow; a push to `data-snapshot` does not start it).
 

@@ -359,7 +359,7 @@ export const ModPanel = component$<ModPanelProps>(
     const shinyOn = !!s?.shiny;
     // Key of the selected mod: child components that get store or computed values as props keep
     // the first value (the text of the core effect of another slot stayed), so give them a key per
-    // slot and mod, see "Qwik pitfalls" in the README.
+    // slot and mod, see "Qwik pitfalls" in docs/development.md.
     const modKey = `${s?.slot}:${v?.code}`;
     const modIcon = v?.icon ?? "";
     const ownBonuses = s?.custom ?? [];
@@ -399,7 +399,7 @@ export const ModPanel = component$<ModPanelProps>(
     const effectRow = (row: EffectRowModel<EffectView>) => {
       const e = row.items[0];
       const key = e.key;
-      // plain copy (README, Qwik pitfalls): `e.maxStacks` in JSX would be an immutable prop
+      // plain copy (docs/development.md, Qwik pitfalls): `e.maxStacks` in JSX would be an immutable prop
       const stackCap = e.maxStacks;
       const keys = row.items.map((x) => x.key);
       const set = s.effects[key] ?? defaultSetting(e);

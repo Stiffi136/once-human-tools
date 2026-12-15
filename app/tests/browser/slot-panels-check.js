@@ -25,7 +25,7 @@
  * a prop of a child component$ as an immutable prop. The child keeps the value it got first, while
  * other parts of the panel are updated. This broke the armor tiers, the mod shiny switch, the hide
  * texts (commits 27bf795, f2e3e64, 914c18f) and the core effect text of the mods. See
- * "Qwik pitfalls in this project" in the README.
+ * "Qwik pitfalls in this project" in docs/development.md.
  *
  * How it works: the check fills the slots with different items (picked from the dialogs), sets
  * different tiers, stars, shiny and switches, then visits the slots in the order 0 1 2 ... 2 1 0 and
@@ -63,7 +63,7 @@
  * and automatic plan, weapons changed under it) and the deviation (skill plan). After each change the
  * text of the plan ("Best plan of the simulation" / "Your plan"), the timeline strip, the DPS, the
  * total damage, the skill plan and the kills must equal a fresh page, and the plan must not name
- * the old weapon. Why: the plan panel got the weapon names as a frozen prop (README, "Qwik pitfalls").
+ * the old weapon. Why: the plan panel got the weapon names as a frozen prop (docs/development.md, "Qwik pitfalls").
  *
  * Weapon features ("features", also in "all" after "plan"): the section "Weapon features" of the three
  * weapon tabs (the keyword title, each paragraph of the trait text, the list "Effects of this
@@ -84,7 +84,7 @@
  * another filled build and starts a new build again. After each action every section and the build bar
  * must equal a fresh page that starts with the stored state (no reload), and no error may be logged.
  * Why: a computed that was null made the derived props of the weapon panel throw, the render stopped,
- * and the page stayed full while the stored build was empty (README, "Nullable alias"). Needs a build
+ * and the page stayed full while the stored build was empty (docs/development.md, "Nullable alias"). Needs a build
  * from a clean profile (own port); the step saves a build in it. "newbuild" runs it alone; "all" runs it last.
  *
  * Enemy ("enemy", also in "all" after "replay"): the enemy picker (search, the class filter), Calamity

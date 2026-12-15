@@ -425,7 +425,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
       const keys = row.items.map((r) => r.key);
       const set = state.effects[key] ?? defaultSetting(e.effect);
       const x = e.effect;
-      // plain copy (README, Qwik pitfalls): `x.maxStacks` in JSX would be an immutable prop
+      // plain copy (docs/development.md, Qwik pitfalls): `x.maxStacks` in JSX would be an immutable prop
       const stackCap = x.maxStacks;
       const valueText = (y: AttrEffect) => {
         const perStack = pv(y.bucket, y.perStack);
@@ -1034,7 +1034,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
                 </div>
                 <ul class="flex flex-col divide-y px-3">
                   {set.bonuses.map((b) => {
-                    // plain copies (README, Qwik pitfalls)
+                    // plain copies (docs/development.md, Qwik pitfalls)
                     const bonusKind = b.kind;
                     const bonusRich = b.rich;
                     return (
@@ -1085,7 +1085,7 @@ export const ArmorPanel = component$<ArmorPanelProps>(
               {t("armor.hideSets@@Hide set bonuses")}
             </h3>
             {v.hideSets.map((h) => {
-              // plain copies (README, Qwik pitfalls)
+              // plain copies (docs/development.md, Qwik pitfalls)
               const hideSetKind = h.kind;
               const hideSetRich = h.rich;
               return (

@@ -1,5 +1,5 @@
 /*
- * Browser check of the calculator's response times (see README "Main thread and worker"). Run it in
+ * Browser check of the calculator's response times (see docs/development.md "Main thread and worker"). Run it in
  * the calculator page of a production build with a build that has mods, armor, a secondary and a
  * melee weapon (the check sets one up with `calcPerf('setup')` and reloads the page).
  *

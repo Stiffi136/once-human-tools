@@ -2,7 +2,7 @@
  * The secondary and the melee weapon of a build (tabs of the weapon section) and the plan of the
  * weapon switches (see docs/research.md, "Weapon swap").
  *
- * Qwik pitfall (README): the panels get plain copies of the weapon data, and the children that
+ * Qwik pitfall (docs/development.md): the panels get plain copies of the weapon data, and the children that
  * show a weapon get a `key` with the weapon and its upgrade state.
  */
 import {
@@ -103,7 +103,7 @@ export const SecondaryPanel = component$<SecondaryPanelProps>((props) => {
   const damage =
     tierRow && starRow ? Math.round(tierRow.attack * starRow.attackRatio) : 0;
   // plain copies for the Segmented buttons: a member of a const (`tierRow.tier`) would be an
-  // immutable prop, and the buttons would not follow a click (README, Qwik pitfalls)
+  // immutable prop, and the buttons would not follow a click (docs/development.md, Qwik pitfalls)
   const tierShown = tierRow ? Number(tierRow.tier) : 0;
   const starShown = starRow ? Number(starRow.star) : 0;
   const tierList = w ? w.tiers.map((x) => x.tier) : [];
@@ -323,7 +323,7 @@ export const MeleePanel = component$<MeleePanelProps>((props) => {
   const damage =
     tierRow && starRow ? Math.round(tierRow.attack * starRow.attackRatio) : 0;
   // plain copies for the Segmented buttons: a member of a const (`tierRow.tier`) would be an
-  // immutable prop, and the buttons would not follow a click (README, Qwik pitfalls)
+  // immutable prop, and the buttons would not follow a click (docs/development.md, Qwik pitfalls)
   const tierShown = tierRow ? Number(tierRow.tier) : 0;
   const starShown = starRow ? Number(starRow.star) : 0;
   const tierList = w ? w.tiers.map((x) => x.tier) : [];

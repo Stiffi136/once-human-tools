@@ -5,7 +5,7 @@
  * MDX text can use: the reference ("weapon:13910401"), the fields with their values, the texts
  * (<Quote of text>) and the tables. With --cells it also finds the game texts that contain the
  * word in the translation tables and the table cells that use them (<Quote table row column>).
- * Needs gamefiles/json (see README, "Python tools").
+ * Needs gamefiles/json (see docs/development.md, "Python tools").
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -35,7 +35,7 @@ if (!word) {
   process.exit(1);
 }
 if (!haveGameData) {
-  console.log("kb:find needs gamefiles/json (see README, Python tools)");
+  console.log("kb:find needs gamefiles/json (see docs/development.md, Python tools)");
   process.exit(1);
 }
 if (kindArg && !isKbKind(kindArg)) {

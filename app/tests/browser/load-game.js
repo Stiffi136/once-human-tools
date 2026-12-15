@@ -1,6 +1,6 @@
 /*
  * Browser test helper: reads the game data from a test copy of the game folder into the
- * database of the origin (the page must be open at <base>/data/?devtest, see README "Browser checks").
+ * database of the origin (the page must be open at <base>/data/?devtest, see docs/development.md "Browser checks").
  *
  * The test folder is served next to the build: app/dist/<base>/_testgame holds symlinks to
  * script.npk, ONCE_HUMAN.exe, package__npk__version__bin, Documents/script.npk and
