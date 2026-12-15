@@ -58,7 +58,12 @@ describe("mod helpers", () => {
     expect(bucketOf("crit_dam_rate")).toBe("critDmg");
     expect(bucketOf("weak_dam_rate")).toBe("weakspotDmg");
     expect(bucketOf("unit_prototype_dam_add_rate_elite")).toBe("enemyDmg");
-    expect(bucketOf("debuff_type_crit_dam_add_rate_mark")).toBe("critDmg");
+    expect(bucketOf("debuff_type_crit_dam_add_rate_mark")).toBe(
+      "vs.mark.critDmg",
+    );
+    expect(bucketOf("debuff_type_weak_dam_add_rate_all")).toBe(
+      "vs.all.weakspotDmg",
+    );
     expect(bucketOf("attack_type_dam_add_rate_dot")).toBe("statusDmg");
     expect(bucketOf("keyword_proc_dam_add_rate_scorch")).toBe("kw.burn.dmg");
     expect(bucketOf("keyword_proc_chance_add_rate_quick_draw")).toBe(

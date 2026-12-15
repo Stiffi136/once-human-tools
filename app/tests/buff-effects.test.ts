@@ -112,10 +112,14 @@ describe.skipIf(!haveGameData)("buff effects from the logic trees", () => {
   it("Targeted Strike: crit against marked targets", async () => {
     const r = await ev.evaluate(589617000, 5);
     expect(modelEffects(r).map((e) => [e.bucket, e.value])).toEqual([
-      ["critRate", 0.1],
-      ["critDmg", 0.25],
+      ["vs.mark.critRate", 0.1],
+      ["vs.mark.critDmg", 0.25],
     ]);
-    expect(r.effects[0].conditions.map((c) => c.id)).toContain("targetStatus");
+    // the bucket counts only while the target has the mark (the condition names the status)
+    expect(r.effects[0].conditions).toContainEqual({
+      id: "targetStatus",
+      status: "mark",
+    });
   });
 
   it("DMG Boost sub-attribute: level variant trees (buff (B + L) × 100)", async () => {
