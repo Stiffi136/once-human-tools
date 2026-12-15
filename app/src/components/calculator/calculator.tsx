@@ -82,13 +82,15 @@ import { loadArmor } from "../../lib/armor";
 import { loadCradle } from "../../lib/cradle";
 import {
   calibratedWeapon,
+  cardAmmoAttack,
+  cardBaseOf,
   defaultCalibState,
   loadCalibrations,
   restoreCalibState,
   type CalibState,
 } from "../../lib/calibration";
 import { loadFood } from "../../lib/food";
-import { ammoWeapon, loadAmmo } from "../../lib/ammo";
+import { ammoOf, ammoWeapon, loadAmmo } from "../../lib/ammo";
 import { BEHAVIOR_PREFIX, loadDeviations } from "../../lib/deviations";
 import { gameLang, routePath } from "../../speak-config";
 import { DataNotice, type DataNoticeInfo } from "../common/data-notice";
@@ -1657,6 +1659,18 @@ export const Calculator = component$(() => {
                   labels={bucketLabels(bucketLabel)}
                   scenario={calibScenario}
                   sim={simView}
+                  card={cardBaseOf(
+                    secW,
+                    build.loadout.secondary.tier,
+                    build.loadout.secondary.star,
+                    cardAmmoAttack(
+                      ammoOf(
+                        ammoCtx.value?.data,
+                        build.loadout.secondary.ammo,
+                        secW,
+                      ),
+                    ),
+                  )}
                 />
                 <AmmoPanel
                   key={`ammo-secondary-${secW.id}`}
@@ -1822,6 +1836,12 @@ export const Calculator = component$(() => {
                   labels={bucketLabels(bucketLabel)}
                   scenario={calibScenario}
                   sim={simView}
+                  card={cardBaseOf(
+                    w,
+                    build.tier,
+                    build.star,
+                    cardAmmoAttack(ammoOf(ammoCtx.value?.data, build.ammo, w)),
+                  )}
                 />
 
                 <AmmoPanel

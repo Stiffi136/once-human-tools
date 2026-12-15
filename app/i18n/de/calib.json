@@ -2,6 +2,13 @@
   "calib": {
     "attack": "Angriff (Waffen-SDN-Bonus)",
     "attackSum": "Angriff der Kalibrierung: {{roll}} (Wurf) {{style}} (Stil) = {{sum}}. Angriffsboni addieren sich mit den anderen Angriff-% des Builds (eine Summe in der Formel).",
+    "cardDmg": "SDN laut Karte",
+    "cardHelp": "Wert von der Waffenkarte im Spiel. Die Karte zeigt SDN = Basis aus Stufe und Sternen × (1 + Wurf) × (1 + Angriff-% der geladenen Munition); der Angriff des Stils, Mods und Rüstung stehen nicht darauf. Der Regler wird aus dem Wert gesetzt (Schritte von 0,1 %).",
+    "cardInexact": "Kein Wurf ergibt genau {{card}}: auf den nächsten Wurf gesetzt, {{roll}}. Prüfe Stufe, Sterne und Munition.",
+    "cardOutside": "Der Kartenwert braucht {{need}}, außerhalb von {{min}} – {{max}}: auf {{value}} gesetzt. Prüfe Stufe, Sterne und Munition.",
+    "cardRollRange": "Der Kartenwert {{card}} passt zu den Würfen {{lo}} – {{hi}}: auf {{roll}} gesetzt.",
+    "cardSub": "{{name}} laut Karte",
+    "cardSubHelp": "Wert von der Waffenkarte im Spiel. Die Karte zählt den Basiswert der Waffe ({{base}} bei diesen Sternen) zum Nebenattribut. Der Regler wird aus dem Wert gesetzt.",
     "choose": "Kalibrierungsbauplan",
     "elemental": "Elementar-SDN (alle Elemente)",
     "empty": "Keine Kalibrierung. Wähle einen Bauplan dieses Waffentyps: Stil, Angriffsbonus und Nebenattribut gehen in das Ergebnis ein.",

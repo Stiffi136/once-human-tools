@@ -337,7 +337,11 @@ result, Activity Rating, timing, use switch), the switch "Use deviation", the re
 (Manibus: the skills, no automatic attack, own damage or command skill; "Deviation: Survive, Capture,
 Preserve": the reverse, compared with a fresh page; step "deviation" runs this alone). The calibrations (step "calib"): a blueprint on the main and the
 secondary weapon, sub-attribute and roll, tab switches, each compared with a fresh page, the
-inventory item and "Remove". The ammunition (step "ammo"): the best bullet by default, the lowest one on
+inventory item and "Remove". The card fields of the calibration (step "calib-card"): SN700 - Finale T5 ★6
+with Copper Ammo and the legendary Rapid Shot Style, "DMG on card" 1883 sets the roll to 41.6 % and "Crit rate on
+card" 23,3 the sub-attribute to 13.3 %; a value outside the range sets the bound with a note; another star and
+another weapon keep the roll and show their own card value; the secondary weapon's field; each compared with a
+fresh page. The ammunition (step "ammo"): the best bullet by default, the lowest one on
 the main weapon (a lower DPS), another one on the secondary weapon, tab switches, each compared with a fresh
 page, no ammunition in the inventory, back to the best. New build (step "newbuild"): fills every area (mods, armor, cradle, weapons, calibration, deviation, food), clicks "New empty build", loads a saved build, loads it over another filled build and starts a new build again; after each action all sections and the build bar must equal a fresh page with the stored state, and no error may be logged. Food (step "food"): search, filter, two items, a replaced food, the
 Chef switch, "Use food", compared with a fresh page. Melee kill trigger (step "kill"): the Kukri,
@@ -367,6 +371,7 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('replace');"
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('weapons');")); // weapon tabs, about 60 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('deviation');")); // combat deviation, about 30 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('calib');")); // calibrations, about 20 s
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('calib-card');")); // card fields of the calibration, about 40 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('ammo');")); // ammunition, about 30 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('food');")); // food and drinks, about 20 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('kill');")); // melee kill trigger, about 30 s

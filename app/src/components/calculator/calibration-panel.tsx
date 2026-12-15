@@ -15,9 +15,15 @@ import { cn } from "@qwik-ui/utils";
 import { LuBan, LuFileCog, LuX } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import {
+  cardDamage,
+  cardSubBase,
+  cardSubValue,
   defaultCalibState,
+  rollFromCard,
+  subFromCard,
   switchPrint,
   WEAPON_STAT_ATTRS,
+  type CardBase,
   type CalibState,
 } from "../../lib/calibration";
 import type { EffectSetting } from "../../lib/buff-effects";
@@ -59,6 +65,38 @@ export interface CalibrationPanelProps {
   scenario?: Signal<Scenario | null>;
   /** The simulation of the build: the style's effects that it runs (keys "calib:0", secondary "calib2:0"). */
   sim?: Signal<SimView | null>;
+  /**
+   * The weapon card's base values at the weapon's tier, star and bullet (cardBaseOf): the fields
+   * "on card" set the sliders from the card's values. Missing: no fields.
+   */
+  card?: CardBase | null;
+}
+
+/** The note of a card field after an input (shown while the slider keeps the value it set). */
+interface CardNote {
+  field: "attack" | "sub";
+  /** Base values and sub-attribute of the input (another tier, star or bullet: no note). */
+  key: string;
+  /** The value that the field set. */
+  value: number;
+  status: "ok" | "below" | "above" | "inexact";
+  input: number;
+  /** The value that the card needs (roll or sub-attribute) and the rolls that give the card value. */
+  need: number;
+  lo: number;
+  hi: number;
+}
+
+/** A number typed in a card field: "1,883", "1.883", "23,3 %" (null: none). */
+function cardNumber(text: string, integer: boolean): number | null {
+  const s = text.replace(/[%\s]/g, "");
+  if (!s) return null;
+  if (integer) {
+    const d = s.replace(/[^0-9]/g, "");
+    return d ? Number(d) : null;
+  }
+  const x = Number(s.replace(",", "."));
+  return Number.isFinite(x) ? x : null;
 }
 
 /**
@@ -67,7 +105,7 @@ export interface CalibrationPanelProps {
  * effects of the style. The values count only for this weapon (see lib/calibration.ts).
  */
 export const CalibrationPanel = component$<CalibrationPanelProps>(
-  ({ ctx, status, state, weaponType, slot, labels, scenario, sim }) => {
+  ({ ctx, status, state, weaponType, slot, labels, scenario, sim, card }) => {
     const t = inlineTranslate();
     const unNote = unavailableNoter();
     const fn = useFormatNumber();
@@ -88,6 +126,8 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
     // last state before "no calibration": comes back when the same blueprint is chosen again
     // (running state only, not saved in the build)
     const parked = useSignal<CalibState | null>(null);
+    // the note of the last input in a card field
+    const cardNote = useSignal<CardNote | null>(null);
 
     const pick = $((id: string) => {
       const byId = ctx.value?.data.byId;
@@ -218,6 +258,128 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
       .reduce((a, e) => a + e.value, 0);
     const attackRoll = v?.attack ? v.attack.value : 0;
     const sub = v?.subs.find((s) => s.id === v.sub) ?? null;
+    // the weapon card: its DMG for the roll and the sub-attribute's value with the base
+    const base = card ?? null;
+    const baseKey = base
+      ? `${base.attack}|${base.ammoAttack}|${base.critRate}|${base.critDmg}|${base.weakspotDmg}`
+      : "";
+    const cardDmg = base && v?.attack ? cardDamage(base, attackRoll) : null;
+    const subBase = sub && base ? cardSubBase(sub.kind, base) : null;
+    const subCard =
+      sub && v && subBase !== null
+        ? cardSubValue(sub.kind, base, v.subValue)
+        : null;
+    const subName = sub ? subLabel(sub.kind, sub.name) : "";
+    const subCardText =
+      subCard !== null
+        ? fn(subCard * 100, {
+            minimumFractionDigits: 1,
+            maximumFractionDigits: 1,
+          })
+        : "";
+    const note = cardNote.value;
+    const attackNote =
+      note &&
+      v?.attack &&
+      note.field === "attack" &&
+      note.key === baseKey &&
+      Math.abs(note.value - attackRoll) < 5e-4
+        ? note
+        : null;
+    const subNote =
+      note &&
+      sub &&
+      v &&
+      note.field === "sub" &&
+      note.key === `${baseKey}|${sub.id}` &&
+      Math.abs(note.value - v.subValue) < 5e-4
+        ? note
+        : null;
+    const cardHelp = t(
+      "calib.cardHelp@@Value from the weapon card in the game. The card shows DMG = base of tier and stars × (1 + roll) × (1 + Attack % of the loaded bullet); the style's Attack, mods and armor are not on it. The slider is set from the value (steps of 0.1 %).",
+    );
+    // plain copies for the handlers (no view object in their closures)
+    const attackRange = v?.attack
+      ? { min: v.attack.min, max: v.attack.max }
+      : null;
+    const subRange = sub
+      ? { id: sub.id, kind: sub.kind, min: sub.min, max: sub.max }
+      : null;
+    const subBaseText = subBase !== null ? p1(subBase, false) : "";
+    const subHelp =
+      subBase !== null
+        ? t(
+            "calib.cardSubHelp@@Value from the weapon card in the game. The card adds the weapon's base value ({{base}} at this star) to the sub-attribute. The slider is set from the value.",
+            { base: subBaseText },
+          )
+        : "";
+    // the note of the last input (one at a time): the texts of its numbers
+    const shownNote = attackNote ?? subNote;
+    const noteRange = shownNote?.field === "attack" ? attackRange : subRange;
+    const noteCard = String(shownNote?.input ?? "");
+    const noteLo = p1(shownNote?.lo ?? 0, false);
+    const noteHi = p1(shownNote?.hi ?? 0, false);
+    const noteRoll = p1(shownNote?.value ?? 0, false);
+    const noteNeed = p1(shownNote?.need ?? 0, false);
+    const noteMin = p1(noteRange?.min ?? 0, false);
+    const noteMax = p1(noteRange?.max ?? 0, false);
+    const noteText = !shownNote
+      ? ""
+      : shownNote.status === "ok"
+        ? shownNote.field === "attack" && shownNote.hi - shownNote.lo > 1e-9
+          ? t(
+              "calib.cardRollRange@@The card value {{card}} fits the rolls {{lo}} – {{hi}}: set to {{roll}}.",
+              { card: noteCard, lo: noteLo, hi: noteHi, roll: noteRoll },
+            )
+          : ""
+        : shownNote.status === "inexact"
+          ? t(
+              "calib.cardInexact@@No roll gives exactly {{card}}: set to the nearest roll, {{roll}}. Check the tier, the stars and the ammunition.",
+              { card: noteCard, roll: noteRoll },
+            )
+          : t(
+              "calib.cardOutside@@The card value needs {{need}}, outside {{min}} – {{max}}: set to {{value}}. Check the tier, the stars and the ammunition.",
+              { need: noteNeed, min: noteMin, max: noteMax, value: noteRoll },
+            );
+    const attackNoteText = attackNote ? noteText : "";
+    const subNoteText = !attackNote && subNote ? noteText : "";
+    const decimalComma = fn(1.5, { minimumFractionDigits: 1 }).includes(",");
+    const setAttackFromCard = $((text: string) => {
+      const b = card ?? null;
+      const range = attackRange;
+      const x = cardNumber(text, true);
+      const r = x !== null && range ? rollFromCard(x, b, range) : null;
+      if (!r || x === null) return;
+      state.attack = r.value;
+      cardNote.value = {
+        field: "attack",
+        key: baseKey,
+        value: r.value,
+        status: r.status,
+        input: x,
+        need: r.status === "below" ? r.hi : r.lo,
+        lo: r.lo,
+        hi: r.hi,
+      };
+    });
+    const setSubFromCard = $((text: string) => {
+      const b = card ?? null;
+      const s = subRange;
+      const x = cardNumber(text, false);
+      const r = x !== null && s ? subFromCard(x / 100, s.kind, b, s) : null;
+      if (!r || x === null || !s) return;
+      state.subValue = r.value;
+      cardNote.value = {
+        field: "sub",
+        key: `${baseKey}|${s.id}`,
+        value: r.value,
+        status: r.status,
+        input: x,
+        need: r.raw,
+        lo: r.raw,
+        hi: r.raw,
+      };
+    });
     const rollText = p1(attackRoll);
     const styleText = p1(styleAttack);
     const sumText = p1(attackRoll + styleAttack);
@@ -391,6 +553,45 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
                   </span>
                 </label>
               )}
+              {v.attack && cardDmg !== null && (
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                  <span class="text-muted-foreground flex w-44 items-center gap-1.5">
+                    {t("calib.cardDmg@@DMG on card")}
+                    <Hint text={cardHelp} />
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={String(cardDmg)}
+                    data-calib-card-dmg={slot}
+                    aria-label={t("calib.cardDmg@@DMG on card")}
+                    class={cn(fieldClass, "w-24 tabular-nums")}
+                    onChange$={async (_, el) => {
+                      await setAttackFromCard(el.value);
+                      if (card && attackRange)
+                        el.value = String(
+                          cardDamage(card, state.attack ?? attackRange.max),
+                        );
+                    }}
+                    onKeyDown$={(e, el) => {
+                      if (e.key === "Enter") el.blur();
+                    }}
+                  />
+                  {attackNoteText && (
+                    <span
+                      class={cn(
+                        "text-xs",
+                        attackNote?.status === "ok"
+                          ? "text-muted-foreground"
+                          : "text-alert",
+                      )}
+                      data-calib-card-note={slot}
+                    >
+                      {attackNoteText}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {v.subs.length > 0 && (
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -434,6 +635,52 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
                         {`${p1(sub.min, false)} – ${p1(sub.max, false)}`}
                       </span>
                     </>
+                  )}
+                </div>
+              )}
+              {sub && subCard !== null && (
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                  <span class="text-muted-foreground flex w-44 items-center gap-1.5">
+                    {t("calib.cardSub@@{{name}} on card", { name: subName })}
+                    <Hint text={subHelp} />
+                  </span>
+                  <span class="flex items-center gap-1">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={subCardText}
+                      data-calib-card-sub={slot}
+                      aria-label={t("calib.cardSub@@{{name}} on card", {
+                        name: subName,
+                      })}
+                      class={cn(fieldClass, "w-20 tabular-nums")}
+                      onChange$={async (_, el) => {
+                        await setSubFromCard(el.value);
+                        const s = subRange;
+                        const c = s
+                          ? cardSubValue(
+                              s.kind,
+                              card ?? null,
+                              state.subValue ?? s.max,
+                            )
+                          : null;
+                        if (c === null) return;
+                        const txt = (c * 100).toFixed(1);
+                        el.value = decimalComma ? txt.replace(".", ",") : txt;
+                      }}
+                      onKeyDown$={(e, el) => {
+                        if (e.key === "Enter") el.blur();
+                      }}
+                    />
+                    <span class="text-muted-foreground text-xs">%</span>
+                  </span>
+                  {subNoteText && (
+                    <span
+                      class="text-alert text-xs"
+                      data-calib-card-note={slot}
+                    >
+                      {subNoteText}
+                    </span>
                   )}
                 </div>
               )}

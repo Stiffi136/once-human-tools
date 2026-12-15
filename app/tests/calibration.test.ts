@@ -11,6 +11,12 @@ import {
   calibKey,
   calibResult,
   calibratedWeapon,
+  cardAmmoAttack,
+  cardBaseOf,
+  cardDamage,
+  cardSubValue,
+  rollFromCard,
+  subFromCard,
   choosePrint,
   defaultCalibState,
   loadCalibrations,
@@ -159,6 +165,32 @@ describe.skipIf(!haveGameData)(
       expect(w.stars.map((s) => s.calibrationSlots)).toEqual([
         2, 3, 4, 5, 6, 7,
       ]);
+    });
+
+    it("weapon card of SN700 - Finale T5 ★6, Rapid Shot Style (legendary), Copper Ammo: DMG 1883, Crit Rate 23.3 %", async () => {
+      const weapons = await loadWeapons(getTable);
+      const w = weapons.find((x) => x.id === "13512301")!;
+      const base = cardBaseOf(w, 5, 6, 0)!;
+      expect(base).toEqual({
+        attack: 1330,
+        ammoAttack: 0,
+        critRate: 0.1,
+        critDmg: 0.3,
+        weakspotDmg: 0.45,
+      });
+      const print = printsFor(data, w.weaponType).find(
+        (p) => p.styleId === 2 && p.quality === 4,
+      )!;
+      expect(print.attack).toEqual({ min: 0.34, max: 0.5 });
+      expect(rollFromCard(1883, base, print.attack!)).toMatchObject({
+        value: 0.416,
+        status: "ok",
+      });
+      const crit = print.subs.find((s) => s.kind === "critRate")!;
+      expect(subFromCard(0.233, crit.kind, base, crit)?.value).toBeCloseTo(
+        0.133,
+        9,
+      );
     });
   },
 );
@@ -568,5 +600,160 @@ describe("switching the blueprint", () => {
     expect(s).toMatchObject({ print: "p2", sub: "s2", attack: null });
     switchPrint(s, null, epic);
     expect(s.print).toBe("");
+  });
+});
+
+describe("calibration from the weapon card", () => {
+  /** SN700 - Finale, T5 ★6: 1,064 × 1.25 (synthetic copy of the game rows). */
+  const finale = {
+    tiers: [
+      { tier: 1, itemId: "a", attack: 182 },
+      { tier: 5, itemId: "e", attack: 1064 },
+    ],
+    stars: [
+      {
+        star: 1,
+        attackRatio: 1,
+        critRate: 0.1,
+        critDmg: 0.3,
+        weakspotDmg: 0.45,
+        calibrationSlots: 2,
+      },
+      {
+        star: 6,
+        attackRatio: 1.25,
+        critRate: 0.1,
+        critDmg: 0.3,
+        weakspotDmg: 0.45,
+        calibrationSlots: 7,
+      },
+    ],
+  };
+  const legendary = { min: 0.34, max: 0.5 };
+
+  it("Finale T5 ★6 with Copper Ammo: DMG 1883 is the roll 41.6 % (the style's Attack -10 % is not on the card)", () => {
+    const base = cardBaseOf(finale, 5, 6, 0)!;
+    expect(base.attack).toBe(1330);
+    expect(rollFromCard(1883, base, legendary)).toEqual({
+      value: 0.416,
+      status: "ok",
+      lo: 0.416,
+      hi: 0.416,
+    });
+    expect(cardDamage(base, 0.416)).toBe(1883);
+    expect(cardDamage(base, 0.415)).toBe(1882);
+    expect(cardDamage(base, 0.417)).toBe(1885);
+    // with the style's -10 % the roll would be 51.6 %: outside the blueprint's range
+    expect(
+      rollFromCard(1883, { ...base, attack: base.attack * 0.9 }, legendary)
+        ?.status,
+    ).toBe("above");
+  });
+
+  it("Finale: Crit Rate 23.3 % on the card is the star's 10 % + 13.3 % (legendary 12–16 %)", () => {
+    const base = cardBaseOf(finale, 5, 6)!;
+    const r = subFromCard(0.233, "critRate", base, { min: 0.12, max: 0.16 });
+    expect(r?.status).toBe("ok");
+    expect(r?.value).toBeCloseTo(0.133, 9);
+    expect(cardSubValue("critRate", base, 0.133)).toBe(0.233);
+    // Crit DMG 30 % and Weakspot DMG 45 % are the star's base values: no Crit DMG sub-attribute
+    expect(
+      subFromCard(0.3, "critDmg", base, { min: 0.3, max: 0.4 })?.status,
+    ).toBe("below");
+    expect(
+      subFromCard(0.45, "weakspotDmg", base, { min: 0.18, max: 0.24 })?.status,
+    ).toBe("below");
+  });
+
+  it("other sub-attributes: Crit DMG, Weakspot DMG on top of the base, Elemental DMG alone", () => {
+    const base = cardBaseOf(finale, 5, 6)!;
+    expect(
+      subFromCard(0.665, "critDmg", base, { min: 0.3, max: 0.4 })?.value,
+    ).toBeCloseTo(0.365, 9);
+    expect(
+      subFromCard(0.66, "weakspotDmg", base, { min: 0.18, max: 0.24 })?.value,
+    ).toBeCloseTo(0.21, 9);
+    expect(
+      subFromCard(0.172, "elementalDmg", base, { min: 0.15, max: 0.2 })?.value,
+    ).toBeCloseTo(0.172, 9);
+    expect(cardSubValue("elementalDmg", base, 0.172)).toBe(0.172);
+    expect(subFromCard(0.3, "statusDmg", base, { min: 0, max: 1 })).toBeNull();
+    // above the range: the maximum, and the raw value for the note
+    expect(
+      subFromCard(0.3, "critRate", base, { min: 0.12, max: 0.16 }),
+    ).toMatchObject({ value: 0.16, status: "above" });
+  });
+
+  it("a bullet with Attack: the card multiplies by (1 + its Attack %)", () => {
+    expect(
+      cardAmmoAttack({
+        affixes: [
+          { attr: "attack", bucket: "attackPct", value: 0.15 },
+          { attr: "skill_power", bucket: "psiPct", value: 0.15 },
+        ],
+      }),
+    ).toBe(0.15);
+    expect(cardAmmoAttack(null)).toBe(0);
+    const ap = cardBaseOf(finale, 5, 6, 0.15)!;
+    expect(cardDamage(ap, 0.416)).toBe(2166); // 1330 × 1.416 × 1.15 = 2165.8
+    expect(rollFromCard(2166, ap, legendary)).toMatchObject({
+      value: 0.416,
+      status: "ok",
+    });
+  });
+
+  it("rounding: a low tier has several rolls per card value (the middle in the range); out of range; no exact roll", () => {
+    const t1 = cardBaseOf(finale, 1, 1)!; // 182: 0.182 DMG per 0.001
+    const r = rollFromCard(250, t1, legendary)!;
+    expect(r.status).toBe("ok");
+    expect(r.hi - r.lo).toBeGreaterThan(0.004);
+    expect(cardDamage(t1, r.value)).toBe(250);
+    expect(r.value).toBeGreaterThanOrEqual(r.lo);
+    expect(r.value).toBeLessThanOrEqual(r.hi);
+    // the rolls of the card value reach into the range only in part: the middle of the part inside
+    const edge = rollFromCard(cardDamage(t1, 0.5), t1, legendary)!;
+    expect(edge.status).toBe("ok");
+    expect(edge.value).toBeLessThanOrEqual(0.5);
+    expect(cardDamage(t1, edge.value)).toBe(cardDamage(t1, 0.5));
+    // out of range
+    const base = cardBaseOf(finale, 5, 6)!;
+    expect(rollFromCard(1330, base, legendary)).toMatchObject({
+      value: 0.34,
+      status: "below",
+      lo: 0,
+      hi: 0,
+    });
+    expect(rollFromCard(2100, base, legendary)).toMatchObject({
+      value: 0.5,
+      status: "above",
+    });
+    // a large base: one step of 0.001 is more than 1 DMG, so some card values have no roll
+    const big = { ...base, attack: 3000 };
+    const gaps = [];
+    for (let c = 4100; c < 4130; c++)
+      if (rollFromCard(c, big, legendary)?.status === "inexact") gaps.push(c);
+    expect(gaps.length).toBeGreaterThan(0);
+    for (const c of gaps)
+      expect(
+        Math.abs(cardDamage(big, rollFromCard(c, big, legendary)!.value) - c),
+      ).toBeLessThanOrEqual(2);
+    expect(rollFromCard(0, base, legendary)).toBeNull();
+    expect(rollFromCard(1883, null, legendary)).toBeNull();
+  });
+
+  it("another style without an Attack malus: the same card formula (the style is never on the card)", () => {
+    const base = cardBaseOf(finale, 5, 6)!;
+    for (const roll of [0.34, 0.37, 0.416, 0.45, 0.5])
+      expect(rollFromCard(cardDamage(base, roll), base, legendary)?.value).toBe(
+        roll,
+      );
+  });
+
+  it("unknown tier or star: the build's fallbacks (last tier, first star)", () => {
+    expect(cardBaseOf(finale, 9, 9)).toMatchObject({
+      attack: 1064,
+      critRate: 0.1,
+    });
+    expect(cardBaseOf({ tiers: [], stars: finale.stars }, 5, 6)).toBeNull();
   });
 });

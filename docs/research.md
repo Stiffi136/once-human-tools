@@ -3045,8 +3045,49 @@ Example (KAM - Pioneer, T5 ★1, no mods or armor, 30 % weakspot hits, 60 s, exp
 1,660 DPS; with Rapid Shot Style (rifle, legendary, roll +50 %, Crit DMG +40 %): Attack % 0.40,
 fire rate +20 %, 2,732 DPS (roll at its minimum, 34 %: 2,420 DPS).
 
+### The weapon card
+
+The game shows the rolls of a calibration only while the blueprint is crafted; later the player sees the
+weapon card. The card (the tooltip `PanelWeaponTipsFolded`, part "combat property") takes its numbers from
+`ui/data_tools/ItemDataTools` (`VM_GUN_FORMULAS`): "DMG / Fire Rate / MAG" are `item_base_attr_data`
+(`calc_gun_attr_data(get_gun_base_attr_list(item_no, all_affix_add))`), the rows below
+`item_base_blueprint_attr_data` (`get_gun_base_blueprint_attr_list(blueprint_no, star, all_affix_add)`).
+`all_affix_add` is `get_gun_affix_add` of the item's own affixes:
+
+| Part | Source | On the card |
+|---|---|---|
+| base Attack | `get_gun_attack_base`: `gun_preset_attack` (tier) × `preset_attack_radio` (star) | yes |
+| Attack roll D0102 | `gun_affix_list` of the item (`convert_gun_correct_affix_val_to_affix_list`: the blueprint's `gun_correct_affix_val`); `attack_radio += val` | yes, × (1 + roll) |
+| sub-attribute | `gun_correct_affix_list` (E0100, E0200, E0300; the four elements become one row, `SPECIAL_GUN_ELEMENT_ID`) | added to the blueprint's value of the star |
+| loaded bullet | accessory of slot 8 (`get_gun_accessory_list`: `select_item_no`); `convert_affix_infos_to_affix_change_with_base` turns its Attack +15 % (D0101, effect range "all") into a flat change of the gun-core Attack | yes, × (1 + bullet Attack %) |
+| style | `gun_correct_affix_skill`: a buff, no affix of the item | no |
+| mods, armor, sets, cradle | no accessory slot (`GunSlotType`: Sights … Ammunition) | no |
+
+So: DMG = base × (1 + roll) × (1 + bullet Attack %), shown with "{:.0f}" (the nearest integer);
+Crit Rate, Crit DMG, Weakspot DMG = value of the star + sub-attribute, "{:.1%}" (whole percents
+"{:.0%}"); Elemental DMG = the sub-attribute alone. The Fire Rate is the table's value (the style is a
+buff). The rolls have 3 decimals (`round(uniform(min, max), 3)`), so a card value gives the roll back:
+one step of 0.001 is base × 0.001 DMG (1.33 at 1,330); at a low tier several rolls give one card value,
+at a high base (more than 1,000) some card values have no roll.
+
+Example (player screenshot): SN700 - Finale T5 ★6, legendary Rapid Shot Style, Copper Ammo: DMG 1883,
+Crit Rate 23.3 %, Crit DMG 30 %, Weakspot DMG 45 %. Base 1,064 × 1.25 = 1,330; 1,330 × 1.416 = 1,883.3
+(1.415: 1,882; 1.417: 1,885), so the roll is 41.6 % (range 34–50 %). With the style's −10 % on the card
+the roll would be 51.6 %, outside the range: the card has no style. Crit Rate: the Finale's base is 10 %
+(not 5 %), so the sub-attribute is Crit Rate 13.3 % (legendary 12–16 %); Crit DMG and Weakspot DMG are the
+base values of the star.
+
+In the calculator: `cardBaseOf`, `cardDamage`, `rollFromCard`, `subFromCard` in `lib/calibration.ts`; the
+panel has the fields "DMG on card" and "<sub-attribute> on card" (main and secondary weapon). A field
+shows the card value of the slider at the weapon's tier, star and bullet; an input sets the slider (the
+middle of the rolls that give the value, in the range). A value outside the range sets the bound and
+shows a note (wrong tier, star or bullet). Another tier, star or bullet keeps the slider and shows its
+card value. The inventory keeps the calibration as before.
+
 ### Assumptions and open points
 
+- The card formula comes from the UI scripts and one screenshot; the bullet's factor (AP Ammo: × 1.15 on
+  the card, while the fight adds +15 % to the Attack sum) is not seen in the game (in-game-checks.md).
 - The old calibration (two sub-attributes, calibration levels, dropped weapons with a calibration
   from `gun_blueprint_terms_map_data`) is not offered: weapons calibrated before 2.3.1 can be
   entered with own bonuses.
@@ -3174,8 +3215,9 @@ The tests of other features that compare fixed numbers (`calc-jobs`, `scenario*`
 
 ### Assumptions and open points
 
-- The weapon card's damage (`gun_preset_attack`) is taken without a bullet: the bonus comes from the
-  loaded bullet (in-game-checks.md).
+- The weapon's base damage (`gun_preset_attack`) is taken without a bullet: the bonus comes from the
+  loaded bullet. The weapon card itself shows the damage with the bullet: × (1 + its Attack %), see
+  "Calibrations", "The weapon card" (in-game-checks.md).
 - The Psi Intensity of the bullet counts for the gun in hand only, like the calibration: the deviation's own
   hits get it too while the gun is in hand (the attribute is the player's).
 - The passive buffs (shield DMG, structure DMG, the plunger's slow) are text only. Bullets are not

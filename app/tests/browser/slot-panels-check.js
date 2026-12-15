@@ -37,7 +37,7 @@
  *      (tests/browser/load-game.js), then open <base>/ in the same tab (same origin, own port).
  *   2. Start with an empty build (the check replaces the build in localStorage of the origin).
  *   3. Run this body in the page; the last line calls it and returns [{ name, ok, detail }].
- *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "kill", "plan", "features", "replay", "enemy"), in
+ *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "calib-card", "kill", "plan", "features", "replay", "enemy"), in
  *      this order. "weapons" chooses the main, secondary and melee weapon (and the secondary's
  *      mod) and visits the weapon tabs. "cradle" runs the cradle part alone (about 45 s; it
  *      starts with an empty cradle). "deviation" runs the deviation part alone (about 30 s; with
@@ -1426,6 +1426,8 @@ async function slotPanelsCheck(step = "all") {
     if (!c) return null;
     const x = c.cloneNode(true);
     for (const n of x.querySelectorAll("q\\:template")) n.remove();
+    // the note of a card field belongs to the last input, not to the build
+    for (const n of x.querySelectorAll("[data-calib-card-note]")) n.remove();
     return signatureOf(x);
   };
   const setSelect = async (sel, value) => {
@@ -1626,6 +1628,246 @@ async function slotPanelsCheck(step = "all") {
         !calibPanel(document, "main").querySelector("[data-calib-card]"),
       JSON.stringify(calibState("main")),
     );
+  };
+
+  /**
+   * The card fields of the calibration ("calib-card", also in "all" after "calib"): SN700 - Finale
+   * T5 ★6 with Copper Ammo and the legendary Rapid Shot Style, "DMG on card" 1883 sets the roll to
+   * 41.6 %, "Crit Rate on card" 23,3 sets the sub-attribute to 13.3 % (base 10 %); a value outside
+   * the range sets the bound and shows a note; another star keeps the roll and shows the card value
+   * of the new star; another weapon of the same type keeps the roll; the secondary weapon's field
+   * sets its own slider; each step compared with a fresh page.
+   */
+  const visitCalibCard = async (label) => {
+    const name = (x) => `${label}: card fields: ${x}`;
+    await waitFor(
+      () => weaponTabs(document).length === 3,
+      "the calculator is loaded",
+      30000,
+    );
+    const panel = () => calibPanel(document, "main");
+    const field = (slot, kind) =>
+      calibPanel(document, slot)?.querySelector(
+        `input[data-calib-card-${kind}="${slot}"]`,
+      );
+    const typeInto = async (el, text) => {
+      el.focus();
+      el.value = text;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      await sleep(600);
+    };
+    const clickRadio = async (group, text) => {
+      const g = section(document, WEAPONS)?.querySelector(
+        `[role=radiogroup][aria-label=${group}]`,
+      );
+      const r = [...(g?.querySelectorAll("[role=radio]") ?? [])].find(
+        (x) => x.textContent.trim() === text,
+      );
+      if (!r) throw new Error(`no ${group} ${text}`);
+      r.click();
+      await sleep(600);
+    };
+    /** The main weapon from "All weapons" of the picker (an inventory row brings its own calibration). */
+    const pickMain = async (weapon) => {
+      await weaponTab(0);
+      const btn = buttonByText(
+        section(document, WEAPONS),
+        /^(Choose a weapon|Change weapon)$/,
+      );
+      if (!btn) throw new Error("no weapon button");
+      btn.click();
+      const dlg = await waitFor(
+        () => document.querySelector("dialog[open]"),
+        "weapon dialog",
+      );
+      await sleep(300);
+      const input = dlg.querySelector("input");
+      input.value = weapon;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await sleep(600);
+      const all = [...dlg.querySelectorAll("section")].find(
+        (g) =>
+          g.querySelector(":scope > h3")?.textContent.trim() === "All weapons",
+      );
+      const row = [...(all?.querySelectorAll("button") ?? [])].find((x) =>
+        x.textContent.includes(weapon),
+      );
+      if (!row) throw new Error(`no weapon ${weapon} in "All weapons"`);
+      row.click();
+      await waitFor(
+        () => !document.querySelector("dialog[open]"),
+        "dialog closes",
+      );
+      await sleep(500);
+    };
+    const compareFresh = async (tab, slot, what) => {
+      const t = await calibTruth(tab, slot);
+      const d = diff(calibSignature(document, slot), t);
+      check(name(`${what}: matches a fresh page`), !d, d);
+    };
+    // a secondary weapon first (setupWeapons also changes the main weapon)
+    const b = JSON.parse(localStorage.getItem(KEY) ?? "null")?.build;
+    if (!b?.loadout?.secondary?.weaponId) {
+      await setupWeapons(0);
+      await setUse(true);
+    }
+    // SN700 - Finale, T5 ★6, Copper Ammo, legendary Rapid Shot Style with Crit Rate
+    await pickMain("SN700 - Finale");
+    await clickRadio("Tier", "5");
+    await clickRadio("Stars", "6");
+    const ammoSel = section(document, WEAPONS).querySelector(
+      'select[data-ammo-select="main"]',
+    );
+    const copper = [...(ammoSel?.options ?? [])].find((o) =>
+      /Copper/.test(o.textContent),
+    );
+    if (copper) await setSelect(ammoSel, copper.value);
+    const sel = await waitFor(
+      () => panel()?.querySelector("select[data-calib-select]"),
+      "calibration select of the main weapon",
+    );
+    const rapid = [...sel.querySelectorAll("optgroup option")].find((o) =>
+      /Rapid Shot.*Legendary/.test(o.textContent),
+    );
+    if (!rapid) throw new Error("no legendary Rapid Shot Style");
+    await setSelect(sel, rapid.value);
+    const subSel = await waitFor(
+      () => panel()?.querySelector("select[data-calib-sub]"),
+      "sub-attribute select",
+    );
+    const critOpt = [...subSel.options].find((o) =>
+      /^Crit rate/i.test(o.textContent.trim()),
+    );
+    if (!critOpt) throw new Error("no Crit Rate sub-attribute");
+    await setSelect(subSel, critOpt.value);
+    const dmg = await waitFor(() => field("main", "dmg"), "DMG on card");
+    check(
+      name(
+        "the field shows the card DMG of the maximum roll (1330 × 1.5 = 1995)",
+      ),
+      dmg.value === "1995" && !!copper,
+      `${dmg.value}, copper ${!!copper}`,
+    );
+    await typeInto(dmg, "1883");
+    let st = calibState("main");
+    const slider = () => panel().querySelector("input[data-calib-attack]");
+    check(
+      name("DMG 1883 sets the roll to 41.6 % (stored, slider, field, no note)"),
+      Math.abs(st.attack - 0.416) < 1e-9 &&
+        Math.abs(Number(slider().value) - 0.416) < 1e-9 &&
+        field("main", "dmg").value === "1883" &&
+        !panel().querySelector("[data-calib-card-note]"),
+      `${JSON.stringify(st)} slider ${slider().value} field ${field("main", "dmg").value}`,
+    );
+    const sub = await waitFor(() => field("main", "sub"), "Crit Rate on card");
+    await typeInto(sub, "23,3");
+    st = calibState("main");
+    check(
+      name("Crit Rate 23,3 % sets the sub-attribute to 13.3 % (base 10 %)"),
+      Math.abs(st.subValue - 0.133) < 1e-9 &&
+        field("main", "sub").value === "23.3",
+      `${JSON.stringify(st)} field ${field("main", "sub").value}`,
+    );
+    await compareFresh(0, "main", "Finale 1883 / 23.3 %");
+    // outside the range: the maximum and a note
+    await typeInto(field("main", "dmg"), "2100");
+    st = calibState("main");
+    const note = panel().querySelector("[data-calib-card-note]");
+    check(
+      name("DMG 2100 needs more than 50 %: the maximum and a note"),
+      Math.abs(st.attack - 0.5) < 1e-9 &&
+        field("main", "dmg").value === "1995" &&
+        !!note &&
+        /outside/.test(note.textContent),
+      `${JSON.stringify(st)} field ${field("main", "dmg").value} note ${note?.textContent}`,
+    );
+    await setRange(slider(), 0.45);
+    check(
+      name("moving the slider removes the note"),
+      !panel().querySelector("[data-calib-card-note]"),
+      panel().querySelector("[data-calib-card-note]")?.textContent ?? "",
+    );
+    await typeInto(field("main", "dmg"), "1883");
+    // another star: the roll stays, the field shows the card of the new star (1276.8 × 1.416)
+    await clickRadio("Stars", "5");
+    st = calibState("main");
+    check(
+      name("star 5: the roll stays 41.6 %, the field shows 1808"),
+      Math.abs(st.attack - 0.416) < 1e-9 &&
+        field("main", "dmg").value === "1808" &&
+        field("main", "sub").value === "23.3",
+      `${JSON.stringify(st)} field ${field("main", "dmg").value} / ${field("main", "sub").value}`,
+    );
+    await compareFresh(0, "main", "star 5");
+    await clickRadio("Stars", "6");
+    // another weapon of the same type keeps the calibration and shows its own card value
+    await pickMain("AWS.338 - Bullseye");
+    st = calibState("main");
+    check(
+      name(
+        "AWS.338 - Bullseye: the roll stays, the field shows another card value",
+      ),
+      st.print === rapid.value &&
+        Math.abs(st.attack - 0.416) < 1e-9 &&
+        !!field("main", "dmg") &&
+        field("main", "dmg").value !== "1883",
+      `${JSON.stringify(st)} field ${field("main", "dmg")?.value}`,
+    );
+    await compareFresh(0, "main", "AWS.338 - Bullseye");
+    // the secondary weapon: its field sets its own slider
+    await weaponTab(1);
+    const sel2 = await waitFor(
+      () =>
+        calibPanel(document, "secondary")?.querySelector(
+          "select[data-calib-select]",
+        ),
+      "calibration select of the secondary weapon",
+    );
+    if (!calibState("secondary").print) {
+      const o2 = [...sel2.querySelectorAll("optgroup option")];
+      await setSelect(sel2, o2[o2.length - 1].value);
+    }
+    const slider2 = () =>
+      calibPanel(document, "secondary").querySelector(
+        "input[data-calib-attack]",
+      );
+    const min2 = Number(slider2().min);
+    await setRange(slider2(), min2);
+    const atMin = field("secondary", "dmg").value;
+    await setRange(slider2(), slider2().max);
+    await typeInto(field("secondary", "dmg"), atMin);
+    const s2 = calibState("secondary");
+    check(
+      name(
+        "secondary: the card value of the lowest roll sets the slider back to it",
+      ),
+      s2.attack >= min2 - 1e-9 &&
+        s2.attack < min2 + 0.02 &&
+        field("secondary", "dmg").value === atMin &&
+        Math.abs(calibState("main").attack - 0.416) < 1e-9,
+      `${JSON.stringify(s2)} field ${field("secondary", "dmg").value} (${atMin})`,
+    );
+    const tSec = await calibTruth(1, "secondary");
+    const tMain = await calibTruth(0, "main");
+    const bad = [];
+    for (const [tab, slot, t] of [
+      [0, "main", tMain],
+      [1, "secondary", tSec],
+      [0, "main", tMain],
+      [1, "secondary", tSec],
+    ]) {
+      await weaponTab(tab);
+      await sleep(500);
+      const d = diff(calibSignature(document, slot), t);
+      if (d) bad.push(`${slot}: ${d}`);
+    }
+    check(
+      name("4 tab switches: each field shows its own weapon's card value"),
+      !bad.length,
+      bad.slice(0, 2).join(" | "),
+    );
+    await weaponTab(0);
   };
 
   // ---- ammunition (the weapon tabs "Main weapon" and "Secondary weapon")
@@ -3532,6 +3774,8 @@ async function slotPanelsCheck(step = "all") {
     // the buttons only (about 20 s): with the weapons of the last "weapons" step
     // calibrations (with the main and the secondary weapon) and the food
     if (step === "all" || step === "calib") await visitCalibrations("calib");
+    if (step === "all" || step === "calib-card")
+      await visitCalibCard("calib-card");
     if (step === "all" || step === "ammo") await visitAmmo("ammo");
     if (step === "all" || step === "food") await visitFood("food");
     if (step === "all" || step === "kill") await visitKill("kill");

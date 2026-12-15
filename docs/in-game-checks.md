@@ -48,6 +48,7 @@ Status of all rows below: `open` (game version 2464723).
 | Check | Expected | Source |
 |---|---|---|
 | Calibration roll "Weapon DMG bonus" | counts as Attack % (one sum with other Attack %) | research.md "Calibrations" |
+| Weapon card DMG and the calibration fields "on card": check with 2 more weapons (another tier or star, another style), read DMG, Crit Rate (or the sub-attribute's row) and the roll shown while crafting | DMG = round(gun_preset_attack × preset_attack_radio × (1 + roll) × (1 + bullet Attack %)); no style, mods or armor on the card; sub rows = base of the star + sub-attribute. SN700 - Finale T5 ★6, Rapid Shot (legendary), Copper Ammo: 1883 = 1,330 × 1.416, Crit Rate 23.3 % = 10 % + 13.3 % (player screenshot 2026-12-15); open: the same weapon with AP Ammo (expected 2,166) | research.md "Calibrations" (the weapon card) |
 | Three shiny mods with "Magazine Capacity" | +0.05 rounds in the data, so probably no effect | research.md "Reload efficiency" |
 | Fortune's Favor | weakspot hits deal normal damage; weakspot triggers still fire | research.md "Combat scenario" |
 | Resonance mods | each Burn or Frost Vortex tick counts as one instance of elemental DMG | research.md (assumption package 1) |
@@ -64,7 +65,7 @@ Status of all rows below: `open` (game version 2464723).
 | Most Wanted (mask mod 2400401, "each mark: Attack +5 %, 3 stacks, 8 s") | an assumption at 100 % now (before text only): DE.50 - Wildfire +20 % DPS; the simulation does not run the branch of the mark | research.md "Keyword counters of the mask mods" |
 | Ammunition: KAM - Pioneer without mods, AP Ammo against Copper Ammo | damage per hit × 1.15 (Attack +15 %, one sum with the other Attack %); 1,660 → 1,910 DPS; Steel-Core × 1.08 | research.md "Ammunition" |
 | Ammunition: a keyword weapon (e.g. Burn) with AP Ammo | the keyword's damage × 1.15 (Psi Intensity +15 % of the gun in hand) | research.md "Ammunition" |
-| Ammunition: weapon card damage | the card shows the damage without the bullet's bonus (the bonus comes from the loaded bullet) | research.md "Ammunition" |
+| Ammunition: weapon card damage | the card shows the damage without the bullet's bonus (the bonus comes from the loaded bullet). **Update 2026-12-15: the UI scripts say the opposite: the card shows base × (1 + roll) × (1 + the bullet's Attack %), e.g. SN700 - Finale T5 ★6, roll 41.6 %: Copper 1,883, AP 2,166; see the row "Weapon card DMG".** | research.md "Ammunition", "Calibrations" (the weapon card) |
 
 ## Deviations and melee
 

@@ -36,6 +36,7 @@ import {
   effectValue,
 } from "./buff-effects";
 import { bucketOf, bucketOfBase, type Bucket, type BucketValue } from "./mods";
+import { roundHalfEven } from "./damage";
 import type { GameText, GetTable, Weapon } from "./weapons";
 import type { Scenario } from "./scenario";
 
@@ -466,3 +467,139 @@ export function calibratedWeapon(
 
 /** Bucket values of a calibrated weapon (none for a plain weapon). */
 export const calibBonusesOf = (w: Weapon): BucketValue[] => (w as CalibratedWeapon).calibBonuses ?? [];
+
+// ---------------------------------------------------------------- weapon card
+
+/**
+ * The base values of the weapon card in the game for a weapon, tier, star and bullet (see
+ * docs/research.md, "Calibrations", "The weapon card"). The card (ItemDataTools, VM_GUN_FORMULAS:
+ * `item_base_attr_data` and `item_base_blueprint_attr_data`) shows the item's own values:
+ *   DMG          = base × (1 + roll) × (1 + Attack % of the loaded bullet), as "{:.0f}"
+ *                  (base = gun_preset_attack × preset_attack_radio; the style's Attack is a buff,
+ *                  mods, armor and sets are no part of the item);
+ *   Crit Rate, Crit DMG, Weakspot DMG = the blueprint's value of the star + the sub-attribute,
+ *                  as "{:.1%}" ("{:.0%}" for whole percents);
+ *   Elemental DMG (one row for the four elements) = the sub-attribute alone.
+ * The rolls have 3 decimals (round(uniform(min, max), 3)), like the sliders.
+ */
+export interface CardBase {
+  /** Attack of the tier and star (gun_preset_attack × preset_attack_radio). */
+  attack: number;
+  /** Attack % of the loaded bullet (affix D0101; 0.15 for AP Ammo, 0 for Copper Ammo). */
+  ammoAttack: number;
+  critRate: number;
+  critDmg: number;
+  weakspotDmg: number;
+}
+
+/** The card's base values of a weapon at a tier and star (the build's fallbacks: last tier, first star). */
+export function cardBaseOf(
+  w: Pick<Weapon, "tiers" | "stars">,
+  tier: number,
+  star: number,
+  ammoAttack = 0,
+): CardBase | null {
+  const t = w.tiers.find((x) => x.tier === tier) ?? w.tiers[w.tiers.length - 1];
+  const s = w.stars.find((x) => x.star === star) ?? w.stars[0];
+  if (!t || !s || !(t.attack > 0)) return null;
+  return {
+    attack: t.attack * (s.attackRatio || 1),
+    ammoAttack,
+    critRate: s.critRate,
+    critDmg: s.critDmg,
+    weakspotDmg: s.weakspotDmg,
+  };
+}
+
+/** Attack % of a bullet as the card counts it (its Attack affixes; Psi Intensity is not on the card). */
+export const cardAmmoAttack = (item: { affixes: { attr: string; bucket: Bucket; value: number }[] } | null | undefined): number =>
+  (item?.affixes ?? []).reduce((s, a) => s + (a.attr === "attack" && a.bucket === "attackPct" ? a.value : 0), 0);
+
+/** The DMG that the card shows for an Attack roll (Python's "{:.0f}": a half to the even integer). */
+export const cardDamage = (base: CardBase, roll: number): number =>
+  roundHalfEven(base.attack * (1 + roll) * (1 + base.ammoAttack));
+
+/**
+ * A roll found from a card value:
+ *   ok       a roll in the range gives the card value (value: the middle of the rolls that give it),
+ *   below / above  the card needs a roll outside the range (value: the bound; wrong tier, star or bullet?),
+ *   inexact  no roll of 0.001 gives the card value (value: the nearest roll).
+ */
+export interface CardRoll {
+  value: number;
+  status: "ok" | "below" | "above" | "inexact";
+  /** The rolls (3 decimals) that give the card value, without the range; lo = hi: one roll. */
+  lo: number;
+  hi: number;
+}
+
+const k3 = (x: number) => Math.round(x * 1000);
+
+/** The Attack roll from the DMG of the card (null: no base value). */
+export function rollFromCard(card: number, base: CardBase | null, range: { min: number; max: number }): CardRoll | null {
+  if (!base || !Number.isFinite(card) || card <= 0) return null;
+  const a = base.attack * (1 + base.ammoAttack);
+  if (!(a > 0)) return null;
+  const from = Math.floor(((card - 0.5) / a - 1) * 1000) - 1;
+  const to = Math.ceil(((card + 0.5) / a - 1) * 1000) + 1;
+  const hits: number[] = [];
+  for (let k = from; k <= to; k++) if (cardDamage(base, k / 1000) === card) hits.push(k);
+  const mn = k3(range.min);
+  const mx = k3(range.max);
+  if (!hits.length) {
+    const k = k3(card / a - 1);
+    if (k < mn) return { value: range.min, status: "below", lo: k / 1000, hi: k / 1000 };
+    if (k > mx) return { value: range.max, status: "above", lo: k / 1000, hi: k / 1000 };
+    return { value: k / 1000, status: "inexact", lo: k / 1000, hi: k / 1000 };
+  }
+  const lo = hits[0];
+  const hi = hits[hits.length - 1];
+  if (hi < mn) return { value: range.min, status: "below", lo: lo / 1000, hi: hi / 1000 };
+  if (lo > mx) return { value: range.max, status: "above", lo: lo / 1000, hi: hi / 1000 };
+  const a1 = Math.max(lo, mn);
+  const b1 = Math.min(hi, mx);
+  return { value: Math.round((a1 + b1) / 2) / 1000, status: "ok", lo: lo / 1000, hi: hi / 1000 };
+}
+
+/**
+ * The card's base value under a sub-attribute (the star's Crit Rate, Crit DMG, Weakspot DMG; 0 for
+ * Elemental DMG, which has no base). null: a kind that the card does not show.
+ */
+export function cardSubBase(kind: string, base: CardBase | null): number | null {
+  if (!base) return null;
+  switch (kind) {
+    case "critRate":
+      return base.critRate;
+    case "critDmg":
+      return base.critDmg;
+    case "weakspotDmg":
+      return base.weakspotDmg;
+    case "elementalDmg":
+      return 0;
+    default:
+      return null;
+  }
+}
+
+/** The card value of a sub-attribute (fraction: 0.233 = 23.3 %), null: not on the card. */
+export function cardSubValue(kind: string, base: CardBase | null, value: number): number | null {
+  const b = cardSubBase(kind, base);
+  return b === null ? null : Math.round((b + value) * 1000) / 1000;
+}
+
+/** A sub-attribute value from the card (fraction, the card's total with the base). */
+export interface CardSub {
+  value: number;
+  status: "ok" | "below" | "above";
+  /** The value without the range. */
+  raw: number;
+}
+
+export function subFromCard(card: number, kind: string, base: CardBase | null, range: { min: number; max: number }): CardSub | null {
+  const b = cardSubBase(kind, base);
+  if (b === null || !Number.isFinite(card)) return null;
+  const raw = k3(card - b) / 1000;
+  if (raw < range.min - 1e-9) return { value: range.min, status: "below", raw };
+  if (raw > range.max + 1e-9) return { value: range.max, status: "above", raw };
+  return { value: raw, status: "ok", raw };
+}
