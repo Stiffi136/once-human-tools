@@ -19,7 +19,7 @@ Checked against the Fextralife wiki (datamined values per tier):
 | tier 1–5 | items `gun_item_no + tier - 1` in `equip_data` (`art_lv` = tier, `corr_forge_lv` = craftable tiers) |
 | damage per tier | `equip_origin_data[equip_origin_id].gun_preset_attack` |
 | stars 1–6 | `gun_blueprint_attr_data["(blueprint, star)"]`: `preset_attack_radio` (damage ×1.00 … ×1.25), `E0100` crit rate, `E0200` crit DMG, `E0300` weakspot DMG, `fixed_skill_code` (weapon trait), `perk_slot_calibration_max` |
-| fire rate, magazine, range, reload | `gun_base_params_data[gun_no]`: `weapon_rpm_affix_value`, `weapon_magazine_size_affix_value`, `weapon_range_affix_value`, `reload_loop_affix_value` (stat), `reload_loop_time` (s) |
+| fire rate, magazine, range, reload | `gun_base_params_data[gun_no]`: `weapon_rpm_affix_value`, `weapon_magazine_size_affix_value`, `weapon_range_affix_value`, `reload_loop_affix_value` (the reload speed v), `reload_loop_template_no` → `gun_reload_formula_template_data` (reload time a·v² + b·v + c), swing times, `reload_time_rate_empty`, `clip_reload_mode`; `reload_loop_time` (s) is only the weapon card's text (see "Reload time") |
 | damage falloff | `dis_damage_value1` = (full damage range, 1.0), `dis_damage_value2` = (min damage range, factor) |
 | pellets | `client_data/bullet_pattern_data[bullet_pattern_no].bullet_num` |
 | weapon type | `gun_kind_name`; `weapon_prototype_data[prototype_no].weapon_type` |
@@ -1869,11 +1869,12 @@ fire rate +20 %, 2,732 DPS (roll at its minimum, 34 %: 2,420 DPS).
 
 ## Reload efficiency
 
-Code: `app/src/lib/damage.ts` (`reloadTime`, `RELOAD_EFF_MIN` / `_MAX`, `DamageInput.reloadEff`,
-`DamageResult.reloadSeconds`), `app/src/lib/mods.ts` (bucket `reloadEff` of
+Code: `app/src/lib/damage.ts` (`reloadTime`, `reloadTimeOf`, `ReloadSpec`, `RELOAD_EFF_MIN` / `_MAX`,
+`DamageInput.reloadEff` / `.reload`, `DamageResult.reloadSeconds` / `.reloadBase`, `roundHalfEven`),
+`app/src/lib/weapons.ts` (`reloadSpecOf`), `app/src/lib/mods.ts` (bucket `reloadEff` of
 `weapon_reload_time_reduce`), `app/src/lib/simulation.ts` (`startReload`, `SimResult.reloadSeconds`),
 `app/src/lib/calibration.ts` (the style's value is a bucket value of its weapon); tests in
-`app/tests/reload-efficiency.test.ts`.
+`app/tests/reload-efficiency.test.ts` and `app/tests/reload-time.test.ts`.
 
 ### Formula (game scripts)
 
@@ -1898,22 +1899,23 @@ a, b, c: `gun_reload_formula_template_data[reload_loop_template_no]` (`reload_sr
   `value_type` 1, a rate); the calculator sums them in the bucket `reloadEff` (mods, armor and set
   bonuses, hides, cradle, food, deviation traits, weapon traits, the calibration of the weapon in hand).
   A calibration's +15 % and a set's +15 % are / 1.30, not / 1.15 / 1.15.
-- **Bounds**: `char_property_data` min −0.9, max 10 (the sum is clamped; that the game clamps the
-  attribute to these values is an assumption, the code of `AttrProperty` was not read).
+- **Bounds and rounding**: every attribute ends in `AffixUtils.adjust_attr_val`
+  (`CompPropertyFormula._base_calc_attr_imp`): clamped to `char_property_data` min / max (here −0.9 …
+  10), then `round(x, 3)` for a rate and `int(round(x))` for an absolute value (Python's round: halves
+  to the even neighbour). The value itself is (init + absolute changes) × (1 + rate changes)
+  (`_calc_attr_by_base_formula`).
 - **Reload speed** (`weapon_reload_speed_add_rate`, Q12, min −10, max 99; `weapon_reload_speed`, Q19)
   goes through the quadratic formula. No item of the calculator has it (census below): not modelled.
-- Not modelled: the swing times (22 guns have `reload_front_swing_time` / `reload_back_swing_time`;
-  the game divides the front swing by (1 + x) once more and multiplies the back swing by (1 − x)),
-  and the base time: the calculator keeps `reload_loop_time` of the table (SN700 - Finale 3.6 s), while
-  the server's `init` from the template differs for 345 of 352 guns (Finale 3.634 s; an SMG 1.92 s
-  in the table, 2.43 s from the template). Reload Efficiency divides both alike; a change of the base
-  time would change the numbers of every build (open point).
+- The swing times: `_update_reload_front_swing_time` sets front × (1 − add_rate) / (1 + x) and
+  `_update_reload_back_swing_time` back × (1 − add_rate) × (1 − x), with 1 − add_rate = server / init
+  = 1 / (1 + x) without a reload speed: the front swing / (1 + x)², the back swing × (1 − x) / (1 + x)
+  (at least 0). Only 22 guns have swing times (pump shotguns, grenade launchers). See "Reload time".
 
 ### In the calculator
 
-- Average model: cycle = magazine time + `reloadTime(reloadSeconds, reloadEff)`
-  (`computeDamage`); the result shows "Magazine + reload" with the shorter time and a row
-  "Reload Efficiency +x %: 3.6 s → 3.13 s".
+- Average model: cycle = magazine time + `reloadTimeOf(reload, reloadEff, magazine)` (`computeDamage`;
+  hand-made inputs without the parts: `reloadTime(reloadSeconds, reloadEff)`); the result shows
+  "Magazine + reload" with the shorter time and a row "Reload Efficiency +x %: 3.68 s → 3.2 s".
 - Simulation: the reload of each weapon (main and secondary) takes the time with the Reload Efficiency
   of the moment it **begins** (after the interval of the last shot): the static value of the build plus
   the changes of the trees at that moment (`values(arm).weapon.reloadSeconds`). A buff that ends before
@@ -1925,7 +1927,7 @@ a, b, c: `gun_reload_formula_template_data[reload_loop_template_no]` (`reload_sr
   uptime (Glide Pants).
 - The calibration: before its own division of the weapon's reload time, now a bucket value of the
   weapon (`calibBonuses`), so it adds up with the build; alone the numbers are the same (Rapid Sniper
-  +15 %: 3.6 s / 1.15 = 3.13 s). Each weapon keeps its own calibration.
+  +15 %: 3.682 s / 1.15 = 3.2 s). Each weapon keeps its own calibration.
 
 ### Census (svn 2464723, all items of the calculator)
 
@@ -1944,15 +1946,12 @@ weapon traits:
 Total: 125 effects (100 + 3 + 1 + 18 static, 1 with stacks, 2 simulated states, 2 events) and 1 branch of a
 keyword tree. Hides, hide sets, cradle and food have none.
 
-Related attributes that do not count (reported, not changed):
+Related attributes (see "Magazine" below for what changed):
 
-- "Magazine Capacity +x %" of Lonewolf Set (1) +10 %, Stormweaver Set (2) +15 %, Gravity Tide Set (2)
-  +15 % and the shiny effects of Overflow, Quick Toss and Quick Comeback (+5 %): their affix has
-  type 2 (percent of the base value), but `entryEffect` takes the bucket of `bucketOf`, not
-  `bucketOfBase`, so they stay "other". The mod sub-attributes (+12 %, +4.8 %) and the calibrations
-  count (`magazinePct`).
-- Renegade Set (4): "When reloading, for every 1 % of Weakspot hits of the previous magazine, load an
-  extra 0.6 % ammunition, up to 30 %": text only (no effect in the simulation).
+- "Magazine Capacity +x %" of Lonewolf Set (1), Stormweaver Set (2), Gravity Tide Set (2): count now.
+- The shiny effects of Overflow, Quick Toss and Quick Comeback ("Magazine Capacity +5 %"): text only;
+  their trees add 0.05 rounds (see "Magazine").
+- Renegade Set (4): runs in the simulation now (see "Magazine").
 - `weapon_reload_speed_add_rate`: in 309 logic trees, none of an item of the calculator (e.g. buff
   499006360 "+20 % for 10 s", buff 302151800 "−50 %").
 
@@ -1969,20 +1968,87 @@ T5 ★1, 30 % weakspot hits, 60 s, expected values (sim DPS; tests `reload-effic
 | KAM - Pioneer, Glide Pants | 1,660 | 2,062 | +100 % at 100 % uptime: 2.8 s → 1.4 s |
 | KAM - Pioneer, Agent Set (4) | 1,892 | 1,892 | simulated: no kills (average model 1,964 → 2,117) |
 | SN700 - Finale, Glide Pants | 1,197 | 1,544 | 3.6 s → 1.8 s (optimizer with 50 %: 1,503; before it did not pick the pants, now they rate above the plain bottoms) |
-| SN700 - Finale, Ghost Link Set (2) | — | 3.6 s → 3.13 s | |
+| SN700 - Finale, Ghost Link Set (2) | — | 3.6 s → 3.13 s | (3.682 s → 3.2 s with the reload of the template) |
 | SN700 - Finale, Rapid Sniper + Ghost Link Set (2) | 3.6 s / 1.15 | 3.6 s / 1.30 | one sum |
 | DBSG - Doombringer, no mods | 2,293 | 2,398 | the trait's stacks: mean reload 2.1 s → 1.94 s |
 | ACS12 - Pyroclasm Starter, Bastille Set (4) | 2,803 (average 2,791) | 3,029 (2,974) | Bastille Set (2) +15 % |
 
+The numbers of this table are before the reload of the template ("Reload time" below; e.g. the
+"older builds" tests: Slow and Steady 2,367 → 2,372).
+
+### Reload time
+
+**What the game uses.** The server and the client time a reload with `reload_loop_time_server` (the
+template, above): `SubCompReloadPlayer._start_reload_normal` (client) registers the end of the reload at
+front swing + loop × `reload_time_rate_empty` (an empty magazine) + back swing;
+`SubCompReloadServerPlayer.reload_add_clip` (server) puts the rounds in at the loop ×
+`reload_time_rate_empty` × `reload_loop_time_rate_empty` (an empty magazine) or ×
+`reload_loop_time_rate`; a gun with `clip_reload_mode` 2 (`GunReloadType.RELOAD_ONE_BY_ONE`: 21 of 352
+guns, pump shotguns and grenade launchers) loads one round per loop. The table's `reload_loop_time` is
+read only by `GunCoreHelper.get_weapon_other_attr`: the reload time of the weapon card of the game
+(front + `reload_loop_time` + back), a text. The reload speed `weapon_reload_speed` is the gun's affix
+`reload_loop_affix` with `reload_loop_affix_value` (`SubCompGunAttr._add_weapon_reload_speed_affix_and_value`).
+
+**In the calculator** (`weapons.ts reloadSpecOf`, `damage.ts reloadTimeOf`): the reload of an empty
+magazine (the fight always empties it): full reload = front + loop × `reload_time_rate_empty` + back;
+one by one = front + rounds × loop + back (rounds: the magazine with its bonuses). Without the template
+the table's `reload_loop_time` (fallback). The weapon panels show this time (not the card's). The
+simulation takes the same time (`DamageResult.reloadSeconds`). The snapshot of the site needs the template table:
+`SNAPSHOT_SCHEMA` 3 (see data-snapshot.md).
+
+**Differences** (99 guns of the calculator, T5 ★1, 30 % weakspot hits, 60 s, expected values; the
+table's time → the game's time; sim DPS):
+
+| Change of the reload time | Guns |
+|---|---|
+| shorter by more than 10 % | 5 (Compound Bow, Critical Pulse −21 %, RPD −13 %, KAM - Abyss Glance, KVD - Icebreaker −10 %) |
+| −10 … −2 % | 9 |
+| ±2 % | 11 (KAM - Pioneer 2.8 → 2.79 s, AWS.338 3.6 → 3.63 s) |
+| +2 … +10 % | 34 (SN700 - Finale 3.6 → 3.68 s, M416 2.34 → 2.46 s, MPS5 2.34 → 2.53 s) |
+| +10 … +50 % | 34 (AUG 2.34 → 3.0 s with `reload_time_rate_empty` 1.15, DE.50 1.78 → 2.34 s, P90 2.16 → 3.0 s, Flamethrower 2.6 → 3.64 s) |
+| more than +50 % | 5 one by one: MGL 7.0 → 10.6 s, S870 - Sandstorm 2.1 → 4.87 s, DP12 / DB12 0.54 → 6.62 s (the table: one loop; 12 rounds × 0.46 s + swings) |
+| no table time | QBJ97 (0 → 2.34 s) |
+
+Median +7.5 %. Sim DPS: median −3.1 %, 73 guns change by more than 1 %, 44 by more than 5 %. Examples:
+M416 1,335 → 1,335 (the last reload ends after the fight either way), MPS5 1,345 → 1,280, AUG 1,408 →
+1,270, DE.50 1,265 → 1,121, KV-SBR 1,407 → 1,298, DBSG - Doombringer 2,398 → 2,607, Compound Bow 795 →
+992, DP12 2,287 → 1,377, MGL 1,267 → 905; SN700 - Finale 1,197 → 1,197 (average 692 → 687), KAM -
+Pioneer 1,660 → 1,660 (average 1,631 → 1,633).
+
+### Magazine
+
+- **Size**: (base + absolute changes) × (1 + Magazine %), within 1 … 9999, `int(round(x))` with
+  Python's round (above): 10 × 1.25 = 12.5 → 12 (before `Math.round`: 13), 8 × 1.1 = 8.8 → 9
+  (`damage.ts roundHalfEven`).
+- **Set bonuses** with the affix Q1101 (`weapon_magazine_size`, affix type 2: percent of the base):
+  Lonewolf Set (1) +10 %, Stormweaver Set (2) +15 %, Gravity Tide Set (2) +15 %. `armor.ts` took the
+  bucket of `bucketOf` for every affix (type 2 too), so they were "other"; now `bucketOfBase` as for the
+  mods: `magazinePct`. KAM - Pioneer with Lonewolf Set (1): 40 → 44 rounds, 1,660 → 1,742 sim DPS;
+  ACS12 - Pyroclasm Starter with Bastille (4) + Lonewolf (1): 8 → 9 rounds (sim 3,029 → 3,082, with the
+  reload of the template).
+- **Shiny effects** of Overflow, Quick Toss and Quick Comeback ("Magazine Capacity +5 %", buffs
+  589803000, 589809000, 589811000): `NodeChangeAttr` `weapon_magazine_size` `value_type` 1, value 0.05.
+  `value_type` 1 is an absolute value (enum `LostSanValueType` of `sunshine2/.../LogicEffecEnum`:
+  1 绝对值, 2 百分比 "1 = 1 %"): +0.05 rounds, rounded away. They stay text (not checked in the game).
+- **Renegade Set (4)** (buff 370083200): after a reload `NodeAddAmmunition` (beyond the magazine) of
+  floor(magazine) × load, load = 0.6 × weakspot hits / rounds of the last magazine (at most 0.3); the
+  counter restarts with the reload, the rounds of the last magazine are the magazine after the reload
+  (with the extra rounds). The set bonus has no effect of the damage model, so it was no root of the
+  simulation; now a set bonus whose tree has `NodeAddAmmunition` runs (`sim-calc.ts addsAmmunition`).
+  The extra rounds are whole rounds (`Math.trunc`, an assumption). KAM - Pioneer, Renegade Set (4),
+  30 % weakspot hits: 1,761 → 1,878 sim DPS (397 instead of 372 shots); every hit a weakspot: 40, then
+  52 rounds per magazine. The average model does not count it.
+
 ### Assumptions and open points
 
-- The base reload time is `reload_loop_time` of the table, not the template of the server (above).
-- Swing times and the reload speed are not modelled; the bounds of the sum are those of
-  `char_property_data`.
+- The reload time is that of an empty magazine (the fight always empties it); one by one: a loop per
+  round, the last round's `reload_last_bullet_rate` (2 guns) and a break of the reload by a shot are
+  not modelled.
+- The rounds go in before the end of the reload (`reload_add_bullet_time_server`, × 0.75 … 0.93);
+  the simulation fills the magazine at the end of the reload and fires after it.
+- The reload speed (`weapon_reload_speed_add_rate`) is not modelled (no item of the calculator).
 - An assumption with an uptime counts linearly in the sum: T / (1 + x + u · y), not the mean of
   T / (1 + x + y) and T / (1 + x).
-- The rounds go in at `reload_add_bullet_time_server` (× `reload_loop_time_rate`, e.g. 0.82) in the
-  game; the simulation fills the magazine at the end of the reload.
 
 ## Food and drinks
 
