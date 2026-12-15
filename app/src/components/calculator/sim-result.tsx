@@ -196,6 +196,9 @@ export const SimResult = component$<SimResultProps>((props) => {
   const procs = sim ? n1(sim.procs) : "";
   const extra = sim ? n1(sim.extraHits) : "";
   const reloads = sim ? n0(sim.reloads) : "";
+  const reloadTime = sim
+    ? fn(sim.reloadSeconds ?? 0, { maximumFractionDigits: 2 })
+    : "";
   const secs = sim ? n0(sim.settings.duration) : "";
   const missingList = sim ? notes(sim.missing) : "";
 
@@ -940,6 +943,12 @@ export const SimResult = component$<SimResultProps>((props) => {
                 secs: secs,
               },
             )}
+            {(sim.reloadSeconds ?? 0) > 0 &&
+              " " +
+                t(
+                  "calc.sim.reloadTime@@A reload takes {{reloadTime}} s on average (with the Reload Efficiency at its start).",
+                  { reloadTime: reloadTime },
+                )}
           </p>
         )}
         {sim && (sim.deviationHits ?? 0) > 0 && (

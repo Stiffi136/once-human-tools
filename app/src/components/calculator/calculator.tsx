@@ -1951,9 +1951,7 @@ export const Calculator = component$(() => {
           weaponName={(w && wd?.names.get(w.id)) || ""}
           quality={w?.quality ?? 0}
           pellets={w?.pellets ?? 1}
-          reloadSeconds={
-            res ? res.input.reloadSeconds : (w?.reloadSeconds ?? 0)
-          }
+          reloadSeconds={res ? res.r.reloadSeconds : (w?.reloadSeconds ?? 0)}
           numbers={res}
           view={traitView.value}
           other={link.compare ? evalB.value : null}

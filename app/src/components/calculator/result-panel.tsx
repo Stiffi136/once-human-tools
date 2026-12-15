@@ -143,6 +143,10 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
       : "";
   const falloff = res ? p1(res.r.falloffFactor) : "";
   const weakspotCap = p1(res?.input.caps?.weakspotDmg ?? 0);
+  // Reload Efficiency of the build: the reload time / (1 + sum), see damage.ts reloadTime
+  const reloadEff = `${signed((res?.input.reloadEff ?? 0) * 100, 1)} %`;
+  const reloadBase = n2(res?.input.reloadSeconds ?? 0);
+  const reloadNow = n2(res?.r.reloadSeconds ?? 0);
 
   const big = (
     label: string,
@@ -366,9 +370,25 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                     {t("calc.cycle@@Magazine + reload")}
                   </dt>
                   <dd class="text-sm font-medium tabular-nums">
-                    {n1(res.r.magazineTime)} s + {n1(props.reloadSeconds)} s
+                    {n1(res.r.magazineTime)} s + {n2(props.reloadSeconds)} s
                   </dd>
                 </div>
+                {!!res.input.reloadEff && (
+                  <div
+                    class="flex items-baseline justify-between gap-3 py-[3px]"
+                    data-reload-eff
+                  >
+                    <dt class="text-muted-foreground text-xs">
+                      {t("calc.reloadEff@@Reload Efficiency")}
+                    </dt>
+                    <dd class="text-sm font-medium tabular-nums">
+                      {t(
+                        "calc.reloadEffValue@@{{eff}}: {{base}} s → {{time}} s",
+                        { eff: reloadEff, base: reloadBase, time: reloadNow },
+                      )}
+                    </dd>
+                  </div>
+                )}
               </dl>
             </div>
 

@@ -18,8 +18,7 @@
     "stat": {
       "draw": "Ziehgeschwindigkeit",
       "holster": "Wegsteckgeschwindigkeit",
-      "range": "Reichweite",
-      "reload": "Nachladeeffizienz"
+      "range": "Reichweite"
     },
     "sub": "Nebenattribut",
     "subValue": "Wert des Nebenattributs",

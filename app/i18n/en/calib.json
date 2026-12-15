@@ -18,8 +18,7 @@
     "stat": {
       "draw": "Draw speed",
       "holster": "Holster speed",
-      "range": "Range",
-      "reload": "Reload efficiency"
+      "range": "Range"
     },
     "sub": "Sub-attribute",
     "subValue": "Value of the sub-attribute",
