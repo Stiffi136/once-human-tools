@@ -160,8 +160,9 @@ describe("phase 2 search on a made-up space", () => {
       start: [0, 0, 0],
     };
     const r = await searchBuilds(small, madeScorer(), {});
-    // 3 × 6 × 6, without the 3 × 5 genomes with the same override twice
-    expect(r.evaluated.final).toBe(3 * 36 - 3 * 5);
+    // 3 mods × the sets of two slots (both empty, one empty: 5, two overrides: 10); a
+    // permutation of the same overrides is the same build, the same override twice is not allowed
+    expect(r.evaluated.final).toBe(3 * (1 + 5 + 10));
   });
 
   it("restores the phase 2 settings", () => {
@@ -184,7 +185,7 @@ describe.skipIf(!haveGameData)("phase 2 axes with the game data", () => {
   let g: GameContext;
   const FINALE = "13512301";
   const PIONEER = "13421201";
-  const BULLSEYE = "13531301"; // AWS.338 - Bullseye
+  const HANNYA = "13531301"; // HAMR - Hannya (a secondary weapon)
 
   beforeAll(async () => {
     g = await loadGameContext(getTable, null, async () =>
@@ -221,7 +222,7 @@ describe.skipIf(!haveGameData)("phase 2 axes with the game data", () => {
     b.loadout.secondary = {
       ...b.loadout.secondary,
       use: true,
-      weaponId: BULLSEYE,
+      weaponId: HANNYA,
     };
   };
   const kindsOf: Record<OptAxis, string> = {
@@ -431,7 +432,7 @@ describe.skipIf(!haveGameData)("phase 2 axes with the game data", () => {
         id: "w9",
         note: "",
         kind: "weapon",
-        weaponId: BULLSEYE,
+        weaponId: HANNYA,
         tier: 5,
         star: 1,
       },
@@ -470,8 +471,9 @@ describe.skipIf(!haveGameData)("phase 2 axes with the game data", () => {
       expect(out.loadout.secondary.calib.print).toBe("");
       const main = out.mods.find((m) => m.slot === "weapon")!.code;
       const sec = out.loadout.secondary.mods[0].code;
-      for (const code of [main, sec])
-        expect(weaponMods.some((m) => m.code === code)).toBe(true);
+      // the secondary weapon's slot may stay empty
+      expect(weaponMods.some((m) => m.code === main)).toBe(true);
+      if (sec) expect(weaponMods.some((m) => m.code === sec)).toBe(true);
       // three items: the two weapons never share one
       expect(main).not.toBe(sec);
     }
@@ -617,86 +619,98 @@ describe.skipIf(!haveGameData)("phase 2 axes with the game data", () => {
 
 // ---------------------------------------------------------------- the burst with its damage over time
 
-describe.skipIf(!haveGameData)("burst: the damage over time after the last shot", () => {
-  let g: GameContext;
-  const PYRO = "13234301"; // ACS12 - Pyroclasm Starter (Burn)
-  const PIONEER = "13421201";
+describe.skipIf(!haveGameData)(
+  "burst: the damage over time after the last shot",
+  () => {
+    let g: GameContext;
+    const PYRO = "13234301"; // ACS12 - Pyroclasm Starter (Burn)
+    const PIONEER = "13421201";
 
-  beforeAll(async () => {
-    g = await loadGameContext(getTable, null, async () =>
-      treeKeys("behavior_sco_me"),
-    );
-  });
-
-  const burstOf = async (weapon: string, tail: number | undefined) => {
-    const b = defaultBuild();
-    b.weaponId = weapon;
-    b.bonuses.weakspotHitRate = "30";
-    b.bonuses.psi = "1000";
-    return (await simOfBuild(g, b, (input, s) =>
-      Promise.resolve(
-        simulate(input, {
-          ...s,
-          mode: "expected",
-          runs: 1,
-          duration: 600,
-          burst: { prep: false, ...(tail !== undefined ? { tail } : {}) },
-        }),
-      ),
-    ))!;
-  };
-
-  it("counts the Burn ticks after the magazine, without new shots or procs", async () => {
-    const plain = await burstOf(PYRO, undefined);
-    const zero = await burstOf(PYRO, 0);
-    const ten = await burstOf(PYRO, 10);
-    // 0 is the burst of before
-    expect(zero.total).toBe(plain.total);
-    expect(zero.burst!.seconds).toBe(plain.burst!.seconds);
-    expect(ten.total).toBeGreaterThan(zero.total * 1.02);
-    // no new shots, no new procs: only the damage over time grows
-    expect(ten.shots).toBe(zero.shots);
-    expect(ten.procs).toBe(zero.procs);
-    expect(ten.split.weapon).toBeCloseTo(zero.split.weapon, 6);
-    expect(ten.split.keyword).toBeCloseTo(zero.split.keyword, 6);
-    expect(ten.split.dot).toBeGreaterThan(zero.split.dot);
-    expect(ten.total - zero.total).toBeCloseTo(ten.split.dot - zero.split.dot, 6);
-    // it lasts until the stacks end, at most 10 s after the last shot
-    expect(ten.burst!.seconds).toBeGreaterThan(zero.burst!.seconds);
-    expect(ten.burst!.seconds).toBeLessThanOrEqual(zero.burst!.seconds + 10);
-    // a shorter tail counts less
-    const two = await burstOf(PYRO, 2);
-    expect(two.total).toBeGreaterThan(zero.total);
-    expect(two.total).toBeLessThan(ten.total);
-  });
-
-  it("a weapon without damage over time: the tail changes nothing", async () => {
-    const zero = await burstOf(PIONEER, 0);
-    const ten = await burstOf(PIONEER, 10);
-    expect(ten.total).toBe(zero.total);
-    expect(ten.shots).toBe(zero.shots);
-    expect(ten.burst!.seconds).toBe(zero.burst!.seconds);
-  });
-
-  it("the optimizer: a Burn weapon's burst with the tail is higher; the details tell the tail", async () => {
-    const b = defaultBuild();
-    b.weaponId = PYRO;
-    b.bonuses.weakspotHitRate = "30";
-    b.bonuses.psi = "1000";
-    const s = (burstTail: number): OptSettings => ({
-      ...DEFAULT_OPT_SETTINGS,
-      mode: "burst",
-      prep: false,
-      burstTail,
-      axes: { hides: false, cradle: false, calib: false, food: false, secMod: false },
+    beforeAll(async () => {
+      g = await loadGameContext(getTable, null, async () =>
+        treeKeys("behavior_sco_me"),
+      );
     });
-    const off = await OptEngine.create(g, b, s(0));
-    const on = await OptEngine.create(g, b, s(10));
-    const d0 = await off.detail(off.currentGenome());
-    const d1 = await on.detail(on.currentGenome());
-    expect(d0.tail).toBeNull();
-    expect(d1.score).toBeGreaterThan(d0.score);
-    expect(d1.tail!).toBeCloseTo(d1.score - d0.score, 6);
-    expect(d1.seconds).toBeGreaterThan(d0.seconds);
-  });
-});
+
+    const burstOf = async (weapon: string, tail: number | undefined) => {
+      const b = defaultBuild();
+      b.weaponId = weapon;
+      b.bonuses.weakspotHitRate = "30";
+      b.bonuses.psi = "1000";
+      return (await simOfBuild(g, b, (input, s) =>
+        Promise.resolve(
+          simulate(input, {
+            ...s,
+            mode: "expected",
+            runs: 1,
+            duration: 600,
+            burst: { prep: false, ...(tail !== undefined ? { tail } : {}) },
+          }),
+        ),
+      ))!;
+    };
+
+    it("counts the Burn ticks after the magazine, without new shots or procs", async () => {
+      const plain = await burstOf(PYRO, undefined);
+      const zero = await burstOf(PYRO, 0);
+      const ten = await burstOf(PYRO, 10);
+      // 0 is the burst of before
+      expect(zero.total).toBe(plain.total);
+      expect(zero.burst!.seconds).toBe(plain.burst!.seconds);
+      expect(ten.total).toBeGreaterThan(zero.total * 1.02);
+      // no new shots, no new procs: only the damage over time grows
+      expect(ten.shots).toBe(zero.shots);
+      expect(ten.procs).toBe(zero.procs);
+      expect(ten.split.weapon).toBeCloseTo(zero.split.weapon, 6);
+      expect(ten.split.keyword).toBeCloseTo(zero.split.keyword, 6);
+      expect(ten.split.dot).toBeGreaterThan(zero.split.dot);
+      expect(ten.total - zero.total).toBeCloseTo(
+        ten.split.dot - zero.split.dot,
+        6,
+      );
+      // it lasts until the stacks end, at most 10 s after the last shot
+      expect(ten.burst!.seconds).toBeGreaterThan(zero.burst!.seconds);
+      expect(ten.burst!.seconds).toBeLessThanOrEqual(zero.burst!.seconds + 10);
+      // a shorter tail counts less
+      const two = await burstOf(PYRO, 2);
+      expect(two.total).toBeGreaterThan(zero.total);
+      expect(two.total).toBeLessThan(ten.total);
+    });
+
+    it("a weapon without damage over time: the tail changes nothing", async () => {
+      const zero = await burstOf(PIONEER, 0);
+      const ten = await burstOf(PIONEER, 10);
+      expect(ten.total).toBe(zero.total);
+      expect(ten.shots).toBe(zero.shots);
+      expect(ten.burst!.seconds).toBe(zero.burst!.seconds);
+    });
+
+    it("the optimizer: a Burn weapon's burst with the tail is higher; the details tell the tail", async () => {
+      const b = defaultBuild();
+      b.weaponId = PYRO;
+      b.bonuses.weakspotHitRate = "30";
+      b.bonuses.psi = "1000";
+      const s = (burstTail: number): OptSettings => ({
+        ...DEFAULT_OPT_SETTINGS,
+        mode: "burst",
+        prep: false,
+        burstTail,
+        axes: {
+          hides: false,
+          cradle: false,
+          calib: false,
+          food: false,
+          secMod: false,
+        },
+      });
+      const off = await OptEngine.create(g, b, s(0));
+      const on = await OptEngine.create(g, b, s(10));
+      const d0 = await off.detail(off.currentGenome());
+      const d1 = await on.detail(on.currentGenome());
+      expect(d0.tail).toBeNull();
+      expect(d1.score).toBeGreaterThan(d0.score);
+      expect(d1.tail!).toBeCloseTo(d1.score - d0.score, 6);
+      expect(d1.seconds).toBeGreaterThan(d0.seconds);
+    });
+  },
+);

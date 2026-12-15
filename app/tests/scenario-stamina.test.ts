@@ -38,7 +38,11 @@ import {
 } from "../src/components/calculator/build-calc";
 import { simOfBuild } from "../src/components/calculator/sim-calc";
 import { OptEngine } from "../src/components/calculator/optimizer-engine";
-import { DEFAULT_OPT_SETTINGS, NO_AXES, searchBuilds } from "../src/lib/optimizer";
+import {
+  DEFAULT_OPT_SETTINGS,
+  NO_AXES,
+  searchBuilds,
+} from "../src/lib/optimizer";
 import { getTable, haveGameData } from "./game-tables";
 
 const effect = (
