@@ -311,6 +311,18 @@ export function computeBuild(
     attack,
     pellets: w.pellets,
     rpm: w.rpm,
+    // the shot cycle (damage.ts shotCycle): the fire rate shortens the interval, the bolt speed
+    // and the Post-Fire Delay the bolt pull; animation canceling from the scenario
+    shotCycle: w.shotInterval
+      ? {
+          interval: w.shotInterval,
+          plugTime: w.plugTime ?? 0,
+          shotsPerPlug: w.shotsPerPlug ?? 0,
+        }
+      : null,
+    plugSpeed: m.plugSpeed,
+    postFireReduce: m.postFireReduce,
+    cancelDelay: scenarioOf(b.scenario).cancelDelay ?? null,
     magazine: w.magazine,
     reloadSeconds: w.reloadSeconds,
     reload: w.reload ?? null,

@@ -113,6 +113,17 @@ export interface LogReload {
 }
 
 /**
+ * A bolt pull (or pump) from `from` to `to`; `done` false: a weapon switch broke it (it starts again
+ * when the weapon is drawn).
+ */
+export interface LogPlug {
+  arm: ArmKey;
+  from: number;
+  to: number;
+  done: boolean;
+}
+
+/**
  * A buff on a unit from `from` to `to`. `steps`: [time, stacks, end of the duration] at each
  * change (the end is null for a buff without one).
  *   - "buff": a buff of the logic trees (`id`);
@@ -163,6 +174,8 @@ export interface SimLog {
   events: LogEvent[];
   hand: LogHand[];
   reloads: LogReload[];
+  /** The bolt pulls (weapons with a bolt pull; missing in logs of older versions). */
+  plugs?: LogPlug[];
   buffs: LogBuff[];
   bonuses: LogBonus[];
   summary: LogSummary;
@@ -238,6 +251,7 @@ export class LogSink {
   private readonly events: LogEvent[] = [];
   private readonly hand: LogHand[] = [];
   private readonly reloads: LogReload[] = [];
+  private readonly plugs: LogPlug[] = [];
   private readonly buffs: LogBuff[] = [];
   private readonly open = new Map<string, LogBuff>();
   private readonly bonuses = new Map<string, LogBonus>();
@@ -313,6 +327,20 @@ export class LogSink {
     if (!this.room(t)) return;
     this.openReload = { arm, from: t, to, done: false };
     this.reloads.push(this.openReload);
+  }
+
+  /** A bolt pull from `from` to `to` (after the fire step of a shot, or again after a switch). */
+  plug(from: number, arm: ArmKey, to: number): void {
+    if (!this.room(from)) return;
+    this.plugs.push({ arm, from, to, done: true });
+  }
+
+  /** A weapon switch at `t` broke the last bolt pull. */
+  plugCut(t: number): void {
+    const p = this.plugs[this.plugs.length - 1];
+    if (!p || p.to <= t) return;
+    p.to = Math.max(p.from, t);
+    p.done = false;
   }
 
   /** The state after a step of the fight at `t`: the tracks get a step where something changed. */
@@ -413,6 +441,7 @@ export class LogSink {
       events,
       hand: this.hand,
       reloads: this.reloads,
+      plugs: this.plugs.filter((x) => inLog(x.from)),
       buffs: this.buffs,
       bonuses: [...this.bonuses.values()],
       summary: end.summary,

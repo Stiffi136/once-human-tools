@@ -84,15 +84,17 @@ describe.skipIf(!haveGameData)("numbers of a build", () => {
     // Lonewolf Set (1): Magazine Capacity +10 %, 8 → 9 rounds (before 8: 11,491)
     expect(r.magazine).toBe(9);
     expect(Math.round(r.magazineDamage)).toBe(12927);
-    expect(Math.round(r.burstDps)).toBe(4309);
+    // the interval of the data (0.333 s: 180.2 RPM), not the card's 180 RPM (before 4,309 / 2,466 / 568 /
+    // 5,197 / 3,034)
+    expect(Math.round(r.burstDps)).toBe(4313);
     // Bastille Set (2): Reload Efficiency +15 %; the reload of the template 2.57945 s (the table: 2.4 s):
     // 2.57945 s / 1.15 = 2.24 s (before: 2,268 / 523 / 2,791; with the table's 2.4 s 2,417 / 557 / 2,974)
     expect(r.reloadSeconds).toBeCloseTo(2.57945 / 1.15, 9);
-    expect(Math.round(r.sustainedDps)).toBe(2466);
+    expect(Math.round(r.sustainedDps)).toBe(2467);
     expect(Math.round(r.keyword!.burstDps)).toBe(888);
-    expect(Math.round(r.keyword!.sustainedDps)).toBe(568);
-    expect(Math.round(r.totalBurstDps)).toBe(5197);
-    expect(Math.round(r.totalSustainedDps)).toBe(3034);
+    expect(Math.round(r.keyword!.sustainedDps)).toBe(569);
+    expect(Math.round(r.totalBurstDps)).toBe(5202);
+    expect(Math.round(r.totalSustainedDps)).toBe(3036);
     expect(Math.round(e.numbers.psi)).toBe(414);
     // the values that go into the model: 30 % Weapon DMG from the Bastille set
     expect(e.numbers.eff.weaponDmg).toBeCloseTo(0.3, 6);

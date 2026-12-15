@@ -54,7 +54,17 @@ export interface Weapon {
   gunNo: string;
   tiers: WeaponTier[];
   stars: WeaponStar[];
+  /** Fire rate of the weapon card (weapon_rpm_affix_value = 60 / (shotInterval + plugTime / shotsPerPlug)). */
   rpm: number;
+  /**
+   * The shot cycle (see damage.ts shotCycle and docs/research.md, "Shot cycle"): seconds between two
+   * shots without a bolt pull (the fire mode's *_time_interval), seconds of a bolt pull or pump
+   * (plug_time) and the shots per bolt pull (shoot_time_to_trigger_plug; 0: no bolt pull). Missing in
+   * hand-made weapons: 60 / rpm, no bolt pull.
+   */
+  shotInterval?: number;
+  plugTime?: number;
+  shotsPerPlug?: number;
   magazine: number;
   /**
    * Seconds of a reload of an empty magazine without Reload Efficiency, as the game times it (see
@@ -179,6 +189,16 @@ function readTiers(bp: string, b: Row, equip: Table, origin: Table): WeaponTier[
  * what the weapon card of the game shows (GunCoreHelper.get_weapon_other_attr: front + loop + back);
  * it is used only when the template is missing.
  */
+/**
+ * The seconds between two shots of the default fire mode (default_shoot_mode: 1 single, 2 burst,
+ * 3 auto; SubCompGunParamsServer.update_shoot_interval takes the interval of the mode in use).
+ */
+export function shotIntervalOf(g: Row): number {
+  const mode = num(g.default_shoot_mode, 1);
+  const field = mode === 3 ? "auto_time_interval" : mode === 2 ? "burst_time_interval" : "single_time_interval";
+  return num(g[field]) || num(g.single_time_interval) || num(g.auto_time_interval);
+}
+
 export function reloadSpecOf(g: Row, templates: Table): ReloadSpec {
   const t = templates[str(g.reload_loop_template_no)];
   const v = num(g.reload_loop_affix_value);
@@ -235,6 +255,9 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
     const trait = traitOfCode(traitOf.get(bp), skills);
     const magazine = num(g.weapon_magazine_size_affix_value);
     const reload = reloadSpecOf(g, templates);
+    const shotInterval = shotIntervalOf(g);
+    const shotsPerPlug = Math.max(0, Math.round(num(g.shoot_time_to_trigger_plug)));
+    const plugTime = shotsPerPlug > 0 ? Math.max(0, num(g.plug_time)) : 0;
 
     weapons.push({
       id: bp,
@@ -246,6 +269,7 @@ export async function loadWeapons(getTable: GetTable): Promise<Weapon[]> {
       tiers,
       stars: stars.length ? stars : [ONE_STAR],
       rpm: num(g.weapon_rpm_affix_value) || Math.round(60 / num(g.auto_time_interval, 1)),
+      ...(shotInterval > 0 ? { shotInterval, plugTime, shotsPerPlug: plugTime > 0 ? shotsPerPlug : 0 } : {}),
       magazine,
       reloadSeconds: reloadTimeOf(reload, 0, magazine),
       reloadStat: num(g.reload_loop_affix_value),

@@ -68,6 +68,8 @@ export function bucketLabeler(
     fireRate: t("calc.fireRate@@Fire rate"),
     magazinePct: t("calc.magazine@@Magazine"),
     reloadEff: t("calc.bucket.reloadEff@@Reload Efficiency"),
+    plugSpeed: t("calc.bucket.plugSpeed@@Bolt-pulling Speed"),
+    postFireReduce: t("calc.bucket.postFireReduce@@Reduced Post-Fire Delay"),
     psiIntensity: t("calc.kw.psi@@Psi Intensity"),
     psiPct: t("calc.bucket.psiPct@@Psi Intensity %"),
     statusDmg: t("calc.kw.statusDmg@@Status DMG"),

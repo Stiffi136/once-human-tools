@@ -151,8 +151,25 @@ export interface DamageInput {
   falloff?: Falloff | null;
   /** "Attack +x %": multiplies the damage per bullet. */
   attackPct?: number;
-  /** Fire rate bonus (fraction). */
+  /** Fire rate bonus (weapon_rpm_add_rate, fraction): it shortens the shot interval, not the bolt pull. */
   fireRate?: number;
+  /**
+   * The shot cycle of the weapon (weapons.ts shotInterval, plugTime, shotsPerPlug); missing: 60 / rpm
+   * between two shots, no bolt pull.
+   */
+  shotCycle?: ShotCycleSpec | null;
+  /** Bolt speed (weapon_plug_speed_add_rate, fraction): the bolt pull takes plugTime × (1 − x). */
+  plugSpeed?: number;
+  /**
+   * Post-Fire Delay reduction (weapon_shootbackswing_plug_time_reduce, fraction): a shot with a bolt
+   * pull after it waits interval × (1 − x) before the bolt pull starts.
+   */
+  postFireReduce?: number;
+  /**
+   * Animation canceling (the combat scenario): the reaction time δ in s after a shot with a bolt
+   * pull, which then starts at once (null / missing: off). See shotCycle.
+   */
+  cancelDelay?: number | null;
   /** Magazine capacity bonus (fraction of the base magazine). */
   magazinePct?: number;
   /** Psi Intensity (flat) and its percent bonus: the base of status damage. */
@@ -302,7 +319,10 @@ export interface DamageResult {
   sustainedDps: number;
   /** Effective magazine and fire rate (with bonuses). */
   magazine: number;
+  /** Mean fire rate in sustained fire (60 / shot.mean), with bonuses and the bolt pull. */
   rpm: number;
+  /** The shot cycle with the bonuses (see shotCycle). */
+  shot: ShotCycle;
   keyword: KeywordResult | null;
   /** Weapon + keyword + the combat deviation's own hits. */
   totalBurstDps: number;
@@ -377,6 +397,90 @@ export function reloadTimeOf(spec: ReloadSpec, eff: number, rounds: number): num
   return front + body + back;
 }
 
+/** Bounds of the attributes of the shot cycle (char_property_data min_val, max_val). */
+export const FIRE_RATE_MIN = -0.9;
+export const FIRE_RATE_MAX = 5;
+export const PLUG_SPEED_MIN = -10;
+export const PLUG_SPEED_MAX = 0.999;
+export const POST_FIRE_MIN = 0;
+export const POST_FIRE_MAX = 0.8;
+/** Default reaction time of animation canceling (s; an assumption, see docs/research.md "Shot cycle"). */
+export const CANCEL_DELAY = 0.1;
+
+/** The shot cycle of a weapon without bonuses (weapons.ts). */
+export interface ShotCycleSpec {
+  /** Seconds between two shots (single_time_interval / auto_time_interval of the fire mode). */
+  interval: number;
+  /** Seconds of a bolt pull or pump (plug_time); 0: none. */
+  plugTime: number;
+  /** A bolt pull after every n-th shot (shoot_time_to_trigger_plug); 0: none. */
+  shotsPerPlug: number;
+}
+
+/** The shot cycle with the bonuses. */
+export interface ShotCycle {
+  /** I: seconds between two shots without a bolt pull (interval / (1 + fire rate)). */
+  interval: number;
+  /** P: seconds of a bolt pull (plugTime × (1 − bolt speed)); 0: none. */
+  plug: number;
+  /** n: shots per bolt pull; 0: none. */
+  shotsPerPlug: number;
+  /** Seconds from a shot to the start of its bolt pull (the fire step: I × (1 − r), or δ when canceled). */
+  fire: number;
+  /** T: seconds from a shot with a bolt pull to the next shot. */
+  plugged: number;
+  /** Mean seconds per shot in sustained fire: ((n − 1) × I + T) / n, without a bolt pull I. */
+  mean: number;
+  /** Animation canceling counted (on, and the weapon has a bolt pull). */
+  cancel: boolean;
+}
+
+const attrOf = (x: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, x)) * 1000) / 1000;
+
+/**
+ * The shot cycle as the game times it (docs/research.md, "Shot cycle"):
+ *   I = interval / (1 + weapon_rpm_add_rate)                 SubCompGunParamsServer.update_shoot_interval
+ *   P = plugTime × (1 − weapon_plug_speed_add_rate)          _update_shoot_plug_time
+ *   a shot with a bolt pull: the fire step takes I × (1 − weapon_shootbackswing_plug_time_reduce)
+ *   (CompShootBase.on_fire_imp), then the bolt pull; the next shot also waits for I
+ *   (CompShootPlayerClient._check_base_condition_valid): T = max(I, I × (1 − r) + P)
+ *   animation canceling (`cancelDelay` δ): the rest of the fire step is skipped, T = max(I, δ + P)
+ * The fire rate shortens only I. `fireFactor`: a further factor of the fire rate (Fast Gunner).
+ */
+export function shotCycle(
+  spec: ShotCycleSpec,
+  b: { fireRate?: number; fireFactor?: number; plugSpeed?: number; postFireReduce?: number; cancelDelay?: number | null } = {},
+): ShotCycle {
+  const fr = Math.min(FIRE_RATE_MAX, Math.max(FIRE_RATE_MIN, b.fireRate ?? 0));
+  const interval = Math.max(0, spec.interval) / (1 + fr) / Math.max(0.01, b.fireFactor ?? 1);
+  const n = spec.plugTime > 0 ? Math.max(0, Math.round(spec.shotsPerPlug)) : 0;
+  if (!n) return { interval, plug: 0, shotsPerPlug: 0, fire: interval, plugged: interval, mean: interval, cancel: false };
+  const plug = spec.plugTime * (1 - attrOf(b.plugSpeed ?? 0, PLUG_SPEED_MIN, PLUG_SPEED_MAX));
+  const r = attrOf(b.postFireReduce ?? 0, POST_FIRE_MIN, POST_FIRE_MAX);
+  const cancel = b.cancelDelay !== null && b.cancelDelay !== undefined && Number.isFinite(b.cancelDelay);
+  const fire = cancel ? Math.max(0, b.cancelDelay!) : interval * (1 - r);
+  const plugged = Math.max(interval, fire + plug);
+  return { interval, plug, shotsPerPlug: n, fire, plugged, mean: ((n - 1) * interval + plugged) / n, cancel };
+}
+
+/**
+ * Seconds from the first shot of a magazine of `rounds` rounds to the start of its reload: a bolt pull
+ * after every n-th shot, but not after the last one (SubCompGunRuntimeParamsBase
+ * ._update_shoot_num_to_trigger_plug: only with rounds left); after the last shot the interval I.
+ */
+export function magazineSeconds(c: ShotCycle, rounds: number): number {
+  const m = Math.max(0, Math.round(rounds));
+  const plugs = c.shotsPerPlug > 0 && m > 0 ? Math.floor((m - 1) / c.shotsPerPlug) : 0;
+  return m * c.interval + plugs * (c.plugged - c.interval);
+}
+
+/** The shot cycle of a damage input (missing: 60 / rpm, no bolt pull). */
+export function shotSpecOf(i: Pick<DamageInput, "rpm" | "shotCycle">): ShotCycleSpec {
+  return i.shotCycle && i.shotCycle.interval > 0
+    ? i.shotCycle
+    : { interval: i.rpm > 0 ? 60 / i.rpm : 0, plugTime: 0, shotsPerPlug: 0 };
+}
+
 /**
  * Python's round() of a positive number: halves go to the even neighbour (12.5 → 12, 13.5 → 14).
  * The game rounds absolute attributes so (AffixUtils.adjust_attr_val: int(round(x))).
@@ -409,7 +513,17 @@ export function computeDamage(input: DamageInput): DamageResult {
   // the attribute: base × (1 + Magazine %), within 1 … 9999, int(round()) with Python's round
   // (CompPropertyFormula._calc_attr_by_base_formula, AffixUtils.adjust_attr_val)
   const magazine = Math.min(9999, Math.max(1, roundHalfEven(i.magazine * (1 + (i.magazinePct ?? 0)))));
-  const baseRpm = i.rpm * Math.max(0, 1 + (i.fireRate ?? 0));
+  const spec = shotSpecOf(i);
+  const cycleOf = (fireFactor: number) =>
+    shotCycle(spec, {
+      fireRate: i.fireRate,
+      fireFactor,
+      plugSpeed: i.plugSpeed,
+      postFireReduce: i.postFireReduce,
+      cancelDelay: i.cancelDelay,
+    });
+  const rpmOf = (c: ShotCycle) => (c.mean > 0 ? 60 / c.mean : 0);
+  const baseRpm = rpmOf(cycleOf(1));
 
   // buff keywords (mark, Fortress Warfare, Fast Gunner) change the weapon values first;
   // their trigger rate uses the fire rate without their own bonus
@@ -418,7 +532,8 @@ export function computeDamage(input: DamageInput): DamageResult {
     i.keywordBuff ??
     (kwPre ? buffEffect(kwPre.k, kwPre.rate) : { weaponDmg: 0, vulnerability: 0, fireRate: 0, attackPct: 0 });
 
-  const rpm = baseRpm * (1 + buff.fireRate);
+  const shot = cycleOf(1 + buff.fireRate);
+  const rpm = rpmOf(shot);
   const attack = i.attack * (1 + (i.attackPct ?? 0) + buff.attackPct);
   const weaponDmg = i.weaponDmg + buff.weaponDmg;
   const vulnerability = i.vulnerability + buff.vulnerability;
@@ -440,8 +555,9 @@ export function computeDamage(input: DamageInput): DamageResult {
   const averageHit = averageOf(o, ws);
   const averageShot = averageHit * Math.max(1, i.pellets);
 
-  const interval = rpm > 0 ? 60 / rpm : 0;
-  const magazineTime = magazine * interval;
+  // the mean seconds per shot in sustained fire; the magazine: no bolt pull after its last shot
+  const interval = shot.mean;
+  const magazineTime = magazineSeconds(shot, magazine);
   const reloadSeconds = i.reload
     ? reloadTimeOf(i.reload, i.reloadEff ?? 0, magazine)
     : reloadTime(i.reloadSeconds, i.reloadEff);
@@ -451,7 +567,8 @@ export function computeDamage(input: DamageInput): DamageResult {
   const magazineDamage = averageShot * hitRate * magazine;
   const burstDps = interval > 0 ? (averageShot * hitRate) / interval : 0;
   const sustainedDps = cycleTime > 0 ? magazineDamage / cycleTime : 0;
-  const firingShare = cycleTime > 0 ? magazineTime / cycleTime : 0;
+  // the keyword's triggers per cycle: one chance per shot of the magazine (at the mean fire rate)
+  const firingShare = cycleTime > 0 ? Math.min(1, (magazine * interval) / cycleTime) : 0;
 
   const keyword = i.keyword
     ? keywordResult(i, i.keyword, {
@@ -486,6 +603,7 @@ export function computeDamage(input: DamageInput): DamageResult {
     sustainedDps,
     magazine,
     rpm,
+    shot,
     keyword,
     // the combat deviation hits on its own rhythm: the same DPS while firing and over cycles
     totalBurstDps: burstDps + (keyword?.burstDps ?? 0) + (deviation?.dps ?? 0),

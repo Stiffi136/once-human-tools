@@ -124,7 +124,8 @@ describe.skipIf(!haveGameData)("weapon trait buffs with the game data", () => {
     // its uptime (an assumption, default 100 %: the reload takes 3.682 s / 2 = 1.84 s)
     const plain = (await simOfBuild(g, build(FINALE, false)))!;
     const glide = (await simOfBuild(g, build(FINALE, true)))!;
-    expect(glide.dps).toBeCloseTo(1544.2851666666681, 6);
+    // the shot cycle: no bolt pull after the last round (before 1,544.29; without the pants 1,197 → 1,470)
+    expect(glide.dps).toBeCloseTo(1690.966433333335, 6);
     const T = g.weapons.get(FINALE)!.reloadSeconds;
     expect(glide.reloadSeconds).toBeCloseTo(T / 2, 9);
     const info = Object.entries(glide.effectInfo).filter(([k]) =>
@@ -142,7 +143,7 @@ describe.skipIf(!haveGameData)("weapon trait buffs with the game data", () => {
     half.armor.effects["part:bottoms:0"] = { on: true, stacks: 0, uptime: 0.5 };
     expect((await simOfBuild(g, half))!.reloadSeconds).toBeCloseTo(T / 1.5, 9);
     // the optimizer counts the assumption with 50 % (3.682 s / 1.5), the Fire Rate not at all
-    expect(await rate(build(FINALE, true))).toBeCloseTo(1502.9665000000016, 6);
+    expect(await rate(build(FINALE, true))).toBeCloseTo(1612.4609666666684, 6);
     expect(await rate(build(FINALE, false))).toBeCloseTo(plain.dps, 6);
   }, 120_000);
 

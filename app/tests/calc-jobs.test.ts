@@ -252,16 +252,16 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
     const seen: string[] = [];
     const r = await runCalc(g, { kind: "sim", build: FINALE }, control(seen));
     const s = r.sim!;
-    // before 1,396.91 DPS: a buff cast again (one more stack) did not count as added, so Bounty Hunter
-    // (380071510, Attack per stack, up to 5) stayed at one stack
-    expect(s.dps).toBeCloseTo(1413.378826719999, 6);
-    expect(s.total).toBeCloseTo(84802.72960319994, 4);
+    // the shot cycle: no bolt pull after the last round, a switch breaks a bolt pull (before 1,396.91 /
+    // 83,814.47, a refresh below 1 s with 3 shots, baseline 1,197.41, 17 plans)
+    expect(s.dps).toBeCloseTo(1625.0145986666687, 6);
+    expect(s.total).toBeCloseTo(97500.87592000012, 4);
     expect(s.plan!.plan).toEqual({
       meleeHeavies: 2,
       openShots: 1,
       untilStatus: true,
-      refreshBelow: 1,
-      refreshShots: 3,
+      refreshBelow: null,
+      refreshShots: 1,
       onEmpty: false,
       // no melee kill switch: no kills
       preKills: 0,
@@ -269,17 +269,18 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
       killCycle: "off",
       killEvery: 10,
     });
-    expect(s.plan!.baselineDps).toBeCloseTo(1197.4149599999996, 6);
-    expect(s.plan!.tried).toBe(17);
+    expect(s.plan!.baselineDps).toBeCloseTo(1469.9115666666683, 6);
+    expect(s.plan!.tried).toBe(20);
     // progress: the plans one by one (of an estimate), then the runs
     const plans = seen.filter((x) => x.startsWith("plans:"));
-    expect(plans).toHaveLength(17);
+    expect(plans).toHaveLength(20);
     expect(plans[0]).toBe("plans:1/18");
     expect(seen.at(-1)).toBe("runs:2/2");
     const e = await evalOf(FINALE);
     expect(e.numbers.r.averageHit).toBeCloseTo(1239.56, 6);
-    // the reload of the template: 3.682 s (the table: 3.6 s, 692.37)
-    expect(e.numbers.r.totalSustainedDps).toBeCloseTo(687.289572527276, 6);
+    // the reload of the template: 3.682 s (the table: 3.6 s, 692.37); the shot cycle: no bolt pull
+    // after the last round (before 687.29)
+    expect(e.numbers.r.totalSustainedDps).toBeCloseTo(754.790021606757, 6);
   });
 
   it("ACS12 - Pyroclasm Starter with a mod and armor: the same numbers and effect modes", async () => {
@@ -288,13 +289,15 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
     // Bastille Set (2): Reload Efficiency +15 % (before Reload Efficiency counted 0: 2,790.57 / 2,803.05);
     // the reload of the template 2.57945 s, not the table's 2.4 s (2,974.34 / 3,028.62), and the Lonewolf
     // Set (1): Magazine Capacity +10 %, 8 → 9 rounds
-    expect(e.numbers.r.totalSustainedDps).toBeCloseTo(3033.803778291782, 6);
+    // the interval of the data (0.333 s: 180.2 RPM, not the card's 180; before 3,033.80)
+    expect(e.numbers.r.totalSustainedDps).toBeCloseTo(3035.5406888518723, 6);
     // before 3,018.67 DPS: the Bastille Set (1) bonus ran in the simulation and counted in the static
     // values too (the root of a set bonus was two objects: its closure was not found); before
     // 3,082.42: the Bastille Set (3) state (after a reload, kept up by hits) was an assumption at
     // 100 %, now its tree runs in part (the heal items never fire)
-    expect(e.sim!.dps).toBeCloseTo(3045.8560856416, 6);
-    expect(e.sim!.total).toBeCloseTo(182751.365138496, 4);
+    // the interval of the data (before 3,045.86 / 182,751.37)
+    expect(e.sim!.dps).toBeCloseTo(3069.7947276416003, 6);
+    expect(e.sim!.total).toBeCloseTo(184187.683658496, 4);
     expect(e.sim!.reloadSeconds).toBeCloseTo(2.57945 / 1.15, 9);
     expect(e.sim!.effectInfo["armor:set:1012:1:0"]).toMatchObject({
       mode: "simulated",

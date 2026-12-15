@@ -728,6 +728,8 @@ function inputWith(
     fireRate: (base.fireRate ?? 0) + g("fireRate"),
     magazinePct: (base.magazinePct ?? 0) + g("magazinePct"),
     reloadEff: (base.reloadEff ?? 0) + g("reloadEff"),
+    plugSpeed: (base.plugSpeed ?? 0) + g("plugSpeed"),
+    postFireReduce: (base.postFireReduce ?? 0) + g("postFireReduce"),
     psiIntensity: (base.psiIntensity ?? 0) + g("psiIntensity"),
     psiPct: (base.psiPct ?? 0) + g("psiPct"),
     statusDmg: (base.statusDmg ?? 0) + g("statusDmg"),
@@ -788,6 +790,12 @@ interface Arm extends SimArm {
   magazine: number;
   /** Token of the reload in progress (0: none); a switch cancels it. */
   reload: number;
+  /** Shots since the last bolt pull or reload (mod shots per bolt pull). */
+  plugShots: number;
+  /** End of the bolt pull in progress (-Infinity: none). */
+  plugUntil: number;
+  /** A switch broke the bolt pull: it starts again in full when the weapon is drawn. */
+  plugBroken: boolean;
   /** Stacks / traps (expiry times), buff keyword expiry, next DoT tick. */
   kwStacks: number[];
   kwBuffUntil: number;
@@ -882,6 +890,9 @@ function runOnce(
       clip: 0,
       magazine: 1,
       reload: 0,
+      plugShots: 0,
+      plugUntil: -Infinity,
+      plugBroken: false,
       kwStacks: [],
       kwBuffUntil: -Infinity,
       kwTickNext: Infinity,
@@ -1541,6 +1552,8 @@ function runOnce(
         out.reloadTime += seconds;
         arm.magazine = values(arm).weapon.magazine;
         arm.clip = arm.magazine;
+        // the reload resets the shots to the next bolt pull (update_runtime_data_when_reload_finish)
+        arm.plugShots = 0;
         rt.emit({ kind: "reload" });
         rt.emit({ kind: "property", name: "cur_clip_left" });
         // the state ends with the full magazine (Abnormal Increase checks it on leaving)
@@ -1578,6 +1591,14 @@ function runOnce(
     rt.emit({ kind: "property", name: "cur_clip_left" });
     kwVersion++;
     nextShot = now;
+    if (arm.plugBroken) {
+      // the bolt pull that the switch broke starts again in full (the state stays with the item)
+      arm.plugBroken = false;
+      const p = values(arm).weapon.shot.plug;
+      arm.plugUntil = now + p;
+      nextShot = now + p;
+      log?.plug(now, arm.key, now + p);
+    }
     // a kill phase: swings at the object until it breaks, then back to the main weapon
     if (arm.melee && killPending) {
       for (let i = 0; i < killSwings; i++) {
@@ -1605,6 +1626,12 @@ function runOnce(
     leaveShoot();
     if (from.reload && reloadState === from.reload) leaveReload();
     from.reload = 0; // a switch cancels the reload; the magazine keeps its bullets
+    // a bolt pull in progress breaks off (CompShootPlayerClient._break_relate_state_plugging)
+    if (from.plugUntil > now + 1e-9) {
+      from.plugBroken = true;
+      from.plugUntil = -Infinity;
+      log?.plugCut(now);
+    }
     held = null;
     startSegment("switch");
     rt.emit({ kind: "state", state: WEAPON_SWITCH_STATE, unit: "self" });
@@ -1712,7 +1739,18 @@ function runOnce(
         if (k && streams.chance("kw", k.chancePerShot)) proc(arm, "enemy");
       }
     } else rt.emit({ kind: "miss" });
-    const interval = 60 / Math.max(1, values(arm).weapon.rpm || w.rpm);
+    // the shot cycle (damage.ts shotCycle): a bolt pull after every n-th shot with rounds left
+    // (none after the last one), else the interval I; the values of this moment
+    const cyc = values(arm).weapon.shot;
+    let interval = cyc.interval > 0 ? cyc.interval : 60 / Math.max(1, w.rpm);
+    if (cyc.shotsPerPlug > 0) {
+      arm.plugShots = (arm.plugShots + 1) % cyc.shotsPerPlug;
+      if (arm.plugShots === 0 && arm.clip > 0) {
+        interval = cyc.plugged;
+        arm.plugUntil = now + cyc.fire + cyc.plug;
+        log?.plug(now + cyc.fire, arm.key, arm.plugUntil);
+      }
+    }
     if (burst && arm === main && arm.clip <= 0 && burstEnd === Infinity) {
       burstEnd = now;
       out.burstSeconds = Math.min(duration, now + interval);

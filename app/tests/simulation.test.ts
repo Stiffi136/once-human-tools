@@ -484,10 +484,11 @@ describe.skipIf(!haveGameData)("simulation of real weapons", () => {
       "simulated",
     );
     // magazine 5: Shrapnel hits 1 + 2 + 3 + 4 (one more part per Reverb stack) + 25 on the last
-    // bullet (Reverb 4: 5 parts × 5 triggers); 5 full magazines and 3 shots in 60 s
-    expect(r.shots).toBe(28);
-    expect(r.procs).toBe(28);
-    expect(r.extraHits).toBe(5 * 30 + 3);
+    // bullet (Reverb 4: 5 parts × 5 triggers); 6 full magazines in 60 s (cycles of 6.5 s + 3.68 s: no
+    // bolt pull after the last round; before 5 magazines and 3 shots)
+    expect(r.shots).toBe(30);
+    expect(r.procs).toBe(30);
+    expect(r.extraHits).toBe(6 * 30);
     const reverb = r.stacks.find((s) => s.key === buffKey(354508010, 1))!;
     expect(reverb.max).toBeLessThanOrEqual(4);
     // the reload removes Reverb: the second after the reload (11.1 s) starts low again

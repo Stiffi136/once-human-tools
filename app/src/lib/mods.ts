@@ -104,6 +104,13 @@ export type GeneralBucket =
    * is divided by (1 + sum), see damage.ts reloadTime.
    */
   | "reloadEff"
+  /**
+   * Bolt speed (weapon_plug_speed_add_rate, Q22): the bolt pull or pump takes plugTime × (1 − sum);
+   * Post-Fire Delay (weapon_shootbackswing_plug_time_reduce, Q23): a shot with a bolt pull after it
+   * waits interval × (1 − sum). Only weapons with a bolt pull (see damage.ts shotCycle).
+   */
+  | "plugSpeed"
+  | "postFireReduce"
   /** Psi Intensity, flat (D4100) and percent (D4101): the base of status damage. */
   | "psiIntensity"
   | "psiPct"
@@ -189,6 +196,8 @@ export const GENERAL_BUCKETS: GeneralBucket[] = [
   "fireRate",
   "magazinePct",
   "reloadEff",
+  "plugSpeed",
+  "postFireReduce",
   "psiIntensity",
   "psiPct",
   "statusDmg",
@@ -232,6 +241,8 @@ const BUCKET_BY_ATTR: Record<string, Bucket> = {
   hurt_deepen_rate: "vulnerability", // set by The Bull's Eye on the target
   weapon_rpm_add_rate: "fireRate", // Q09
   weapon_reload_time_reduce: "reloadEff", // Q24 Reload Efficiency
+  weapon_plug_speed_add_rate: "plugSpeed", // Q22 bolt speed
+  weapon_shootbackswing_plug_time_reduce: "postFireReduce", // Q23 Post-Fire Delay
   skill_power: "psiIntensity", // D41 (flat; percent affixes go to psiPct)
   attack_type_dam_add_rate_dot: "statusDmg", // E43
   element_type_dam_add_rate_fire: "blazeDmg", // E32

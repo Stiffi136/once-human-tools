@@ -10,6 +10,7 @@ import type {
   LogEvent,
   LogHand,
   LogHit,
+  LogPlug,
   LogReload,
   LogSwap,
   LogUnit,
@@ -108,6 +109,12 @@ export function handAt(ix: ReplayIndex, t: number): LogHand {
 /** The reload that runs at `t` (null: none). */
 export function reloadAt(ix: ReplayIndex, t: number): LogReload | null {
   for (const r of ix.log.reloads) if (r.from <= t && t < r.to) return r;
+  return null;
+}
+
+/** The bolt pull that runs at `t` (null: none; logs of older versions have none). */
+export function plugAt(ix: ReplayIndex, t: number): LogPlug | null {
+  for (const p of ix.log.plugs ?? []) if (p.from <= t && t < p.to) return p;
   return null;
 }
 

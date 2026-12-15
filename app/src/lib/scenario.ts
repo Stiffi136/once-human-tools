@@ -16,6 +16,11 @@ import type { AttrEffect, Condition, EffectSetting } from "./buff-effects";
 import { CLASS_PROTOTYPE, type EnemyClass } from "./target";
 import type { Falloff } from "./weapons";
 
+/** Default reaction time of animation canceling in s (an assumption; damage.ts CANCEL_DELAY). */
+export const DEFAULT_CANCEL_DELAY = 0.1;
+/** Highest reaction time that the scenario takes (s). */
+export const MAX_CANCEL_DELAY = 1;
+
 /** The scenario as numbers. */
 export interface Scenario {
   /** HP of the player in % of the maximum, the same for the whole fight (0..100). */
@@ -40,6 +45,12 @@ export interface Scenario {
    * the "after a miss" effects (Frugal Style). The weakspot share is a share of the hits.
    */
   hitRate: number;
+  /**
+   * Animation canceling (a community technique, no official value): after a shot with a bolt pull
+   * the player cancels the rest of the fire step (a short move or a roll), the bolt pull starts at
+   * once. The reaction time δ in s; null: off. Only weapons with a bolt pull (damage.ts shotCycle).
+   */
+  cancelDelay?: number | null;
   /**
    * The player's max stamina (points): the absolute stamina checks of the data ("Stamina at least
    * 120") compare stamina / 100 × maxStamina. Automatic: 100 + the build's Max Stamina bonuses.
@@ -105,6 +116,7 @@ export const DEFAULT_SCENARIO: Scenario = {
   stamina: 100,
   maxStamina: BASE_MAX_STAMINA,
   hitRate: 1,
+  cancelDelay: null,
 };
 
 /** The inputs of the scenario (strings as typed, like the other inputs of a build). */
@@ -127,6 +139,10 @@ export interface ScenarioState {
   maxStamina: string;
   /** Hit rate in % of the shots. Added later: older builds get their simulation's hit rate (sim.hitRate). */
   hitRate: string;
+  /** Animation canceling: "1" on, else off. Added later: older builds get off. */
+  cancel: string;
+  /** Reaction time of animation canceling in s; empty: the default (0.1 s). */
+  cancelDelay: string;
 }
 
 export const SCENARIO_FIELDS: (keyof ScenarioState)[] = [
@@ -139,6 +155,8 @@ export const SCENARIO_FIELDS: (keyof ScenarioState)[] = [
   "stamina",
   "maxStamina",
   "hitRate",
+  "cancel",
+  "cancelDelay",
 ];
 
 export const DEFAULT_SCENARIO_STATE: ScenarioState = {
@@ -151,6 +169,8 @@ export const DEFAULT_SCENARIO_STATE: ScenarioState = {
   stamina: "100",
   maxStamina: "",
   hitRate: "100",
+  cancel: "",
+  cancelDelay: String(DEFAULT_CANCEL_DELAY),
 };
 
 export const defaultScenarioState = (): ScenarioState => ({ ...DEFAULT_SCENARIO_STATE });
@@ -232,8 +252,14 @@ export function scenarioOf(
     stamina: clamp(n(s.stamina, DEFAULT_SCENARIO.stamina), 0, 100),
     maxStamina: clamp(n(s.maxStamina, autoMax), 1, MAX_MAX_STAMINA),
     hitRate: clamp(n(s.hitRate, 100) / 100, 0, 1),
+    cancelDelay: isCancelOn(s) ? clamp(n(s.cancelDelay, DEFAULT_CANCEL_DELAY), 0, MAX_CANCEL_DELAY) : null,
     ...own,
   };
+}
+
+/** Is animation canceling on? */
+export function isCancelOn(s: ScenarioState | undefined | null): boolean {
+  return String(s?.cancel ?? "").trim() === "1";
 }
 
 /** Is the max stamina automatic (the field is empty or broken)? */

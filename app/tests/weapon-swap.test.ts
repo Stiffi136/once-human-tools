@@ -503,8 +503,9 @@ describe.skipIf(!haveGameData)("weapon switches with real weapons", () => {
     const s = (await simOfBuild(g, restoreBuild(old)))!;
     expect(s.plan).toBeNull();
     expect(s.swaps).toHaveLength(0);
-    // the number of the research notes (Finale B.P., 30 % weakspot hits, 60 s)
-    expect(Math.round(s.dps)).toBe(1197);
+    // the number of the research notes (Finale B.P., 30 % weakspot hits, 60 s; before the shot cycle
+    // 1,197: a bolt pull after the last round too)
+    expect(Math.round(s.dps)).toBe(1470);
     // chosen but switched off: the same fight
     const off = restoreBuild({
       ...old,

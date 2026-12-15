@@ -211,7 +211,9 @@ describe.skipIf(!haveGameData)(
       expect(s2.byWeapon.secondary / plain.byWeapon.secondary).toBeGreaterThan(
         1.3,
       );
-      expect(s2.byWeapon.main / plain.byWeapon.main).toBeCloseTo(1, 1);
+      // the main weapon: no bonus, but more time (the secondary's bolt pulls are shorter)
+      expect(s2.byWeapon.main / plain.byWeapon.main).toBeGreaterThan(0.97);
+      expect(s2.byWeapon.main / plain.byWeapon.main).toBeLessThan(1.1);
       // Rapid Shot Style (rifle, legendary) on the main weapon
       const main = build();
       choosePrint(main.calib, g.calibration!.data.byId.get("30399147")!);

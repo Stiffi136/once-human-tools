@@ -468,11 +468,13 @@ describe.skipIf(!haveGameData)("build optimizer with the game data", () => {
     const sus = await OptEngine.create(g, b, settings({ mode: "sustained" }));
     const db = await burst.detail(burst.currentGenome());
     const ds = await sus.detail(sus.currentGenome());
-    // 5 shots at 40 RPM: 4 intervals and the one after the last shot
-    expect(db.seconds).toBeCloseTo(7.5, 6);
+    // 5 shots: 4 shot cycles of 1.5 s (interval 0.5 s, bolt pull 1 s) and the interval after the
+    // last shot (no bolt pull after it; before 7.5 s)
+    expect(db.seconds).toBeCloseTo(6.5, 6);
     expect(db.score).toBe(db.total);
     expect(ds.score).toBe(ds.dps);
-    expect(db.dps).toBeGreaterThan(ds.dps * 1.2);
+    // no reload in the burst (the fight of 60 s has 6 last bullets of the Finale: 1,693 vs 1,470 DPS)
+    expect(db.dps).toBeGreaterThan(ds.dps * 1.1);
     // the damage of the first magazine is far below that of the fight
     expect(db.total).toBeLessThan(ds.total / 4);
   });
