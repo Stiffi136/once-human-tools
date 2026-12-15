@@ -357,9 +357,55 @@ The bonus `vs.<status>` counts only while the target has the status:
   - a tick of Burn / Frost Vortex always hits a target with that status.
 
 Assumptions: with several statuses the game binds one `BB.debuff_type_dam_add_rate`; the
-calculator adds the bonuses of all statuses the target has. Crit rate, crit DMG and weakspot
-DMG against a status (F81–F106) stay in the crit and weakspot buckets with the effect
-condition "target status" (the user's uptime), as before. Not verified in the game.
+calculator adds the bonuses of all statuses the target has. Not verified in the game.
+
+**Crit rate, crit DMG and weakspot DMG against a status** (`debuff_type_crit_rate_add_rate_<status>`,
+`…_crit_dam_…`, `…_weak_dam_…`, F81–F106; `_all`: any status) have buckets of their own,
+`vs.<status>.critRate|critDmg|weakspotDmg` (`StatusStatBucket`, `statusStatsOf`), gated like
+`vs.<status>`: the simulation adds them to the hit while the target has the status (at each hit:
+the main weapon's keyword, the secondary weapon's mark that stays on the target over the switch,
+a keyword buff that a tree puts on the target, `rt.stacks("enemy", keyword buff)`), the average
+model with the status's share; without a source of the status they never count, a status of the
+target section always. Before they were plain crit and weakspot buckets with the condition "target
+status": an assumption at 100 % (cradle Steady Hand and Marked Strike, food), or, in a tree that runs,
+"simulated" without any status (Targeted Strike: the tree sets the attribute, the status decides in
+the game). The condition now names the status (`{ id: "targetStatus", status }`) and is decided (no
+uptime of its own, also in the optimizer without assumptions: the bucket gates it); the effect list
+shows such an effect as simulated with the share of the fight with the status (0 % without a
+source). The same for the DMG against a status (`vs.<status>`): it was gated already but counted
+as an assumption (uptime × share; 0 in the optimizer without assumptions).
+
+**Checks of a keyword's buff** (`buff_checker` or `buff_sub_tag_type_checker` on a buff of the
+families 1101–1109: the keyword buffs and their states, e.g. 110600100 Fortress Warfare,
+110900100 Fast Gunner; sub tag 101 = these states; the sub-buffs of an event buff are left out):
+the keyword of the weapon in hand gives them (`traitBuffsOf` now also has the keyword buff,
+`keywordFamily`, rule "keyword" in `scenarioRule`). Without it the check fails, decided ("off"): no
+item of the build gives a keyword buff of another keyword (a limit: a calibration style or a mod
+that casts one). With it, as before: simulated when the tree runs, else an assumption.
+
+Effects of the items (each buff once): 7 crit / weakspot effects against a status (4 mod buffs of
+Targeted Strike, cradle Steady Hand and Marked Strike, 1 food), 5 DMG effects against a status
+(3 mod buffs, Earthly Boots, 1 food), 14 checks of a keyword's buff (11 mod buffs, Tactical Combat
+Boots, cradle Steady Hand, 1 food). Assumptions of the items alone on KAM - Pioneer (as in
+"Stamina", now with the 112 food items): 547 → 542 (cradle 30 → 28, food 9 → 6).
+
+Numbers (T5 ★1, 30 % weakspot hits, 60 s; simulation, average model in brackets; test
+`target-status.test.ts`):
+
+| Build | before | after | why |
+|---|---|---|---|
+| KAM - Pioneer + Targeted Strike (mask 2400090) | 2,113 (2,044) | 1,995 (1,929) | no mark: crit +10 % / +25 % never; the rest are the sub-attributes |
+| KAM - Pioneer + cradle Steady Hand (4016) | 1,913 (1,882) | 1,660 (1,633) | neither Fortress Warfare nor Fast Gunner, no mark |
+| KAM - Pioneer + Earthly Boots | 1,660 | 1,660 | gated before too |
+| DE.50 - Wildfire (The Bull's Eye) + Targeted Strike | 2,302 | 2,300 | the mark 99.5 % of the fight |
+| DE.50 - Wildfire + Earthly Boots | 2,450 | 2,450 | |
+| DE.50 - Wildfire + Steady Hand | 2,176 | 1,985 | its Weakspot DMG +40 % needs Fortress Warfare or Fast Gunner |
+| KAM - Pioneer + Targeted Strike, AWS.338 - Bullseye as secondary weapon (one opening shot) | 2,141 | 2,050 | the mark of the secondary weapon (20 % of the fight, 12 s) counts for the main weapon; before the crit counted all the time |
+
+Build optimizer (sustained, "Count assumptions" on, every slot free, best items): KAM - Pioneer took
+Targeted Strike <Violent> in the mask before (54,883), now Shrapnel Carnage (47,364; the old number
+counted the mark's crit); DE.50 - Wildfire takes Targeted Strike and Earthly Boots before and after
+(34,761 → 35,740). Without the assumptions Earthly Boots counted 0 before; now with the mark.
 
 ## Damage formulas (community knowledge, historical)
 
@@ -2226,7 +2272,7 @@ one buff for all mods of its suffix).
 | from behind (Mirror) | 4 mod buffs | scenario: hits from behind |
 | weapon switch (state 45) | 18 | simulation |
 | magazine (`cur_clip_left`) | 17 | simulation |
-| enemy class (`unit_prototype_checker`), target status | 16, 12 | the class of the target section (see "Checks of other buffs"; not set: decided only when every enemy class answers alike, else an assumption); the simulation reads the same class; target status: target section / simulation |
+| enemy class (`unit_prototype_checker`), target status | 16, 12 | the class of the target section (see "Checks of other buffs"; not set: decided only when every enemy class answers alike, else an assumption); the simulation reads the same class; target status: the status buckets, the target section and the simulation (see "Status of the target"; a check of a keyword's buff: off without the keyword) |
 | buff of another item (`buff_checker` on a buff that no build can have) | 46 effects (25 in the damage model) | off, text only with "event buff" or "not available in the build" (see "Checks of other buffs") |
 | kill | 13 | assumption (melee kill switch: simulation) |
 | shield of the player (`field_value_checker`, sum_field, field, temp_field) | 23 (8 / 2 / 0 / 2 / 4 / 1 / 5 / 0 / 1): Crescent and Crescent Deviant Energy sub-attributes, Ardent Shield, Enduring Shield, Rejuvenating, Savior Set, Shield Protection, Advantage Barrier, Deviant Energy Defense, Starry Bubble Tea, Shield Charge … (damage effects: only Crescent; the others are defensive) | scenario: shield |
