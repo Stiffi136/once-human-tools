@@ -151,7 +151,10 @@ export function unit(seed: number): number {
 }
 
 /** What the scene knows of a hit besides the log: the element of status damage, a small number (a tick). */
-export type HitLook = (h: LogHit) => {
+export type HitLook = (
+  h: LogHit,
+  index: number,
+) => {
   status: Element | null;
   small: boolean;
   melee?: boolean;
@@ -159,13 +162,16 @@ export type HitLook = (h: LogHit) => {
 
 /**
  * The numbers of the hits: one per equal part of a hit, at most NUMBER_CAP per event. A single
- * hit sits near the hit point with a small offset; the parts of one event spread on a spiral, so
- * 25 Shrapnel hits do not cover each other.
+ * number sits near the hit point with a small offset; the numbers of one moment at the same place
+ * (the head or the body) spread on a spiral, so a weapon hit and 25 Shrapnel hits do not cover
+ * each other.
  */
 export function layoutNumbers(hits: LogHit[], look: HitLook): SceneNumber[] {
   const out: SceneNumber[] = [];
+  // numbers of the same moment and place so far: [first index in `out`, count]
+  let group = { t: NaN, head: false, body: 0, atHead: 0 };
   hits.forEach((h, i) => {
-    const l = look(h);
+    const l = look(h, i);
     const shown = Math.min(NUMBER_CAP, h.n);
     const value = h.dmg / h.n;
     const kind: FlapKind = l.melee
@@ -177,20 +183,9 @@ export function layoutNumbers(hits: LogHit[], look: HitLook): SceneNumber[] {
           : "gun";
     // keyword hits pop one after the other; the pellets of a shot come at once
     const stagger = h.src === "keyword" || h.src === "extra" ? STAGGER : 0;
-    const phase = unit(i * 7919 + 13) * Math.PI * 2;
+    if (h.t !== group.t) group = { t: h.t, head: false, body: 0, atHead: 0 };
+    const head = !!h.weak;
     for (let p = 0; p < shown; p++) {
-      let x: number;
-      let y: number;
-      if (shown === 1) {
-        x = (unit(i * 31 + 1) - 0.5) * 36;
-        y = (unit(i * 31 + 2) - 0.5) * 22;
-      } else {
-        // a sunflower spiral: even spacing for any count
-        const r = 16 * Math.sqrt(p + 0.6);
-        const a = phase + p * 2.399963;
-        x = Math.cos(a) * r * 1.25;
-        y = Math.sin(a) * r * 0.8;
-      }
       out.push({
         hit: i,
         part: p,
@@ -200,12 +195,38 @@ export function layoutNumbers(hits: LogHit[], look: HitLook): SceneNumber[] {
         style: styleOf(!!h.crit, !!h.weak, l.status),
         element: l.status,
         crit: !!h.crit,
-        head: !!h.weak,
+        head,
         kind,
-        x,
-        y,
+        // the place in the group of this moment (set below)
+        x: head ? group.atHead++ : group.body++,
+        y: 0,
       });
     }
+  });
+  // places: alone, a small offset; several of one moment and place, a sunflower spiral
+  const counts = new Map<string, number>();
+  for (const n of out) {
+    const key = `${n.t}/${n.head}`;
+    counts.set(key, Math.max(counts.get(key) ?? 0, n.x + 1));
+  }
+  out.forEach((n, k) => {
+    const total = counts.get(`${n.t}/${n.head}`) ?? 1;
+    const p = n.x;
+    if (total === 1) {
+      // each one at another angle than the one before: fast fire does not stack its numbers
+      const a = k * 2.399963;
+      const r = 12 + 22 * unit(k * 31 + 1);
+      n.x = Math.cos(a) * r * 1.5;
+      n.y = Math.sin(a) * r * 0.7;
+      return;
+    }
+    const phase =
+      unit(Math.round(n.t * 1000) * 7919 + (n.head ? 13 : 29)) * Math.PI * 2;
+    // even spacing for any count; wider than high (numbers are wide)
+    const r = 22 * Math.sqrt(p + 0.35);
+    const a = phase + p * 2.399963;
+    n.x = Math.cos(a) * r * 1.7;
+    n.y = Math.sin(a) * r * 0.8;
   });
   return out;
 }
@@ -263,7 +284,7 @@ export function numberPose(
   const rise = age / life;
   return {
     x: n.x + f.DELTA_X * 0.6 * fly,
-    y: n.y + f.DELTA_Y * fly - 46 * rise,
+    y: n.y + f.DELTA_Y * fly - 60 * rise,
     scale: f.SCALE * scale,
     alpha: Math.min(1, age / 0.04) * fade,
   };

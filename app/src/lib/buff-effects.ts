@@ -634,7 +634,9 @@ export class BuffEvaluator {
     if (!tree) return undefined;
     for (const id in tree.nodes) {
       const n = tree.nodes[id];
-      if (n.effect_params?.type !== "NodeBBSaveFloatData" || n.effect_params.params?.bb_key !== key) continue;
+      const type = n.effect_params?.type;
+      if ((type !== "NodeBBSaveFloatData" && type !== "NodeBBSaveIntData") || n.effect_params?.params?.bb_key !== key)
+        continue;
       const link = n.in_data_pin?.data;
       const src = Array.isArray(link) && link.length ? tree.nodes[String(num(link[0]))] : undefined;
       const t = src?.effect_params?.type;
@@ -643,6 +645,28 @@ export class BuffEvaluator {
       if (typeof arg === "number") return arg;
     }
     return undefined;
+  }
+
+  /**
+   * The stack limit that a tree sets when it starts (NodeSetBuffMaxStack): a constant, or a value
+   * on the blackboard of another buff (Resonance: the "level" that the mod's buff saves, 5 … 8).
+   * 0: none.
+   */
+  private async setMaxStack(tree: Tree, level: number): Promise<number> {
+    for (const id in tree.nodes) {
+      const n = tree.nodes[id];
+      if (n.effect_params?.type !== "NodeSetBuffMaxStack") continue;
+      const link = n.in_data_pin?.data;
+      const src = Array.isArray(link) && link.length ? tree.nodes[String(num(link[0]))] : undefined;
+      const t = src?.effect_params?.type;
+      const q = src?.effect_params?.params ?? {};
+      let v: number | undefined;
+      if (t === "NodeConstInt" || t === "NodeConstFloat") v = num(q.value);
+      else if (t === "NodeGetTargetBBIntData" || t === "NodeGetTargetBBFloatData")
+        v = await this.bbValue(num(q.buff_id), level, String(q.bb_key ?? ""));
+      if (v !== undefined && v >= 1) return Math.round(v);
+    }
+    return 0;
   }
 
   private async collect(
@@ -705,6 +729,8 @@ export class BuffEvaluator {
     const buffStacks = num(bp.buff_max_stack, -1);
     // independent copies of the buff (each with its own duration), e.g. "stacks up to 3 times"
     const copies = num(bp.multi_buff_limit, 1);
+    // a limit that the tree sets itself (NodeSetBuffMaxStack) replaces buff_max_stack
+    const treeStacks = await this.setMaxStack(tree, level);
 
     // blackboard values of the linked mod buff, read before the walk (the walk is synchronous)
     const bb = new Map<string, number>();
@@ -863,6 +889,7 @@ export class BuffEvaluator {
       let maxStacks = perStack ? Math.max(1, maxLevel) : 0;
       // the buff's own stack limit caps the level (e.g. max_level 5, buff_max_stack 3)
       if (perStack && buffStacks > 1) maxStacks = maxLevel > 0 ? Math.min(maxLevel, buffStacks) : buffStacks;
+      if (perStack && treeStacks) maxStacks = treeStacks;
       let fixed = perStack ? value : value + extra * Math.max(0, Math.min(1, maxLevel));
       if (!fixed && !perStack) return;
       if (!perStack && copies > 1 && depth > 0 && duration > 0) {

@@ -1,6 +1,11 @@
-import { component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
+import {
+  component$,
+  useSignal,
+  useVisibleTask$,
+  type QRL,
+} from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
-import { LuChevronRight } from "@qwikest/icons/lucide";
+import { LuChevronRight, LuPlay } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import type { SimSettingsState } from "../../lib/builds";
 import type { ArmKey, SimWindow, SourceSplit } from "../../lib/simulation";
@@ -48,6 +53,8 @@ export interface SimResultProps {
   /** Simulation of build B, null = no comparison. */
   other: SimView | null;
   keywordName: string;
+  /** Open the replay of the simulated fight (missing: no button). */
+  onReplay$?: QRL<() => void>;
 }
 
 const SOURCES: (keyof SourceSplit)[] = [
@@ -376,7 +383,10 @@ export const SimResult = component$<SimResultProps>((props) => {
                 )}
               />
             </div>
-            <div class="text-[1.7rem] leading-9 font-semibold tracking-tight tabular-nums">
+            <div
+              data-testid="sim-total"
+              class="text-[1.7rem] leading-9 font-semibold tracking-tight tabular-nums"
+            >
               {sim ? n0(sim.total) : "…"}
             </div>
             {sim && o && Math.round(sim.total) !== Math.round(o.total) && (
@@ -409,6 +419,20 @@ export const SimResult = component$<SimResultProps>((props) => {
                     peakText: peakText,
                   })}
                 </span>
+                {props.onReplay$ && (
+                  <button
+                    type="button"
+                    data-testid="replay-open"
+                    class="border-primary/50 text-primary hover:bg-primary/10 focus-visible:ring-ring flex h-6 items-center gap-1 rounded-sm border px-2 text-xs font-medium focus-visible:ring-1 focus-visible:outline-hidden"
+                    title={t(
+                      "calc.sim.replayHint@@Watch the simulated fight: shots, hits, triggers and buffs in real time.",
+                    )}
+                    onClick$={props.onReplay$}
+                  >
+                    <LuPlay class="size-3" />
+                    {t("calc.sim.replay@@Replay")}
+                  </button>
+                )}
               </span>
             </div>
             <div class="relative">

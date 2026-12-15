@@ -1,0 +1,87 @@
+{
+  "replay": {
+    "bonuses": "Bonuses of the effects now",
+    "buffUnknown": "Buff {{id}}",
+    "close": "Close the replay",
+    "cut": "The log is full at {{cutAt}} s: the replay ends there.",
+    "damageSoFar": "Damage so far",
+    "dpsSoFar": "DPS so far",
+    "error": "The replay could not be made: {{failure}}",
+    "events": "Events",
+    "eventsDone": "Events up to now",
+    "filter": {
+      "action": "Shots and reloads",
+      "buff": "Buffs",
+      "hit": "Hits",
+      "trigger": "Triggers"
+    },
+    "from": "from {{name}}",
+    "hint": {
+      "expected": "The fight that the result comes from: the sum of all hits is the total damage. In the expected mode each number is the mean damage of its hit (crit and weakspot chances are in it); the colour shows the outcome that the simulation drew for the triggers. “One random fight” shows real crits.",
+      "firstRun": "The first of the random runs of the result. The result is the mean of all runs.",
+      "random": "One fight with drawn chances: every hit is a normal hit, a crit or a weakspot hit with its own damage, as in the game. Its total is not the result: the result is the expected value (or the mean of the random runs)."
+    },
+    "keys": "Space: play / pause · ← →: single step · Shift + ← →: 5 s · ↑ ↓: speed",
+    "kill": "Kill",
+    "killHeavy": "Kill (heavy attack)",
+    "lastBullet": "Last bullet",
+    "line": {
+      "casts": "Deviation skills",
+      "dps": "Damage per second",
+      "hand": "Weapon in hand (dark: reload)",
+      "kills": "Kills",
+      "procs": "Triggers (bigger: more hits)",
+      "shots": "Shots (long: last bullet)",
+      "windows": "Statuses and keyword buffs"
+    },
+    "loading": "Recording the fight …",
+    "log": {
+      "beforeFight": "before the fight",
+      "buffOff": "− {{name}}",
+      "buffOn": "+ {{name}}",
+      "buffStacks": "{{name}}: {{stacks}} stacks",
+      "extra": "{{name}}: extra hits",
+      "heavyHit": "Heavy attack",
+      "pellets": "{{parts}} pellets",
+      "proc": "{{name}} triggers",
+      "procHits": "{{name}} triggers: {{hits}} hits",
+      "procParts": "{{name}} triggers: {{hits}} hits (triggers {{count}} × parts {{parts}})",
+      "reload": "Reload {{name}} · {{secs}} s",
+      "reloadCut": "ended early",
+      "shot": "Shot · {{clip}} / {{mag}} left",
+      "skillHit": "Deviation skill",
+      "swap": "Switch: {{from}} → {{to}} · {{secs}} s",
+      "tick": "{{name}}: tick",
+      "weaponHit": "Weapon hit"
+    },
+    "miss": "Miss",
+    "mode": {
+      "random": "One random fight",
+      "result": "Fight of the result"
+    },
+    "noBonuses": "none",
+    "noBuffs": "none",
+    "none": "No replay: the build has no weapon, or the keyword data could not be read.",
+    "pause": "Pause (space)",
+    "play": "Play (space)",
+    "preFight": "Before the fight",
+    "secondsUnit": "s",
+    "selfBuffs": "Buffs on the player",
+    "skillBuff": "Buff: {{name}}",
+    "speed": "Speed",
+    "stacksN": "{{stacks}} stacks",
+    "stepBack": "One step back (←)",
+    "stepForward": "One step forward (→)",
+    "sum": {
+      "expected": "Expected values: {{resultTotal}} damage, {{resultDps}} DPS",
+      "firstRun": "Run 1 of {{runs}}: {{fightTotal}} damage · mean of the result: {{resultTotal}}, {{resultDps}} DPS",
+      "random": "This fight: {{fightTotal}} damage, {{fightDps}} DPS · result: {{resultTotal}}, {{resultDps}} DPS"
+    },
+    "timeline": "Time of the fight",
+    "title": "Replay",
+    "titleOf": "Replay: {{name}}",
+    "toEnd": "To the end (End)",
+    "toStart": "To the start (Home)",
+    "weaponInHand": "Weapon"
+  }
+}

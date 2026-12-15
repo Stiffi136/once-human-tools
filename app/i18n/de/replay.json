@@ -1,0 +1,87 @@
+{
+  "replay": {
+    "bonuses": "Boni der Effekte jetzt",
+    "buffUnknown": "Buff {{id}}",
+    "close": "Replay schließen",
+    "cut": "Das Protokoll ist bei {{cutAt}} s voll: Das Replay endet dort.",
+    "damageSoFar": "Schaden bisher",
+    "dpsSoFar": "DPS bisher",
+    "error": "Das Replay konnte nicht erstellt werden: {{failure}}",
+    "events": "Ereignisse",
+    "eventsDone": "Ereignisse bis jetzt",
+    "filter": {
+      "action": "Schüsse und Nachladen",
+      "buff": "Buffs",
+      "hit": "Treffer",
+      "trigger": "Auslöser"
+    },
+    "from": "von {{name}}",
+    "hint": {
+      "expected": "Der Kampf, aus dem das Ergebnis stammt: Die Summe aller Treffer ist der Gesamtschaden. Im Erwartungswert-Modus ist jede Zahl der mittlere Schaden ihres Treffers (Krit.- und Schwachstellen-Chance sind enthalten); die Farbe zeigt den Ausgang, den die Simulation für die Auslöser gezogen hat. „Ein Zufallskampf“ zeigt echte Krits.",
+      "firstRun": "Der erste der Zufallsläufe des Ergebnisses. Das Ergebnis ist der Mittelwert aller Läufe.",
+      "random": "Ein Kampf mit gezogenen Chancen: Jeder Treffer ist ein normaler Treffer, ein Krit. oder ein Schwachstellentreffer mit eigenem Schaden, wie im Spiel. Seine Summe ist nicht das Ergebnis: Das Ergebnis ist der Erwartungswert (oder der Mittelwert der Zufallsläufe)."
+    },
+    "keys": "Leertaste: Start / Pause · ← →: Einzelschritt · Umschalt + ← →: 5 s · ↑ ↓: Tempo",
+    "kill": "Kill",
+    "killHeavy": "Kill (schwerer Angriff)",
+    "lastBullet": "Letzte Kugel",
+    "line": {
+      "casts": "Abweichungsfähigkeiten",
+      "dps": "Schaden pro Sekunde",
+      "hand": "Waffe in der Hand (dunkel: Nachladen)",
+      "kills": "Kills",
+      "procs": "Auslöser (größer: mehr Treffer)",
+      "shots": "Schüsse (lang: letzte Kugel)",
+      "windows": "Status und Stichwort-Buffs"
+    },
+    "loading": "Der Kampf wird aufgezeichnet …",
+    "log": {
+      "beforeFight": "vor dem Kampf",
+      "buffOff": "− {{name}}",
+      "buffOn": "+ {{name}}",
+      "buffStacks": "{{name}}: {{stacks}} Stapel",
+      "extra": "{{name}}: Zusatztreffer",
+      "heavyHit": "Schwerer Angriff",
+      "pellets": "{{parts}} Schrotkugeln",
+      "proc": "{{name}} löst aus",
+      "procHits": "{{name}} löst aus: {{hits}} Treffer",
+      "procParts": "{{name}} löst aus: {{hits}} Treffer (Auslösungen {{count}} × Teile {{parts}})",
+      "reload": "Nachladen {{name}} · {{secs}} s",
+      "reloadCut": "vorzeitig beendet",
+      "shot": "Schuss · {{clip}} / {{mag}} übrig",
+      "skillHit": "Abweichungsfähigkeit",
+      "swap": "Wechsel: {{from}} → {{to}} · {{secs}} s",
+      "tick": "{{name}}: Tick",
+      "weaponHit": "Waffentreffer"
+    },
+    "miss": "Daneben",
+    "mode": {
+      "random": "Ein Zufallskampf",
+      "result": "Kampf des Ergebnisses"
+    },
+    "noBonuses": "keine",
+    "noBuffs": "keine",
+    "none": "Kein Replay: Der Build hat keine Waffe, oder die Stichwort-Daten konnten nicht gelesen werden.",
+    "pause": "Pause (Leertaste)",
+    "play": "Abspielen (Leertaste)",
+    "preFight": "Vor dem Kampf",
+    "secondsUnit": "s",
+    "selfBuffs": "Buffs auf dem Spieler",
+    "skillBuff": "Buff: {{name}}",
+    "speed": "Tempo",
+    "stacksN": "{{stacks}} Stapel",
+    "stepBack": "Ein Schritt zurück (←)",
+    "stepForward": "Ein Schritt vor (→)",
+    "sum": {
+      "expected": "Erwartungswerte: {{resultTotal}} Schaden, {{resultDps}} DPS",
+      "firstRun": "Lauf 1 von {{runs}}: {{fightTotal}} Schaden · Mittel des Ergebnisses: {{resultTotal}}, {{resultDps}} DPS",
+      "random": "Dieser Kampf: {{fightTotal}} Schaden, {{fightDps}} DPS · Ergebnis: {{resultTotal}}, {{resultDps}} DPS"
+    },
+    "timeline": "Zeit des Kampfes",
+    "title": "Replay",
+    "titleOf": "Replay: {{name}}",
+    "toEnd": "Zum Ende (Ende)",
+    "toStart": "Zum Anfang (Pos1)",
+    "weaponInHand": "Waffe"
+  }
+}

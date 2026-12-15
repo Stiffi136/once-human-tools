@@ -31,7 +31,7 @@ import {
   type DamageResult,
   type KeywordBuffValues,
 } from "./damage";
-import { FAST_GUNNER_ATTACK_PER_STACK, KEYWORD_SPECS, type KeywordId, type KeywordParams } from "./keywords";
+import { FAST_GUNNER_ATTACK_PER_STACK, KEYWORD_SPECS, type Element, type KeywordId, type KeywordParams } from "./keywords";
 import {
   bucketOf,
   bucketOfBase,
@@ -51,6 +51,7 @@ import {
   TreeRuntime,
   type AttrLimit,
   type BuffInst,
+  RELOAD_STATE,
   WEAPON_SWITCH_STATE,
   type AttrChange,
   type RuntimeHost,
@@ -60,6 +61,10 @@ import {
 import { ANY_TARGET, countsAgainst, DUMMY_TARGET, STATUS_OF_KEYWORD, TARGET_STATUSES, type TargetKind, type TargetStatus } from "./target";
 import { targetWith, type TargetDelta } from "./deviations";
 import { LogSink, type LogBuffState, type SimLog } from "./sim-log";
+
+/** element_type of the hits of a keyword (element_type_data; physics 0: Shrapnel, Bounce). */
+const ELEMENT_TYPE: Record<Element, number> = { blaze: 1, frost: 2, shock: 3, blast: 6 };
+const elementOf = (kwp: KeywordParams | null): number => (kwp?.element ? ELEMENT_TYPE[kwp.element] : 0);
 
 export type SimMode = "expected" | "random";
 
@@ -1170,6 +1175,7 @@ function runOnce(
           crit,
           keyword: arm.keywordStatus,
           formula: kwp.kind === "hit" ? 2 : 4,
+          element: elementOf(kwp),
           damage: dmg,
           falloff: b.falloffFactor,
         });
@@ -1215,11 +1221,34 @@ function runOnce(
       return;
     }
     let dmg = 0;
+    const parts: { dmg: number; crit: boolean }[] = [];
     for (let i = 0; i < arm.kwStacks.length; i++) {
       const crit = s.mode === "random" && k.hit.critRate > 0 && streams.chance("dotcrit", k.hit.critRate);
-      dmg += s.mode === "random" ? keywordHit(k.hit, crit, false) : k.perTick;
+      const d = s.mode === "random" ? keywordHit(k.hit, crit, false) : k.perTick;
+      dmg += d;
+      parts.push({ dmg: d, crit });
     }
     deal("dot", dmg, arm);
+    // the tick is a hit of status damage with the keyword's element: one hit of Burn (its stacks
+    // add to one coefficient), one per Frost Vortex trap. It matches only checks that ask for an
+    // element, status damage or the keyword (AttackInfo.tick)
+    if (dmg > 0 && now < duration) {
+      const hits = arm.kwp?.id === "burn" ? [{ dmg, crit: parts.some((x) => x.crit) }] : parts;
+      for (const h of hits)
+        rt.emit({
+          kind: "attack",
+          attacker: "self",
+          victim: "enemy",
+          weak: false,
+          crit: h.crit,
+          keyword: arm.keywordStatus,
+          formula: 4,
+          element: elementOf(arm.kwp),
+          tick: true,
+          damage: h.dmg,
+          falloff: 1,
+        });
+    }
     arm.kwTickNext = now + k.tick;
     timers.add(arm.kwTickNext, () => dotTick(arm));
   };
@@ -1283,14 +1312,18 @@ function runOnce(
       }
     }
     if (watchBySource.size && now < duration) {
-      const seen = new Map<string, { stacks: number; value: number }>();
+      const seen = new Map<string, { stacks: number; value: number; bySource: Map<string, number> }>();
       for (const unit of ["self", "enemy"] as const)
         for (const r of rt.records(unit)) {
           for (const w of watchBySource.get(r.source) ?? []) {
             const ch = r.changes.filter((c) => c.attr === w.attr);
             if (!ch.length) continue;
-            const cur = seen.get(w.id) ?? { stacks: 0, value: 0 };
-            cur.stacks = Math.max(cur.stacks, r.stacks);
+            const cur = seen.get(w.id) ?? { stacks: 0, value: 0, bySource: new Map() };
+            // copies of a buff (multi_buff_limit: Resonance) change through the same node: their
+            // stacks add up; different nodes of one effect (steps of a course) take the largest
+            const sum = (cur.bySource.get(r.source) ?? 0) + r.stacks;
+            cur.bySource.set(r.source, sum);
+            cur.stacks = Math.max(cur.stacks, sum);
             for (const c of ch) cur.value += changeFraction(c);
             seen.set(w.id, cur);
           }
@@ -1380,7 +1413,10 @@ function runOnce(
       arm.clip = Math.min(arm.magazine, arm.clip + Math.ceil(sk.refill * arm.magazine));
       if (arm.clip > before) {
         // a full magazine ends a reload in progress
-        if (arm.reload && arm.clip >= arm.magazine) arm.reload = 0;
+        if (arm.reload && arm.clip >= arm.magazine) {
+          if (reloadState === arm.reload) leaveReload();
+          arm.reload = 0;
+        }
         rt.emit({ kind: "property", name: "cur_clip_left" });
       }
     }
@@ -1425,6 +1461,14 @@ function runOnce(
   // ---- ammunition and reloads
   let nextShot = 0;
   let reloadSeq = 0;
+  /** The player is in the reload state (RELOAD_STATE) with this token (0: not). */
+  let reloadState = 0;
+  /** Leave the reload state (the reload is done, a switch or a refill ended it). */
+  const leaveReload = () => {
+    if (!reloadState) return;
+    reloadState = 0;
+    rt.emit({ kind: "state", state: RELOAD_STATE, unit: "self", enter: false });
+  };
   const startReload = (arm: Arm, delay: number) => {
     if (skills.length && !arm.melee) {
       now += delay; // the moment the reload begins
@@ -1447,6 +1491,8 @@ function runOnce(
       const done = now + seconds;
       nextShot = done;
       log?.reload(now, arm.key, done);
+      reloadState = token;
+      rt.emit({ kind: "state", state: RELOAD_STATE, unit: "self" });
       timers.add(done, () => {
         if (arm.reload !== token) return; // a switch cancelled the reload
         arm.reload = 0;
@@ -1456,6 +1502,8 @@ function runOnce(
         arm.clip = arm.magazine;
         rt.emit({ kind: "reload" });
         rt.emit({ kind: "property", name: "cur_clip_left" });
+        // the state ends with the full magazine (Abnormal Increase checks it on leaving)
+        if (reloadState === token) leaveReload();
       });
     };
     if (delay > 0) {
@@ -1513,6 +1561,7 @@ function runOnce(
     const rootIds = new Set(from.roots.map((r) => r.buffId));
     const before = new Map<number, number>();
     for (const b of rt.buffsOn("self")) if (!rootIds.has(b.id)) before.set(b.id, (before.get(b.id) ?? 0) + b.stacks);
+    if (from.reload && reloadState === from.reload) leaveReload();
     from.reload = 0; // a switch cancels the reload; the magazine keeps its bullets
     held = null;
     startSegment("switch");

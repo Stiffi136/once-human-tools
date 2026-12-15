@@ -1,4 +1,4 @@
-import { component$, Slot, type Signal } from "@builder.io/qwik";
+import { component$, Slot, type QRL, type Signal } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
 import {
   LuAlertTriangle,
@@ -43,6 +43,8 @@ export interface ResultPanelProps {
   progress: Signal<JobProgress | null>;
   /** Message of the last failed calculation ("" = none). */
   error: Signal<string>;
+  /** Open the replay of the simulation (missing: no button). */
+  onReplay$?: QRL<() => void>;
 }
 
 const summaryClass =
@@ -287,6 +289,7 @@ export const ResultPanel = component$<ResultPanelProps>((props) => {
                 averageDps={res.r.totalSustainedDps}
                 other={props.otherSim}
                 keywordName={v?.keywordName ?? ""}
+                onReplay$={props.onReplay$}
               />
             )}
             {/* damage per hit */}

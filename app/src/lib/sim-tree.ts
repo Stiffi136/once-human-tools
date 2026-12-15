@@ -141,6 +141,7 @@ const EFFECT = new Set([
   "NodeTriggerKeywordEvent",
   "NodeAddAmmunition",
   "NodeSetAirDistParam",
+  "NodeSetBuffMaxStack",
 ]);
 
 /** Utility nodes (values through data pins). */
@@ -169,6 +170,7 @@ const UTILITY = new Set([
   "NodeBBLoadIntData",
   "NodeBBLoadIdData",
   "NodeGetTargetBBFloatData",
+  "NodeGetTargetBBIntData",
   "NodePackParams",
   "NodeUnpackParams",
 ]);
@@ -266,9 +268,20 @@ const NEVER = new Set(["kill_checker", "enter_state_checker"]);
  */
 export const WEAPON_SWITCH_STATE = 45;
 
-/** An enter_state_checker that the simulation fires (the weapon switch). */
+/**
+ * The reload (StateAction.RELOAD): the player enters it when a reload begins (after the interval
+ * of the last shot) and leaves it when the magazine is full again, or when a weapon switch or a
+ * refill ends the reload. Enter, leave and state_checker of this state run in every fight.
+ */
+export const RELOAD_STATE = 18;
+
+/** An enter_state_checker that the simulation fires (the weapon switch, the reload). */
 const simulatedState = (p: Obj, switching: boolean): boolean =>
-  num(p.state) === WEAPON_SWITCH_STATE && (p.enter_state !== false || switching);
+  (num(p.state) === WEAPON_SWITCH_STATE && (p.enter_state !== false || switching)) || num(p.state) === RELOAD_STATE;
+
+/** A state that the runtime follows (state_checker): the reload always, the weapon switch in a fight with switches. */
+const followedState = (state: number, switching: boolean): boolean =>
+  state === RELOAD_STATE || (switching && state === WEAPON_SWITCH_STATE);
 
 /**
  * Does a kill check (`check_args` of NodeKillEvent or kill_checker) accept one of the kills that
@@ -302,7 +315,7 @@ function assumedChecker(c: Obj, switching: boolean, kills: readonly AttackInfo[]
   const p = objOf(c.params);
   if (t === "kill_checker") return !killFires(p.check_args, kills);
   if (t === "enter_state_checker") return !simulatedState(p, switching);
-  if (t === "state_checker") return !!p.in_state && !(switching && num(p.state) === WEAPON_SWITCH_STATE);
+  if (t === "state_checker") return !!p.in_state && !followedState(num(p.state), switching);
   if (onPlayer && hpChecker(c)) return false;
   return t === "attr_value_checker" || t === "attr_percent_comp_checker";
 }
@@ -609,7 +622,7 @@ export function analyzeBuff(
         const p = objOf(o.params);
         if (!SUPPORTED_CHECKERS.has(t)) unsupported.add("checker:" + t);
         else if (t === "enter_state_checker" && simulatedState(p, switching)) continue;
-        else if (t === "state_checker" && switching && num(p.state) === WEAPON_SWITCH_STATE) continue;
+        else if (t === "state_checker" && followedState(num(p.state), switching)) continue;
         else if (t === "kill_checker" && killFires(p.check_args, kills)) continue;
         else if (NEVER.has(t)) never.add(t === "kill_checker" ? "kill" : "state");
         else if (t === "define_property_value_checker" && !PROPERTIES.has(String(p.check_property)))
@@ -709,6 +722,16 @@ export interface AttackInfo {
   crit: boolean;
   /** keyword_status_id of a keyword hit (312 Shrapnel, ...), 0 for a weapon hit. */
   keyword: number;
+  /**
+   * element_type of the hit (element_type_data: 0 physics, 1 fire, 2 ice, 3 lightning, 6 explode);
+   * missing: physics (bullets, Shrapnel, Bounce, melee).
+   */
+  element?: number;
+  /**
+   * A tick of damage over time (Burn, Frost Vortex): it matches only checks that ask for an element,
+   * for status damage (formula_attack_type 4) or for its keyword (see matchAttack).
+   */
+  tick?: boolean;
   /** formula_attack_type: 1 melee, 2 weapon, 4 status. */
   formula: number;
   damage: number;
@@ -855,6 +878,8 @@ type Effect = AttrRecord | LimitRecord | { kind: "cast"; inst: BuffInst } | { ki
 export class BuffInst {
   alive = true;
   stacks = 1;
+  /** Max stack of this instance (NodeSetBuffMaxStack; 0: buff_max_stack of the buff). */
+  maxStack = 0;
   expires = Infinity;
   bb = new Map<string, Value>();
   tasks: Task[] = [];
@@ -932,6 +957,15 @@ export function calculate(op: number, a: number, b: number): number {
  */
 export function matchAttack(args: Obj, ev: AttackInfo, targetClass: number = ENEMY_PROTOTYPE): boolean {
   const inList = (key: string, v: number) => list(args[key]).some((x) => num(x) === v);
+  // a tick of damage over time: only checks that ask for it (an element, status damage, its keyword),
+  // not the plain "on hit" checks of weapons and mods (whether the game sends those is not known)
+  if (ev.tick) {
+    const asks =
+      list(args.element_type).length > 0 ||
+      (!args.formula_negate && inList("formula_attack_type", ev.formula)) ||
+      (!args.keyword_negate && inList("keyword", ev.keyword));
+    if (!asks) return false;
+  }
   if (list(args.keyword).length && inList("keyword", ev.keyword) === !!args.keyword_negate) return false;
   const formulas = list(args.formula_attack_type);
   if (formulas.length && inList("formula_attack_type", ev.formula) === !!args.formula_negate) return false;
@@ -946,7 +980,7 @@ export function matchAttack(args: Obj, ev: AttackInfo, targetClass: number = ENE
   const targets = list(args.target_type);
   if (targets.length && inList("target_type", ev.victimType ?? targetClass) === !!args.target_negate) return false;
   const elements = list(args.element_type);
-  if (elements.length && inList("element_type", 0) === !!args.element_negate) return false;
+  if (elements.length && inList("element_type", ev.element ?? 0) === !!args.element_negate) return false;
   if (list(args.hit_part).length) return false;
   if (list(args.unit_species).length && !args.unit_species_negate) return false;
   // melee attack types (combo, heavy, dash): only melee hits of these types
@@ -1024,7 +1058,7 @@ export class TreeRuntime {
     if (def.multi <= 1 && existing.length) {
       const inst = existing[0];
       const before = inst.stacks;
-      inst.stacks = Math.min(cap, inst.stacks + Math.max(1, n));
+      inst.stacks = Math.min(inst.maxStack > 0 ? inst.maxStack : cap, inst.stacks + Math.max(1, n));
       if (life > 0) this.setExpiry(inst, now + life);
       if (bb) for (const [k, v] of bb) inst.bb.set(k, v);
       if (inst.stacks !== before) {
@@ -1111,7 +1145,7 @@ export class TreeRuntime {
 
   private setStacks(inst: BuffInst, n: number) {
     if (!inst.alive) return;
-    const cap = inst.def.maxStack > 0 ? inst.def.maxStack : Infinity;
+    const cap = inst.maxStack > 0 ? inst.maxStack : inst.def.maxStack > 0 ? inst.def.maxStack : Infinity;
     const v = Math.max(0, Math.min(cap, Math.round(n)));
     if (v === inst.stacks) return;
     // a buff without stacks ends at 0 (assumption)
@@ -1378,6 +1412,7 @@ export class TreeRuntime {
         }
         return compare(num(p.operation), far, d);
       }
+      case "NodeGetTargetBBIntData":
       case "NodeGetTargetBBFloatData": {
         const unit = this.unitOf(this.val(inst, n, "target_id", ctx, depth)) ?? inst.unit;
         const b = this.instances(unit, num(p.buff_id))[0];
@@ -1466,8 +1501,8 @@ export class TreeRuntime {
         return p.check_exist === false ? n === 0 : n > 0 && compare(num(p.op), n, num(p.check_num));
       }
       case "state_checker": {
-        // no character states in the simulation (aiming, sprinting, ...) except the weapon
-        // switch in a fight with switches
+        // no character states in the simulation (aiming, sprinting, ...) except the reload and
+        // the weapon switch in a fight with switches
         const inState = unit === "self" && this.states.has(num(p.state));
         return p.in_state ? inState : !inState;
       }
@@ -1508,7 +1543,7 @@ export class TreeRuntime {
       case "enter_state_checker":
         return ev.kind === "state";
       case "state_checker":
-        return ev.kind === "state" && !!this.host.switching;
+        return ev.kind === "state" && followedState(ev.state, !!this.host.switching);
       case "switch_gun_checker":
         return ev.kind === "switch";
       case "attack_empty_checker":
@@ -1554,7 +1589,7 @@ export class TreeRuntime {
   /** Send an event to the tasks that listen to it. */
   emit(ev: SimEvent): void {
     if (this.emitDepth > EMIT_LIMIT) return; // a loop of events: stop
-    if (ev.kind === "state" && ev.unit === "self" && this.host.switching) {
+    if (ev.kind === "state" && ev.unit === "self" && followedState(ev.state, !!this.host.switching)) {
       if (ev.enter === false) this.states.delete(ev.state);
       else this.states.add(ev.state);
     }
@@ -1865,6 +1900,14 @@ export class TreeRuntime {
             if (p.degrade) this.setStacks(b, b.stacks - this.degradeLoss(b));
             else this.removeBuff(b);
           }
+          return;
+        }
+        case "NodeSetBuffMaxStack": {
+          // the max stack of this instance (Resonance: the level that the mod's buff keeps on its blackboard)
+          const d = this.numVal(inst, n, "data", ctx);
+          if (d === undefined || d < 1) return;
+          inst.maxStack = Math.round(d);
+          if (inst.stacks > inst.maxStack) this.setStacks(inst, inst.maxStack);
           return;
         }
         case "NodeChangeBuffStack":

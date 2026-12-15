@@ -21,6 +21,7 @@ export const config: SpeakConfig = {
     "kb",
     "diff",
     "opt",
+    "replay",
     // texts of the tools of the dev server (the icon pack): not in the production build
     ...(import.meta.env.DEV ? ["devtools"] : []),
   ],

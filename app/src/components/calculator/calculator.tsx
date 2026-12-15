@@ -16,6 +16,7 @@ import {
   LuCrosshair,
   LuDatabase,
   LuPin,
+  LuPlay,
   LuReplace,
   LuRotateCcw,
   LuTable2,
@@ -142,6 +143,7 @@ import type { JobProgress } from "../../lib/calc-jobs";
 import { remember, saveLater } from "../../lib/idle-save";
 import { BuildBar, BuildsDialog, type BuildRow } from "./builds-ui";
 import { COMPARE_CURRENT, CompareDialog } from "./compare-dialog";
+import { ReplayDialog, type ReplayRequest } from "../replay/replay-dialog";
 import { fieldClass } from "./effect-controls";
 import { SectionHeading } from "./game-text";
 import { InventoryButton } from "./inventory-button";
@@ -312,6 +314,8 @@ export const Calculator = component$(() => {
   const calcStamp = useSignal("");
   const transferMessage = useSignal("");
   const compareA = useSignal(COMPARE_CURRENT);
+  /** The replay to show (null: the dialog is closed). */
+  const replayRequest = useSignal<ReplayRequest | null>(null);
   const evalA = useSignal<BuildEvalSim | null>(null);
   const evalB = useSignal<BuildEvalSim | null>(null);
   const simView = useSignal<SimView | null>(null);
@@ -1007,6 +1011,40 @@ export const Calculator = component$(() => {
 
   const setCompare = $((value: string) => {
     link.compare = value || null;
+  });
+
+  /** Open the replay of a build's simulation (replay/replay-dialog.tsx): its weapons with names and icons. */
+  const openReplay = $((b: BuildData | null, prefix: string) => {
+    if (!b?.weaponId) return;
+    const lo = b.loadout;
+    const ids = {
+      main: b.weaponId,
+      secondary: lo?.secondary.use ? lo.secondary.weaponId : null,
+      melee: lo?.melee.use ? lo.melee.weaponId : null,
+    };
+    const of = (id: string | null) =>
+      id ? iconNames(icons.value[id]) : undefined;
+    const name = weapons.value?.names.get(b.weaponId) ?? "";
+    replayRequest.value = {
+      build: JSON.stringify(b),
+      title: prefix ? `${prefix} · ${name}` : name,
+      icons: {
+        main: of(ids.main),
+        secondary: of(ids.secondary),
+        melee: of(ids.melee),
+      },
+    };
+  });
+  const replayMain = $(() => openReplay(build, ""));
+  const replayB = $(() => {
+    const sel = link.compare;
+    const b =
+      sel === COMPARE_CURRENT
+        ? build
+        : sel === COMPARE_SNAPSHOT
+          ? (link.snapshot?.build ?? null)
+          : (saved.list.find((x) => x.id === sel)?.build ?? null);
+    return openReplay(b, "B");
   });
 
   const exportFile = $(() => {
@@ -1966,6 +2004,7 @@ export const Calculator = component$(() => {
           busy={calcBusy}
           progress={calcProgress}
           error={calcError}
+          onReplay$={replayMain}
         >
           <div
             q:slot="compare"
@@ -2019,6 +2058,18 @@ export const Calculator = component$(() => {
               >
                 <LuTable2 class="size-3.5" />
               </button>
+              {link.compare && (
+                <button
+                  type="button"
+                  data-testid="replay-open-b"
+                  class="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring flex size-7 shrink-0 items-center justify-center rounded-sm focus-visible:ring-1 focus-visible:outline-hidden"
+                  aria-label={t("calc.cmp.replay@@Replay of build B")}
+                  title={t("calc.cmp.replay@@Replay of build B")}
+                  onClick$={replayB}
+                >
+                  <LuPlay class="size-3.5" />
+                </button>
+              )}
               {link.compare && (
                 <button
                   type="button"
@@ -2112,6 +2163,7 @@ export const Calculator = component$(() => {
         onCompare$={compareOptimized}
         onSave$={saveOptimized}
       />
+      <ReplayDialog request={replayRequest} />
       <CompareDialog
         show={showCompare}
         options={compareOptions}
