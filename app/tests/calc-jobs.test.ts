@@ -252,10 +252,11 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
     const seen: string[] = [];
     const r = await runCalc(g, { kind: "sim", build: FINALE }, control(seen));
     const s = r.sim!;
-    // the shot cycle: no bolt pull after the last round, a switch breaks a bolt pull (before 1,396.91 /
+    // the shot cycle (no bolt pull after the last round, a switch breaks a bolt pull) and a recast that counts as
+    // added (Bounty Hunter stacks) (before 1,396.91 /
     // 83,814.47, a refresh below 1 s with 3 shots, baseline 1,197.41, 17 plans)
-    expect(s.dps).toBeCloseTo(1625.0145986666687, 6);
-    expect(s.total).toBeCloseTo(97500.87592000012, 4);
+    expect(s.dps).toBeCloseTo(1647.114438666668, 6);
+    expect(s.total).toBeCloseTo(98826.86632000009, 4);
     expect(s.plan!.plan).toEqual({
       meleeHeavies: 2,
       openShots: 1,
