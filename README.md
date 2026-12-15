@@ -5,8 +5,7 @@ data from your own game installation, so the numbers match the game.
 
 > Fan project. Not affiliated with, endorsed by or connected to Starry Studio or NetEase.
 
-**Website:** https://OWNER.github.io/once-human-tools/ _(placeholder: replace `OWNER` with the
-GitHub account that publishes the site)_
+**Website:** https://stiffi136.github.io/once-human-tools/
 
 ## Features
 
