@@ -181,6 +181,39 @@ export function drawTimeline(
       Math.max(1, X(r.to) - X(r.from)),
       TIMELINE.hand.h,
     );
+  // the enemy (an enemy of the game data): its HP as a line over the damage, the immunity phases as
+  // light bands, the kill as a mark (a skull: a white bar with a dot)
+  const foe = ix.log.enemy;
+  if (foe) {
+    for (const p of foe.phases) {
+      c.fillStyle =
+        p.kind === "lock" ? "rgba(125,211,252,0.16)" : "rgba(196,181,253,0.18)";
+      c.fillRect(X(p.from), 0, Math.max(1, X(p.to) - X(p.from)), TIMELINE.dps);
+    }
+    c.strokeStyle = "rgba(244,63,94,0.85)";
+    c.lineWidth = 1.25;
+    c.beginPath();
+    let left = foe.hp;
+    const y = (hp: number) =>
+      2 + (1 - hp / Math.max(1, foe.hp)) * (TIMELINE.dps - 4);
+    c.moveTo(X(ix.start), y(left));
+    for (const h of ix.hits) {
+      if (!(h.dmg > 0)) continue;
+      c.lineTo(X(h.t), y(left));
+      left = Math.max(0, left - h.dmg);
+      c.lineTo(X(h.t), y(left));
+    }
+    c.lineTo(X(ix.end), y(left));
+    c.stroke();
+    if (foe.killAt !== null) {
+      const x = X(foe.killAt);
+      c.fillStyle = "#f43f5e";
+      c.fillRect(Math.round(x) - 1, 0, 2, TIMELINE.dps);
+      c.beginPath();
+      c.arc(x, TIMELINE.marks.y, 4.5, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
   // statuses and keyword buffs
   for (const w of m.windows) {
     c.fillStyle = WINDOW_FILL[w.status ?? w.keyword ?? w.kind] ?? "#a1a1aa";

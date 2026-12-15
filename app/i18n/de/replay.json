@@ -21,9 +21,12 @@
       "firstRun": "Der erste der Zufallsläufe des Ergebnisses. Das Ergebnis ist der Mittelwert aller Läufe.",
       "random": "Ein Kampf mit gezogenen Chancen: Jeder Treffer ist ein normaler Treffer, ein Krit. oder ein Schwachstellentreffer mit eigenem Schaden, wie im Spiel. Seine Summe ist nicht das Ergebnis: Das Ergebnis ist der Erwartungswert (oder der Mittelwert der Zufallsläufe)."
     },
+    "hp": "LP {{hp}} / {{max}}",
+    "immune": "immun",
     "keys": "Leertaste: Start / Pause · ← →: Einzelschritt · Umschalt + ← →: 5 s · ↑ ↓: Tempo",
     "kill": "Kill",
     "killHeavy": "Kill (schwerer Angriff)",
+    "killedAt": "Getötet bei {{secs}} s",
     "lastBullet": "Letzte Kugel",
     "line": {
       "casts": "Abweichungsfähigkeiten",

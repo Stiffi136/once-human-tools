@@ -130,7 +130,11 @@ export const ReplayView = component$<ReplayViewProps>((props) => {
   const locale = useSpeakLocale();
   const root = useSignal<HTMLElement>();
   const d = props.data!;
-  const type = props.target ?? "dummy";
+  // an enemy of the game data (its icon and HP bar), else the training dummy
+  const type: ReplayTargetType = d.enemy ? "enemy" : (props.target ?? "dummy");
+  const targetName =
+    d.enemy?.name || t("calc.target.preset.dummy@@Training dummy");
+  const targetIcon = d.enemy?.icon ?? "";
   const tl = targetLabeler();
   const bl = bucketLabeler(
     Object.fromEntries(
@@ -152,6 +156,8 @@ export const ReplayView = component$<ReplayViewProps>((props) => {
   const to = "{to}";
   const stacks = "{stacks}";
   const id = "{id}";
+  const hp = "{hp}";
+  const max = "{max}";
   const labels: ReplayLabels = {
     lang: locale.lang,
     arm: {
@@ -222,6 +228,9 @@ export const ReplayView = component$<ReplayViewProps>((props) => {
     seconds: t("replay.secondsUnit@@s"),
     play: t("replay.play@@Play (space)"),
     pause: t("replay.pause@@Pause (space)"),
+    hp: t("replay.hp@@HP {{hp}} / {{max}}", { hp: hp, max: max }),
+    immune: t("replay.immune@@immune"),
+    killedAt: t("replay.killedAt@@Killed at {{secs}} s", { secs: secs }),
   };
   const groupName = (g: RowGroup) =>
     g === "hit"
@@ -458,13 +467,37 @@ export const ReplayView = component$<ReplayViewProps>((props) => {
               </div>
               <div data-rp="no-enemy" hidden />
             </div>
-            <div class="text-muted-foreground mt-1 text-[11px]">
-              {t("calc.target.preset.dummy@@Training dummy")}
+            <div
+              class="text-muted-foreground mt-1 text-[11px]"
+              data-testid="replay-target-name"
+            >
+              {targetName}
+            </div>
+            {/* the HP of an enemy: a bar, the HP left, a shield in a phase, the kill */}
+            <div
+              data-rp="hp"
+              data-testid="replay-hp"
+              hidden={!d.enemy}
+              class="mt-1 flex w-56 flex-col items-center gap-0.5"
+            >
+              <div class="relative h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+                <div
+                  data-rp="hp-fill"
+                  class="absolute inset-y-0 left-0 w-full origin-left bg-rose-500 data-[phase=true]:bg-sky-300"
+                />
+              </div>
+              <div
+                data-rp="hp-text"
+                data-testid="replay-hp-text"
+                class="text-foreground/90 flex items-center gap-1 text-[11px] tabular-nums"
+              />
             </div>
             <div data-rp="target" class="mt-2 min-h-0 flex-1">
               <ReplayTarget
+                key={`target-${type}`}
                 type={type}
-                label={t("calc.target.preset.dummy@@Training dummy")}
+                label={targetName}
+                icon={targetIcon}
                 class="h-full w-auto"
               />
             </div>

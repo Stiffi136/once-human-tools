@@ -53,6 +53,10 @@ export interface ReplayLabels {
   seconds: string;
   play: string;
   pause: string;
+  /** The HP of an enemy: "{hp} / {max}", in a phase, after the kill ("{secs}"). */
+  hp?: string;
+  immune?: string;
+  killedAt?: string;
 }
 
 /** Fill the {placeholders} of a template. */

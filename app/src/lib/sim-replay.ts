@@ -92,6 +92,22 @@ export function damageAt(ix: ReplayIndex, t: number): number {
   return i < 0 ? 0 : ix.hitSum[i];
 }
 
+/**
+ * The HP of the enemy at `t` (its max less the hits up to and at `t`, also before the fight); null:
+ * the log has no enemy (a training dummy).
+ */
+export function enemyHpAt(ix: ReplayIndex, t: number): number | null {
+  const e = ix.log.enemy;
+  if (!e) return null;
+  return Math.max(0, e.hp - damageAt(ix, t) - preDamageAt(ix, t));
+}
+
+/** The immunity phase of the enemy at `t` (null: none). */
+export function phaseAt(ix: ReplayIndex, t: number): NonNullable<SimLog["enemy"]>["phases"][number] | null {
+  for (const p of ix.log.enemy?.phases ?? []) if (p.from <= t && t < p.to) return p;
+  return null;
+}
+
 /** Damage before the fight (melee attacks of the plan) up to and at `t`. */
 export function preDamageAt(ix: ReplayIndex, t: number): number {
   const i = lastAtOrBefore(ix.hitTimes, t);

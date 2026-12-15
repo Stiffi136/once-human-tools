@@ -86,6 +86,8 @@ export interface ReplayData {
   skills: { kind: SimSkill["kind"]; element: number | null }[];
   /** Element of the combat deviation's own hits (element_type), null: none. */
   deviationElement: number | null;
+  /** The enemy of the target (lib/enemies.ts; missing: the training dummy): name and codex icon. */
+  enemy?: { id: string; name: string; icon: string };
 }
 
 type Rows = Record<string, Record<string, unknown>>;
@@ -318,5 +320,14 @@ export async function replayOfBuild(
   const mainName = build.weaponId
     ? (g.weaponNames.get(build.weaponId) ?? "")
     : "";
-  return replayOf(g, c.input, c.settings, view, random, mainName);
+  const data = await replayOf(g, c.input, c.settings, view, random, mainName);
+  // the enemy of the target: its name and icon for the scene
+  const foe = build.target.enemy;
+  if (data && foe && c.input.enemy && data.log.enemy)
+    data.enemy = {
+      id: foe.id,
+      name: g.enemies?.names.get(foe.id) ?? foe.id,
+      icon: g.enemies?.byId.get(foe.id)?.icon ?? "",
+    };
+  return data;
 }

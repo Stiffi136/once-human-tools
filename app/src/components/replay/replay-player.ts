@@ -17,10 +17,12 @@ import {
   bonusesAt,
   buffAt,
   damageAt,
+  enemyHpAt,
   eventsOf,
   handAt,
   indexLog,
   lastAtOrBefore,
+  phaseAt,
   plugAt,
   preDamageAt,
   reloadAt,
@@ -203,6 +205,9 @@ export class ReplayPlayer {
         "no-enemy",
         "no-bonus",
         "hand-name",
+        "hp",
+        "hp-fill",
+        "hp-text",
       ].map((n) => [n, q(n)]),
     );
     this.sceneCtx = (this.el.canvas as HTMLCanvasElement).getContext("2d")!;
@@ -656,6 +661,7 @@ export class ReplayPlayer {
       if (n > this.maxNumbers) this.maxNumbers = n;
     }
     this.renderTarget();
+    this.renderEnemy();
     // ---- numbers of the fight
     this.text("time", this.fmt1.format(t));
     const total = damageAt(ix, t);
@@ -783,6 +789,33 @@ export class ReplayPlayer {
     s.setProperty("--rt-flash-body", head ? "0" : flash.toFixed(2));
     s.setProperty("--rt-flash-head", head ? flash.toFixed(2) : "0");
     s.setProperty("--rt-flash", colour);
+  }
+
+  /** The HP bar of an enemy, the shield of a phase, the kill (nothing for the training dummy). */
+  private renderEnemy() {
+    const { ix, t } = this;
+    const hp = enemyHpAt(ix, t);
+    const foe = ix.log.enemy;
+    if (hp === null || !foe) return;
+    const ph = phaseAt(ix, t);
+    const dead = foe.killAt !== null && t >= foe.killAt - 1e-9;
+    const key = `${Math.round(hp)}/${!!ph}/${dead}`;
+    if (this.last.hp === key) return;
+    this.last.hp = key;
+    const share = Math.max(0, Math.min(1, hp / Math.max(1, foe.hp)));
+    const fillEl = this.el["hp-fill"];
+    fillEl.style.transform = `scaleX(${share.toFixed(4)})`;
+    fillEl.dataset.phase = String(!!ph);
+    const l = this.labels;
+    const text = dead
+      ? fill(l.killedAt ?? "{secs}", { secs: this.fmt1.format(foe.killAt!) })
+      : `${fill(l.hp ?? "{hp} / {max}", { hp: this.fmtInt.format(Math.round(hp)), max: this.fmtInt.format(foe.hp) })}${ph ? ` · ${l.immune ?? ""}` : ""}`;
+    this.text("hp-text", text);
+    this.el.hp.dataset.phase = String(!!ph);
+    this.el.hp.dataset.dead = String(dead);
+    const s = this.el.target.style;
+    s.setProperty("--rt-shield", ph ? "1" : "0");
+    s.setProperty("--rt-alive", dead ? "0.35" : "1");
   }
 
   private renderMagazine(clip: number, mag: number) {

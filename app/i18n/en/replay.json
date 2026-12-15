@@ -21,9 +21,12 @@
       "firstRun": "The first of the random runs of the result. The result is the mean of all runs.",
       "random": "One fight with drawn chances: every hit is a normal hit, a crit or a weakspot hit with its own damage, as in the game. Its total is not the result: the result is the expected value (or the mean of the random runs)."
     },
+    "hp": "HP {{hp}} / {{max}}",
+    "immune": "immune",
     "keys": "Space: play / pause · ← →: single step · Shift + ← →: 5 s · ↑ ↓: speed",
     "kill": "Kill",
     "killHeavy": "Kill (heavy attack)",
+    "killedAt": "Killed at {{secs}} s",
     "lastBullet": "Last bullet",
     "line": {
       "casts": "Deviation skills",
