@@ -1050,8 +1050,10 @@ and "Combat deviation DPS" (average model).
   `DeviationCalculator` of the scripts has a `damage_factor` from the rating and the containment
   (not decompiled): not used. Not verified in the game; switch the own hits off or lower their
   uptime if they do not fit.
-- Debuffs count with the uptime (default 100 %: the deviation hits the target often enough to
-  keep a 3–5 s debuff up). The "Battle formula" values (from the text) may differ in the game.
+- Debuffs of the automatic attack ("marks the weakspot upon hit … for 5 s") are simulated: a window
+  of their duration after each own hit of the fight (see "Roots in part, keyword branches, shooting
+  and the deviation's debuffs"); the rhythm of the hits stays the assumption above. The "Battle
+  formula" values (from the text) may differ in the game.
 - Containment (Deviant Power cost per second, `per_cost`) and mood are not modelled.
 - Trait limit of 3 and one per group: assumption.
 
@@ -1372,7 +1374,9 @@ Checkers: `attack_checker` and the hit nodes (`check_args`: `keyword` + `keyword
 `target_type`), `shoot_once_checker`, `reload_once_suc_checker`, `define_property_value_checker`
 (`cur_clip_left`), `buff_checker`, `attacker_buff_checker`, `change_buff_checker` (`add_buff`),
 `buff_stack_checker`, `bb_data_checker`, `keyword_event_checker`, `custom_event_checker`,
-`unit_prototype_checker`, `target_buff_tag_checker`, `buff_tag_type_checker`, `state_checker`,
+`unit_prototype_checker`, `target_buff_tag_checker`, `buff_tag_type_checker`, `state_checker`
+(a cast of a buff that the unit has already counts as added for `change_buff_checker`: see "Roots
+in part …"),
 `attr_value_checker` / `attr_percent_comp_checker` (assumed character state, see below);
 `kill_checker` and `NodeKillEvent` fire only for the kills of the melee kill cycle (see "Melee kill
 trigger"; the target does not die), `enter_state_checker` only for the reload (state 18: enter and
@@ -1416,13 +1420,17 @@ trees read attributes as `init_val` + build bucket + changes; `cur_clip_left` an
 
 - Weapon trait: its tree always runs (the supported branches); the static trait bonuses of
   the average model are left out (the entry flow adds them again).
-- Mod entries, armor set bonuses / part effects, hides, hide set bonuses and cradle overrides
-  with a buff and a conditional effect (a condition, a duration, stacks or a course): the tree
-  runs if every reachable node is supported and not all its effects are switched off. Which of
-  its effects the simulation decides is a rule per effect (next section). A root that runs but
-  has only assumptions shows "average" in the effect list.
-- Weapon mod branches inside the keyword trees (`evaluateLinked`) and keyword sub-buffs
-  (`1101xxxxx` … `1109xxxxx`, e.g. 110305000) are not run: assumptions / "keyword effect".
+- Mod entries, armor set bonuses / part effects, hides, hide set bonuses, cradle overrides,
+  food, deviation traits and calibration styles with a buff and a conditional effect (a condition,
+  a duration, stacks or a course): the tree runs unless all its effects are switched off, in part
+  when the runtime cannot do some of its nodes (as a weapon trait; the effect list says "partial").
+  Which of its effects the simulation decides is a rule per effect (next section). A root that runs
+  but has only assumptions shows "average" in the effect list.
+- The keyword trees themselves are not run (the damage model does the keyword), except their
+  branches behind a check of another item's buff that the entry reaches through flow and timer
+  nodes (Fast Gunner: Shoot Out, Precise Rush; see "Roots in part …"). Other branches (behind an
+  event of the keyword logic: Cryo Blast, Boomerang Bullet, Super Charged) and keyword sub-buffs
+  without such branches stay assumptions / "keyword effect".
 
 ### Simulated effects and assumptions
 
@@ -1446,8 +1454,10 @@ kinds; the rule is the same everywhere (`sim-calc.ts` `classify`, `EffectMode`; 
   the target's HP; an HP check of the player runs with the HP of the combat scenario; a stamina
   check is decided by the scenario's stamina, never simulated) are
   assumptions (`analyzeBuff` → `TreeSupport.assumed`); so are all
-  conditional effects of a root that does not run (an unsupported node, a keyword branch, a
-  `NodeRelateAttrChange` that grows with an attribute). The static input of the simulation
+  conditional effects behind a node the runtime cannot do (an unknown node, a value it cannot
+  compute, an unknown checker, a `NodeRelateAttrChange` that grows with an attribute), behind state
+  that only such paths write (a key of the blackboard, a buff, extra rounds), and of a keyword
+  branch the simulation does not run. The static input of the simulation
   counts the effect with the user's setting: (value + per stack × stacks) × uptime, an
   expected value in both modes (also in the random mode: no random on/off phases). If its root
   runs, the simulation mutes its change nodes, so it does not count twice. An assumption with a
@@ -1657,13 +1667,109 @@ DMG 5.9 of 6; the Elemental DMG of weakspot hits 7.9 of 8 stacks with fast guns,
 **Assumptions before and after** (every item alone on KAM - Pioneer, T5 ★1, 30 % weakspot hits, 10
 s; mods at level 17 with their shiny effect): mods, armor parts, sets, hides and cradle 538 → 268
 (armor mods 377 → 111, cradle 28 → 24); with hide sets, food, deviation traits and skills and
-calibration styles 634 → 362 (deviation traits 21 → 19). What is left that the fight could decide:
-the weapon mod branches of the keyword trees, calibration styles (their trees do not run),
-deviation debuffs after its hits, roots with one unknown node (Ghost Link Set, Bastille Set).
+calibration styles 634 → 362 (deviation traits 21 → 19; the calibration styles counted from their
+effect list, before their trees ran: see "Hit rate"). What was left that the fight could decide:
+see "Roots in part, keyword branches, shooting and the deviation's debuffs".
 
 Limits: the reload of the secondary weapon in the background does not exist (a switch ends the
 reload); `multi_bullet_one_attack` (one hit per shot or per pellet) is not read; deviation hits are
 no hit events; a tick has no weakspot and no falloff.
+
+### Roots in part, keyword branches, shooting and the deviation's debuffs
+
+Code: `app/src/lib/sim-tree.ts` (`analyzeBuff`: `walk`, `stateReads`, `buffIdsOf`,
+`isDeviationBuff`; `linkedTree`, `LINKED_SUFFIX`, `levelVariant`, `SHOOT_STATE`;
+`change_buff_checker`, `NodeAddAmmunition`), `app/src/lib/simulation.ts` (`proc`, `leaveShoot`,
+`devDebuffs`), `app/src/lib/buff-effects.ts` (`evaluateLinked`),
+`app/src/components/calculator/sim-calc.ts` (`blockedOf`, `procs`, `devDebuffs`),
+`calibration-panel.tsx`; tests in `app/tests/partial-roots.test.ts`.
+
+**Roots in part.** Before, a root ran only when the runtime knew every node of its trees; one unknown
+node (a heal item checker, a damage node, a particle) made all its conditional effects assumptions.
+Now every root runs, as the weapon traits do, and the analysis marks what the runtime cannot decide:
+
+- a node it does not know, a value it cannot compute (a data pin of an unknown node), a reset by an
+  unknown checker, a damage type or body part of a hit: the node and what follows it;
+- an unknown checker (`use_heal_item_pre_effect_check`, `turret_control_checker`, water, Dream Zone
+  …): it never fires; behind "any of" with a known checker the known one decides (Bastille Set (3):
+  "after a reload or a heal item" runs from the reload);
+- **state that only undecided paths write**: a key of the blackboard (`bb_data_checker`, a value
+  read from it), a buff (`buff_checker`, `change_buff_checker`: a buff that only an undecided path
+  casts, or that an unknown node gives, as the particles of `NodeCreateEngineBall`), the magazine
+  above its capacity (`NodeAddAmmunition` with a value the runtime cannot compute: Overflow Style).
+  A start value on the entry flow decides nothing, and a write behind a check of the same state does
+  not free it. The analysis walks again until no state is new. Examples: Against All Odds ("for every
+  5 % Max HP consumed", the key written behind an HP change) and Reload Rampage ("after a kill …
+  until the next reload") stay assumptions; Covered Advance (its keys written by timers from the
+  start) stays simulated;
+- a check of a buff of a deviation skill (55xxxxxxx, e.g. Mitsuko's Guidance of Twin Butterflies):
+  their trees do not run in the fight.
+
+A check of a buff that no tree of the program casts is decided (the build does not have it: the 4-piece
+bonus of Gravity Tide with 3 pieces), as before.
+
+**A buff cast again counts as added.** `CompBuffBase.refresh_buff` (the cast of a buff that the unit
+has) sends `on_buff_change` with `create` True, which `change_buff_checker` with `add_buff` reads
+(constants of the scripts). Many trees compute their value there from the stacks (`NodeChangeAttr`
+with `extra_level` = `buff_stack`): before, the value stayed at the first stack. Guns without mods
+that change (T5 ★1, 30 % weakspot hits, Psi Intensity 550, 60 s): DBSG - Doombringer 2,604 →
+3,391 DPS ("Attack +12 %, Reload Efficiency +8 %, up to 3 layers"), G17 - Hazardous Object 1,809 →
+1,961, DE.50 - Wildfire 1,891 → 1,993, Critical Pulse 850 → 874. Items alone on KAM - Pioneer: Ghost
+Link Set (3) (Sync up to 10 stacks), Shrapnel Smash (up to 15), Tracking Bullet (cradle, +3.3 %).
+SN700 - Finale with AWS.338 - Bullseye and the Long Axe 1,396.9 → 1,413.4 (Bounty Hunter up to 5).
+
+**Keyword branches.** Weapon mods (and some armor parts and cradle overrides) work inside the
+keyword's tree: Fast Gunner (110900000) checks "buff 580901000 exists" and casts Shoot Out's stack
+buff. `linkedTree` keeps of a keyword's tree (and of its sub-buffs) the branches behind a check of a
+buff outside the keyword families that the entry reaches through flow and timer nodes, with the data
+they read; the program holds them as a copy of the keyword buff (`<key>#linked`, its own instance at
+each proc, as long as the keyword buff's data says; 0 s: a moment) and as the trees of the sub-buffs
+(110900100: Precise Rush, Precision Rush). The analysis adds a linked branch to the closure of a root
+whose buff it checks when the weapon procs that keyword (`procs`). A value read from a level variant
+of the mod's buff (`(B + L) × 100`: 58090100500 is 580901000 at level 5) comes from the instance of
+that level; another level gives 0 (the trees add the variants).
+
+Rule for another weapon: the evaluator adds the keyword's buff to the conditions of a linked effect,
+so the scenario decides it off when the weapon has no such keyword (Shoot Out on ACS12 - Pyroclasm
+Starter: "Scenario: off", before an assumption at 100 % in the calculator and 50 % in the optimizer).
+
+| Mod | Weapon | Before | Now |
+|---|---|---|---|
+| Shoot Out (2400017) | R500 - Hunter (Fast Gunner) | +25.1 % (20 stacks at 100 %) | +14.4 % (Ø 11.9 stacks, active 100 %) |
+| Precise Rush (2400018) | R500 - Hunter | +11.2 % | +9.8 % |
+| Shoot Out | KAM - Pioneer, ACS12 - Pyroclasm Starter | +22 % | 0 (off) |
+
+Not linked: branches behind an event of the keyword logic (a custom event at each bounce, at the
+explosion of Unstable Bomber, at a Frost Vortex trap): Cryo Blast, Boomerang Bullet, Super Charged,
+Multi-Bounce stay assumptions on their weapons. Trait buffs are gates too: R500 - Memento ("When Fast
+Gunner is triggered, 1 round is reloaded", 354101000 in the Fast Gunner tree) 1,463 → 2,329 DPS. MG4
+- Wrath of Hades loads the secondary weapon in the same way (`NodeGetHoldItemAttr` `hand_hold_type`
+1): rounds for the other gun do not go into the magazine in hand (no change, 1,485).
+
+**Shooting** (`StateAction.SHOOT` 17): the player enters it with the first shot of a gun and stays in
+it until a reload begins or the weapon is switched (continuous fire; an assumption: the game's own
+end of the state between shots is not known). Rapid Shot Style ("Fire Rate +5 % after continuous
+fire for 2 s") on a BAR: +8.9 % → +5.8 % DPS (active 22 %: 2 s into each magazine).
+
+**Calibration styles** run with their weapon (see "Hit rate"); their rows show the mode and the
+activity of the result now (keys `calib:<i>`, secondary weapon `calib2:<i>`).
+
+**The deviation's debuffs.** A debuff of the automatic attack with a duration and only the condition
+"after a hit of the deviation" (`deviationHit`) is simulated when the deviation has own hits: each
+hit puts its change of the target's numbers on for the duration (`SimInput.devDebuffs`, the target
+values of the hits after it; the static target leaves it out). Butterfly's Emissary (+50.4 %
+Weakspot DMG taken, 5 s, a hit every 2 s from 1 s on): active 98 %.
+
+**Assumptions before and after** (every item alone on KAM - Pioneer as above; the calibration styles
+on a gun of their type, counted from the modes of the result): mods, armor parts, sets, hides and
+cradle 268 → 224; all items 320 → 263 (weapon mods 56 → 20, sets 45 → 40, hides 27 → 25, cradle 24
+→ 23, deviation skills 14 → 5, calibrations 8 → 4). On KAM - Pioneer 36 weapon mods of other keywords
+are off now ("Scenario: off"); on a weapon of their own keyword 36 of 56 weapon mod effects stay
+assumptions (before 56).
+
+Limits: keyword branches behind events of the keyword logic; a buff that another root casts is not
+seen by the analysis of a root (its checks count as decided); the shoot state has no pauses; the
+deviation's own hits are no hit events for the trees.
 
 ### Target and status
 
