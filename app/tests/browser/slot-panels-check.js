@@ -35,7 +35,7 @@
  *      (tests/browser/load-game.js), then open <base>/ in the same tab (same origin, own port).
  *   2. Start with an empty build (the check replaces the build in localStorage of the origin).
  *   3. Run this body in the page; the last line calls it and returns [{ name, ok, detail }].
- *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "kill", "plan", "replay"), in
+ *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "kill", "plan", "features", "replay"), in
  *      this order. "weapons" chooses the main, secondary and melee weapon (and the secondary's
  *      mod) and visits the weapon tabs. "cradle" runs the cradle part alone (about 45 s; it
  *      starts with an empty cradle). "deviation" runs the deviation part alone (about 30 s; with
@@ -59,6 +59,14 @@
  * text of the plan ("Best plan of the simulation" / "Your plan"), the timeline strip, the DPS, the
  * total damage, the skill plan and the kills must equal a fresh page, and the plan must not name
  * the old weapon. Why: the plan panel got the weapon names as a frozen prop (README, "Qwik pitfalls").
+ *
+ * Weapon features ("features", also in "all" after "plan"): the section "Weapon features" of the three
+ * weapon tabs (the keyword title, each paragraph of the trait text, the list "Effects of this
+ * mechanic"). It chooses SN700 - Finale, AWS.338 - Bullseye and the Kukri, then changes the main
+ * weapon (KAM - Pioneer, ACS12 - Pyroclasm Starter, KVD - Icebreaker), the secondary weapon (DE.50 -
+ * Wildfire) and the kill switch. After each change every section must have rows with a status or a
+ * "Text only" reason, and the sections, rows, statuses and texts of all three tabs must equal a fresh
+ * page with the stored build.
  *
  * Replay ("replay", also in "all" after "kill"): the button "Replay" of the result opens the replay
  * of the simulated fight (chooses a weapon if the build has none); it plays, pauses, jumps with a
@@ -2600,6 +2608,190 @@ async function slotPanelsCheck(step = "all") {
     await compare("deviation removed");
   };
 
+  // ---- the weapon features of the three tabs: sections, rows and their statuses equal a fresh page
+  /** The weapon features of the active tab: sections with the ids and statuses of their rows. */
+  const featureSignature = (doc) => {
+    const el = section(doc, WEAPONS)?.querySelector("[data-features]");
+    if (!el) return null;
+    return {
+      arm: el.dataset.features,
+      sections: [...el.querySelectorAll("[data-feature-section]")].map((x) => ({
+        id: x.dataset.featureSection,
+        rows: [...x.querySelectorAll("[data-feature-row]")].map(
+          (r) => `${r.dataset.featureRow}:${r.dataset.featureStatus}`,
+        ),
+        empty:
+          x.querySelector("[data-feature-empty]")?.dataset.featureEmpty ?? null,
+      })),
+      text: norm(el.textContent),
+      controls: [...el.querySelectorAll("input")].map(
+        (x) => `${x.type}:${x.value}`,
+      ),
+    };
+  };
+  /** Waits until the result of a page is calculated (the activity of the rows comes from it). */
+  const featuresSettled = async (doc, what) => {
+    await sleep(500);
+    await waitFor(
+      () =>
+        !doc.querySelector("[aria-busy=true]") &&
+        /\d/.test(
+          doc.querySelector('[data-testid="sim-total"]')?.textContent ?? "",
+        ),
+      `result of ${what}`,
+      40000,
+    );
+    await sleep(500);
+  };
+  /** The weapon features of the three tabs of a page. */
+  const featureTabs = async (doc) => {
+    const out = [];
+    for (let i = 0; i < 3; i++) {
+      weaponTabs(doc)[i].click();
+      await sleep(300);
+      await waitFor(
+        () => featureSignature(doc),
+        `weapon features of tab ${i}`,
+        15000,
+      ).catch(() => null);
+      await sleep(400);
+      out[i] = featureSignature(doc);
+    }
+    weaponTabs(doc)[0].click();
+    await sleep(300);
+    return out;
+  };
+  /** The weapon features of a fresh page with the stored build (its first view cannot be stale). */
+  const featuresTruth = async () => {
+    const stored = localStorage.getItem(KEY);
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+    document.body.appendChild(frame);
+    try {
+      await new Promise((r) => {
+        frame.onload = r;
+        frame.src = location.href;
+      });
+      const doc = frame.contentDocument;
+      await waitFor(
+        () =>
+          weaponTabs(doc).length === 3 &&
+          weaponTabs(doc)[2].textContent.trim().length > 14,
+        "weapon tabs in the fresh page",
+        30000,
+      );
+      await featuresSettled(doc, "the fresh page");
+      return await featureTabs(doc);
+    } finally {
+      frame.remove();
+      localStorage.setItem(KEY, stored);
+    }
+  };
+  /** Choose a weapon by its name in the picker of a tab. */
+  const pickNamed = async (tab, re, name) => {
+    await weaponTab(tab);
+    const btn = buttonByText(section(document, WEAPONS), re);
+    if (!btn) throw new Error(`no button ${re}`);
+    btn.click();
+    const dlg = await waitFor(
+      () => document.querySelector("dialog[open]"),
+      `dialog of ${re}`,
+    );
+    await sleep(300);
+    const input = dlg.querySelector("input");
+    input.value = name;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(600);
+    const rows = [...dlg.querySelectorAll("section")]
+      .filter((g) => g.querySelector(":scope > h3"))
+      .flatMap((g) => [...g.querySelectorAll("button")]);
+    const row = rows.find((x) => x.textContent.includes(name));
+    if (!row) throw new Error(`no weapon ${name} in the picker`);
+    row.click();
+    await waitFor(
+      () => !document.querySelector("dialog[open]"),
+      "dialog closes",
+    );
+    await sleep(500);
+    await weaponTab(0);
+  };
+  const visitFeatures = async (label) => {
+    const name = (x) => `${label}: weapon features: ${x}`;
+    await waitFor(
+      () => weaponTabs(document).length === 3,
+      "the calculator is loaded",
+      30000,
+    );
+    const compare = async (title) => {
+      await sleep(1200);
+      await featuresSettled(document, title);
+      const got = await featureTabs(document);
+      const want = await featuresTruth();
+      // every section says something: rows with a status, or "text only" with a reason
+      const silent = got.flatMap((t, i) =>
+        (t?.sections ?? [])
+          .filter(
+            (x) =>
+              (x.rows.length === 0) === (x.empty === null) ||
+              x.rows.some(
+                (r) =>
+                  !/:(simulated|calculated|scenario|assumed|text)$/.test(r),
+              ),
+          )
+          .map((x) => `tab ${i} section ${x.id}`),
+      );
+      check(
+        name(`${title}: every section has rows with a status or a reason`),
+        got.every((t) => t && t.sections.length > 0) && !silent.length,
+        silent.join(", ") || got.map((t) => t?.arm ?? "none").join(", "),
+      );
+      const d = got
+        .map((t, i) => {
+          const x = diff(t ?? {}, want[i] ?? {});
+          return x ? `tab ${i}: ${x}` : "";
+        })
+        .filter(Boolean)
+        .join(" | ");
+      check(name(`${title}: equal to a fresh page`), !d, d.slice(0, 800));
+    };
+    await setUse(true);
+    await pickNamed(0, /^(Choose a weapon|Change weapon)$/, "SN700 - Finale");
+    await pickNamed(
+      1,
+      /^(Choose a secondary weapon|Change weapon)$/,
+      "AWS.338 - Bullseye",
+    );
+    await pickNamed(
+      2,
+      /^(Choose a melee weapon|Change melee weapon)$/,
+      "Kukri",
+    );
+    await compare("SN700 - Finale, AWS.338 - Bullseye, Kukri");
+    for (const w of [
+      "KAM - Pioneer",
+      "ACS12 - Pyroclasm Starter",
+      "KVD - Icebreaker",
+    ]) {
+      await pickNamed(0, /^(Choose a weapon|Change weapon)$/, w);
+      await compare(`main weapon ${w}`);
+    }
+    await pickNamed(
+      1,
+      /^(Choose a secondary weapon|Change weapon)$/,
+      "DE.50 - Wildfire",
+    );
+    await compare("secondary weapon DE.50 - Wildfire");
+    await weaponTab(2);
+    await clickSwitch(/Trigger the kill effects/);
+    await weaponTab(0);
+    await compare("kill switch on");
+    await weaponTab(2);
+    await clickSwitch(/Trigger the kill effects/);
+    await weaponTab(0);
+    await compare("kill switch off");
+  };
+
   try {
     if (step === "deviation" || step === "all")
       await visitDeviation("deviation");
@@ -2638,6 +2830,7 @@ async function slotPanelsCheck(step = "all") {
     if (step === "all" || step === "food") await visitFood("food");
     if (step === "all" || step === "kill") await visitKill("kill");
     if (step === "all" || step === "plan") await visitPlan("plan");
+    if (step === "all" || step === "features") await visitFeatures("features");
     if (step === "all" || step === "replay") await visitReplay("replay");
     if (step === "all" || step === "newbuild") await visitNewBuild("new build");
     if (step === "segmented") await checkSegmented("segmented");
