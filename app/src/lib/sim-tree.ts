@@ -68,8 +68,19 @@ export interface SimBuffDef {
   tree: SimTree | null;
   /** Keyword buffs (Shrapnel, Burn, ...) are not interpreted: the damage model does them. */
   keyword: string | null;
-  /** A sub-buff of a keyword (e.g. 110305000): keyword logic that the simulation does not run. */
+  /**
+   * A sub-buff of a keyword (e.g. 110305000): keyword logic that the simulation does not run, but
+   * its branches behind a check of another item's buff (`tree`: only those, see linkedTree).
+   */
   keywordSub?: boolean;
+  /**
+   * A keyword buff: the key of a copy whose tree holds only its branches behind a check of another
+   * item's buff (a weapon mod: Shoot Out when Fast Gunner triggers). The simulation adds the copy at
+   * each proc of the keyword (see linkedTree).
+   */
+  linked?: string;
+  /** The buffs that the checks of the linked branches ask for (the copy and the keyword's sub-buffs). */
+  gates?: number[];
   /**
    * The buff ends on a weapon switch: destroy_condition_list has DestroyCondition.SWITCH_GUN (9)
    * (dcs_extend/component/buff/buff_const; e.g. Reverb of Finale, Shield Breaker).
@@ -276,13 +287,22 @@ export const WEAPON_SWITCH_STATE = 45;
  */
 export const RELOAD_STATE = 18;
 
-/** An enter_state_checker that the simulation fires (the weapon switch, the reload). */
-const simulatedState = (p: Obj, switching: boolean): boolean =>
-  (num(p.state) === WEAPON_SWITCH_STATE && (p.enter_state !== false || switching)) || num(p.state) === RELOAD_STATE;
+/**
+ * Shooting (StateAction.SHOOT): the player enters it with the first shot of a gun and stays in it
+ * while firing on, until a reload begins or the weapon is switched (continuous fire; an assumption:
+ * the game's own end of the state between two shots is not known).
+ */
+export const SHOOT_STATE = 17;
 
-/** A state that the runtime follows (state_checker): the reload always, the weapon switch in a fight with switches. */
+/** An enter_state_checker that the simulation fires (the weapon switch, the reload, shooting). */
+const simulatedState = (p: Obj, switching: boolean): boolean =>
+  (num(p.state) === WEAPON_SWITCH_STATE && (p.enter_state !== false || switching)) ||
+  num(p.state) === RELOAD_STATE ||
+  num(p.state) === SHOOT_STATE;
+
+/** A state that the runtime follows (state_checker): reload and shooting always, the weapon switch in a fight with switches. */
 const followedState = (state: number, switching: boolean): boolean =>
-  state === RELOAD_STATE || (switching && state === WEAPON_SWITCH_STATE);
+  state === RELOAD_STATE || state === SHOOT_STATE || (switching && state === WEAPON_SWITCH_STATE);
 
 /**
  * Does a kill check (`check_args` of NodeKillEvent or kill_checker) accept one of the kills that
@@ -331,7 +351,8 @@ function assumedChecker(
     if (undecided("buff:" + num(p.buff_id))) return true;
   // a checker the runtime does not know is never true (a heal item, a turret, water, …): an assumption
   if (!SUPPORTED_CHECKERS.has(t)) return true;
-  if (t === "define_property_value_checker") return !PROPERTIES.has(String(p.check_property));
+  if (t === "define_property_value_checker")
+    return !PROPERTIES.has(String(p.check_property)) || undecided("prop:" + String(p.check_property));
   if (t === "kill_checker") return !killFires(p.check_args, kills);
   if (t === "enter_state_checker") return !simulatedState(p, switching);
   if (t === "state_checker") return !!p.in_state && !followedState(num(p.state), switching);
@@ -475,6 +496,7 @@ export async function loadSimProgram(
 ): Promise<SimProgram> {
   const buffs: Record<string, SimBuffDef> = {};
   const attrs: Record<string, number> = {};
+  const linkedCache = new Map<string, Promise<{ tree: SimTree; gates: number[] } | null>>();
   const queue = roots.map((r) => [r.buffId, Math.max(1, r.level)] as [number, number]);
   while (queue.length) {
     const [id, level] = queue.shift()!;
@@ -485,10 +507,13 @@ export async function loadSimProgram(
     const [info, raw] = await Promise.all([ev.infoOf(id, level), kw || sub ? null : ev.treeOf(id, level)]);
     const bp = objOf(info?.buff_params);
     let tree: SimTree | null = null;
-    if (raw) {
-      const nodes: Record<string, SimNode> = {};
-      for (const k in raw.nodes) nodes[k] = simNode(raw.nodes[k]);
-      tree = { entry: raw.entry, nodes };
+    // a keyword or one of its sub-buffs: only the branches behind a check of another item's buff
+    const linked = kw || sub ? await linkedTree(ev, id, level, linkedCache) : null;
+    if (sub && linked) tree = linked.tree;
+    if (raw || tree) {
+      const nodes: Record<string, SimNode> = tree ? tree.nodes : {};
+      if (raw) for (const k in raw.nodes) nodes[k] = simNode(raw.nodes[k]);
+      tree = { entry: tree ? tree.entry : raw!.entry, nodes };
       for (const k in nodes) {
         const n = nodes[k];
         if (n.type === "NodeCastBuffToTarget") {
@@ -533,9 +558,165 @@ export async function loadSimProgram(
       keyword: kw,
       ...(sub ? { keywordSub: true } : {}),
       ...(switchEnds ? { switchEnds: true } : {}),
+      ...(linked ? { gates: linked.gates } : {}),
     };
+    if (kw && linked) {
+      // the copy that each proc adds: its own instance (multi), as long as the keyword buff's
+      // data says (Fast Gunner 110900000: 0, an instant buff: a moment)
+      const lk = key + LINKED_SUFFIX;
+      buffs[key].linked = lk;
+      buffs[lk] = {
+        ...buffs[key],
+        key: lk,
+        life: life > 0 ? life : LINKED_MOMENT,
+        multi: 64,
+        tags: [],
+        tree: linked.tree,
+        keyword: null,
+        linked: undefined,
+      };
+      delete buffs[lk].linked;
+      for (const n of Object.values(linked.tree.nodes))
+        if (n.type === "NodeCastBuffToTarget" && num(n.params.buff_id))
+          queue.push([num(n.params.buff_id), n.params.mapping_buff ? level : num(n.params.buff_lv, 1) || 1]);
+    }
   }
   return { buffs, attrInit: attrs };
+}
+
+/**
+ * A level variant of a buff id, (B + L) × 100 (buff_data keeps some levels of a buff as their own
+ * records: 58090100500 is 580901000 at level 5); null for a plain id.
+ */
+export function levelVariant(id: number): { id: number; level: number } | null {
+  if (id < 1e10 || id % 100 !== 0) return null;
+  const x = id / 100;
+  const base = Math.floor(x / 1000) * 1000;
+  const level = x - base;
+  return level >= 1 && level < 100 ? { id: base, level } : null;
+}
+
+/** Key suffix of the copy of a keyword buff with its linked branches (SimBuffDef.linked). */
+export const LINKED_SUFFIX = "#linked";
+/** Life of the copy of a keyword buff without a life time of its own (an instant buff). */
+const LINKED_MOMENT = 0.05;
+
+/** Flow and timer nodes on the way from the entry to a linked branch (no event of the keyword logic). */
+const LINK_PATH = new Set([
+  "NodeBuffNone",
+  "NodeBuffCheckerTask",
+  "NodeBuffIfTask",
+  "NodeBuffProbabilityTask",
+  "NodeBuffRandomTask",
+  "NodeBuffDelayTask",
+]);
+
+/**
+ * The branches of a keyword's tree (or of one of its sub-buffs) behind a check that another
+ * item's buff exists (`buff_checker` of a buff outside the keyword families: a weapon mod, an
+ * armor part, a cradle override), reached from the entry through flow and timer nodes only:
+ * those nodes, the branches with everything they do, the data nodes they read, and the casts of
+ * sub-buffs of the keyword that have such branches themselves. The keyword's own logic (its
+ * damage, traps, events) stays out: the damage model does it. A branch behind an event of the
+ * keyword logic (a custom event of each Bounce, of a Frost Vortex trap) is not linked: the
+ * simulation does not send those events. null: no such branch.
+ */
+async function linkedTree(
+  ev: BuffEvaluator,
+  id: number,
+  level: number,
+  cache: Map<string, Promise<{ tree: SimTree; gates: number[] } | null>>,
+  depth = 0,
+): Promise<{ tree: SimTree; gates: number[] } | null> {
+  const key = buffKey(id, level);
+  let p = cache.get(key);
+  if (!p) {
+    p = (async () => {
+      const raw = depth > 4 ? null : await ev.treeOf(id, level);
+      if (!raw) return null;
+      const nodes: Record<string, SimNode> = {};
+      for (const k in raw.nodes) nodes[k] = simNode(raw.nodes[k]);
+      const gates = new Set<number>();
+      // nodes on a path of flow and timer nodes from the entry
+      const reach = new Set<number>();
+      const stack = [raw.entry];
+      while (stack.length) {
+        const x = stack.pop()!;
+        const n = nodes[String(x)];
+        if (!n || reach.has(x)) continue;
+        reach.add(x);
+        if (LINK_PATH.has(n.type)) for (const port in n.out) stack.push(...n.out[port]);
+      }
+      // the targets: checks of another item's buff, casts of sub-buffs of the keyword with branches
+      const targets = new Set<number>();
+      for (const x of reach) {
+        const n = nodes[String(x)];
+        for (const c of [...list(n.params.trigger_checker), ...list(n.params.condition)]) {
+          const o = objOf(c);
+          const b = num(objOf(o.params).buff_id);
+          if (o.type === "buff_checker" && objOf(o.params).exist !== false && b && !isKeywordFamily(b)) {
+            gates.add(b);
+            targets.add(x);
+          }
+        }
+        if (n.type === "NodeCastBuffToTarget") {
+          const b = num(n.params.buff_id);
+          const lv = n.params.mapping_buff ? level : num(n.params.buff_lv, 1) || 1;
+          if (b && b !== id && isKeywordFamily(b)) {
+            const subLinked = await linkedTree(ev, b, lv, cache, depth + 1);
+            if (subLinked) {
+              for (const g of subLinked.gates) gates.add(g);
+              targets.add(x);
+            }
+          }
+        }
+      }
+      if (!targets.size) return null;
+      // keep: the targets with everything after them, the nodes of `reach` that lead to a target,
+      // and the data nodes that the kept nodes read
+      const keep = new Set<number>();
+      const after = [...targets];
+      while (after.length) {
+        const x = after.pop()!;
+        if (keep.has(x) || !nodes[String(x)]) continue;
+        keep.add(x);
+        // a target's own outputs; behind a cast of a sub-buff nothing else of the keyword logic
+        const n = nodes[String(x)];
+        if (n.type === "NodeCastBuffToTarget" && targets.has(x) && isKeywordFamily(num(n.params.buff_id))) continue;
+        for (const port in n.out) after.push(...n.out[port]);
+      }
+      const leads = (x: number, seen = new Set<number>()): boolean => {
+        if (keep.has(x)) return true;
+        if (seen.has(x) || !reach.has(x)) return false;
+        seen.add(x);
+        const n = nodes[String(x)];
+        return LINK_PATH.has(n.type) && Object.values(n.out).some((l) => l.some((y) => leads(y, seen)));
+      };
+      for (const x of reach) if (!keep.has(x) && leads(x)) keep.add(x);
+      const data = (x: number) => {
+        const n = nodes[String(x)];
+        for (const k in n?.pins ?? {}) {
+          const l = n.pins[k];
+          if (Array.isArray(l) && l.length >= 2 && l[1] === "utility" && !keep.has(num(l[0]))) {
+            keep.add(num(l[0]));
+            data(num(l[0]));
+          }
+        }
+      };
+      for (const x of [...keep]) data(x);
+      const out: Record<string, SimNode> = {};
+      for (const x of keep) {
+        const n = nodes[String(x)];
+        const o: Record<string, number[]> = {};
+        for (const port in n.out) o[port] = n.out[port].filter((y) => keep.has(y));
+        out[String(x)] = { ...n, out: o };
+      }
+      if (!out[String(raw.entry)]) return null;
+      return { tree: { entry: raw.entry, nodes: out }, gates: [...gates].sort((a, b) => a - b) };
+    })();
+    cache.set(key, p);
+  }
+  return p;
 }
 
 // ---------------------------------------------------------------- static analysis
@@ -579,6 +760,7 @@ function stateReads(buffId: number, cs: Value[]): string[] {
     const p = objOf(o.params);
     const t = String(o.type ?? "");
     if (t === "bb_data_checker") out.push(`bb:${buffId}:${String(p.key ?? "")}`);
+    else if (t === "define_property_value_checker") out.push(`prop:${String(p.check_property ?? "")}`);
     else if ((t === "buff_checker" || t === "attacker_buff_checker" || t === "change_buff_checker") && num(p.buff_id))
       out.push(`buff:${num(p.buff_id)}`);
   }
@@ -655,7 +837,12 @@ const castUnit = (tree: SimTree, n: SimNode, holder: Unit): Unit => pinUnit(tree
 export function analyzeBuff(
   program: SimProgram,
   rootKey: string,
-  opts: { switching?: boolean; kills?: readonly AttackInfo[] } = {},
+  opts: {
+    switching?: boolean;
+    kills?: readonly AttackInfo[];
+    /** Keyword buffs that the fight procs: their linked branches behind a check of the root run too. */
+    procs?: readonly number[];
+  } = {},
 ): TreeSupport {
   const switching = !!opts.switching;
   // the kills of the fight (the melee kill cycle; none: the target does not die)
@@ -724,6 +911,8 @@ export function analyzeBuff(
         }
         // a value of the blackboard that only an undecided path writes
         if (BB_LOADS.has(n.type) && undecided.has(`bb:${def.id}:${String(n.params.bb_key ?? "")}`)) ok = false;
+        // the magazine when only an undecided path adds rounds (Overflow Style: Attack for the extra rounds)
+        if (n.type === "NodeGetIntAttr" && undecided.has(`prop:${String(n.params.attr_name ?? "")}`)) ok = false;
         for (const k in n.pins) {
           const l = n.pins[k];
           if (Array.isArray(l) && l.length >= 2 && l[1] === "utility" && !visitData(num(l[0]), depth + 1)) ok = false;
@@ -783,10 +972,16 @@ export function analyzeBuff(
           writes.add(`buff:${b}`);
           if (castId && simPath && known && !deps.has(`buff:${b}`)) simWrites.add(`buff:${b}`);
         }
+        // rounds put into the magazine: when only paths that the simulation cannot decide add rounds
+        // (Overflow Style: as many as the shots of the last 10 s), the magazine checks are undecided
+        if (n.type === "NodeAddAmmunition") {
+          writes.add("prop:cur_clip_left");
+          if (simPath && known) simWrites.add("prop:cur_clip_left");
+        }
         const isUndecided = (key: string) =>
           key.startsWith("bb:")
             ? undecided.has(`bb:${def.id}:${key.slice(3)}`)
-            : undecided.has(key) || isDeviationBuff(Number(key.slice(5)));
+            : undecided.has(key) || (key.startsWith("buff:") && isDeviationBuff(Number(key.slice(5))));
         // the outputs of a node with an assumed checker (or a kill event) are assumptions; so are the
         // outputs of a node the runtime cannot do (the root runs in part, as a weapon trait)
         const killOk = n.type !== "NodeKillEvent" || killFires(n.params.check_args, kills);
@@ -808,7 +1003,7 @@ export function analyzeBuff(
           const subKey = program.buffs[buffKey(sub, lv)] ? buffKey(sub, lv) : buffKey(sub, 1);
           const subDef = program.buffs[subKey];
           if (subDef?.keyword) castsKeyword ||= ok;
-          else if (subDef?.keywordSub) unsupported.add(`keyword effect ${sub}`);
+          else if (subDef?.keywordSub && !subDef.tree) unsupported.add(`keyword effect ${sub}`);
           else visitBuff(subKey, simOut, castUnit(tree, n, onEnemy ? "enemy" : "self") === "enemy");
         }
         const entryOut = entry && FLOW.has(n.type);
@@ -819,6 +1014,9 @@ export function analyzeBuff(
       visit(tree.entry, true, sim, key === rootKey);
     };
     visitBuff(rootKey, true);
+    // the branches of the procced keywords behind a check of the root's buff (a weapon mod)
+    for (const d of Object.values(program.buffs))
+      if (d.linked && d.gates?.includes(rootId) && opts.procs?.includes(d.id)) visitBuff(d.linked, true);
     return {
       support: {
         unsupported: [...unsupported].sort(),
@@ -896,7 +1094,11 @@ export type SimEvent =
   | { kind: "property"; name: string }
   | { kind: "custom"; name: string; unit: Unit; data: Value }
   | { kind: "keyword"; id: number; unit: Unit }
-  | { kind: "buff"; id: number; unit: Unit; added: boolean | null; tags: number[] }
+  /**
+   * A buff came (added true), went (false) or changed its stacks (null); `recast`: a cast of a buff
+   * that the unit has already (one more stack): it counts as an addition for change_buff_checker.
+   */
+  | { kind: "buff"; id: number; unit: Unit; added: boolean | null; tags: number[]; recast?: boolean }
   | { kind: "stack"; inst: BuffInst }
   | { kind: "bb"; inst: BuffInst; key: string }
   /** The player enters or leaves combat (on_fight_status_changed, see RuntimeHost.inFight). */
@@ -1201,7 +1403,7 @@ export class TreeRuntime {
       if (bb) for (const [k, v] of bb) inst.bb.set(k, v);
       if (inst.stacks !== before) {
         this.emit({ kind: "stack", inst });
-        this.emit({ kind: "buff", id: def.id, unit, added: null, tags: def.tags });
+        this.emit({ kind: "buff", id: def.id, unit, added: null, tags: def.tags, recast: true });
       }
       return inst;
     }
@@ -1553,7 +1755,15 @@ export class TreeRuntime {
       case "NodeGetTargetBBIntData":
       case "NodeGetTargetBBFloatData": {
         const unit = this.unitOf(this.val(inst, n, "target_id", ctx, depth)) ?? inst.unit;
-        const b = this.instances(unit, num(p.buff_id))[0];
+        const id = num(p.buff_id);
+        // a level variant (B + L) × 100 (580901000 at level 5: 58090100500): the buff B at level L;
+        // a variant of another level is absent and gives 0 (the trees add the variants up)
+        const variant = levelVariant(id);
+        if (variant) {
+          const v = this.instances(unit, variant.id).find((x) => x.def.level === variant.level);
+          return v ? num(v.bb.get(String(p.bb_key ?? ""))) : 0;
+        }
+        const b = this.instances(unit, id)[0];
         return b ? num(b.bb.get(String(p.bb_key ?? ""))) : undefined;
       }
       case "NodePackParams": {
@@ -1609,7 +1819,14 @@ export class TreeRuntime {
         return has === (p.exist !== false);
       }
       case "change_buff_checker":
-        return ev?.kind === "buff" && ev.unit === unit && ev.id === num(p.buff_id) && ev.added === !!p.add_buff;
+        // a cast of a buff that the unit has (one more stack) adds it again: Shoot Out recomputes
+        // its Weapon DMG with the stacks
+        return (
+          ev?.kind === "buff" &&
+          ev.unit === unit &&
+          ev.id === num(p.buff_id) &&
+          (ev.added === !!p.add_buff || (!!p.add_buff && ev.recast === true))
+        );
       case "buff_stack_checker":
         return inst.alive && compare(num(p.op), inst.stacks, num(p.value));
       case "bb_data_checker":
@@ -2107,6 +2324,14 @@ export class TreeRuntime {
           const v = this.numVal(inst, n, "value", ctx) ?? num(p.value);
           if (num(p.value_type, 1) !== 1) {
             this.missing.add("NodeAddAmmunition (percent)");
+            return;
+          }
+          // rounds for the other gun (NodeGetHoldItemAttr hand_hold_type 1: MG4 - Wrath of Hades loads
+          // the secondary weapon when Fast Gunner triggers): not the magazine of the gun in hand
+          const gun = n.pins.gun_id;
+          const from = Array.isArray(gun) && gun.length >= 2 ? inst.def.tree?.nodes[String(num(gun[0]))] : undefined;
+          if (from?.type === "NodeGetHoldItemAttr" && num(from.params.hand_hold_type) !== 0) {
+            this.missing.add("NodeAddAmmunition (other gun)");
             return;
           }
           this.host.addAmmo(v, !!p.ignore_magazine_limit);

@@ -52,6 +52,7 @@ import {
   type AttrLimit,
   type BuffInst,
   RELOAD_STATE,
+  SHOOT_STATE,
   WEAPON_SWITCH_STATE,
   type AttrChange,
   type RuntimeHost,
@@ -170,6 +171,12 @@ export interface SimInput {
   loadout?: SimLoadout;
   /** The skills of the combat deviation that the player casts (missing: none). */
   skills?: SimSkill[];
+  /**
+   * Debuffs of the combat deviation's own hits ("marks the weakspot upon hit … for 5 s"): each hit
+   * puts the change of the target's numbers on for `duration` s. `key`: the effect (its activity in
+   * the result). Missing: none.
+   */
+  devDebuffs?: { key: string; target: TargetDelta; duration: number }[];
   /**
    * The character of the combat scenario (see lib/scenario.ts): the player's HP in % for the HP
    * checks of the trees (missing: full HP, as in older versions); the distance to the target in m
@@ -859,6 +866,7 @@ function runOnce(
     out.effectTime[w.id] = { active: 0, stacks: 0, value: 0 };
     for (const src of w.sources) watchBySource.set(src, [...(watchBySource.get(src) ?? []), w]);
   }
+  for (const d of input.devDebuffs ?? []) out.effectTime[d.key] = { active: 0, stacks: 0, value: 0 };
   const target = input.target ?? ANY_TARGET;
 
   // ---- the weapons
@@ -1039,6 +1047,10 @@ function runOnce(
   const skills = input.skills ?? [];
   const skillUntil = skills.map(() => -Infinity);
   const skillTargetUntil = skills.map(() => -Infinity);
+  // the debuffs of the deviation's own hits: until when each one lasts
+  const devDebuffs = input.devDebuffs ?? [];
+  const devDebuffUntil = devDebuffs.map(() => -Infinity);
+  const withTarget = skills.length > 0 || devDebuffs.length > 0;
   let skillVersion = 0;
   const skillState = () => {
     const buckets: Partial<Record<ModelBucket, number>> = {};
@@ -1053,6 +1065,10 @@ function runOnce(
       }
       if (skillTargetUntil[i] > now)
         for (const k in w.target) tgt[k as keyof TargetDelta] = (tgt[k as keyof TargetDelta] ?? 0) + (w.target[k as keyof TargetDelta] ?? 0);
+    });
+    devDebuffs.forEach((d, i) => {
+      if (devDebuffUntil[i] > now)
+        for (const k in d.target) tgt[k as keyof TargetDelta] = (tgt[k as keyof TargetDelta] ?? 0) + (d.target[k as keyof TargetDelta] ?? 0);
     });
     return { buckets, target: tgt, weak };
   };
@@ -1077,7 +1093,7 @@ function runOnce(
       for (const b in sk.buckets) out[b as ModelBucket] = (out[b as ModelBucket] ?? 0) + (sk.buckets[b as ModelBucket] ?? 0);
       return out;
     };
-    const base: DamageInput = skills.length
+    const base: DamageInput = withTarget
       ? {
           ...arm.base,
           weakspotHitRate: weakNow,
@@ -1089,7 +1105,7 @@ function runOnce(
     const hasWeaponOnly = rt.attrChanges("self", true).length !== rt.attrChanges("self", false).length;
     const dOther = hasWeaponOnly ? withSkills(bucketDeltas(rt, input.program.attrInit, false, target)) : null;
     // the same values again (stacks that come and go): the damage of the last time
-    const memoKey = JSON.stringify([arm.key, dw, dOther, buff, st, caps, skills.length ? sk : 0, weakNow]);
+    const memoKey = JSON.stringify([arm.key, dw, dOther, buff, st, caps, withTarget ? sk : 0, weakNow]);
     const memo = valueMemo.get(memoKey);
     if (memo) {
       arm.cache = { ...memo, key };
@@ -1137,6 +1153,9 @@ function runOnce(
     // the keyword buff on its holder (for checks of the trees: buff exists, target status)
     const def = rt.def(arm.keywordBuffId);
     if (def) rt.addBuff(def, holder, "self", 1, k.duration > 0 ? k.duration : def.life);
+    // the keyword's branches behind checks of the build's buffs (weapon mods): each proc runs them
+    const linked = def?.linked ? input.program.buffs[def.linked] : undefined;
+    if (linked) rt.addBuff(linked, holder, "self", 1, linked.life);
     // the status on the target (Burn, Power Surge, Frost Vortex, mark) lasts as the keyword buff
     if (arm.kwStatus) {
       const life = k.duration > 0 ? k.duration : (kwp.statusLife ?? def?.life ?? 0);
@@ -1311,6 +1330,11 @@ function runOnce(
         openWindow.delete(kind);
       }
     }
+    // the debuffs of the deviation's own hits: active while their window runs
+    if (now < duration)
+      devDebuffs.forEach((d, i) => {
+        if (devDebuffUntil[i] > now) out.effectTime[d.key].active += sampleStep;
+      });
     if (watchBySource.size && now < duration) {
       const seen = new Map<string, { stacks: number; value: number; bySource: Map<string, number> }>();
       for (const unit of ["self", "enemy"] as const)
@@ -1351,6 +1375,15 @@ function runOnce(
         out.deviationHits++;
         const crit = s.mode === "random" && r.hit.critRate > 0 && streams.chance("devcrit", r.hit.critRate);
         deal("deviation", s.mode === "random" ? keywordHit(r.hit, crit, false) : r.average, null, crit);
+        // its debuffs on the target, from this hit on (a hit before them deals the old damage)
+        devDebuffs.forEach((d, i) => {
+          const until = now + d.duration;
+          devDebuffUntil[i] = until;
+          skillVersion++;
+          timers.add(until, () => {
+            if (devDebuffUntil[i] === until) skillVersion++;
+          });
+        });
       }
       if (now + dev.interval < duration) timers.add(now + dev.interval, devHit);
     };
@@ -1461,6 +1494,13 @@ function runOnce(
   // ---- ammunition and reloads
   let nextShot = 0;
   let reloadSeq = 0;
+  /** The player is in the shoot state (SHOOT_STATE): from the first shot of a gun until a reload or a switch. */
+  let shootState = false;
+  const leaveShoot = () => {
+    if (!shootState) return;
+    shootState = false;
+    rt.emit({ kind: "state", state: SHOOT_STATE, unit: "self", enter: false });
+  };
   /** The player is in the reload state (RELOAD_STATE) with this token (0: not). */
   let reloadState = 0;
   /** Leave the reload state (the reload is done, a switch or a refill ended it). */
@@ -1491,6 +1531,7 @@ function runOnce(
       const done = now + seconds;
       nextShot = done;
       log?.reload(now, arm.key, done);
+      leaveShoot();
       reloadState = token;
       rt.emit({ kind: "state", state: RELOAD_STATE, unit: "self" });
       timers.add(done, () => {
@@ -1561,6 +1602,7 @@ function runOnce(
     const rootIds = new Set(from.roots.map((r) => r.buffId));
     const before = new Map<number, number>();
     for (const b of rt.buffsOn("self")) if (!rootIds.has(b.id)) before.set(b.id, (before.get(b.id) ?? 0) + b.stacks);
+    leaveShoot();
     if (from.reload && reloadState === from.reload) leaveReload();
     from.reload = 0; // a switch cancels the reload; the magazine keeps its bullets
     held = null;
@@ -1626,6 +1668,10 @@ function runOnce(
     const w = v.weapon;
     out.shots++;
     arm.clip = Math.max(0, arm.clip - 1);
+    if (!shootState && !arm.melee) {
+      shootState = true;
+      rt.emit({ kind: "state", state: SHOOT_STATE, unit: "self" });
+    }
     rt.emit({ kind: "property", name: "cur_clip_left" });
     rt.emit({ kind: "shoot" });
     const hit = streams.chance("hit", s.hitRate);
@@ -2278,7 +2324,7 @@ function* preparedSteps(input: SimInput, s: SimSettings, inp: SimInput, t0: numb
     if (tm > 0) statusShare[st] = Math.min(1, tm / s.duration);
   }
   const effectStats: Record<string, EffectStat> = {};
-  for (const w of input.watch ?? []) {
+  for (const w of [...(input.watch ?? []), ...(input.devDebuffs ?? []).map((d) => ({ id: d.key }))]) {
     const active = outs.reduce((a, o) => a + (o.effectTime[w.id]?.active ?? 0), 0) / n;
     const stacks = outs.reduce((a, o) => a + (o.effectTime[w.id]?.stacks ?? 0), 0) / n;
     const value = outs.reduce((a, o) => a + (o.effectTime[w.id]?.value ?? 0), 0) / n;

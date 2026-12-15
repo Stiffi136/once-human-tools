@@ -742,10 +742,14 @@ export async function simPlan(
 
   // buffs of active effects that cap an attribute (NodeLimitAttr), also the static ones
   const limitRoots = await limitRootsOf(getTable, c, b, views, armor, cradle);
+  // the weapon's keyword: the program holds its branches behind checks of the build's buffs
+  // (weapon mods: Shoot Out when Fast Gunner triggers), which each proc runs
+  const procs = w.trait?.keywordBuffId ? [w.trait.keywordBuffId] : [];
   const allRoots = [
     ...candidates.map((x) => x.root),
     ...limitRoots,
     ...markerRoots,
+    ...procs.map((buffId) => ({ buffId, level: 1 })),
   ];
   const program = c.program
     ? await c.program(allRoots, keywordBuffs)
@@ -763,7 +767,7 @@ export async function simPlan(
     const support = analyzeBuff(
       program,
       buffKey(cand.root.buffId, cand.root.level),
-      { switching, kills },
+      { switching, kills, procs },
     );
     const runs =
       cand.source === "trait"
@@ -811,6 +815,7 @@ export async function simPlan(
     const sup = analyzeBuff(program, buffKey(r.buffId, r.level), {
       switching,
       kills,
+      procs,
     });
     closureOf.set(r, idsOf(sup));
     for (const a of sup.assumed) assumed.add(a);
@@ -1020,12 +1025,41 @@ export async function simPlan(
   // the combat deviation: its traits (simulated when their buff runs) and the skill (an assumption
   // with the user's uptime: the deviation's trees do not run); the target changes stay static
   const devResult = opts.deviation?.result ?? null;
+  // the debuffs of the deviation's own hits ("marks the weakspot upon hit … for 5 s"): a window after
+  // each hit of the fight (the rhythm of the hits stays an assumption), not an uptime
+  const devDebuffs: NonNullable<SimInput["devDebuffs"]> = [];
+  let devStatic = devResult;
   if (devView && devResult) {
     if (devView.ownFull) modes[OWN_KEY] = "assumed";
+    const target = { ...devResult.target };
     for (const x of devView.effects) {
       if (!x.inModel) continue;
+      const afterHit =
+        !!devResult.own &&
+        !!x.targetKey &&
+        x.effect.duration > 0 &&
+        x.effect.conditions.length > 0 &&
+        x.effect.conditions.every((c) => c.id === "deviationHit");
+      if (afterHit) {
+        modes[x.key] = "simulated";
+        target[x.targetKey!] = (target[x.targetKey!] ?? 0) - x.value;
+        if (x.setting.on)
+          devDebuffs.push({
+            key: x.key,
+            target: {
+              [x.targetKey!]: effectValue(
+                x.effect,
+                { ...x.setting, uptime: 1 },
+                sc,
+              ),
+            },
+            duration: x.effect.duration,
+          });
+        continue;
+      }
       modes[x.key] = staticMode(x.key, x.effect);
     }
+    devStatic = { ...devResult, target };
     for (const tv of devView.traits) {
       const root = devEntries.find((a) => a.source === tv.source)?.root ?? null;
       for (const x of tv.effects) {
@@ -1101,7 +1135,7 @@ export async function simPlan(
       stats: {},
     },
     kwData.formula,
-    devResult,
+    devStatic,
     staticCaps,
   );
 
@@ -1187,6 +1221,7 @@ export async function simPlan(
     watch,
     ...(staticCaps.length ? { limits: staticCaps } : {}),
     ...(devResult?.skills.length ? { skills: devResult.skills } : {}),
+    ...(devDebuffs.length ? { devDebuffs } : {}),
     scenario: {
       playerHp: sc.playerHp,
       distance: sc.distance,

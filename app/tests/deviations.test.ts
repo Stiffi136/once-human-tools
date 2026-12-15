@@ -507,7 +507,12 @@ describe.skipIf(!haveGameData)("combat deviations from the game data", () => {
     expect(sim.deviationHits).toBe(30); // 60 s, every 2 s
     expect(sim.split.deviation).toBeGreaterThan(0);
     expect(sim.dps).toBeGreaterThan(simNone.dps);
-    expect(sim.effectInfo["deviation:skill:0"]?.mode).toBe("assumed");
+    // the debuff of its hits ("marks the weakspot upon hit … for 5 s"): a window after each hit, from
+    // the first one at 1 s on (before: an assumption with the uptime)
+    const debuff = sim.effectInfo["deviation:skill:0"];
+    expect(debuff?.mode).toBe("simulated");
+    expect(debuff?.active).toBeGreaterThan(0.97);
+    expect(debuff?.active).toBeLessThan(1);
     // off: the numbers and the simulation of the build without deviation
     b.deviation.on = false;
     const off = (await evaluateBuild(g, b))!;

@@ -252,8 +252,10 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
     const seen: string[] = [];
     const r = await runCalc(g, { kind: "sim", build: FINALE }, control(seen));
     const s = r.sim!;
-    expect(s.dps).toBeCloseTo(1396.9078916799997, 6);
-    expect(s.total).toBeCloseTo(83814.47350079998, 4);
+    // before 1,396.91 DPS: a buff cast again (one more stack) did not count as added, so Bounty Hunter
+    // (380071510, Attack per stack, up to 5) stayed at one stack
+    expect(s.dps).toBeCloseTo(1413.378826719999, 6);
+    expect(s.total).toBeCloseTo(84802.72960319994, 4);
     expect(s.plan!.plan).toEqual({
       meleeHeavies: 2,
       openShots: 1,

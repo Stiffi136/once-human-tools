@@ -589,7 +589,8 @@ export class BuffEvaluator {
       this.collect(
         hostBuffId,
         1,
-        [{ id: "keyword" }],
+        // the keyword's buff: without the keyword (another weapon) the branch never runs
+        [{ id: "keyword" }, { id: "buff", buffs: [hostBuffId] }],
         hostHolder,
         0,
         new Set(),
