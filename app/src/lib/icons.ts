@@ -11,6 +11,7 @@ import type { Value } from "./bindict";
 import type { Element } from "./keywords";
 import { readIndex, type NpkEntry } from "./npk";
 import type { Zstd } from "./zstd";
+import { ammoSlotOf, caliberItems, type AmmoChainTables } from "./ammo-chain";
 
 /** The part of File/Blob that is needed (same as `InputFile` in extract.ts). */
 export interface ArchiveFile {
@@ -70,6 +71,8 @@ export const ICON_FOLDERS = [
   // older ones are in containment_icon/ above) and NPCs (npc_icon_*.png)
   "contain_system_ui/containment_icon_2/",
   "book_ui/npc_head/",
+  // ammunition (item_data icon of the bullets; most are in item_icon_new, the arrow in bullet_icon)
+  "all_icon_res/bullet_icon/",
 ].map((f) => ROOT + f);
 
 /**
@@ -194,6 +197,29 @@ export function foodIconNames(use: Table, items: Table): string[] {
   return [...out];
 }
 
+/**
+ * Icon file names of the bullets that the guns of the calculator can load: the normal blueprints
+ * (gun_blueprint_data, template 10) -> equip_data gun_no -> the ammo slot's caliber (ammo-chain.ts)
+ * -> item_data icon of its bullets.
+ */
+export function ammoIconNames(blueprints: Table, equip: Table, items: Table, chain: AmmoChainTables): string[] {
+  const out = new Set<string>();
+  const calibers = new Set<string>();
+  for (const bp in blueprints) {
+    const b = blueprints[bp];
+    if (Number(b?.blueprint_template_no) !== 10) continue;
+    const gunNo = equip[String(b.gun_item_no ?? "")]?.gun_no;
+    const slot = gunNo === undefined || gunNo === null ? null : ammoSlotOf(chain, String(gunNo));
+    if (slot) calibers.add(slot.caliber);
+  }
+  for (const c of calibers)
+    for (const item of caliberItems(chain, c)) {
+      const icon = items[item]?.icon;
+      if (typeof icon === "string" && icon) out.add(icon);
+    }
+  return [...out];
+}
+
 /** Icon file names of the buffs (buff_level_data icon_path of every level). */
 export function buffIconNames(levels: Table): string[] {
   const out = new Set<string>();
@@ -255,6 +281,12 @@ export function collectIconNames(tables: {
   keywordTabs?: Table;
   /** book_collect_model_unit_2_no_data (the enemies of the codex). */
   enemyBook?: Table;
+  /** equip_data and the tables of the ammo slot (ammunition: ammo-chain.ts). */
+  equip?: Table;
+  weaponAccessories?: Table;
+  accessorySlots?: Table;
+  bulletParams?: Table;
+  bulletMap?: Table;
 }): Set<string> {
   const keys = new Set<string>();
   for (const w of Object.values(weaponIconNames(tables.blueprints ?? {}, tables.items ?? {}))) {
@@ -272,6 +304,8 @@ export function collectIconNames(tables: {
   for (const n of Object.values(keywordIconNames(tables.keywordTabs ?? {}))) keys.add(iconKey(n));
   for (const n of Object.values(ELEMENT_ICONS)) keys.add(iconKey(n));
   for (const n of enemyIconNames(tables.enemyBook ?? {})) keys.add(iconKey(n));
+  if (tables.bulletMap)
+    for (const n of ammoIconNames(tables.blueprints ?? {}, tables.equip ?? {}, tables.items ?? {}, tables)) keys.add(iconKey(n));
   return keys;
 }
 

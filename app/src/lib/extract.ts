@@ -509,6 +509,12 @@ export const ICON_TABLES = {
   buffLevels: "data/buff_level_data",
   keywordTabs: "client/effect_keyword_tab_config_data",
   enemyBook: "data/book_collect_model_unit_2_no_data",
+  // ammunition: the guns' calibers and their bullets (icons.ts ammoIconNames)
+  equip: "data/equip_data",
+  weaponAccessories: "data/weapon_accessory_data",
+  accessorySlots: "data/gun_accessory_slot_params_data",
+  bulletParams: "data/gun_accessory_bullet_params_data",
+  bulletMap: "data/gun_accessory_bullet_map_data",
 } as const;
 
 /** The icon names that the tables reference (weapons, mods, armor, hides, cradle, deviations, buffs, keywords …). */

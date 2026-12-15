@@ -2430,6 +2430,130 @@ fire rate +20 %, 2,732 DPS (roll at its minimum, 34 %: 2,420 DPS).
 - The melee styles (Hard-striker, Light-striker) are not offered: the calculator has no calibration
   for the melee weapon.
 
+## Ammunition
+
+Code: `app/src/lib/ammo.ts` (data, state, `ammoResult`, `ammoWeapon`, `withAmmo`), `app/src/lib/ammo-chain.ts`
+(caliber of a gun, shared with the icon names), `app/src/components/calculator/ammo-view.ts` (list, view,
+names), `ammo-panel.tsx` (the panel in the tabs "Main weapon" and "Secondary weapon"), state `build.ammo`
+and `build.loadout.secondary.ammo` in `lib/builds.ts`, tests in `app/tests/ammo.test.ts`.
+
+### Table chain
+
+A gun has an ammo slot (accessory slot 8, `GunSlotType` BULLET). Its accessory is fixed (the slot's
+default, `not_removable`); the player chooses the bullet item that it loads ("Can be modified in the
+Backpack to change Weapon Accessory and Ammunition types").
+
+| Value | Source |
+|---|---|
+| ammo slot of a gun | `weapon_accessory_data[gun_no].accessory_seq_no` → `gun_accessory_slot_params_data[(seq, 8)]`: `slot_default_accessory_no` (e.g. `810_ar_ammo_lv1`), `accessory_res_map_no` |
+| caliber | `gun_accessory_bullet_params_data[(res, accessory)].use_bullet_no` (`pt_ammo_pack`, `ar_ammo_pack`, `smg_ammo_pack`, `lmg_ammo_pack`, `sr_ammo_pack`, `sg_ammo_pack`, `bow_ammo_pack`, `crossbow_ammo_pack`, heavy weapons: `gl_`, `rpg_`, `ft_`, `nail_ammo_pack`) |
+| bullets of a caliber | `gun_accessory_bullet_map_data[use_bullet_no].item_no_lst` |
+| accessory of a bullet | `gun_accessory_item_to_accessory_map_ex_data[(item, slot accessory)]`, else `gun_accessory_item_to_accessory_map_data[item]` |
+| affixes, buff | `gun_accessory_base_params_data[accessory].affix_name` → `gun_accessory_attr_data[affix_name]`: `affix_list` [[affix, value]], `passive_buff_id` |
+| name, quality, icon, text | `item_data[item]` (`icon` in `item_icon_new/`; the arrow `icon_bolt` in `bullet_icon/`) |
+
+Scripts: `game_common/guncore/GunAccessoryHelper.get_use_bullet_item_lst` (the chain up to the item list),
+`dcs_extend/component/shoot/SubCompGunAccessoryServer` (`switch_ammo_bullet_no`: the slot keeps its accessory,
+`select_item_no` is the bullet; `_get_single_accessory_relate_affix`: the ex map first, then the item map,
+`affix_list` and `passive_buff_id`; `_add_accessory_affix_imp`: the affixes go to the attributes with the
+gun's item id as the source, the buff is cast at level 1; `on_shoot_gun_add` / `on_shoot_gun_remove`: while
+the gun is the gun in hand).
+
+### The bullets (svn 2464723)
+
+Every caliber of the guns has the same four bullets (one accessory per kind, `810_ammo_new_*`), all
+crafted at the workbenches:
+
+| Bullet (medium caliber; pistol, sniper rifle, shotgun alike) | Quality | Affixes | Passive buff |
+|---|---|---|---|
+| Copper Ammo (`810_ammo_new_lv0`) | 1 fine | – | – |
+| Steel-Core Ammo (`810_ammo_new_lv1`) | 2 rare | Attack +8 % (D0101), Psi Intensity +8 % (D4101) | – |
+| AP Ammo (`810_ammo_new_lv2`) | 3 epic | Attack +15 %, Psi Intensity +15 % | 290000810: DMG against shields +20 % (`species_field_dam_add_rate_*` of 8 species; not in the model) |
+| Demolition Ammo (`810_ammo_new_boom`) | 3 epic | Attack +15 %, Psi Intensity +15 % | 290000800: the structure DMG type (`destruction_type` 14; not in the model) |
+
+Bows and crossbows: Arrow (0), Steel-Tip Arrow (2, +8 % / +8 %), Armor-Piercing Arrow (3, +15 % / +15 %,
+shields), Demolition Arrow (3); bows also the Toilet Plunger (1, no bonus, buff 290000820: the target's
+move speed −30 % for 10 s on hit). Heavy weapons: MGL Grenade (2) and Red Plasma Grenade (4), RPG7 Rocket
+Shell (2) and Red Plasma Rocket Warhead (4): structure and vehicle DMG +30 % (D1101, D5200; not in the
+model); Flamethrower and Nail Gun: one bullet without a bonus. G17 - Water Gun: Purified Water (1, no bonus)
+or Sea, Dirty and Polluted Water (0, Attack +25 %).
+
+The other bullets of the tables are not loaded by a gun of the calculator: the calibers `*_ammo_pack_rust`
+(guns of another mode: Crude, HV, Incendiary Ammo), and the old bullets in the calibers of the turrets
+(`ar_ammo_turret`, `sg_ammo_turret`, gun_no 12000004–12000009): Copper, Steel and Tungsten Ammo and the
+nine special AP bullets of tier 5 (Precision, Smart, Disintegrating, Blasting, Illusion, Phantasmal,
+Suppression, Penetration, Peregrine; `ammo_lv5_a` … `_i`). **Smart AP Ammo** (290000200: "Attack +10 % for
+3 s when Shrapnel, Bounce or The Bull's Eye triggers") is one of them: no gun of the calculator can load it,
+so the 8 effects that check it (the keyword trees, e.g. `buff_110500000_1`) stay "not available in the
+build", as before. The ammunition is no source of `buff-sources.ts`: `gun_accessory_attr_data` holds the
+Smart AP buff too, and no tree checks the buffs of the current bullets.
+
+### Formula
+
+The Attack affix D0101 is attribute D01 `attack` of type 2 (a share of the base value), like the
+calibration roll (D0102) and the Attack of the mods: one sum, attack = base × (1 + Σ Attack %) (see
+"Attack bonuses add up"); the calculator's bucket `attackPct`. The Psi Intensity affix D4101 is D41
+`skill_power` of type 2: the bucket `psiPct`, one sum with the build's Psi Intensity %. Both count only for
+the gun that loads the bullet (`ammoBonuses`, added by `computeBuild` like `calibBonuses`). Example: a
+calibration roll of +50 % with AP Ammo: × 1.65, not × 1.5 × 1.15. Static effects of the passive buff on
+the player would count too (`ammoEffectInModel`); the bullets of the guns have none.
+
+### In the calculator
+
+- Per gun one choice, the main weapon's in `build.ammo`, the secondary weapon's in
+  `loadout.secondary.ammo` (`{ item }`). `item` "" is the default: the best bullet of the caliber, by
+  quality, then by the sum of the affixes in the model, then in the game's order (AP before Demolition: the
+  same values, AP also hits shields harder). The user can choose a lower one (the select lists the
+  caliber's bullets); special bullets have no own rarity scale: Demolition is a bullet of the same quality,
+  the Toilet Plunger one of quality 1, so the select is enough.
+- Another weapon: the same kind (e.g. Steel-Core of the new caliber), else the best one of at most the
+  chosen quality, else the best (`ammoOf`).
+- `withAmmo(g, build)` puts the bullets into the guns of the game data at the start of `evaluateBuild`,
+  `simOfBuild` and `OptEngine.create`; the screen calls `ammoWeapon` for the main weapon. The comparison
+  shows the bullets of both guns.
+- The inventory keeps no ammunition: it belongs to the build. The optimizer has no ammo axis: it keeps the
+  build's bullet like the other fixed parts.
+- Without the ammo tables (an older snapshot or own data of an older app) no bullet counts, as before.
+
+### Data
+
+The eight tables of the chain are new for the app (`AMMO_TABLES`, literal keys: the snapshot keeps
+them), so `SNAPSHOT_SCHEMA` is 5: an older snapshot is incompatible until `npm run snapshot:update`. The
+trees of the passive buffs come with the closure (their ids are numbers of `gun_accessory_attr_data`).
+The icons of the bullets (`ammoIconNames`: the calibers of the guns of the calculator, not the turrets';
+`ICON_TABLES` has `equip_data` and the tables of the ammo slot; the arrow `icon_bolt` is in the new icon
+folder `bullet_icon/`) are not in the icon pack of svn 2464723: they need a new export (data-snapshot.md,
+section 10); until then the panel shows its glyph.
+
+### Numbers before / after
+
+Before, the calculator counted no ammunition (as Copper Ammo). Older builds get the best bullet now (AP
+Ammo, Attack and Psi Intensity +15 %); the numbers rise by 15 % when the build has no other Attack %, less
+with other Attack % (one sum). Simulation, 30 % weakspot hits, no mods or armor (Copper → AP):
+
+| Weapon | DPS before | DPS now |
+|---|---|---|
+| KAM - Pioneer | 1,660 | 1,910 (+15.0 %) |
+| ACS12 - Pyroclasm Starter | 1,773 | 2,039 (+15.0 %) |
+| DE.50 - Wildfire | 1,993 | 2,269 (+13.8 %) |
+| DBSG - Doombringer (Attack stacks) | 3,391 | 3,768 (+11.1 %) |
+| SN700 - Finale | 1,470 | 1,678 (+14.2 %) |
+| Recurve Bow | 506 | 582 (+15.0 %) |
+| MGL, Flamethrower, G17 - Water Gun | unchanged | (the best bullet has no bonus in the model) |
+
+The tests of other features that compare fixed numbers (`calc-jobs`, `scenario*`, `buff-sources`,
+`weapon-trait`) run without the ammunition (`g.ammo = null`, the old Copper numbers).
+
+### Assumptions and open points
+
+- The weapon card's damage (`gun_preset_attack`) is taken without a bullet: the bonus comes from the
+  loaded bullet (in-game-checks.md).
+- The Psi Intensity of the bullet counts for the gun in hand only, like the calibration: the deviation's own
+  hits get it too while the gun is in hand (the attribute is the player's).
+- The passive buffs (shield DMG, structure DMG, the plunger's slow) are text only. Bullets are not
+  consumed: the magazine and the reload do not depend on the stock.
+- The best bullet is chosen by quality: for the G17 - Water Gun that is Purified Water (no bonus).
+
 ## Reload efficiency
 
 Code: `app/src/lib/damage.ts` (`reloadTime`, `reloadTimeOf`, `ReloadSpec`, `RELOAD_EFF_MIN` / `_MAX`,
@@ -3355,7 +3479,7 @@ Effects that are off now (all items, each buff once): 46, 25 of them in the dama
 | 320000300 Overclock: Power Surge (event) | 10 (10) | the Yellow Painted Mask, the Power Surge tree in 7 traits and 2 calibration styles (Vulnerability +50 %) |
 | 320000400 Overclock: Frost Vortex (event) | 11 (11) | the Frost Vortex tree in traits and calibration styles (Frost Vortex DMG) |
 | 320000900 Overclock (event) | 8 (0) | Fast Gunner tree (Attack, text before) |
-| 290000200 Smart AP Ammo (a gun accessory) | 8 (0) | traits (Attack, text before) |
+| 290000200 Smart AP Ammo (an old bullet of the turrets: no gun of the calculator loads it, see "Ammunition") | 8 (0) | traits (Attack, text before) |
 | 420101100 … 420110100 Whims (`fantasy_data`: the hallucinations of low Sanity, e.g. Magic Mushroom) | 7 (4) | cradle 5012 Chaotic Thoughts "when you have a Whim due to low Sanity" (DMG vs enemy classes); Sanity is no part of a build (a limit: in the game the effect can hold) |
 | 413000200 (`new_bag_life_data`) | 2 (0) | hides, Hunger |
 

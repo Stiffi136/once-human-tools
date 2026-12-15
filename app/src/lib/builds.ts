@@ -25,6 +25,7 @@ import type { EffectSetting } from "./buff-effects";
 import { MOD_SLOTS, type ModelBucket, type ModSlot } from "./mods";
 import { calibItemOf, calibKey, defaultCalibState, restoreCalibState, type CalibState } from "./calibration";
 import { defaultFoodState, restoreFoodState, type FoodState } from "./food";
+import { defaultAmmoState, restoreAmmoState, type AmmoState } from "./ammo";
 import { defaultScenarioState, restoreScenarioState, type ScenarioState } from "./scenario";
 import {
   ENEMY_CLASSES,
@@ -584,6 +585,8 @@ export interface SecondaryState {
   mods: ModSlotState[];
   /** Calibration of the secondary weapon (added later: none). */
   calib: CalibState;
+  /** Ammunition of the secondary weapon (added later: the best one of its caliber). */
+  ammo: AmmoState;
 }
 
 export interface MeleeState {
@@ -620,7 +623,7 @@ export const secondaryModSlot = (): ModSlotState[] => [
 ];
 
 export const defaultLoadout = (): LoadoutState => ({
-  secondary: { use: false, weaponId: null, tier: 5, star: 1, mods: secondaryModSlot(), calib: defaultCalibState() },
+  secondary: { use: false, weaponId: null, tier: 5, star: 1, mods: secondaryModSlot(), calib: defaultCalibState(), ammo: defaultAmmoState() },
   melee: { use: false, weaponId: null, tier: 5, star: 1, kill: false, lightTime: "", heavyTime: "" },
   plan: { ...DEFAULT_SWAP_PLAN },
 });
@@ -636,6 +639,7 @@ export function restoreLoadout(raw: unknown): LoadoutState {
   out.secondary.star = clampInt(sec.star, 1, 9, 1);
   out.secondary.mods = restoreSlots(sec.mods).filter((x) => x.slot === "weapon");
   out.secondary.calib = restoreCalibState(sec.calib);
+  out.secondary.ammo = restoreAmmoState(sec.ammo);
   const mel = isObject(raw.melee) ? raw.melee : {};
   out.melee.use = mel.use === true;
   out.melee.weaponId = typeof mel.weaponId === "string" && mel.weaponId ? mel.weaponId : null;
@@ -683,6 +687,8 @@ export interface BuildData {
   deviation: DeviationState;
   /** Calibration of the main weapon (added later: older builds get none). */
   calib: CalibState;
+  /** Ammunition of the main weapon (added later: older builds get the best one of its caliber). */
+  ammo: AmmoState;
   /** Food and drinks (added later: older builds get none). */
   food: FoodState;
   /**
@@ -707,6 +713,7 @@ export const defaultBuild = (): BuildData => ({
   loadout: defaultLoadout(),
   deviation: defaultDeviationState(),
   calib: defaultCalibState(),
+  ammo: defaultAmmoState(),
   food: defaultFoodState(),
   scenario: defaultScenarioState(),
 });
@@ -727,6 +734,7 @@ export function restoreBuild(raw: unknown): BuildData {
   out.loadout = restoreLoadout(raw.loadout);
   out.deviation = restoreDeviationState(raw.deviation);
   out.calib = restoreCalibState(raw.calib);
+  out.ammo = restoreAmmoState(raw.ammo);
   out.food = restoreFoodState(raw.food);
   // older builds kept the distance of the falloff among the bonuses: now the scenario's distance
   out.scenario = restoreScenarioState(

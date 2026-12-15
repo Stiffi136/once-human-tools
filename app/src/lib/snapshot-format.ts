@@ -28,8 +28,9 @@ export const SNAPSHOT_FORMAT = "once-human-tools/data-snapshot";
  * Increase it when the pack layout changes, or when the app needs data that an older snapshot
  * does not have (a new table, a new key prefix), and build the snapshot again.
  * 4: the enemy catalog ("derived/enemies", in the pack "data") and the boss icons of the codex.
+ * 5: the tables of the ammunition (lib/ammo.ts AMMO_TABLES) and the bullet icons.
  */
-export const SNAPSHOT_SCHEMA = 4;
+export const SNAPSHOT_SCHEMA = 5;
 
 export const SNAPSHOT_MANIFEST = "manifest.json";
 

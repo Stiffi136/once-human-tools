@@ -259,6 +259,8 @@ describe.skipIf(!haveGameData)("combat scenario with the game data", () => {
   let g: GameContext;
   beforeAll(async () => {
     g = await loadGameContext(getTable, null, async () => []);
+    // the numbers here are without the ammunition (Copper, as before it): see tests/ammo.test.ts
+    g.ammo = null;
   });
   const PIONEER = "13421201"; // KAM - Pioneer
   const LUNAR_HELMET = "2400345"; // a helmet mod with the Lunar sub-attributes ("the lower your HP …")

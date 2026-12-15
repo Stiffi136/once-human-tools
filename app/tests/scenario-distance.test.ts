@@ -168,6 +168,8 @@ describe.skipIf(!haveGameData)("distance with the game data", () => {
   let g: GameContext;
   beforeAll(async () => {
     g = await loadGameContext(getTable, null, async () => []);
+    // the numbers here are without the ammunition (Copper, as before it): see tests/ammo.test.ts
+    g.ammo = null;
   });
   const PIONEER = "13421201"; // KAM - Pioneer: full damage up to 24 m
   const M82A1 = "13531101"; // full damage up to 55 m

@@ -74,6 +74,8 @@ describe.skipIf(!haveGameData)("weapon trait buffs with the game data", () => {
   let g: GameContext;
   beforeAll(async () => {
     g = await loadGameContext(getTable, null, async () => []);
+    // the numbers here are without the ammunition (Copper, as before it): see tests/ammo.test.ts
+    g.ammo = null;
   });
   const FINALE = "13512301"; // SN700 - Finale
   const RECURVE_BOW = "13741201"; // trait buff 347412000

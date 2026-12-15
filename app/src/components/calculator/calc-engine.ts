@@ -12,6 +12,7 @@ import type { JobControl } from "../../lib/calc-jobs";
 import { loadCradle } from "../../lib/cradle";
 import { loadCalibrations } from "../../lib/calibration";
 import { loadFood } from "../../lib/food";
+import { loadAmmo } from "../../lib/ammo";
 import { loadDeviations } from "../../lib/deviations";
 import { gameText, type Translate } from "../../lib/data";
 import { loadKeywords } from "../../lib/keywords";
@@ -30,6 +31,7 @@ import { calibContext } from "./calibration-view";
 import { foodContext } from "./food-view";
 import { enemyContext } from "./enemy-view";
 import { loadEnemies } from "../../lib/enemy-target";
+import { ammoContext } from "./ammo-view";
 import { deviationContext } from "./deviation-view";
 import { modContext } from "./mod-view";
 import {
@@ -91,6 +93,7 @@ export async function loadGameContext(
     calib,
     food,
     enemies,
+    ammo,
   ] = await Promise.all([
     optional(loadMeleeWeapons(getTable)),
     optional(loadKeywords(getTable)),
@@ -103,6 +106,7 @@ export async function loadGameContext(
     optional(loadCalibrations(getTable, ev)),
     optional(loadFood(getTable, ev)),
     optional(loadEnemies(getTable)),
+    optional(loadAmmo(getTable, ev)),
   ]);
   const name = (v: Parameters<typeof gameText>[0]) => gameText(v, tr);
   const traitNames = new Map<string, string>();
@@ -122,6 +126,7 @@ export async function loadGameContext(
     calibration: calib ? calibContext(calib, tr, keywords) : null,
     food: food ? foodContext(food, tr, keywords) : null,
     enemies: enemies ? enemyContext(enemies, tr) : null,
+    ammo: ammo ? ammoContext(ammo, tr, keywords) : null,
     melee: new Map((melee ?? []).map((m) => [m.id, m])),
     meleeNames: new Map((melee ?? []).map((m) => [m.id, name(m.name)])),
     getTable,

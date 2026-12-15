@@ -233,6 +233,8 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
 
   it("loads the game data like the calculator", async () => {
     g = await loadGameContext(getTable, null);
+    // the numbers here are without the ammunition (Copper, as before it): see tests/ammo.test.ts
+    g.ammo = null;
     expect(g.keywords && g.mods && g.armor && g.cradle).toBeTruthy();
     expect(g.melee?.has("13931301")).toBe(true);
   });

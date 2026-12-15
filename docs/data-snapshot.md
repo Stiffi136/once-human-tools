@@ -37,6 +37,12 @@ snapshot:update`). Own data of `EXTRACT_SCHEMA` 3 has another content fingerprin
 game folder again at the next visit (Chrome/Edge) or when the visitor chooses it (Firefox); until then
 the target has no enemies. Icon packs of `EXTRACT_SCHEMA` 3 stay valid.
 
+**Schema 5 (`SNAPSHOT_SCHEMA` 5: the ammunition).** The snapshot keeps the eight tables of the ammo
+slot (`AMMO_TABLES` of `lib/ammo.ts`); an app of schema 5 does not read a snapshot of schema 4 until
+`npm run snapshot:update`. `EXTRACT_SCHEMA` stays (the extraction makes the same items; own data has
+the tables already). The bullet icons are new wanted icons: they need a new icon pack export
+(section 10); until then the ammunition panel shows its glyph.
+
 ## 2. Overview
 
 | Part | Path | What it does |
@@ -309,7 +315,8 @@ without icons (250 icons decoded) took 3.56 s, the next one (icons from the own 
 the 250 icons take about 1.3 s to decode, so 965 icons take about 5–6 s; their reuse about 0.3 s.
 
 Tables that name icons (`ICON_TABLES` in `extract.ts`: weapons, mods, armor, hides, cradle, deviations,
-calibration, food, buffs, keywords) are the exception: `unpackIconTables` unpacks them from the game
+calibration, food, buffs, keywords, and the ammunition: `equip_data` and the four tables of the ammo
+slot, see research.md "Ammunition") are the exception: `unpackIconTables` unpacks them from the game
 files when the snapshot does not hold them (a snapshot made before the app read the table), so their
 icons are wanted. Before this fix an incremental reading from such a snapshot did not know the
 keyword table, did not want its 9 icons, and the exported icon pack lacked them (the pack says

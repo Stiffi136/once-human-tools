@@ -79,6 +79,8 @@ import { validTraits, type DeviationData } from "../../lib/deviations";
 import { calibBonusesOf, calibratedWeapon } from "../../lib/calibration";
 import type { CalibrationData } from "../../lib/calibration";
 import { calibName, type CalibContext } from "./calibration-view";
+import { ammoBonusesOf, withAmmo } from "../../lib/ammo";
+import { ammoName, type AmmoContext } from "./ammo-view";
 import { computeFood, foodNames, foodOn, type FoodContext } from "./food-view";
 import { EMPTY_RICH, richLookup, richView, type RichView } from "./rich-view";
 import type { EnemyContext } from "./enemy-view";
@@ -287,6 +289,8 @@ export function computeBuild(
       ...(tv?.bonuses ?? []),
       // the weapon's calibration (lib/calibration.ts calibratedWeapon): only for this weapon
       ...calibBonusesOf(w),
+      // the gun's ammunition (lib/ammo.ts ammoWeapon): only for this weapon
+      ...ammoBonusesOf(w),
     ],
     target,
   );
@@ -438,6 +442,8 @@ export interface GameContext {
   food?: FoodContext | null;
   /** The enemies of the game data (null / missing: not loaded; a target enemy then counts as the dummy). */
   enemies?: EnemyContext | null;
+  /** Ammunition of the guns (null / missing: not loaded; no ammunition counts). */
+  ammo?: AmmoContext | null;
 }
 
 /** A build with its numbers and the names for display (plain data, serializable). */
@@ -464,6 +470,9 @@ export interface BuildEval {
   /** Calibration style of the main weapon and of the secondary weapon in use ("" = none). */
   calib?: string;
   calib2?: string;
+  /** Ammunition of the main weapon and of the secondary weapon in use ("" = none). */
+  ammo?: string;
+  ammo2?: string;
   /** Names of the food and drinks (also when the food is off). */
   food?: string[];
   /** The food of the build is switched off: it does not count. */
@@ -584,6 +593,8 @@ export async function evaluateBuild(
   g: GameContext,
   build: BuildData,
 ): Promise<BuildEval | null> {
+  // the build's ammunition in its guns (lib/ammo.ts)
+  g = withAmmo(g, build);
   const b = resolveScenario(g, build);
   const w0 = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
   if (!w0) return null;
@@ -665,6 +676,15 @@ export async function evaluateBuild(
     calib2:
       b.loadout?.secondary.use && b.loadout.secondary.weaponId
         ? calibName(g.calibration, b.loadout.secondary.calib)
+        : "",
+    ammo: ammoName(g.ammo, b.ammo, w),
+    ammo2:
+      b.loadout?.secondary.use && b.loadout.secondary.weaponId
+        ? ammoName(
+            g.ammo,
+            b.loadout.secondary.ammo,
+            g.weapons.get(b.loadout.secondary.weaponId),
+          )
         : "",
     // off: the names of the chosen items, so that the comparison can show what is switched off
     food: g.food

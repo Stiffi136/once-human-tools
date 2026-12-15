@@ -44,6 +44,9 @@ Status of all rows below: `open` (game version 2464723).
 | Viper Mask with DE.50 - Jaws | Unstable Bomber coefficient +25 % from the mask's own +50 % range (before: the cap +200 %), about +5 % DPS instead of +42 % | research.md "Turrets, weapon type, hit events" (package 3) |
 | Gravity Tide Set (3) in the average model | Upper Hand stacks on average over 60 s: about 1 at 25 % in the air, 5 at 50 %, 10 at 100 % (before 12); the 4-piece +15 % only with 4 pieces | research.md "Turrets, weapon type, hit events" (package 3) |
 | Super Charged, Cryo Blast, Boomerang Bullet | the keyword's hit event at each proc (Bounce: each hit) builds the stacks: Ø 5.5 of 6, 3.1 of 5, 9.9 of 10 | research.md "Turrets, weapon type, hit events" (package 3) |
+| Ammunition: KAM - Pioneer without mods, AP Ammo against Copper Ammo | damage per hit × 1.15 (Attack +15 %, one sum with the other Attack %); 1,660 → 1,910 DPS; Steel-Core × 1.08 | research.md "Ammunition" |
+| Ammunition: a keyword weapon (e.g. Burn) with AP Ammo | the keyword's damage × 1.15 (Psi Intensity +15 % of the gun in hand) | research.md "Ammunition" |
+| Ammunition: weapon card damage | the card shows the damage without the bullet's bonus (the bonus comes from the loaded bullet) | research.md "Ammunition" |
 
 ## Deviations and melee
 

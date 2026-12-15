@@ -151,6 +151,8 @@ describe.skipIf(!haveGameData)("stamina with the game data", () => {
   let g: GameContext;
   beforeAll(async () => {
     g = await loadGameContext(getTable, null, async () => []);
+    // the numbers here are without the ammunition (Copper, as before it): see tests/ammo.test.ts
+    g.ammo = null;
   });
   const PIONEER = "13421201"; // KAM - Pioneer
   const POWER_OF_STRIVING = "2400075"; // shoes: Weapon and Status DMG +10 %, +2 % per 10 % stamina lost

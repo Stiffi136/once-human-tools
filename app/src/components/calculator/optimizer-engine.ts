@@ -31,6 +31,7 @@ import {
   type CalibState,
 } from "../../lib/calibration";
 import { cradleBonuses } from "../../lib/cradle";
+import { withAmmo } from "../../lib/ammo";
 import { foodBonuses, foodLimit, type FoodKind } from "../../lib/food";
 import { foodPlaces } from "./optimizer-axes";
 import { modDetails, MOD_SLOTS, type ModSlot } from "../../lib/mods";
@@ -357,7 +358,9 @@ export class OptEngine implements OptScorer {
             },
           }
         : base;
-    const e = new OptEngine(g, resolveScenario(g, b0), settings);
+    // the build's ammunition is fixed: its guns carry it (lib/ammo.ts)
+    const ga = withAmmo(g, b0);
+    const e = new OptEngine(ga, resolveScenario(ga, b0), settings);
     e.scenarioState = { ...base.scenario };
     e.enemyState = base.target.enemy ? { ...base.target.enemy } : null;
     e.autoMaxStamina = isAutoMaxStamina(base.scenario);

@@ -254,6 +254,8 @@ describe.skipIf(!haveGameData)(
       g = await loadGameContext(getTable, null, async () =>
         treeKeys("behavior_sco_me"),
       );
+      // the numbers here are without the ammunition (Copper, as before it): see tests/ammo.test.ts
+      g.ammo = null;
     });
     const ACS12 = "13234301"; // ACS12 - Pyroclasm Starter (the weapon of the finding)
     const PIONEER = "13421201";

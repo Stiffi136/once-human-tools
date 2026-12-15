@@ -79,6 +79,7 @@ import {
   type TraitView,
 } from "./build-calc";
 import { calibratedWeapon, type CalibratedWeapon } from "../../lib/calibration";
+import { withAmmo } from "../../lib/ammo";
 import {
   scenarioDecides,
   scenarioOf,
@@ -1935,6 +1936,8 @@ export async function simOfBuild(
   build: BuildData,
   run: SimRunner = runAtOnce,
 ): Promise<SimView | null> {
+  // the build's ammunition in its guns (lib/ammo.ts)
+  g = withAmmo(g, build);
   // the scenario's distance and max stamina (empty ones: the automatic values of the build)
   const b = resolveScenario(g, build);
   const w0 = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
