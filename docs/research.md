@@ -4679,6 +4679,7 @@ inventory item).
 6. Results: the 5 best; builds with the same score (the same set pieces in other slots, an armor star
    that changes nothing, the variants of 4.) are variants of one result. "Take over" keeps the
    overrides that stay in their cradle slots.
+7. Wildcards: per result and place, does the choice make a difference (see "Wildcards")?
 
 A space of at most 256 builds (pins, a small inventory) is rated completely at `final`: the exact
 optimum. The time limit (default 30 s) and "Stop" cut the search; the coarse search ends at 80 % of the
@@ -4748,6 +4749,88 @@ In Node (one thread) the Finale search with the average model as the search leve
 with the 20 s simulation 12,363, with the simulation 13,419 (empty start build): the average model
 misses the Finale's mechanics (finalists rho 0.48), which the rank check per slot detects. The
 workers use about 400 MB each in Chrome (6 workers: about 2.5 GB more).
+
+### Wildcards
+
+Code: `findWildcards` in `app/src/lib/optimizer.ts` (the check), `app/src/lib/wildcards.ts` (the marks of a
+build), `stripWildcards` / `applyWildcards` in `optimizer-axes.ts` (the input of a search, the build to take
+over), `optimizer-dialog.tsx`, the panels (`wildcard-badge.tsx`); tests in `app/tests/optimizer-wildcards.test.ts`,
+step "wildcards" of `app/tests/browser/slot-panels-check.js`.
+
+Why: many genes tie (a hide whose stat bonus does not count, an empty cradle slot, a mod without an effect
+for this weapon). The search keeps the earlier option of a tie, so a result named an arbitrary item there,
+and "Take over" replaced the player's own item with it. The "equal variants" of a result (builds with the
+same score at the coarse level) say that such ties exist, not where: they count whole builds, and a variant
+can differ in several places at once. So the check is a step of its own, per place, at the final level.
+
+**Criterion.** For each of the (at most 5) results and each gene that is not pinned, at `final` (the full
+simulation with expected values, reproducible):
+
+1. the empty place (gene value `EMPTY_GENE` = -2: no mod, part, hide, override, calibration, dish or drink;
+   the search never sets it) and the current build's item (-1);
+2. when both keep the score: every option of the gene.
+
+The place is a wildcard ("free") when all of them give the result's score within **0.1 %**
+(`WILDCARD_TOLERANCE`). Why 0.1 %: at `final` an option without an effect gives the same score to the last
+digit; small effects that a player cannot see (the HP bonus of a hide, a stack that rounds) stay below
+0.1 % (measured: 0 to 0.04 %), and 0.1 % is far below the precision of the model (its assumptions). An
+option that breaks a rule (Key Gear, the set rule, the exclusions) is no choice and is not rated. A current
+item that makes a difference ends it: the place is no wildcard (the result shows the change as before).
+**Together**: the build with all wildcards must keep the score within the tolerance too; while it does not,
+the wildcard with the largest own difference leaves (ties: the later gene). Example: two mods with the
+same buff (it counts once): alone each one can go, together not, so one stays a normal change.
+
+**Armor and its set (decision).** A part is free only when the empty slot gives the same score: then
+neither its set piece nor its own effects count. Else it is "any part of set X" when every other part of
+that set in this slot (and the current build's part, if it is of the set) gives the same score, and such
+another part exists (another part, tier or star; `OptGene.currentOption` is the current part itself, which
+is no choice). Then only the set counts. Not built: a wildcard across slots (moving the pieces of a set to
+other slots) or "any N pieces of set X": many more builds to rate, and "Take over" needs a concrete part
+per slot. The best items have one part per set and slot (svn 2464723: no set has two parts for one slot), so the set case shows up with the current part of the set at another tier or star, or with
+copies in the inventory. Example (SN700 - Finale, sustained, armor from the inventory with every part of
+set 1039 at ★1 and ★6, the build at ★1): top, gloves and shoes "any part of the set" (0.02 % to 0.04 %), the
+★1 parts stay; the other three parts count with their stars.
+
+**Take over, compare, save.** The build of a result gets per wildcard: the item of the build on screen
+(value -1; also an item that was marked before, see below), a placeholder (an empty place, when the build
+had none there or its item may not stay: a second piece of Key Gear), or for a set the result's part when
+the build has no part of the set there. Each wildcard is marked. The cradle slots have no order
+(`OptEngine.cleanBuild`): a kept override goes back into its slot when it is free, else into a free one; a
+placeholder marks a free slot. Results that are the same build after their wildcards are one result
+(the others count as its variants).
+
+**Marks in the build** (`BuildData.wildcards`, by the key of the place: "mod:helmet", "secMod:weapon",
+"armor:top", "hide:mask", "cradle:3", "calib:main", "food:drink:0"): `{ item, set? }`, the item at the place
+when it was marked ("" = placeholder). A mark holds while the place has this item; another item ends it
+(`activeWildcards`; `restoreBuild` drops it, so a copy, a save or a load has only marks that hold). A food
+mark holds while the food list is the same (a food place needs the game data). Older builds have none
+(missing: `{}`); the export and import carry them. A mark changes no number: a kept item counts as it is (it
+made no difference when it was marked), a placeholder is an empty place (test: the same DPS with and
+without marks).
+
+**The next search** reads a free mark as an empty place (`stripWildcards` in `OptEngine.create`): the
+current build of the search is rated without the item, and the place is free. A set mark keeps its part
+(it carries the set). When the place is a wildcard again, "Take over" keeps the item of the build on
+screen there.
+
+**Display.** The result: a badge "N × any" in its header and a list "Any item: no damage difference" (badge
+"Any" or "Any of the set", the item that stays or "placeholder", a tooltip with the tolerance). The
+calculator: the mod tiles (and the secondary weapon's mod), the armor tiles and the hide row of a part (badge
+"Any", an empty marked slot says "Any" instead of "Empty"), the cradle and the food with "N × any" in the
+section header. A marked calibration is shown in the result only (open point: the calibration panel).
+
+**Cost.** The results one after the other, the best first; each step rates the builds of all genes of a
+result as one list (the workers share it); a permutation of the cradle slots is one rating (`ratingKey`, as
+in the search). Time limit of its own: half the search's, at least 5 s; a result whose check is cut shows no
+wildcards (the dialog says so). Measured: SN700 - Finale, sustained, best items, hides, cradle and food
+(mods pinned), Node with one thread: about 100 builds in less than 1 s; the browser (6 workers, a build with a main weapon,
+a search of 20 s): 600 to 2,100 builds. A heavy build (secondary and melee weapon, the automatic plan, which
+every final rating searches, the rating "Time to kill") can need more than its limit: then it shows none.
+
+Examples (SN700 - Finale as above): the hides of helmet, top, gloves, bottoms and shoes (0 and 0.03 %: the
+stat bonus counts a little), cradle slots 4–7 (empty: without assumptions only four overrides add damage).
+In the browser (AUG, best items): five hides and six cradle slots, among them a kept Light Weapon Mastery
+(for other weapon types: no effect).
 
 ### Assumptions and open points
 
