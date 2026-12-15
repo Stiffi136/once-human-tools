@@ -116,7 +116,12 @@ The result is a combat simulation: a fight shot by shot (default 60 s) that
 runs the logic trees of the weapon trait, the mods, the armor and the cradle (stacks, durations, last
 bullet, reloads, counters), with DPS over time and the damage by source (see
 [research notes](docs/research.md#simulation)); the damage per hit comes from the game's
-formula, and the details show the averages without special mechanics. "Replay" plays the simulated
+formula, and the details show the averages without special mechanics. "Weapon features" (each
+weapon tab) shows the trait text in sections, the keyword title and each paragraph, each with the
+effects that the calculator has for it and how it counts them, as on the mod cards: simulated (with
+the activity of the fight), calculated, set by the scenario, an assumption (with a slider) or text
+only with a reason; effects that no sentence matches are listed under the text (see
+[research notes](docs/research.md#weapon-features-in-the-calculator)). "Replay" plays the simulated
 fight in real time (pause, speed 0.25 × to 4 ×, a timeline to jump on, single steps): the shots and
 the damage numbers above a training dummy (white, orange for a crit, red for a weakspot hit), the
 triggers, the buffs on the player and the target with stacks and remaining time, the magazine and the
@@ -318,7 +323,7 @@ secondary weapon, sub-attribute and roll, tab switches, each compared with a fre
 inventory item and "Remove". New build (step "newbuild"): fills every area (mods, armor, cradle, weapons, calibration, deviation, food), clicks "New empty build", loads a saved build, loads it over another filled build and starts a new build again; after each action all sections and the build bar must equal a fresh page with the stored state, and no error may be logged. Food (step "food"): search, filter, two items, a replaced food, the
 Chef switch, "Use food", compared with a fresh page. Melee kill trigger (step "kill"): the Kukri,
 the kill switch, swing times and the ice cube check, the melee tab compared with a fresh page, the kill
-settings of the manual plan, the kills and the kill buff in the result (manual and automatic plan). Plan (step "plan"): changes the secondary, main and melee weapon, the secondary's mod and calibration, its use switch, the kill switch and the deviation, with the automatic and the manual plan; after each change the plan text, the timeline strip, the DPS, the skill plan and the kills must equal a fresh page. Replay (step "replay"): opens the replay of the result, plays, pauses, jumps on the timeline, steps, plays 4 × as fast; the damage at the end is the total damage of the result; a click on a row of the log jumps; one random fight. Then it chooses the main, secondary
+settings of the manual plan, the kills and the kill buff in the result (manual and automatic plan). Plan (step "plan"): changes the secondary, main and melee weapon, the secondary's mod and calibration, its use switch, the kill switch and the deviation, with the automatic and the manual plan; after each change the plan text, the timeline strip, the DPS, the skill plan and the kills must equal a fresh page. Weapon features (step "features"): SN700 - Finale, AWS.338 - Bullseye and the Kukri, then other main weapons, another secondary weapon and the kill switch; every section has rows with a status or a reason, and the three tabs equal a fresh page. Replay (step "replay"): opens the replay of the result, plays, pauses, jumps on the timeline, steps, plays 4 × as fast; the damage at the end is the total damage of the result; a click on a row of the log jumps; one random fight. Then it chooses the main, secondary
 and melee weapon (and the secondary's mod) and compares the weapon tabs with fresh pages. It also clicks the tier and star
 buttons of the weapon tabs and the armor slots and checks that exactly one button of a group is
 marked and that it is the stored value (steps "segmented" and "armor-segmented" run this alone). Start it like this (own port, never 5174):
@@ -346,6 +351,7 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('calib');"))
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('food');")); // food and drinks, about 20 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('kill');")); // melee kill trigger, about 30 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('plan');")); // plan of the switches in the result, about 2 min
+await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('features');")); // weapon features of the three tabs, about 2 min
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('replay');")); // replay of the simulation, about 15 s
 await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('newbuild');")); // new build, load a build, about 3 min
 ```

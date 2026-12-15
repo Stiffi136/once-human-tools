@@ -1496,6 +1496,83 @@ Bullet Siphon (Weapon DMG per missing rounds, against a formula, 0.1 %); Pyrocla
 mechanics (total within 1 % of the average model over 30 full cycles); 60 s of Finale in less
 than 50 ms (about 5 ms in Node).
 
+### Weapon features in the calculator
+
+Code: `app/src/components/calculator/feature-modes.ts` (how an effect counts), `feature-view.ts`
+(sections and the assignment), `trait-info.tsx` (the section "Weapon features" of each weapon tab),
+`sim-calc.ts` (`traitSupportOf`, `SimPlan.features`, `SimView.featureInfo`); tests in
+`app/tests/weapon-features.test.ts`, browser check step "features".
+
+The trait text is shown in sections: the keyword title (`[Shrapnel]` and its line) and each
+paragraph. Each section has the rows of its effects in the style of the mod cards (attribute or
+bucket, the value in turquoise, conditions, a status), or one "Text only" line with the reason. The
+effects come from `BuffEvaluator.evaluate` of the trait buff (the trait's trees and the keyword tree):
+
+- **trait**: a change of the trait's trees. Simulated when the trait's tree runs and every change node
+  is in the closure of the root and not undecided (`analyzeBuff`); the simulation follows it
+  (`SimWatch` with the key `feat:<arm>:<buff:node>|<attr>`) and the row shows its activity (Ø stacks,
+  % active; against a status: while the target has it). Calculated: no condition, duration, stacks
+  or course ("always active"). Undecided: behind a kill, a state, a character value, an unknown
+  checker or a node the runtime cannot do. The tree runs, so these branches are no assumption with
+  an uptime: they never fire and count 0 ("not counted"). If one fires with the fixed character of
+  the simulation (full stamina, sanity), the row says so as an assumption.
+- **keyword**: the keyword's own buffs (1100xxxxx–1119xxxxx): part of the keyword formula
+  (Calculated), or text only (temperature, accuracy of Power Surge).
+- **item**: a branch behind a check of a buff of another item (a weapon mod such as Shoot Out, a
+  cradle or event buff) or of another weapon's trait. With the mod in the build, the header shows the
+  mod's row with the mod's status (`effectInfo` of its key); the rest is one line ("n more branches …").
+
+Keyword rows: the trigger (Simulated when the trait's tree casts the keyword; Calculated with the
+chance of the game data; an Assumption with a slider for the chance per shot when the trait triggers
+outside the tree: counters, cooldowns; the slider writes "Trigger chance per shot" of the bonuses),
+the formula (Calculated, the values after the build's bonuses) and the keyword in the fight
+(Simulated: triggers and share of the shots, share of the damage, Ø damage per trigger, Ø stacks,
+share of the fight with the status; with a loadout the weapon's share of the damage).
+
+Text only, with a reason: an attribute outside the damage model ("not in the damage model: Stability"),
+a change on the target the model does not have, an event buff, a buff of no item, a conditional
+effect of a trait without a tree, an undecided branch. A section without a row: the list below may
+hold its effects; the trait has nodes the simulation cannot run (own damage hits, areas, orbs; the
+node types are listed under the text); no value of the damage model (the text says how the game
+behaves); a keyword without a formula (melee Blunt DMG).
+
+**Assignment rule** (generic): the keyword's formula and own buffs belong to the title; the trigger to
+the first paragraph that names the keyword. An effect of the trait goes to the paragraph whose
+numbers match its numbers: its value in percent ("+25%", 3 points; a keyword base multiplier as a
+factor, "+30"), the same number without the unit (1), its duration and its stack limit (1 each).
+The effects of one change node go together with the points of their best member; the paragraph with
+the most points takes them if it has at least 2 and no other has as many. On a tie, each effect of
+the damage model by its own points, then by the words of its name in the paragraph (this tie-break
+depends on the language). A number in percent belongs to one effect: more effects on it than the
+paragraph has of it keep only those whose name the paragraph has. Everything else goes to the list
+"Effects of this mechanic" under the text: no guess.
+
+Numbers (svn 2464723; main weapon, no loadout; a section can have rows of several statuses):
+
+| | guns | melee |
+|---|---|---|
+| weapons / with a trait text | 99 / 59 | 22 / 19 |
+| sections (titles and paragraphs) | 250 | 48 |
+| sections with a simulated / calculated / assumed / text-only row | 128 / 80 / 8 / 50 | 11 / 5 / 0 / 16 |
+| sections without a row: see the list / not run / no value / no formula | 31 / 32 / 16 / 0 | 8 / 12 / 2 / 5 |
+| effect rows in sections: simulated / calculated / undecided / text only | 26 / 32 / 17 / 55 | 5 / 0 / 6 / 14 |
+| effects in the list of the mechanic (weapons with a list) | 50 (18) | 7 (5) |
+| traits with undecided branches ("silent zeros") | 15 of 59 | 4 of 19 |
+
+No section is set by the scenario: the trait trees run their HP checks with the scenario's HP
+(simulated). Examples: SN700 - Finale (the trigger: simulated, 17 triggers in 28 shots with 30 % weakspot
+hits; Reverb's hit parts and "+5 % per stack on the last bullet": simulated; stability and accuracy:
+text only; "the last bullet triggers again": in the list, its change lasts only for the hit and the
+samples every 0.1 s show 0 % active: the extra hits of the result show it); Old Huntsman (DMG +20 %
+against the mark: simulated, active while the target has the mark); ACS12 - Pyroclasm Starter (Burn:
+Ø stacks and the share with the status; Deviant Particles: text only; "+8 % per charge": undecided);
+the Kukri (kill effects undecided, simulated with the kill switch).
+
+Limits: the matching knows numbers, not meaning (R500 - Hunter's "weapon DMG +30%" is 20 % in the tree:
+the list); triggers, damage per trigger and stacks of the keyword come from a fight with one weapon
+(with a loadout: the weapon's share of the damage and the status); undecided trait branches count 0
+as before (an assumption with an uptime would change the numbers: open).
+
 ### Reload state and elemental hits
 
 Code: `app/src/lib/sim-tree.ts` (`RELOAD_STATE`, `followedState`, `AttackInfo.element` / `tick`,
