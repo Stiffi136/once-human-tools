@@ -1,0 +1,29 @@
+---
+title: Schattenhund
+summary: Der Boss Schattenhund, seine LP je Modus, Grad und Spielerzahl und die Schadensfaktoren seiner Körperteile.
+entity: enemy:420110
+tags: [Boss, Schwachstelle]
+related: [enemy:420111, enemy:911730, enemy:210111]
+---
+
+## Ein Boss mit einer lohnenden Schwachstelle
+
+Der Schattenhund ist ein Boss der Großen. Auf Stufe 50 hat die Solo-Version <V of="enemy:420110" field="hpSolo" level={50} /> LP, die Squad-Version <V of="enemy:420110" field="hpSquad" level={50} />: Der Squad-Kampf dauert ein Vielfaches.
+
+Im Dungeon hebt der Grad seine LP bis zum Faktor <V of="enemy:420110" field="gradeMax" />, der Sondergrad bis <V of="enemy:420110" field="grade99" />. In der offenen Welt heben vier Spieler sie um <V of="enemy:420110" field="players4" />. Die Tabellen unter den Werten zeigen jede Stufe.
+
+Seine Schwachstelle nimmt <V of="enemy:420110" field="weakRate" /> des Schadens, der Körper <V of="enemy:420110" field="bodyRate" />. Ein Schwachstellentreffer bekommt diesen Faktor zusätzlich zu deinem Schwachstellen-SDN, deshalb zählt der Anteil deiner Treffer auf die Schwachstelle hier mehr als bei den meisten Gegnern. Eine andere Version des Hundes hat mehr Teile:
+
+<StatTable of="enemy:420111" table="parts" />
+
+Seine Start-Buffs haben keine LP-Sperre. Seine Fähigkeiten können ihn trotzdem kurz unverwundbar machen.
+
+<Callout kind="assumption">
+  Wann der Hund eine solche Fähigkeit nutzt, entscheidet seine KI auf dem
+  Server. Die Client-Daten enthalten nur die Länge der Fähigkeit, nicht wie oft
+  sie kommt.
+</Callout>
+
+Wie LP-Faktoren, Schwachstellen und Phasen funktionieren: [Gegner-Mechaniken](/kb/articles/enemy-mechanics/).
+
+<Sources of="enemy:420110 enemy:420111" />

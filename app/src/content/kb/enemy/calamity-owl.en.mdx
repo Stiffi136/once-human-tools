@@ -1,0 +1,29 @@
+---
+title: Calamity Owl
+summary: The boss version of the Calamity Owl, its HP by mode and its HP lock in the middle of the fight.
+entity: enemy:911730
+tags: [boss, immunity phase]
+related: [enemy:911765, enemy:911772, enemy:420110]
+---
+
+## A pause at half HP
+
+The Calamity Owl is a boss of the Deviants. Its codex describes it like this:
+
+<Quote of="enemy:911730" text="codex" />
+
+At level 50 the solo version has <V of="enemy:911730" field="hpSolo" level={50} /> HP, the squad version <V of="enemy:911730" field="hpSquad" level={50} />. In the open world four players raise its HP by the factor <V of="enemy:911730" field="players4" />.
+
+Its start buffs hold an HP lock. When the owl reaches <V of="enemy:911730" field="phaseAt" /> of its HP, the HP cannot fall below <V of="enemy:911730" field="phaseLock" /> for <V of="enemy:911730" field="phaseSeconds" />. Your hits still land and their effects still trigger, but they take no HP. Plan your strongest effects for the time after the lock.
+
+A second buff makes the owl invincible from its spawn. Its end is not in the client data: a mechanic of the fight ends it.
+
+<Callout kind="assumption">
+  The lock starts with the threshold and ends after its duration, also when the
+  owl reaches the lock later. A fight that brings it quickly from the threshold
+  to the lock waits for the rest of the duration.
+</Callout>
+
+The same owl also exists as an elite (<EntityLink of="enemy:911765">Calamity Owl</EntityLink>) and as a leader (<EntityLink of="enemy:911772">Calamity Owl</EntityLink>). How phases, HP factors and body parts work in general: [Enemy mechanics](/kb/articles/enemy-mechanics/).
+
+<Sources of="enemy:911730 enemy:911772" />

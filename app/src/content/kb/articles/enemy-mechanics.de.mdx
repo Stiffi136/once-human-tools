@@ -1,0 +1,136 @@
+---
+title: Gegner-Mechaniken
+summary: Wie die Spieldaten einen Gegner aufbauen, von Klasse und Modus über die LP (Grad, Spieler, Szenario-Schwierigkeit) bis zu Körperteilen, Abwehr, Dungeon-Affixen und Immunitätsphasen.
+tags: [Mechanik, Gegner, LP, Schwachstelle]
+related:
+  [
+    enemy:210111,
+    enemy:420110,
+    enemy:420111,
+    enemy:911730,
+    enemy:440112,
+    enemy:440114,
+    enemy:613035,
+    attr:ignore_dam_rate,
+    formula:damage,
+  ]
+---
+
+Jeder Gegner des Spiels ist ein Kampf-Prototyp. Der Prototyp bestimmt Namen, Klasse, Spezies, Körperteile und Start-Buffs. Die LP stehen in einer eigenen Tabelle je Stufe und Modus, und mehrere Faktoren ändern sie im Kampf. Dieser Artikel folgt dieser Kette mit drei Gegnern: <EntityLink of="enemy:210111">Reißer</EntityLink>, <EntityLink of="enemy:420110">Schattenhund</EntityLink> und <EntityLink of="enemy:911730">Katastropheneule</EntityLink>.
+
+## Klassen und Modi
+
+Die Klasse eines Gegners ist gewöhnlich, Elite, Anführer oder Boss. Sie entscheidet, welche Boni gegen einen Gegnertyp zählen, und wählt die Zeile des Spielerfaktors (unten). Die Spezies (Mutanten, Große, Geier …) entscheidet über die Boni gegen eine Spezies.
+
+Jeder Prototyp existiert in mehreren Modi, jeder mit eigenen LP je Stufe: Anfänger (nur die ersten Stufen), Solo, Squad und Basis-Angriff. Ein Squad-Boss hat ein Vielfaches der LP der Solo-Version:
+
+<StatTable
+  of="enemy:420110"
+  fields="class, species, hpSolo, hpSquad"
+  level={50}
+/>
+
+## LP
+
+Der Grundwert sind die LP der Stufe und des Modus. Die LP des Reißers nach Stufe:
+
+<StatTable of="enemy:210111" table="hp" />
+
+Drei Faktoren ändern den Grundwert:
+
+- **Dungeon-Grad.** Ein Dungeon höheren Grades gibt seinen Gegnern mehr LP. Nicht jeder Prototyp hat Grade.
+- **Spieler.** In der offenen Welt bekommt ein Gegner mehr LP für jeden Spieler, der ihn bekämpft. Bosse wachsen stärker als die anderen Klassen.
+- **Szenario-Schwierigkeit.** Die Saison-Szenarien haben Schwierigkeitstabellen mit einem Faktor je Klasse und Stufenbereich. Manche gelten nur außerhalb von Dungeons, manche nur in Dungeons.
+
+<StatTable of="enemy:420110" table="grades" />
+
+<StatTable of="enemy:420110" table="players" />
+
+<StatTable of="enemy:420110" table="stages" />
+
+Die Skripte multiplizieren Grad und Spieler zu einem Faktor A (auf drei Nachkommastellen gerundet) und verbinden ihn mit dem Szenario-Faktor S:
+
+```
+LP = Grundwert × (1 + (A − 1) + (S − 1) + LP-Bonus der Start-Buffs)
+```
+
+Mit Grad und vier Spielern bekommt der Schattenhund so einen Grad-Faktor bis <V of="enemy:420110" field="gradeMax" /> und einen Spielerfaktor von <V of="enemy:420110" field="players4" />.
+
+<Callout kind="assumption">
+  Die Skripte behandeln A und S als zwei getrennte Quellen eines LP-Faktors.
+  Dass das Spiel sie addiert und nicht multipliziert, ist aus dem Aufbau des
+  Codes gelesen, nicht im Spiel getestet. Sind beide Faktoren hoch, gäbe ein
+  Produkt etwas mehr LP als die Summe.
+</Callout>
+
+## Stufen-Anpassung von Treffern
+
+Der Treffer-Code des Spiels hat eine Stufen-Anpassung: Ein Waffentreffer zählt gegen die LP einer angepassten Stufe, die zwischen der Stufe des Gegners und der Ausrüstungsstufe der Waffe liegt. Schaden über Zeit ist davon ausgenommen. Der Faktor hängt von der Art der Szene ab.
+
+<Callout kind="assumption">
+  Die Anpassung ist nur aus den Skripten gelesen. Ob sie in jeder Szene aktiv
+  ist und wie stark sie in der Praxis wirkt, wurde im Spiel nicht gemessen.
+</Callout>
+
+## Körperteile und Schwachstellen
+
+Jeder Prototyp hat eine Liste von Körperteilen. Ein Teil ist normal, eine Schwachstelle oder hart, und es hat einen eigenen Schadensfaktor. Ein Schwachstellentreffer ist ein Treffer auf eine Schwachstelle: Er bekommt den Schwachstellen-SDN des Angreifers und den Faktor dieses Teils. Ein normaler Treffer bekommt nur den Faktor des getroffenen Teils. Statusschaden trifft kein Teil.
+
+<StatTable of="enemy:420111" table="parts" />
+
+Die Faktoren sind nicht immer 1. <EntityLink of="enemy:440112">Manibus, der Albtraum</EntityLink> nimmt an seinen Schwachstellen <V of="enemy:440112" field="weakRate" /> und am Körper nur <V of="enemy:440112" field="bodyRate" />. Ein Gegner ohne Schwachstelle kann gar keinen Schwachstellentreffer bekommen.
+
+## Abwehr: Verringerung, Resistenzen, Verwundbarkeit
+
+Die Gegnertabellen haben keine SDN-Verringerung und keine Resistenz je Klasse. Einzelne Gegner bekommen sie aus ihren Start-Buffs: <EntityLink of="attr:ignore_dam_rate" icon={false}>SDN-Verringerung</EntityLink>, eine Resistenz je Element, eine Verringerung von Waffen- oder Statusschaden oder mehr erlittenen Schaden (Verwundbarkeit). Manche Start-Buffs machen einen Gegner gegen eine Schadensart immun. Die reichen Erze sind ein Beispiel:
+
+<StatTable of="enemy:613035" table="defense" />
+
+Viele dieser Änderungen brauchen eine Bedingung (eine Zahl von Stapeln, einen Alarmzustand). Die Seiten der Gegner listen sie mit dem Buff, der sie gibt, und sagen, ob sie eine Bedingung brauchen.
+
+## Dungeon-Affixe
+
+Die Affixe eines Dungeons ändern seine Gegner zusätzlich. Zwei Beispiele:
+
+<Quote table="combat_affix_data" row="1302" column="affix_description" />
+
+<Quote table="combat_affix_data" row="1107" column="affix_description" />
+
+## Immunitätsphasen
+
+Die Start-Buffs mancher Gegner haben Phasen, in denen sie keinen Schaden nehmen. Das Spiel kennt zwei Mittel:
+
+- **Unverwundbarkeit** in zwei Stufen. Die niedrigere Stufe lässt einen Treffer ohne Schaden durch, die Effekte des Treffers lösen also weiter aus. Die volle Stufe stoppt den Treffer, bevor er verarbeitet wird: kein Schaden und kein Effekt des Treffers.
+- **LP-Sperre.** Die LP können nicht unter einen Anteil des Maximums fallen, solange die Sperre gilt. Die Treffer werden verarbeitet, nehmen aber unter der Sperre keine LP.
+
+Eine Phase in einem Start-Buff nennt ihre LP-Schwelle und ihre Dauer. Die <EntityLink of="enemy:911730">Katastropheneule</EntityLink> sperrt ihre LP bei <V of="enemy:911730" field="phaseLock" />, sobald sie <V of="enemy:911730" field="phaseAt" /> ihrer LP erreicht, für <V of="enemy:911730" field="phaseSeconds" />:
+
+<StatTable of="enemy:911730" table="phases" />
+
+<EntityLink of="enemy:440114">Omen: Manibus</EntityLink> hat eine kurze Sperre
+bei <V of="enemy:440114" field="phaseLock" /> für
+<V of="enemy:440114" field="phaseSeconds" />.
+
+Andere Phasen kommen aus Fähigkeiten des Bosses. Ihre Dauer steht im Verhalten der Fähigkeit, aber wann und wie oft der Boss die Fähigkeit nutzt, entscheidet seine KI auf dem Server.
+
+<Callout kind="assumption">
+  Bei Phasen, die eine Fähigkeit startet, zeigen die Client-Daten die Länge,
+  nicht den Auslöser. Phasen, die mit einer Mechanik enden (Begleiter getötet,
+  Schild gebrochen), haben in den Daten gar keine Dauer.
+</Callout>
+
+## Beispiele
+
+| Gegner                                                      | Klasse                                | LP (Solo, Stufe 50)                               | Schwachstelle                            | Phase                                        |
+| ----------------------------------------------------------- | ------------------------------------- | ------------------------------------------------- | ---------------------------------------- | -------------------------------------------- |
+| <EntityLink of="enemy:210111">Reißer</EntityLink>           | <V of="enemy:210111" field="class" /> | <V of="enemy:210111" field="hpSolo" level={50} /> | <V of="enemy:210111" field="weakRate" /> | —                                            |
+| <EntityLink of="enemy:420110">Schattenhund</EntityLink>     | <V of="enemy:420110" field="class" /> | <V of="enemy:420110" field="hpSolo" level={50} /> | <V of="enemy:420110" field="weakRate" /> | —                                            |
+| <EntityLink of="enemy:911730">Katastropheneule</EntityLink> | <V of="enemy:911730" field="class" /> | <V of="enemy:911730" field="hpSolo" level={50} /> | <V of="enemy:911730" field="weakRate" /> | <V of="enemy:911730" field="phaseSeconds" /> |
+
+Der Reißer stirbt in Sekunden. Der Schattenhund hat ein Vielfaches seiner LP, aber seine Schwachstelle nimmt mehr Schaden. Die Katastropheneule fügt mitten im Kampf eine lange Pause ein.
+
+<Sources of="enemy:210111 enemy:420110 enemy:420111 enemy:911730 enemy:440112 enemy:440114 enemy:613035">
+  Stufen-Anpassung: dynamic_level_args_data (Schwelle, Koeffizient je
+  Szenentyp). Dungeon-Affixe: combat_affix_data. Trefferverarbeitung und
+  Unverwundbarkeit: die Be-Hit-Skripte des Servers (dcs_extend).
+</Sources>

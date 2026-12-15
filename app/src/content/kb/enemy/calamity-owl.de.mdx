@@ -1,0 +1,29 @@
+---
+title: Katastropheneule
+summary: Die Boss-Version der Katastropheneule, ihre LP je Modus und ihre LP-Sperre mitten im Kampf.
+entity: enemy:911730
+tags: [Boss, Immunitätsphase]
+related: [enemy:911765, enemy:911772, enemy:420110]
+---
+
+## Eine Pause bei halben LP
+
+Die Katastropheneule ist ein Boss der Mutanten. Ihr Codex beschreibt sie so:
+
+<Quote of="enemy:911730" text="codex" />
+
+Auf Stufe 50 hat die Solo-Version <V of="enemy:911730" field="hpSolo" level={50} /> LP, die Squad-Version <V of="enemy:911730" field="hpSquad" level={50} />. In der offenen Welt heben vier Spieler ihre LP um den Faktor <V of="enemy:911730" field="players4" />.
+
+Ihre Start-Buffs enthalten eine LP-Sperre. Erreicht die Eule <V of="enemy:911730" field="phaseAt" /> ihrer LP, können die LP für <V of="enemy:911730" field="phaseSeconds" /> nicht unter <V of="enemy:911730" field="phaseLock" /> fallen. Deine Treffer landen weiter und ihre Effekte lösen weiter aus, aber sie nehmen keine LP. Plane deine stärksten Effekte für die Zeit nach der Sperre.
+
+Ein zweiter Buff macht die Eule ab ihrem Erscheinen unverwundbar. Sein Ende steht nicht in den Client-Daten: Eine Mechanik des Kampfes beendet es.
+
+<Callout kind="assumption">
+  Die Sperre beginnt mit der Schwelle und endet nach ihrer Dauer, auch wenn die
+  Eule die Sperre erst später erreicht. Ein Kampf, der sie schnell von der
+  Schwelle zur Sperre bringt, wartet den Rest der Dauer ab.
+</Callout>
+
+Dieselbe Eule gibt es auch als Elite (<EntityLink of="enemy:911765">Katastropheneule</EntityLink>) und als Anführer (<EntityLink of="enemy:911772">Katastropheneule</EntityLink>). Wie Phasen, LP-Faktoren und Körperteile allgemein funktionieren: [Gegner-Mechaniken](/kb/articles/enemy-mechanics/).
+
+<Sources of="enemy:911730 enemy:911772" />

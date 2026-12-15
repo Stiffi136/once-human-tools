@@ -1,0 +1,136 @@
+---
+title: Enemy mechanics
+summary: How the game data builds an enemy, from class and mode to HP (grade, players, scenario difficulty), body parts, defense, dungeon affixes and immunity phases.
+tags: [mechanics, enemies, HP, weakspot]
+related:
+  [
+    enemy:210111,
+    enemy:420110,
+    enemy:420111,
+    enemy:911730,
+    enemy:440112,
+    enemy:440114,
+    enemy:613035,
+    attr:ignore_dam_rate,
+    formula:damage,
+  ]
+---
+
+Every enemy of the game is a combat prototype. The prototype gives the name, the class, the species, the body parts and the start buffs. The HP come from a separate table per level and mode, and several factors change them in a fight. This article follows that chain with three enemies: <EntityLink of="enemy:210111">Gnawer</EntityLink>, <EntityLink of="enemy:420110">Shadow Hound</EntityLink> and <EntityLink of="enemy:911730">Calamity Owl</EntityLink>.
+
+## Classes and modes
+
+The class of an enemy is normal, elite, leader or boss. It decides which bonuses against an enemy type count, and it picks the row of the player factor (below). The species (Deviants, Great Ones, Vultures …) decides the bonuses against a species.
+
+Each prototype exists in several modes, each with its own HP per level: novice (only the first levels), solo, squad and base raid. A squad boss has many times the HP of the solo version:
+
+<StatTable
+  of="enemy:420110"
+  fields="class, species, hpSolo, hpSquad"
+  level={50}
+/>
+
+## HP
+
+The base value is the HP of the level and the mode. The HP of the Gnawer by level:
+
+<StatTable of="enemy:210111" table="hp" />
+
+Three factors change the base value:
+
+- **Dungeon grade.** A dungeon of a higher grade gives its enemies more HP. Not every prototype has grades.
+- **Players.** In the open world an enemy gets more HP for each player that fights it. Bosses grow more than the other classes.
+- **Scenario difficulty.** The season scenarios have difficulty tables with a factor per class and level range. Some apply only outside dungeons, some only in dungeons.
+
+<StatTable of="enemy:420110" table="grades" />
+
+<StatTable of="enemy:420110" table="players" />
+
+<StatTable of="enemy:420110" table="stages" />
+
+The scripts multiply grade and players into one factor A (rounded to three decimals) and combine it with the scenario factor S:
+
+```
+HP = base × (1 + (A − 1) + (S − 1) + HP bonus of the start buffs)
+```
+
+With grade and four players this gives the Shadow Hound a grade factor of up to <V of="enemy:420110" field="gradeMax" /> and a player factor of <V of="enemy:420110" field="players4" />.
+
+<Callout kind="assumption">
+  The scripts treat A and S as two separate rate sources of the HP. That the
+  game adds them, and does not multiply them, is read from the structure of the
+  code, not from a test in the game. With both factors high, a product would
+  give a little more HP than the sum.
+</Callout>
+
+## Level adaptation of hits
+
+The hit code of the game has a level adapter: a weapon hit counts against the HP of an adapted level, which lies between the level of the enemy and the gear level of the weapon. Damage over time is excluded from it. The factor depends on the type of the scene.
+
+<Callout kind="assumption">
+  The adapter is read from the scripts only. Whether it is active in every
+  scene, and how strong it is in practice, was not measured in the game.
+</Callout>
+
+## Body parts and weakspots
+
+Each prototype has a list of body parts. A part is normal, a weak spot or hard, and it has its own damage factor. A weakspot hit is a hit on a weak spot: it gets the Weakspot DMG of the attacker and the factor of that part. A normal hit gets only the factor of the part it hits. Status damage hits no part.
+
+<StatTable of="enemy:420111" table="parts" />
+
+The factors are not always 1. <EntityLink of="enemy:440112">Manibus, the Nightmare</EntityLink> takes <V of="enemy:440112" field="weakRate" /> on its weak spots and only <V of="enemy:440112" field="bodyRate" /> on its body. An enemy without a weak spot cannot take a weakspot hit at all.
+
+## Defense: reduction, resistances, vulnerability
+
+The enemy tables have no DMG reduction or resistance per class. Single enemies get them from their start buffs: <EntityLink of="attr:ignore_dam_rate" icon={false}>DMG Reduction</EntityLink>, a resistance per element, a reduction of weapon or status damage, or more damage taken (vulnerability). Some start buffs make an enemy immune to a kind of damage. The rich ores are an example:
+
+<StatTable of="enemy:613035" table="defense" />
+
+Many of these changes need a condition (a number of stacks, an alert state). The pages of the enemies list them with the buff that gives them and say whether they need a condition.
+
+## Dungeon affixes
+
+The affixes of a dungeon change its enemies on top of all this. Two examples:
+
+<Quote table="combat_affix_data" row="1302" column="affix_description" />
+
+<Quote table="combat_affix_data" row="1107" column="affix_description" />
+
+## Immunity phases
+
+The start buffs of some enemies have phases in which they take no damage. The game knows two tools:
+
+- **Invincibility** in two steps. The lower step lets a hit through with no damage, so the effects of the hit still trigger. The full step stops the hit before it is processed: no damage and no effect of the hit.
+- **HP lock.** The HP cannot fall below a share of the maximum while the lock lasts. The hits are processed, but they take no HP below the lock.
+
+A phase in a start buff names its HP threshold and its duration. <EntityLink of="enemy:911730">Calamity Owl</EntityLink> locks its HP at <V of="enemy:911730" field="phaseLock" /> when it reaches <V of="enemy:911730" field="phaseAt" /> of its HP, for <V of="enemy:911730" field="phaseSeconds" />:
+
+<StatTable of="enemy:911730" table="phases" />
+
+<EntityLink of="enemy:440114">Omen: Manibus</EntityLink> has a short lock at
+<V of="enemy:440114" field="phaseLock" /> for
+<V of="enemy:440114" field="phaseSeconds" />.
+
+Other phases come from skills of the boss. Their duration is in the behaviour of the skill, but when and how often the boss uses the skill is decided by its AI on the server.
+
+<Callout kind="assumption">
+  For phases that a skill starts, the client data shows the length, not the
+  trigger. Phases that end with a mechanic (adds killed, a shield broken) have
+  no duration in the data at all.
+</Callout>
+
+## Examples
+
+| Enemy                                                   | Class                                 | HP (solo, level 50)                               | Weak spot                                | Phase                                        |
+| ------------------------------------------------------- | ------------------------------------- | ------------------------------------------------- | ---------------------------------------- | -------------------------------------------- |
+| <EntityLink of="enemy:210111">Gnawer</EntityLink>       | <V of="enemy:210111" field="class" /> | <V of="enemy:210111" field="hpSolo" level={50} /> | <V of="enemy:210111" field="weakRate" /> | —                                            |
+| <EntityLink of="enemy:420110">Shadow Hound</EntityLink> | <V of="enemy:420110" field="class" /> | <V of="enemy:420110" field="hpSolo" level={50} /> | <V of="enemy:420110" field="weakRate" /> | —                                            |
+| <EntityLink of="enemy:911730">Calamity Owl</EntityLink> | <V of="enemy:911730" field="class" /> | <V of="enemy:911730" field="hpSolo" level={50} /> | <V of="enemy:911730" field="weakRate" /> | <V of="enemy:911730" field="phaseSeconds" /> |
+
+The Gnawer dies in seconds. The Shadow Hound has many times its HP, but its weak spot takes more damage. The Calamity Owl adds a long pause in the middle of the fight.
+
+<Sources of="enemy:210111 enemy:420110 enemy:420111 enemy:911730 enemy:440112 enemy:440114 enemy:613035">
+  Level adapter: dynamic_level_args_data (threshold, coefficient per scene
+  type). Dungeon affixes: combat_affix_data. Hit processing and invincibility:
+  the be-hit scripts of the server (dcs_extend).
+</Sources>

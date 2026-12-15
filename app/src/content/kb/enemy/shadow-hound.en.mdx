@@ -1,0 +1,28 @@
+---
+title: Shadow Hound
+summary: The Shadow Hound boss, its HP by mode, grade and players, and the damage factors of its body parts.
+entity: enemy:420110
+tags: [boss, weakspot]
+related: [enemy:420111, enemy:911730, enemy:210111]
+---
+
+## A boss with a weak spot that pays
+
+The Shadow Hound is a boss of the Great Ones. At level 50 the solo version has <V of="enemy:420110" field="hpSolo" level={50} /> HP, the squad version <V of="enemy:420110" field="hpSquad" level={50} />: the squad fight is many times longer.
+
+In a dungeon the grade raises its HP up to the factor <V of="enemy:420110" field="gradeMax" />, the special grade to <V of="enemy:420110" field="grade99" />. In the open world four players raise it by <V of="enemy:420110" field="players4" />. The tables below the values show every step.
+
+Its weak spot takes <V of="enemy:420110" field="weakRate" /> of the damage, the body <V of="enemy:420110" field="bodyRate" />. A weakspot hit gets this factor on top of your Weakspot DMG, so the share of your hits on the weak spot matters more here than on most enemies. Another version of the hound has more parts:
+
+<StatTable of="enemy:420111" table="parts" />
+
+Its start buffs have no HP lock. Its skills can still make it invincible for a short time.
+
+<Callout kind="assumption">
+  When the hound uses such a skill is decided by its AI on the server. The
+  client data has only the length of the skill, not how often it comes.
+</Callout>
+
+How HP factors, weak spots and phases work: [Enemy mechanics](/kb/articles/enemy-mechanics/).
+
+<Sources of="enemy:420110 enemy:420111" />
