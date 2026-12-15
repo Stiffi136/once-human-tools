@@ -1,10 +1,11 @@
 /**
- * Build optimizer (phase 1): the search for the best mods and armor parts of a build. The weapon,
- * the secondary and melee weapon, the calibration, the cradle, the deviation, the food, the target,
- * the bonuses and the simulation settings stay as they are. See docs/research.md, "Build optimizer".
+ * Build optimizer: the search for the best mods and armor parts of a build (phase 1) and, each with
+ * a switch, the hides, the cradle overrides, the calibrations, the food and the secondary weapon's
+ * mod (phase 2). The weapons, the deviation, the target, the bonuses and the simulation settings stay
+ * as they are. See docs/research.md, "Build optimizer".
  *
- * This module is the search only, over an abstract space: genes (the 7 mod slots and the 6 armor
- * slots) with a number of options each, and a scorer that rates a list of genomes at a level
+ * This module is the search only, over an abstract space: genes (the 7 mod slots, the 6 armor slots
+ * and the genes of the phase 2 axes) with a number of options each, and a scorer that rates a list of genomes at a level
  * ("fast": the average model, "short": a shorter simulation, "sim": the simulation with the fixed
  * plan of the current build, "final": the simulation as the calculator runs it). The scorer runs in
  * workers (components/calculator/opt-client.ts); the tests pass their own.
@@ -26,6 +27,19 @@ export type OptMode = "burst" | "sustained";
 /** Where the items come from: the inventory (with their real values) or the best version of every item. */
 export type OptSource = "best" | "inventory";
 
+/**
+ * The axes of phase 2, each with a switch "optimize too" (off: as in the build):
+ *  hides   the hide of each armor part (best items only: in the inventory a hide belongs to its part),
+ *  cradle  the 8 overrides of the scenario's list (only with the cradle switch on),
+ *  calib   the calibration of each gun (best: every blueprint and sub-attribute at the roll limit;
+ *          inventory: the calibrations of the inventory's guns of the same weapon),
+ *  food    one food and one drink (the Chef: two of each), only items with effects of the damage model,
+ *  secMod  the weapon mod of the secondary weapon (it counts only when the plan uses the weapon).
+ */
+export type OptAxis = "hides" | "cradle" | "calib" | "food" | "secMod";
+
+export const OPT_AXES: OptAxis[] = ["hides", "cradle", "calib", "food", "secMod"];
+
 export interface OptSettings {
   mode: OptMode;
   /** Burst: what the simulation does before the fight may run (melee, mark, deviation skills); off: cold start. */
@@ -37,8 +51,18 @@ export interface OptSettings {
   /** Uptime (0..1) of an assumption without an own setting in the build (never 100 % unless chosen). */
   assumedUptime: number;
   source: OptSource;
-  /** Limits of the "best" items. */
-  caps: { modLevel: number; shiny: boolean; armorTier: number; armorStar: number };
+  /**
+   * Limits of the "best" items. `calibRoll`: the position of the calibration rolls in their range
+   * (1 = the maximum, 0 = the minimum).
+   */
+  caps: { modLevel: number; shiny: boolean; armorTier: number; armorStar: number; calibRoll: number };
+  /** The axes of phase 2 that the search optimizes too (off: as in the build). */
+  axes: Record<OptAxis, boolean>;
+  /**
+   * Burst: seconds after the last shot of the magazine in which the damage over time that the
+   * magazine started still counts (Burn ticks …; no new shots), until the effects end. 0: off.
+   */
+  burstTail: number;
   /** Slots that keep the item of the current build. */
   pins: { mods: ModSlot[]; armor: ArmorSlot[] };
   /** At least `pieces` parts of the set `set` (suit id), null = no rule. */
@@ -56,11 +80,16 @@ export const DEFAULT_OPT_SETTINGS: OptSettings = {
   assumptions: false,
   assumedUptime: 0.5,
   source: "best",
-  caps: { modLevel: MAX_MOD_LEVEL, shiny: true, armorTier: 5, armorStar: 6 },
+  caps: { modLevel: MAX_MOD_LEVEL, shiny: true, armorTier: 5, armorStar: 6, calibRoll: 1 },
+  axes: { hides: true, cradle: true, calib: true, food: true, secMod: true },
+  burstTail: 10,
   pins: { mods: [], armor: [] },
   setMin: null,
   budget: 30,
 };
+
+/** Most seconds of the burst's damage over time after the last shot. */
+export const MAX_BURST_TAIL = 60;
 
 const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 const clampNum = (x: unknown, min: number, max: number, d: number) =>
@@ -69,20 +98,24 @@ const clampNum = (x: unknown, min: number, max: number, d: number) =>
 /** Settings from stored data (localStorage `oh-optimizer-v1`); unknown parts get the defaults. */
 export function restoreOptSettings(raw: unknown): OptSettings {
   const d = DEFAULT_OPT_SETTINGS;
-  const out: OptSettings = { ...d, caps: { ...d.caps }, pins: { mods: [], armor: [] }, setMin: null };
+  const out: OptSettings = { ...d, caps: { ...d.caps }, axes: { ...d.axes }, pins: { mods: [], armor: [] }, setMin: null };
   if (!isObject(raw)) return out;
   if (raw.mode === "burst" || raw.mode === "sustained") out.mode = raw.mode;
   if (raw.source === "best" || raw.source === "inventory") out.source = raw.source;
   for (const k of ["prep", "cradle", "assumptions"] as const) if (typeof raw[k] === "boolean") out[k] = raw[k] as boolean;
   out.assumedUptime = clampNum(raw.assumedUptime, 0, 1, d.assumedUptime);
   out.budget = Math.round(clampNum(raw.budget, 5, 600, d.budget));
+  out.burstTail = clampNum(raw.burstTail, 0, MAX_BURST_TAIL, d.burstTail);
   const c = isObject(raw.caps) ? raw.caps : {};
   out.caps = {
     modLevel: Math.round(clampNum(c.modLevel, 1, MAX_MOD_LEVEL, d.caps.modLevel)),
     shiny: typeof c.shiny === "boolean" ? c.shiny : d.caps.shiny,
     armorTier: Math.round(clampNum(c.armorTier, 1, 5, d.caps.armorTier)),
     armorStar: Math.round(clampNum(c.armorStar, 1, 6, d.caps.armorStar)),
+    calibRoll: clampNum(c.calibRoll, 0, 1, d.caps.calibRoll),
   };
+  const ax = isObject(raw.axes) ? raw.axes : {};
+  for (const k of OPT_AXES) if (typeof ax[k] === "boolean") out.axes[k] = ax[k] as boolean;
   const p = isObject(raw.pins) ? raw.pins : {};
   out.pins = {
     mods: MOD_SLOTS.filter((s) => Array.isArray(p.mods) && p.mods.includes(s)),
@@ -99,13 +132,34 @@ export function restoreOptSettings(raw: unknown): OptSettings {
 /** Levels of the rating (cheap to exact). */
 export type OptLevel = "fast" | "short" | "sim" | "final";
 
+/** What a gene chooses: a mod, an armor part, or (phase 2) a hide, an override, a calibration, a dish, the secondary weapon's mod. */
+export type OptGeneKind = "mod" | "armor" | "hide" | "cradle" | "calib" | "food" | "secMod";
+
 export interface OptGene {
-  /** "mod:helmet", "armor:top". */
+  /** "mod:helmet", "armor:top", "hide:mask", "cradle:3", "calib:main", "food:drink:0", "secMod:weapon". */
   key: string;
-  kind: "mod" | "armor";
-  slot: ModSlot;
+  kind: OptGeneKind;
+  /** The slot: a mod or armor slot, the cradle slot ("3"), the gun ("main", "secondary"), the food place ("food:0", "drink:1"). */
+  slot: string;
   /** Number of options. */
   size: number;
+  /**
+   * Exclusions: genes of one group cannot hold two options with the same key (the same override or
+   * buff in two cradle slots, the same dish buff twice, one inventory item in two places). Null: no key.
+   */
+  group?: string;
+  excl?: (string | null)[];
+  /** The key of the current build's item (gene value -1). */
+  currentExcl?: string | null;
+  /** The option that is "nothing" (an empty cradle slot): the greedy fill starts from it. */
+  empty?: number;
+  /**
+   * Hides: the family per option (a family whose set bonus counts with `familyNeed` hides; 0 = none),
+   * and the family of the current build's hide.
+   */
+  families?: number[];
+  currentFamily?: number;
+  familyNeed?: number;
   /** Armor: the set (suit id, 0 = none) of every option. */
   sets?: number[];
   /** Armor: the set of the current build's part (0 = none or empty). */
@@ -166,6 +220,39 @@ export const keyCount = (space: OptSpace, g: Genome): number =>
  */
 export const meetsSetRule = (space: OptSpace, g: Genome, rule: OptSettings["setMin"]): boolean =>
   keyCount(space, g) <= KEY_GEAR_LIMIT && (!rule || setPieces(space, g, rule.set) >= rule.pieces);
+
+/** The exclusion key of a gene's value (-1: the current build's item). */
+const exclOf = (gene: OptGene, o: number): string | null =>
+  (o < 0 ? gene.currentExcl : gene.excl?.[o]) ?? null;
+
+/** No group holds one exclusion key twice (see OptGene.group). */
+export function exclusionsOk(space: OptSpace, g: Genome): boolean {
+  let seen: Map<string, Set<string>> | null = null;
+  for (let i = 0; i < space.genes.length; i++) {
+    const gene = space.genes[i];
+    if (!gene.group) continue;
+    const k = exclOf(gene, g[i]);
+    if (k === null) continue;
+    seen ??= new Map();
+    let s = seen.get(gene.group);
+    if (!s) seen.set(gene.group, (s = new Set()));
+    if (s.has(k)) return false;
+    s.add(k);
+  }
+  return true;
+}
+
+/** The genome keeps every rule: Key Gear, the set rule and the exclusions. */
+export const validGenome = (space: OptSpace, g: Genome, rule: OptSettings["setMin"]): boolean =>
+  meetsSetRule(space, g, rule) && exclusionsOk(space, g);
+
+/** The hide family of a gene's value (0: none or no hide gene). */
+const familyOf = (gene: OptGene, o: number): number =>
+  (o < 0 ? gene.currentFamily : gene.families?.[o]) ?? 0;
+
+/** Hides of a family in a genome. */
+export const familyPieces = (space: OptSpace, g: Genome, family: number): number =>
+  space.genes.reduce((n, gene, i) => n + (gene.families && familyOf(gene, g[i]) === family ? 1 : 0), 0);
 
 /**
  * The genome with one piece of Key Gear: the one of gene `keep` (if it is Key Gear), else the first;
@@ -271,7 +358,7 @@ export function sampleGenomes(
       g[i] = Math.floor(rnd() * space.genes[i].size);
     }
     const f = enforceSetRule(space, g, rule);
-    if (!f || seen.has(genomeKey(f))) continue;
+    if (!f || !exclusionsOk(space, f) || seen.has(genomeKey(f))) continue;
     seen.add(genomeKey(f));
     out.push(f);
   }
@@ -288,7 +375,17 @@ export interface RankCheck {
   shortMin: number | null;
   /** The level the search uses. */
   chosen: OptLevel;
+  /** The same per kind of gene (the axes): genes measured, mean and lowest rho. */
+  byKind: Partial<Record<OptGeneKind, RankOfKind>>;
   ms: number;
+}
+
+export interface RankOfKind {
+  genes: number;
+  fast: number;
+  fastMin: number;
+  short: number | null;
+  shortMin: number | null;
 }
 
 /** Mean rho (over the genes) a cheap level needs to replace the simulation in the search. */
@@ -326,8 +423,10 @@ export interface SearchOptions {
   /** The user stopped the search: rate the best builds so far and end. */
   stop?: () => boolean;
   onProgress?: (p: SearchProgress) => void;
-  /** Passes of the local search per start (default 6). */
+  /** Full passes of the local search per start (default 6; candidate passes in between do not count). */
   passes?: number;
+  /** Options per gene in the candidate passes (default CANDIDATES). */
+  candidates?: number;
   /** Polish the best build with the final level (default true). */
   polish?: boolean;
   /** Spaces up to this many builds are rated completely at the final level (default BRUTE_FORCE_LIMIT). */
@@ -359,6 +458,13 @@ class StopSearch extends Error {}
 /** Sets of the pair moves (the best ones as a whole set in the starts). */
 export const PAIR_SETS = 8;
 
+/** Options per gene in the candidate passes of the local search (its best ones in the last full scan). */
+export const CANDIDATES = 12;
+/** Share of the time limit for the coarse search (the rest: the finalists at the final level, the polish). */
+export const COARSE_SHARE = 0.8;
+/** Candidate passes in a row before a full pass. */
+export const CANDIDATE_PASSES = 4;
+
 /**
  * The search (see docs/research.md "Build optimizer"):
  *  1. starts: the start genome, every set in all its slots, the best 4+2 and 3+3 pairs of sets;
@@ -383,12 +489,15 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
   const total = () => evaluated.fast + evaluated.short + evaluated.sim + evaluated.final;
   const report = () =>
     opts.onProgress?.({ phase, evaluated: total(), restart, restarts, best, elapsedMs: now() - t0 });
+  // the coarse search ends at COARSE_SHARE of the time limit: the rest is for the finalists
+  let limit =
+    opts.deadline !== undefined ? t0 + (opts.deadline - t0) * COARSE_SHARE : undefined;
   const out = () => {
     if (opts.stop?.()) {
       ended = "stop";
       return true;
     }
-    if (opts.deadline !== undefined && now() > opts.deadline) {
+    if (limit !== undefined && now() > limit) {
       ended = "time";
       return true;
     }
@@ -432,15 +541,71 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
   const optionOf = (i: number, set: number) => space.genes[i].sets?.indexOf(set) ?? -1;
   const sets = [...new Set(armorGenes.flatMap((i) => space.genes[i].sets ?? []))].filter((s) => s > 0).sort((a, b) => a - b);
 
+  // hide families: moves of `familyNeed` hides into one family (phase 2)
+  const hideGenes = space.genes.map((g, i) => (g.families && g.size > 1 ? i : -1)).filter((i) => i >= 0);
+  const families = [...new Set(hideGenes.flatMap((i) => space.genes[i].families ?? []))]
+    .filter((f) => f > 0)
+    .sort((a, b) => a - b);
+  const familyOption = (i: number, f: number) => space.genes[i].families?.indexOf(f) ?? -1;
+  /** Genomes with `need` hides of a family more (every subset of the slots that have one; the first option of the family). */
+  const familyMoves = (cur: Genome): Genome[] => {
+    const list: Genome[] = [];
+    const keys = new Set<string>();
+    for (const f of families) {
+      const have = hideGenes.filter((i) => familyOption(i, f) >= 0);
+      const need = Math.max(1, ...have.map((i) => space.genes[i].familyNeed ?? 4));
+      if (have.length < need) continue;
+      for (const sub of subsets(have, need)) {
+        if (sub.every((i) => familyOf(space.genes[i], cur[i]) === f)) continue;
+        const g = [...cur];
+        for (const i of sub) if (familyOf(space.genes[i], g[i]) !== f) g[i] = familyOption(i, f);
+        const k = genomeKey(g);
+        if (!keys.has(k)) {
+          keys.add(k);
+          list.push(g);
+        }
+      }
+    }
+    return list;
+  };
+  // genes that are filled greedily from "nothing" (the cradle slots: 8 of a list, the order does not count)
+  const fillGenes = space.genes.map((g, i) => (g.empty !== undefined && g.size > 1 ? i : -1)).filter((i) => i >= 0);
+  /** Greedy: the fill genes emptied, then one after the other its best option (the local search swaps later). */
+  const greedyFill = async (base: Genome): Promise<Genome> => {
+    let cur = [...base];
+    for (const i of fillGenes) cur[i] = space.genes[i].empty!;
+    if (!validGenome(space, cur, rule)) return base;
+    let curV = (await rate([cur]))[0];
+    for (const i of fillGenes) {
+      const cands: Genome[] = [];
+      for (let o = 0; o < space.genes[i].size; o++) {
+        if (o === cur[i]) continue;
+        const g = withGene(cur, i, o);
+        if (validGenome(space, g, rule)) cands.push(g);
+      }
+      if (!cands.length) continue;
+      const v = await rate(cands);
+      let bi = -1;
+      for (let k = 0; k < v.length; k++) if (better(v[k], bi < 0 ? curV : v[bi])) bi = k;
+      if (bi >= 0 && better(v[bi], curV)) {
+        cur = cands[bi];
+        curV = v[bi];
+      }
+    }
+    return cur;
+  };
+
   const start = enforceSetRule(space, [...space.start], rule);
   if (!start) throw new Error("set-rule");
+  if (!exclusionsOk(space, start)) throw new Error("exclusions");
   let pairSets = sets;
 
   // a small space (pins, a small inventory): every build at the final level, the exact optimum
   const every = allGenomes(space, opts.bruteForce ?? BRUTE_FORCE_LIMIT);
   if (every) {
     phase = "final";
-    const ok = every.filter((g) => meetsSetRule(space, g, rule));
+    limit = opts.deadline;
+    const ok = every.filter((g) => validGenome(space, g, rule));
     if (!ok.some((g) => genomeKey(g) === genomeKey(start))) ok.push(start);
     for (let i = 0; i < ok.length; i += 64) {
       if (i > 0 && out()) break;
@@ -485,10 +650,28 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
         }
       }
     await rate(pairs);
-    const seeds = [start, ...singleOk.filter((g): g is Genome => !!g), ...pairs];
+    // every hide family in all slots that have one
+    const familySeeds = families
+      .map((f) => {
+        const g = [...start];
+        for (const i of hideGenes) if (familyOption(i, f) >= 0) g[i] = familyOption(i, f);
+        return g;
+      })
+      .filter((g) => validGenome(space, g, rule));
+    await rate(familySeeds);
+    const seeds = [start, ...singleOk.filter((g): g is Genome => !!g), ...pairs, ...familySeeds];
+    const byScore = (x: Genome, y: Genome) => memo.get(genomeKey(y))!.v - memo.get(genomeKey(x))!.v;
+    // the cradle: greedy from the best seed (it starts the local search, which swaps)
+    if (fillGenes.length) {
+      const g = await greedyFill([...seeds].sort(byScore)[0]);
+      seeds.splice(1, 0, g);
+    }
     const starts: Genome[] = [start];
     const sigs = new Set([genomeKey(start)]);
-    for (const g of [...seeds].sort((x, y) => memo.get(genomeKey(y))!.v - memo.get(genomeKey(x))!.v)) {
+    const ordered = [...seeds].sort(byScore);
+    // the greedy fill is a start of its own (unless it is the start)
+    if (fillGenes.length) ordered.unshift(seeds[1]);
+    for (const g of ordered) {
       if (starts.length >= restarts) break;
       if (!sigs.has(genomeKey(g))) {
         sigs.add(genomeKey(g));
@@ -499,22 +682,47 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
     // ---- 2. local search from each start
     phase = "search";
     const passes = Math.max(1, opts.passes ?? 6);
+    const keep = Math.max(1, opts.candidates ?? CANDIDATES);
     for (restart = 1; restart <= starts.length; restart++) {
       let cur = starts[restart - 1];
       let curV = (await rate([cur]))[0];
-      for (let pass = 0; pass < passes; pass++) {
+      // candidate lists: the best options of each gene in its last full scan (null: all options;
+      // empty: every option scored the same). A pass over the candidates is cheap; when it finds
+      // nothing, a full pass checks the whole neighbourhood again.
+      const cand: (number[] | null)[] = space.genes.map(() => null);
+      let full = true;
+      let fullPasses = 0;
+      let candRun = 0;
+      for (;;) {
+        if (full) fullPasses++;
         let improved = false;
         for (let i = 0; i < space.genes.length; i++) {
           const gene = space.genes[i];
           if (gene.size <= 1 && cur[i] >= 0) continue;
+          const list = full || !cand[i] ? null : cand[i]!;
+          if (list && !list.length) continue;
           const cands: Genome[] = [];
-          for (let o = 0; o < gene.size; o++) {
+          const opt: number[] = [];
+          for (const o of list ?? Array.from({ length: gene.size }, (_, k) => k)) {
             if (o === cur[i]) continue;
             const g = fixKeyGear(space, withGene(cur, i, o), i);
-            if (g && meetsSetRule(space, g, rule)) cands.push(g);
+            if (g && validGenome(space, g, rule)) {
+              cands.push(g);
+              opt.push(o);
+            }
           }
           if (!cands.length) continue;
           const v = await rate(cands);
+          if (!list) {
+            const flat = v.every((x) => !better(x, curV) && !better(curV, x));
+            cand[i] = flat
+              ? []
+              : opt
+                  .map((o, k) => ({ o, v: v[k] }))
+                  .sort((x, y) => y.v - x.v || x.o - y.o)
+                  .slice(0, keep)
+                  .map((x) => x.o);
+          }
           let bi = -1;
           for (let k = 0; k < v.length; k++) if (better(v[k], bi < 0 ? curV : v[bi])) bi = k;
           if (bi >= 0 && better(v[bi], curV)) {
@@ -536,8 +744,10 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
               const g = [...cur];
               g[i] = oi;
               g[j] = oj;
-              if (meetsSetRule(space, g, rule)) cands.push(g);
+              if (validGenome(space, g, rule)) cands.push(g);
             }
+        // hide families: `familyNeed` hides of one family (a single hide gives no set bonus)
+        cands.push(...familyMoves(cur).filter((g) => validGenome(space, g, rule)));
         if (cands.length) {
           const v = await rate(cands);
           let bi = -1;
@@ -548,7 +758,12 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
             improved = true;
           }
         }
-        if (!improved) break;
+        if (full) {
+          // a full pass without a better build: a local optimum (or the limit of full passes)
+          if (!improved || fullPasses >= passes) break;
+          full = false;
+          candRun = 0;
+        } else if (!improved || ++candRun >= CANDIDATE_PASSES) full = true;
       }
     }
   } catch (e) {
@@ -558,7 +773,7 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
   // ---- 3. finalists at the final level
   phase = "final";
   const all = [...memo.values()].sort((a, b) => b.v - a.v || (genomeKey(a.genome) < genomeKey(b.genome) ? -1 : 1));
-  const nFinal = ended === "done" ? Math.max(1, opts.finalists ?? 30) : Math.max(opts.top ?? 5, 8);
+  const nFinal = (ended as SearchResult["ended"]) !== "stop" ? Math.max(1, opts.finalists ?? 30) : Math.max(opts.top ?? 5, 8);
   const finalists = all.slice(0, nFinal).map((x) => x.genome);
   if (!finalists.some((g) => genomeKey(g) === genomeKey(start))) finalists.push(start);
   const fv = await rateFinal(finalists);
@@ -569,6 +784,7 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
   // ---- 4. polish: the best build, gene by gene, the best coarse options at the final level
   if (opts.polish !== false && ended === "done") {
     phase = "polish";
+    limit = opts.deadline;
     let cur = [...finals.values()].sort((a, b) => b.v - a.v)[0].genome;
     let curV = finals.get(genomeKey(cur))!.v;
     try {
@@ -581,7 +797,7 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
           for (let o = 0; o < gene.size; o++) {
             if (o === cur[i]) continue;
             const g = fixKeyGear(space, withGene(cur, i, o), i);
-            if (g && meetsSetRule(space, g, rule)) cands.push(g);
+            if (g && validGenome(space, g, rule)) cands.push(g);
           }
           if (!cands.length) continue;
           const v = await rate(cands);
@@ -628,6 +844,17 @@ export async function searchBuilds(space: OptSpace, scorer: OptScorer, opts: Sea
   }
 }
 
+/** Every subset of `k` elements of a list (in order). */
+export function subsets<T>(list: T[], k: number): T[][] {
+  const out: T[][] = [];
+  const walk = (from: number, cur: T[]) => {
+    if (cur.length === k) return void out.push(cur);
+    for (let i = from; i <= list.length - (k - cur.length); i++) walk(i + 1, [...cur, list[i]]);
+  };
+  if (k >= 0 && k <= list.length) walk(0, []);
+  return out;
+}
+
 /** Spaces with at most this many builds are rated completely at the final level. */
 export const BRUTE_FORCE_LIMIT = 256;
 
@@ -672,7 +899,7 @@ export async function rankCheck(
     const out: Genome[] = [];
     for (let o = 0; o < space.genes[i].size; o++) {
       const g = fixKeyGear(space, withGene(base, i, o), i);
-      if (g && meetsSetRule(space, g, rule)) out.push(g);
+      if (g && validGenome(space, g, rule)) out.push(g);
     }
     return out;
   };
@@ -690,6 +917,7 @@ export async function rankCheck(
   // per gene: a sample of its options in the greedy build
   const rnd = seededRandom(7);
   const groups: Genome[][] = [];
+  const kinds: OptGeneKind[] = [];
   for (let i = 0; i < space.genes.length; i++) {
     const all = neighbours(greedy, i);
     if (all.length < 3) continue;
@@ -699,33 +927,54 @@ export async function rankCheck(
       [pick[k], pick[j]] = [pick[j], pick[k]];
     }
     groups.push(pick.slice(0, per));
+    kinds.push(space.genes[i].kind);
   }
   const sample = groups.flat();
   // nothing to compare (a small space): the simulation itself
-  if (!sample.length) return { samples: 0, fast: 1, fastMin: 1, short: null, shortMin: null, chosen: "sim", ms: now() - t0 };
-  const rhoOf = (a: number[], b: number[]) => {
+  if (!sample.length)
+    return { samples: 0, fast: 1, fastMin: 1, short: null, shortMin: null, chosen: "sim", byKind: {}, ms: now() - t0 };
+  type Rho = { mean: number; min: number; kinds: Partial<Record<OptGeneKind, number[]>> };
+  const rhoOf = (a: number[], b: number[]): Rho => {
     const list: number[] = [];
+    const byKind: Rho["kinds"] = {};
     let at = 0;
-    for (const grp of groups) {
+    groups.forEach((grp, gi) => {
       const x = a.slice(at, at + grp.length);
       const y = b.slice(at, at + grp.length);
       at += grp.length;
       // a gene whose options the simulation does not tell apart says nothing
-      if (new Set(y.map((v) => v.toPrecision(9))).size > 1) list.push(spearman(x, y));
-    }
+      if (new Set(y.map((v) => v.toPrecision(9))).size > 1) {
+        const r = spearman(x, y);
+        list.push(r);
+        (byKind[kinds[gi]] ??= []).push(r);
+      }
+    });
     return list.length
-      ? { mean: list.reduce((p, q) => p + q, 0) / list.length, min: Math.min(...list) }
-      : { mean: 1, min: 1 };
+      ? { mean: list.reduce((p, q) => p + q, 0) / list.length, min: Math.min(...list), kinds: byKind }
+      : { mean: 1, min: 1, kinds: byKind };
   };
   const [fast, sim] = await Promise.all([scorer.score(sample, "fast"), scorer.score(sample, "sim")]);
   const rf = rhoOf(fast, sim);
   const ok = (r: { mean: number; min: number }) => r.mean >= RANK_THRESHOLD && r.min >= RANK_MIN;
-  let rs: { mean: number; min: number } | null = null;
+  let rs: Rho | null = null;
   let chosen: OptLevel = ok(rf) ? "fast" : "sim";
   if (chosen !== "fast" && opts.mode === "sustained") {
     const short = await scorer.score(sample, "short");
     rs = rhoOf(short, sim);
     if (ok(rs)) chosen = "short";
+  }
+  const mean = (x: number[]) => x.reduce((p, q) => p + q, 0) / x.length;
+  const byKind: RankCheck["byKind"] = {};
+  for (const k of Object.keys(rf.kinds) as OptGeneKind[]) {
+    const f = rf.kinds[k]!;
+    const sh = rs?.kinds[k];
+    byKind[k] = {
+      genes: f.length,
+      fast: mean(f),
+      fastMin: Math.min(...f),
+      short: sh?.length ? mean(sh) : null,
+      shortMin: sh?.length ? Math.min(...sh) : null,
+    };
   }
   return {
     samples: sample.length,
@@ -734,6 +983,7 @@ export async function rankCheck(
     short: rs?.mean ?? null,
     shortMin: rs?.min ?? null,
     chosen,
+    byKind,
     ms: now() - t0,
   };
 }

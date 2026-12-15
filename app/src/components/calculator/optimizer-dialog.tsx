@@ -1,8 +1,9 @@
 /**
- * The dialog "Optimize build": the settings of the build optimizer (mode, preparation, cradle,
- * assumptions, source of the items with limits, pins, a set rule, time limit), the run with its
- * progress, and the best builds with the difference to the current build, the changed slots, why
- * they win, and the buttons to take one over, compare it as B or save it.
+ * The dialog "Optimize build": the settings of the build optimizer (mode, preparation, the damage
+ * over time after the burst, cradle, assumptions, the axes of phase 2 to optimize too, source of the
+ * items with limits, pins, a set rule, time limit), the run with its progress, and the best builds
+ * with the difference to the current build, the changed slots (with the icons of the calculator),
+ * why they win, and the buttons to take one over, compare it as B or save it.
  * The search is lib/optimizer.ts; the ratings run in the workers of opt-client.ts.
  *
  * The combat scenario of a search is the dialog's own (ScenarioEditor, a copy of the build's when
@@ -26,8 +27,14 @@ import {
   LuAlertTriangle,
   LuArrowDownToLine,
   LuCheck,
+  LuCupSoda,
+  LuLayers,
   LuLoader2,
   LuPin,
+  LuPuzzle,
+  LuRuler,
+  LuShirt,
+  LuUtensils,
   LuPlay,
   LuRotateCcw,
   LuSave,
@@ -43,13 +50,17 @@ import {
   type BuildData,
   type InventoryItem,
 } from "../../lib/builds";
-import { coreLevelOf, MOD_SLOTS, type ModSlot } from "../../lib/mods";
+import { MOD_SLOTS, type ModSlot } from "../../lib/mods";
 import {
+  MAX_BURST_TAIL,
   OPT_BUDGETS,
   rankCheck,
   restoreOptSettings,
   searchBuilds,
   type Genome,
+  type OptAxis,
+  type OptGene,
+  type OptGeneKind,
   type OptSettings,
   type RankCheck,
   type SearchProgress,
@@ -58,10 +69,15 @@ import {
 import type { SourceSplit } from "../../lib/simulation";
 import { Dialog } from "../common/dialog";
 import { Hint } from "../common/hint";
-import { ITEM_QUALITY, MOD_QUALITY, qualityOf } from "../common/quality";
 import { DATA_REF_CLASS } from "../common/semantic-colors";
+import { GameIcon } from "../game-icon/game-icon";
 import { Button, Switch } from "../ui";
 import type { ArmorContext } from "./armor-view";
+import type { CalibContext } from "./calibration-view";
+import type { CradleContext } from "./cradle-view";
+import type { FoodContext } from "./food-view";
+import { partKey } from "./optimizer-axes";
+import { optLabels, type ItemLabel } from "./optimizer-labels";
 import type { EffectiveValues } from "./build-calc";
 import { fieldClass } from "./effect-controls";
 import type { ModContext } from "./mod-view";
@@ -83,18 +99,14 @@ import type { OptDetail, OptSpaceInfo } from "./optimizer-engine";
 /** localStorage key of the optimizer's settings. */
 export const OPT_STORAGE_KEY = "oh-optimizer-v1";
 
-/** An item of a slot for display. */
-interface ItemLabel {
-  name: string;
-  sub: string;
-  /** Class of the rarity colour (empty slot: none). */
-  quality: string;
-  empty: boolean;
-}
+/** Mod icons are white silhouettes: the colour of the mod panel. */
+const MOD_TINT = "var(--color-primary)";
 
 interface ChangeView {
+  /** Gene key ("cradle:3"). */
+  key: string;
   slot: string;
-  kind: "mod" | "armor";
+  kind: OptGeneKind;
   from: ItemLabel;
   to: ItemLabel;
   /** Share of the score that the change brings (the score with the current item in this slot instead). */
@@ -107,6 +119,8 @@ interface ResultView {
   dps: number;
   total: number;
   seconds: number;
+  /** Burst: the damage over time after the last shot (null: not counted). */
+  tail: number | null;
   delta: number;
   /** Fraction (0.1 = +10 %). */
   deltaPct: number;
@@ -135,6 +149,8 @@ interface RunInfo {
   ms: number;
   options: number[];
   before: number[];
+  /** The kind of every gene. */
+  kinds: OptGeneKind[];
   /** The build (JSON) the results belong to. */
   base: string;
   assumptions: boolean;
@@ -158,6 +174,10 @@ export interface OptimizerDialogProps {
   inventory: { list: InventoryItem[] };
   modCtx: Signal<NoSerialize<ModContext>>;
   armorCtx: Signal<NoSerialize<ArmorContext>>;
+  /** Contexts of the cradle, the calibrations and the food (names and icons of the results). */
+  cradleCtx: Signal<NoSerialize<CradleContext>>;
+  calibCtx: Signal<NoSerialize<CalibContext>>;
+  foodCtx: Signal<NoSerialize<FoodContext>>;
   /** Version of the game data (see calc-client.ts initCalc) and the game language. */
   stamp: Signal<string>;
   lang: string;
@@ -364,48 +384,46 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
       const [cd, ...ds] = await Promise.all(
         [cur, ...r.ranked.map((x) => x.genome)].map((g) => p!.detail(g)),
       );
-      const changed = (genome: Genome) =>
+      const foodData = props.foodCtx.value?.data;
+      // the hide of a part is a gene of its own when the hides are optimized
+      const hideGenes = new Set(
+        space.genes.filter((x) => x.kind === "hide").map((x) => x.slot),
+      );
+      const keyOf = (b: BuildData, gene: OptGene) =>
+        partKey(b, gene, foodData, !hideGenes.has(gene.slot));
+      const changed = (genome: Genome, b: BuildData) =>
         space.genes
           .map((gene, i) => ({ gene, i }))
-          .filter(({ gene, i }) => {
-            if (genome[i] < 0) return false;
-            if (gene.kind === "mod") {
-              const o = space.mods[i][genome[i]];
-              const m = base.mods.find((x) => x.slot === gene.slot)!;
-              return (
-                o.code !== m.code ||
-                (!!o.code && (o.level !== m.level || o.shiny !== m.shiny))
-              );
-            }
-            const o = space.armor[i - MOD_SLOTS.length][genome[i]];
-            const a = base.armor.slots.find((x) => x.slot === gene.slot)!;
-            return (
-              o.id !== a.id ||
-              (!!o.id &&
-                (o.tier !== a.tier || o.star !== a.star || o.hide !== a.hide))
-            );
-          });
+          .filter(
+            ({ gene, i }) =>
+              genome[i] >= 0 && keyOf(base, gene) !== keyOf(b, gene),
+          );
       const loo: Genome[] = [];
-      for (const x of r.ranked)
-        for (const { i } of changed(x.genome)) {
+      r.ranked.forEach((x, k) => {
+        for (const { i } of changed(x.genome, ds[k].build)) {
           const g = [...x.genome];
           g[i] = -1;
           loo.push(g);
         }
+      });
       const looScores = await p.score(loo, "final");
-      const mods = props.modCtx.value;
-      const armor = props.armorCtx.value;
-      const modItems = new Map((mods?.items ?? []).map((x) => [x.code, x]));
-      const armorItems = new Map((armor?.items ?? []).map((x) => [x.id, x]));
-      const hideNames = new Map(
-        (armor?.hideItems ?? []).map((x) => [x.id, x.name]),
+      const labels = optLabels(
+        {
+          mods: props.modCtx.value,
+          armor: props.armorCtx.value,
+          cradle: props.cradleCtx.value,
+          calib: props.calibCtx.value,
+          food: props.foodCtx.value,
+        },
+        {
+          empty: t("opt.empty@@empty"),
+          none: t("opt.none@@none"),
+          level: (n: number) => t("calc.mod.levelTag@@Lv {{n}}", { n: n }),
+          attack: (v: string) =>
+            t("opt.calibAttack@@Attack +{{v}} %", { v: v }),
+          pct: (v: number) => `${Math.round(v * 1000) / 10} %`,
+        },
       );
-      const empty: ItemLabel = {
-        name: t("opt.empty@@empty"),
-        sub: "",
-        quality: "",
-        empty: true,
-      };
       const slotOf: Record<string, string> = {
         weapon: t("calc.mod.slot.weapon@@Weapon"),
         helmet: t("calc.mod.slot.helmet@@Helmet"),
@@ -415,60 +433,40 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         bottoms: t("calc.mod.slot.bottoms@@Bottoms"),
         shoes: t("calc.mod.slot.shoes@@Shoes"),
       };
-      const slotName = (slot: string, kind: "mod" | "armor") => {
-        const name = slotOf[slot] ?? slot;
-        return kind === "mod"
-          ? t("opt.slot.mod@@Mod: {{name}}", { name: name })
-          : t("opt.slot.armor@@Armor: {{name}}", { name: name });
-      };
-      const modLabel = (b: BuildData, slot: string): ItemLabel => {
-        const m = b.mods.find((x) => x.slot === slot);
-        const item = m?.code ? modItems.get(m.code) : undefined;
-        if (!m?.code || !item || !mods) return empty;
-        const level = m.level;
-        return {
-          name: item.name,
-          sub: [
-            item.variant,
-            t("calc.mod.levelTag@@Lv {{n}}", { n: level }) +
-              (m.shiny ? " ✦" : ""),
-          ]
-            .filter(Boolean)
-            .join(" · "),
-          quality: qualityOf(MOD_QUALITY, coreLevelOf(mods.data, m.level)).text,
-          empty: false,
-        };
-      };
-      const armorLabel = (b: BuildData, slot: string): ItemLabel => {
-        const a = b.armor.slots.find((x) => x.slot === slot);
-        const item = a?.id ? armorItems.get(a.id) : undefined;
-        if (!a?.id || !item) return empty;
-        const hide = a.hide ? hideNames.get(a.hide) : "";
-        return {
-          name: item.name,
-          sub: [item.setName, `T${a.tier} · ★${a.star}`, hide]
-            .filter(Boolean)
-            .join(" · "),
-          quality: qualityOf(ITEM_QUALITY, item.quality).text,
-          empty: false,
-        };
+      const slotName = (gene: OptGene) => {
+        const name = slotOf[gene.slot] ?? gene.slot;
+        switch (gene.kind) {
+          case "mod":
+            return t("opt.slot.mod@@Mod: {{name}}", { name: name });
+          case "armor":
+            return t("opt.slot.armor@@Armor: {{name}}", { name: name });
+          case "hide":
+            return t("opt.slot.hide@@Hide: {{name}}", { name: name });
+          case "cradle":
+            return t("opt.slot.cradle@@Cradle override");
+          case "calib":
+            return gene.slot === "main"
+              ? t("opt.slot.calibMain@@Calibration: main weapon")
+              : t("opt.slot.calibSecondary@@Calibration: secondary weapon");
+          case "food":
+            return gene.slot.startsWith("drink")
+              ? t("opt.slot.drink@@Drink")
+              : t("opt.slot.food@@Food");
+          case "secMod":
+            return t("opt.slot.secMod@@Mod: secondary weapon");
+        }
       };
       let at = 0;
       const views: ResultView[] = r.ranked.map((x, k) => {
         const d: OptDetail = ds[k];
-        const ch = changed(x.genome).map(({ gene }) => {
+        const ch = changed(x.genome, d.build).map(({ gene }) => {
           const share = d.score > 0 ? (d.score - looScores[at++]) / d.score : 0;
           return {
-            slot: slotName(gene.slot, gene.kind),
+            key: gene.key,
+            slot: slotName(gene),
             kind: gene.kind,
-            from:
-              gene.kind === "mod"
-                ? modLabel(base, gene.slot)
-                : armorLabel(base, gene.slot),
-            to:
-              gene.kind === "mod"
-                ? modLabel(d.build, gene.slot)
-                : armorLabel(d.build, gene.slot),
+            from: labels(base, gene),
+            to: labels(d.build, gene),
             share,
           };
         });
@@ -483,6 +481,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
           dps: d.dps,
           total: d.total,
           seconds: d.seconds,
+          tail: d.tail,
           delta: lead,
           deltaPct: cd.score > 0 ? lead / cd.score : 0,
           variants: x.variants,
@@ -516,27 +515,9 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         views.forEach((v, k) => {
           if (k === 0) return;
           const b2 = ds[k].build;
-          for (const slot of MOD_SLOTS) {
-            const x = b2.mods.find((m) => m.slot === slot)!;
-            const y = first.mods.find((m) => m.slot === slot)!;
-            if (x.code !== y.code || x.level !== y.level || x.shiny !== y.shiny)
-              v.diff.push(
-                `${slotName(slot, "mod")}: ${modLabel(b2, slot).name}`,
-              );
-          }
-          for (const slot of ARMOR_SLOTS) {
-            const x = b2.armor.slots.find((m) => m.slot === slot)!;
-            const y = first.armor.slots.find((m) => m.slot === slot)!;
-            if (
-              x.id !== y.id ||
-              x.tier !== y.tier ||
-              x.star !== y.star ||
-              x.hide !== y.hide
-            )
-              v.diff.push(
-                `${slotName(slot, "armor")}: ${armorLabel(b2, slot).name}`,
-              );
-          }
+          for (const gene of space.genes)
+            if (keyOf(b2, gene) !== keyOf(first, gene))
+              v.diff.push(`${slotName(gene)}: ${labels(b2, gene).name}`);
         });
       results.value = views;
       const rest: Omit<SearchResult, "ranked"> = {
@@ -556,6 +537,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         ms: performance.now() - started.value,
         options: space.genes.map((g) => g.size),
         before: space.before,
+        kinds: space.genes.map((g) => g.kind),
         base: JSON.stringify(base),
         assumptions: s.assumptions,
         cradle: s.cradle,
@@ -611,6 +593,56 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
   const ownArmor = props.inventory.list.filter(
     (x) => x.kind === "armor",
   ).length;
+  const ownGuns = props.inventory.list.filter(
+    (x) =>
+      x.kind === "weapon" &&
+      (x.weaponId === props.build.weaponId ||
+        x.weaponId === props.build.loadout.secondary.weaponId),
+  ).length;
+  const tailSecs = settings.burstTail;
+  const rollPct = Math.round(settings.caps.calibRoll * 100);
+  const hasSecondary =
+    props.build.loadout.secondary.use &&
+    !!props.build.loadout.secondary.weaponId;
+  const axisOn = (a: OptAxis) => settings.axes[a];
+  /** The icon of an item as in the calculator's panels (a line glyph or letters while it is missing). */
+  const itemIcon = (l: ItemLabel, key: string, kind: OptGeneKind) => {
+    const drink = key.includes(":food:drink:");
+    if (l.empty)
+      return (
+        <span class="inline-block size-6 rounded-full border border-dashed border-zinc-600" />
+      );
+    const icons = [...l.icons];
+    const round = l.round;
+    const letters = l.initials;
+    const glyph = "size-3.5";
+    return (
+      <GameIcon
+        key={key}
+        name={icons}
+        class={cn("size-6", round && "overflow-hidden rounded-full")}
+        tint={l.tint ? MOD_TINT : undefined}
+      >
+        {round ? (
+          <span class="text-foreground/80 text-[0.5625rem] leading-none font-semibold">
+            {letters}
+          </span>
+        ) : kind === "mod" || kind === "secMod" ? (
+          <LuPuzzle class={glyph} />
+        ) : kind === "armor" ? (
+          <LuShirt class={glyph} />
+        ) : kind === "hide" ? (
+          <LuLayers class={glyph} />
+        ) : kind === "calib" ? (
+          <LuRuler class={glyph} />
+        ) : kind === "food" && !drink ? (
+          <LuUtensils class={glyph} />
+        ) : (
+          <LuCupSoda class={glyph} />
+        )}
+      </GameIcon>
+    );
+  };
   const sectionTitle =
     "text-muted-foreground mb-1.5 text-[11px] font-medium tracking-wide uppercase";
   const optionBtn = (on: boolean) =>
@@ -657,11 +689,41 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
     inf?.result.finalRho != null
       ? fn(inf.result.finalRho, { maximumFractionDigits: 2 })
       : "";
+  const kindLabel: Record<OptGeneKind, string> = {
+    mod: t("opt.mods@@Mods"),
+    armor: t("opt.armor@@Armor"),
+    hide: t("opt.axis.hides@@Hides"),
+    cradle: t("opt.axis.cradle@@Cradle overrides"),
+    calib: t("opt.axis.calib@@Calibrations"),
+    food: t("opt.axis.food@@Food and drinks"),
+    secMod: t("opt.axis.secMod@@Mod of the secondary weapon"),
+  };
+  const kindOrder = Object.keys(kindLabel) as OptGeneKind[];
   const optionList = inf
-    ? inf.options
-        .map((n, i) =>
-          n === inf.before[i] ? String(n) : `${n}/${inf.before[i]}`,
-        )
+    ? kindOrder
+        .map((k) => {
+          const list = inf.options
+            .map((n, i) => ({ n, b: inf.before[i], k: inf.kinds[i] }))
+            .filter((x) => x.k === k)
+            .map((x) => (x.n === x.b ? String(x.n) : `${x.n}/${x.b}`));
+          return list.length ? `${kindLabel[k]} ${list.join(" · ")}` : "";
+        })
+        .filter(Boolean)
+        .join("; ")
+    : "";
+  const rhoByKind = inf
+    ? kindOrder
+        .filter((k) => inf.rank.byKind[k])
+        .map((k) => {
+          const x = inf.rank.byKind[k]!;
+          const f = fn(x.fast, { maximumFractionDigits: 2 });
+          const fm = fn(x.fastMin, { maximumFractionDigits: 2 });
+          const sh =
+            x.short !== null
+              ? ` / ${fn(x.short, { maximumFractionDigits: 2 })}`
+              : "";
+          return `${kindLabel[k]} ${f} (${fm})${sh}`;
+        })
         .join(" · ")
     : "";
   const prepOn = settings.prep;
@@ -693,7 +755,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
       size="lg"
       title={t("opt.title@@Optimize build")}
       description={t(
-        "opt.hint@@Finds the best mods and armor parts for the weapon of this build. Everything else stays as it is: weapons, calibration, cradle, deviation, food, target, bonuses and the settings of the simulation.",
+        "opt.hint2@@Finds the best mods and armor parts for the weapon of this build, and with the switches below also the hides, the cradle overrides, the calibrations, the food and the secondary weapon's mod. The weapons, the deviation, the target, the bonuses and the settings of the simulation stay as they are.",
       )}
       closeLabel={t("calc.close@@Close")}
     >
@@ -814,7 +876,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                 <p class="text-muted-foreground mt-1 text-[11px] leading-snug text-pretty">
                   {settings.mode === "burst"
                     ? t(
-                        "opt.burstHint@@The damage of the first magazine, from the first to the last shot.",
+                        "opt.burstHint2@@The damage of the first magazine, from the first to the last shot, and the damage over time that it started (below).",
                       )
                     : t(
                         "opt.sustainedHint@@The DPS of the fight with reloads, over the duration of the simulation settings.",
@@ -840,6 +902,39 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   </span>
                 </label>
               )}
+              {settings.mode === "burst" && (
+                <div class="flex flex-col gap-1 text-xs" data-opt-tail-box>
+                  <label class="flex items-center gap-2">
+                    <span>
+                      {t("opt.tail@@Damage over time after the last shot")}
+                    </span>
+                    <span class="text-muted-foreground">
+                      {t("opt.tailUpTo@@up to")}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={MAX_BURST_TAIL}
+                      step={1}
+                      data-opt-tail
+                      class={cn(fieldClass, "w-14 tabular-nums")}
+                      value={tailSecs}
+                      onChange$={(_, el) =>
+                        (settings.burstTail = Math.min(
+                          MAX_BURST_TAIL,
+                          Math.max(0, Number(el.value) || 0),
+                        ))
+                      }
+                    />
+                    <span class="text-muted-foreground">s</span>
+                  </label>
+                  <span class="text-muted-foreground text-[11px] leading-snug text-pretty">
+                    {t(
+                      "opt.tailHint@@Burn, Frost Vortex and other damage over time that the magazine started still counts after the last shot, until it ends or for at most this time. No new shots, no new triggers. 0: the burst ends with the last shot.",
+                    )}
+                  </span>
+                </div>
+              )}
               <label class="flex items-start gap-2 text-xs">
                 <Switch
                   key="opt-cradle"
@@ -852,7 +947,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   {t("opt.cradle@@Use the cradle")}
                   <span class="text-muted-foreground block text-[11px] leading-snug text-pretty">
                     {t(
-                      "opt.cradleHint@@Off: rated without the cradle (not every scenario has it). The cradle itself is not optimized.",
+                      "opt.cradleHint2@@Off: rated without the cradle (not every scenario has it). On: the overrides can be optimized too (below).",
                     )}
                   </span>
                 </span>
@@ -1004,7 +1099,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   </select>
                   <p class="text-muted-foreground col-span-2 text-[11px] leading-snug text-pretty">
                     {t(
-                      "opt.bestHint@@Every mod and armor part of the game at these limits. The hide of each slot stays as in the build (it is crafted into the part).",
+                      "opt.bestHint2@@Every mod and armor part of the game at these limits. The hide of each slot is optimized as an own choice (switch below), else it stays as in the build (it is crafted into the part).",
                     )}
                   </p>
                 </div>
@@ -1014,8 +1109,8 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   data-opt-inventory
                 >
                   {t(
-                    "opt.inventoryHint@@Only your own mods ({{mods}}) and armor parts ({{armor}}) with their level, shine, tier, stars and hide. A slot without an item of the inventory stays empty.",
-                    { mods: ownMods, armor: ownArmor },
+                    "opt.inventoryHint2@@Only your own mods ({{mods}}), armor parts ({{armor}}) and guns ({{guns}}) with their level, shine, tier, stars, hide and calibration. A slot without an item of the inventory stays empty; a gun without a copy in the inventory keeps its calibration. The cradle and the food are not items: they are chosen freely.",
+                    { mods: ownMods, armor: ownArmor, guns: ownGuns },
                   )}
                 </p>
               )}
@@ -1162,6 +1257,130 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                   )}
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* ---- phase 2: what the search optimizes too (off: as in the build) */}
+          <div class="flex flex-col gap-2 rounded-md border p-3" data-opt-axes>
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-semibold">
+                {t("opt.axes@@Optimize too")}
+              </span>
+              <Hint
+                text={t(
+                  "opt.axesHint@@Off: the part stays as in the build. The rules of the game hold: one override, one dish and one drink buff once (the Chef: two dishes and two drinks), the overrides of the cradle list of the build, the calibration blueprints for the gun's type. Only items with an effect of the damage model are tried.",
+                )}
+              />
+            </div>
+            <div class="grid grid-cols-5 gap-3">
+              {(
+                [
+                  {
+                    a: "hides",
+                    name: t("opt.axis.hides@@Hides"),
+                    hint:
+                      settings.source === "inventory"
+                        ? t(
+                            "opt.axis.hidesInv@@Inventory: a hide is crafted into its part, it comes with the part.",
+                          )
+                        : t(
+                            "opt.axis.hidesHint@@The hide of each part, with the hide set bonuses (4 hides of a family).",
+                          ),
+                    off: settings.source === "inventory",
+                  },
+                  {
+                    a: "cradle",
+                    name: t("opt.axis.cradle@@Cradle overrides"),
+                    hint: settings.cradle
+                      ? t(
+                          "opt.axis.cradleHint@@The 8 overrides of the build's list: greedy, then swaps. Overrides without an effect for the guns are left out.",
+                        )
+                      : t("opt.axis.cradleOff@@Needs “Use the cradle”."),
+                    off: !settings.cradle,
+                  },
+                  {
+                    a: "calib",
+                    name: t("opt.axis.calib@@Calibrations"),
+                    hint:
+                      settings.source === "inventory"
+                        ? t(
+                            "opt.axis.calibInv@@Inventory: the calibrations of your copies of the gun.",
+                          )
+                        : t(
+                            "opt.axis.calibHint@@Blueprint and sub-attribute of each gun, the rolls at the limit:",
+                          ),
+                    off: false,
+                  },
+                  {
+                    a: "food",
+                    name: t("opt.axis.food@@Food and drinks"),
+                    hint: t(
+                      "opt.axis.foodHint@@One dish and one drink (the Chef of the build: two of each) with an effect of the damage model.",
+                    ),
+                    off: false,
+                  },
+                  {
+                    a: "secMod",
+                    name: t("opt.axis.secMod@@Mod of the secondary weapon"),
+                    hint: hasSecondary
+                      ? t(
+                          "opt.axis.secModHint@@Counts only when the plan of the switches uses the secondary weapon.",
+                        )
+                      : t(
+                          "opt.axis.secModOff@@The build has no secondary weapon in use.",
+                        ),
+                    off: !hasSecondary,
+                  },
+                ] as { a: OptAxis; name: string; hint: string; off: boolean }[]
+              ).map((x) => {
+                const on = axisOn(x.a);
+                const axis = x.a;
+                return (
+                  <label
+                    key={`axis-${axis}`}
+                    class={cn(
+                      "flex items-start gap-2 text-xs",
+                      x.off && "opacity-60",
+                    )}
+                  >
+                    <Switch
+                      key={`opt-axis-${axis}`}
+                      data-opt-axis={axis}
+                      class="mt-0.5"
+                      checked={on}
+                      onInput$={(_, el) => (settings.axes[axis] = el.checked)}
+                    />
+                    <span>
+                      {x.name}
+                      <span class="text-muted-foreground block text-[11px] leading-snug text-pretty">
+                        {x.hint}
+                      </span>
+                      {axis === "calib" && settings.source === "best" && (
+                        <select
+                          class={cn(fieldClass, "mt-1 w-24")}
+                          aria-label={t(
+                            "opt.calibRoll@@Rolls of the calibration",
+                          )}
+                          data-opt-calib-roll
+                          onChange$={(_, el) =>
+                            (settings.caps.calibRoll = Number(el.value) / 100)
+                          }
+                        >
+                          {[100, 75, 50, 25, 0].map((n) => (
+                            <option key={n} value={n} selected={n === rollPct}>
+                              {n === 100
+                                ? t("opt.rollMax@@maximum")
+                                : n === 0
+                                  ? t("opt.rollMin@@minimum")
+                                  : `${n} %`}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </span>
+                  </label>
+                );
+              })}
             </div>
           </div>
 
@@ -1312,6 +1531,8 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                     {inf.rank.short !== null &&
                       `, ${t("opt.rankShort@@short simulation ρ {{f}} (lowest {{fmin}})", { f: rhoShort, fmin: rhoShortMin })}`}
                     {` → ${levelLabel[inf.rank.chosen]}.`}
+                    {rhoByKind &&
+                      ` ${t("opt.rankKinds@@Per kind (average model, lowest; short simulation): {{list}}.", { list: rhoByKind })}`}
                     {inf.result.finalRho !== null &&
                       ` ${t("opt.finalRho@@Finalists: ρ {{r}}.", { r: rhoFinal })}`}
                   </p>
@@ -1501,64 +1722,83 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                           ) : (
                             <table class="w-full">
                               <tbody>
-                                {r.changes.map((c) => (
-                                  <tr
-                                    key={c.slot}
-                                    class="border-b border-dashed last:border-0"
-                                    data-opt-change={c.slot}
-                                  >
-                                    <td class="text-muted-foreground py-1 pr-2 align-top whitespace-nowrap">
-                                      {c.slot}
-                                    </td>
-                                    <td class="py-1 pr-2 align-top">
-                                      <span
-                                        class={cn(
-                                          c.from.empty
-                                            ? "text-muted-foreground italic"
-                                            : c.from.quality,
-                                          "line-through decoration-zinc-500/60",
-                                        )}
-                                      >
-                                        {c.from.name}
-                                      </span>
-                                      {c.from.sub && (
-                                        <span class="text-muted-foreground block text-[11px]">
-                                          {c.from.sub}
-                                        </span>
-                                      )}
-                                    </td>
-                                    <td class="text-muted-foreground py-1 pr-2 align-top">
-                                      →
-                                    </td>
-                                    <td class="py-1 pr-2 align-top">
-                                      <span
-                                        class={cn(
-                                          c.to.empty
-                                            ? "text-muted-foreground italic"
-                                            : c.to.quality,
-                                          "font-medium",
-                                        )}
-                                      >
-                                        {c.to.name}
-                                      </span>
-                                      {c.to.sub && (
-                                        <span class="text-muted-foreground block text-[11px]">
-                                          {c.to.sub}
-                                        </span>
-                                      )}
-                                    </td>
-                                    <td
-                                      class="py-1 text-right align-top whitespace-nowrap tabular-nums"
-                                      title={t(
-                                        "opt.shareHint@@What the change brings: the score with the current item in this slot instead is lower by this share.",
-                                      )}
+                                {r.changes.map((c) => {
+                                  const fromIcon = itemIcon(
+                                    c.from,
+                                    `${r.rank}:${c.key}:from:${c.from.name}`,
+                                    c.kind,
+                                  );
+                                  const toIcon = itemIcon(
+                                    c.to,
+                                    `${r.rank}:${c.key}:to:${c.to.name}`,
+                                    c.kind,
+                                  );
+                                  return (
+                                    <tr
+                                      key={c.key}
+                                      class="border-b border-dashed last:border-0"
+                                      data-opt-change={c.slot}
+                                      data-opt-change-kind={c.kind}
                                     >
-                                      <span class={DATA_REF_CLASS}>
-                                        {pct(c.share)}
-                                      </span>
-                                    </td>
-                                  </tr>
-                                ))}
+                                      <td class="text-muted-foreground py-1 pr-2 align-top whitespace-nowrap">
+                                        {c.slot}
+                                      </td>
+                                      <td class="w-7 py-1 pr-1 align-top">
+                                        {fromIcon}
+                                      </td>
+                                      <td class="py-1 pr-2 align-top">
+                                        <span
+                                          class={cn(
+                                            c.from.empty
+                                              ? "text-muted-foreground italic"
+                                              : c.from.quality,
+                                            "line-through decoration-zinc-500/60",
+                                          )}
+                                        >
+                                          {c.from.name}
+                                        </span>
+                                        {c.from.sub && (
+                                          <span class="text-muted-foreground block text-[11px]">
+                                            {c.from.sub}
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td class="text-muted-foreground py-1 pr-2 align-top">
+                                        →
+                                      </td>
+                                      <td class="w-7 py-1 pr-1 align-top">
+                                        {toIcon}
+                                      </td>
+                                      <td class="py-1 pr-2 align-top">
+                                        <span
+                                          class={cn(
+                                            c.to.empty
+                                              ? "text-muted-foreground italic"
+                                              : c.to.quality,
+                                            "font-medium",
+                                          )}
+                                        >
+                                          {c.to.name}
+                                        </span>
+                                        {c.to.sub && (
+                                          <span class="text-muted-foreground block text-[11px]">
+                                            {c.to.sub}
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td
+                                        class="py-1 text-right align-top whitespace-nowrap tabular-nums"
+                                        title={t(
+                                          "opt.shareHint@@What the change brings: the score with the current item in this slot instead is lower by this share.",
+                                        )}
+                                      >
+                                        <span class={DATA_REF_CLASS}>
+                                          {pct(c.share)}
+                                        </span>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
                               </tbody>
                             </table>
                           )}
@@ -1570,6 +1810,17 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                             </p>
                             {r.split.length === 0 && r.values.length === 0 && (
                               <p class="text-muted-foreground">–</p>
+                            )}
+                            {burst && r.tail !== null && r.tail > 0 && (
+                              <p
+                                class="text-muted-foreground mb-1 text-[11px]"
+                                data-opt-tail-result
+                              >
+                                {t(
+                                  "opt.tailResult@@of it damage over time after the last shot: {{d}}",
+                                  { d: fn(Math.round(r.tail)) },
+                                )}
+                              </p>
                             )}
                             {r.split.length > 0 && (
                               <ul class="flex flex-col gap-0.5">
@@ -1632,7 +1883,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
               })}
               <p class="text-muted-foreground text-[11px] leading-snug text-pretty">
                 {t(
-                  "opt.limits@@Rated with expected values (the random mode of the build is not used). The hides, the cradle and everything outside mods and armor are not optimized. Take over or compare a result to see it in the calculator.",
+                  "opt.limits2@@Rated with expected values (the random mode of the build is not used). The weapons, the deviation and the settings of the effects are not optimized. Take over or compare a result to see it in the calculator.",
                 )}
               </p>
             </div>

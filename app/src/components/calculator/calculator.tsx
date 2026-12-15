@@ -2099,6 +2099,9 @@ export const Calculator = component$(() => {
         inventory={inventory}
         modCtx={modCtx}
         armorCtx={armorCtx}
+        cradleCtx={cradleCtx}
+        calibCtx={calibCtx}
+        foodCtx={foodCtx}
         stamp={calcStamp}
         lang={gameLang(locale.lang)}
         buildName={buildName.value}

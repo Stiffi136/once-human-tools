@@ -1,13 +1,15 @@
 /**
  * The build optimizer with the game data (see lib/optimizer.ts for the search and
  * docs/research.md, "Build optimizer"): the options of the 13 slots (mods and armor parts, from the
- * inventory or the best version of every item), the prefilter, a build from a genome, its rating at
- * each level, and the details of a result. It runs in the optimizer workers (opt.worker.ts); the
+ * inventory or the best version of every item) and of the phase 2 axes (hides, cradle overrides,
+ * calibrations, food, the secondary weapon's mod), the prefilter, a build from a genome, its rating
+ * at each level, and the details of a result. It runs in the optimizer workers (opt.worker.ts); the
  * tests run it in Node. No Qwik code here.
  */
 import {
   defaultSetting,
   targetHpShare,
+  weaponTypeOk,
   type AttrEffect,
   type EffectSetting,
 } from "../../lib/buff-effects";
@@ -21,7 +23,16 @@ import {
   type SwapPlanState,
 } from "../../lib/builds";
 import { activeFormula } from "../../lib/formula";
-import { calibratedWeapon } from "../../lib/calibration";
+import {
+  calibKey,
+  calibratedWeapon,
+  calibResult,
+  printsFor,
+  type CalibState,
+} from "../../lib/calibration";
+import { cradleBonuses } from "../../lib/cradle";
+import { foodBonuses, foodLimit, type FoodKind } from "../../lib/food";
+import { foodPlaces } from "./optimizer-axes";
 import { modDetails, MOD_SLOTS, type ModSlot } from "../../lib/mods";
 import { ARMOR_SLOTS, type ArmorSlot } from "../../lib/armor";
 import type {
@@ -32,6 +43,7 @@ import type {
   OptSpace,
   Genome,
 } from "../../lib/optimizer";
+import { isAutoDistance } from "../../lib/scenario";
 import {
   type SimSettings,
   type SourceSplit,
@@ -41,6 +53,7 @@ import type { Weapon } from "../../lib/weapons";
 import { computeArmor } from "./armor-view";
 import {
   computeBuild,
+  buildAutoDistance,
   buildMaxStamina,
   resolveScenario,
   traitViewOf,
@@ -48,7 +61,7 @@ import {
   type GameContext,
   type TraitView,
 } from "./build-calc";
-import { computeCradle } from "./cradle-view";
+import { computeCradle, cradleListOf } from "./cradle-view";
 import { allEffects, computeDeviation } from "./deviation-view";
 import { computeFood } from "./food-view";
 import {
@@ -75,8 +88,9 @@ import {
   type SimView,
 } from "./sim-calc";
 
-/** A mod option: the mod at a level (null code: an empty slot). */
+/** A mod option: the mod at a level (null code: an empty slot); also the secondary weapon's mod. */
 export interface OptModOption {
+  kind: "mod";
   code: string | null;
   level: number;
   shiny: boolean;
@@ -86,6 +100,7 @@ export interface OptModOption {
 
 /** An armor option: the part with tier, star and hide (null id: an empty slot). */
 export interface OptArmorOption {
+  kind: "armor";
   id: string | null;
   tier: number;
   star: number;
@@ -95,12 +110,95 @@ export interface OptArmorOption {
   item?: string;
 }
 
+/** A hide of an armor part (best items: the part is crafted with it). */
+export interface OptHideOption {
+  kind: "hide";
+  hide: string | null;
+}
+
+/** A cradle override (null: an empty slot). */
+export interface OptCradleOption {
+  kind: "cradle";
+  id: string | null;
+}
+
+/** A calibration of a gun (inventory: the gun of the inventory with its tier and stars). */
+export interface OptCalibOption {
+  kind: "calib";
+  calib: Omit<CalibState, "effects">;
+  /** Inventory: the gun's tier and stars (best: those of the build). */
+  tier?: number;
+  star?: number;
+  item?: string;
+}
+
+/** A dish or a drink (null: none in this place). */
+export interface OptFoodOption {
+  kind: "food";
+  id: string | null;
+}
+
+export type OptOption =
+  | OptModOption
+  | OptArmorOption
+  | OptHideOption
+  | OptCradleOption
+  | OptCalibOption
+  | OptFoodOption;
+
 /** The space of a search with the options of every gene (plain data, for the page). */
 export interface OptSpaceInfo extends OptSpace {
-  mods: OptModOption[][];
-  armor: OptArmorOption[][];
+  /** The options of every gene (in the order of the genes). */
+  options: OptOption[][];
   /** Options before the prefilter, per gene. */
   before: number[];
+}
+
+/** Effects of the damage model (a bucket, on the player). */
+const inModel = (e: AttrEffect): boolean =>
+  e.bucket !== "other" && e.target === "self";
+
+/**
+ * The effects of an item for the prefilter: the conditional ones with their numbers in the key (they
+ * belong to their buff), the static ones as values by attribute.
+ */
+function signature(effects: AttrEffect[]): {
+  key: string;
+  attrs: Map<string, number>;
+} {
+  const attrs = new Map<string, number>();
+  const keys: string[] = [];
+  for (const x of effects) {
+    const k = `${x.attr}|${x.target}`;
+    if (!conditional(x)) attrs.set(k, (attrs.get(k) ?? 0) + x.value);
+    else
+      keys.push(
+        `c:${x.attr}:${x.bucket}:${x.value}:${x.perStack}:${x.maxStacks}:${x.duration}:${x.conditions.map((c) => `${c.id}=${c.value ?? ""}`).join("+")}`,
+      );
+  }
+  return { key: keys.sort().join("|"), attrs };
+}
+
+/**
+ * Dominance: of two rows with the same key, one whose every value is at most the other's leaves
+ * (more of an attribute never lowers the damage: an assumption, see docs/research.md); of equal
+ * ones the first stays.
+ */
+function dominanceFilter<T extends { key: string; attrs: Map<string, number> }>(
+  rows: T[],
+): T[] {
+  const dominated = (a: T, b: T) => {
+    if (a.key !== b.key) return false;
+    for (const [k, v] of a.attrs)
+      if ((b.attrs.get(k) ?? 0) < v - 1e-12) return false;
+    return true;
+  };
+  return rows.filter(
+    (a, i) =>
+      !rows.some(
+        (b, j) => j !== i && dominated(a, b) && (!dominated(b, a) || j < i),
+      ),
+  );
 }
 
 /**
@@ -167,8 +265,10 @@ export interface OptDetail {
   score: number;
   dps: number;
   total: number;
-  /** Seconds of the burst (first magazine) or of the fight. */
+  /** Seconds of the burst (first magazine, with the damage over time after it) or of the fight. */
   seconds: number;
+  /** Burst: the damage over time after the last shot that counts (null: not counted). */
+  tail: number | null;
   split: SourceSplit;
   /** Values of the damage model (static effects; the rules of the assumptions applied). */
   eff: EffectiveValues;
@@ -190,7 +290,14 @@ export interface PrefilterInfo {
  */
 export class OptEngine implements OptScorer {
   space!: OptSpaceInfo;
+  /** The main weapon without and with the build's calibration. */
+  private w0!: Weapon;
   private w!: Weapon;
+  /** Calibrated guns by calibration (a calibration gene changes them). */
+  private calibrated = new Map<string, Weapon>();
+  private loadouts = new Map<string, LoadoutContext>();
+  /** Views of the secondary weapon's mod options (the rules on their settings in buildOf). */
+  private secViews = new Map<string, SlotView | null>();
   private tv: TraitView | null = null;
   private views = new Map<string, Promise<SlotView | null>>();
   private program: ProgramSource;
@@ -211,6 +318,8 @@ export class OptEngine implements OptScorer {
    * parts in the inventory mode), see buildMaxStamina.
    */
   private autoMaxStamina = false;
+  /** The distance of the scenario is automatic: a calibration (range) changes it per genome. */
+  private autoDistance = false;
   readonly settings: OptSettings;
 
   private constructor(
@@ -236,6 +345,7 @@ export class OptEngine implements OptScorer {
     const e = new OptEngine(g, resolveScenario(g, base), settings);
     e.scenarioState = { ...base.scenario };
     e.autoMaxStamina = isAutoMaxStamina(base.scenario);
+    e.autoDistance = isAutoDistance(base.scenario);
     e.inventory = inventory;
     await e.setup(inventory);
     return e;
@@ -249,6 +359,7 @@ export class OptEngine implements OptScorer {
     const w0 = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
     if (!w0) throw new Error("no-weapon");
     const calib = g.calibration?.data;
+    this.w0 = w0;
     this.w = calibratedWeapon(w0, calib, b.calib);
     const getTable = g.getTable!;
     this.tv = await traitViewOf(
@@ -282,28 +393,12 @@ export class OptEngine implements OptScorer {
       names: new Map([...g.weaponNames, ...(g.meleeNames ?? new Map())]),
       traitNames: g.traitNames,
     };
-    // the rules on the parts that the optimizer does not change
+    // the rules on the parts of the build (cradle, food, deviation, calibrations)
     const s = this.settings;
     const fixed = cloneBuild(b);
     const sc = this.scenarioOf(b);
     fixed.cradle.on = fixed.cradle.on && s.cradle;
-    if (g.cradle && fixed.cradle.on)
-      for (const wt of new Set([
-        this.w.weaponType,
-        sec0?.weaponType ?? this.w.weaponType,
-      ])) {
-        const v = computeCradle(g.cradle, fixed.cradle, wt, sc).view;
-        for (const slot of v.slots)
-          if (slot) applyAssumptions(slot.effects, fixed.cradle.effects, s);
-      }
-    if (g.food)
-      applyAssumptions(
-        computeFood(g.food, fixed.food, sc).view.slots.flatMap(
-          (x) => x.effects,
-        ),
-        fixed.food.effects,
-        s,
-      );
+    this.rulesOf(fixed, { cradle: true, food: true, calib: true });
     if (devCtx)
       applyAssumptions(
         allEffects(computeDeviation(devCtx, fixed.deviation, sc).view),
@@ -313,6 +408,9 @@ export class OptEngine implements OptScorer {
     this.free = fixed;
     this.fixed = fixed;
     this.space = await this.buildSpace(inventory);
+    // the secondary weapon's mod: the rules on its settings (as modsOf for the build's mods)
+    const sm = fixed.loadout.secondary.mods[0];
+    if (sm?.code) this.secModRules(sm, await this.viewOf(sm));
     // the plan of the switches and the timings of the deviation skills of the current build: fixed
     // for the levels below "final" (each rating would search them again)
     const r = await this.simulateBuild(
@@ -335,6 +433,105 @@ export class OptEngine implements OptScorer {
     return this.space.genes.map(() => -1);
   }
 
+  /** The weapon types of the guns of a build (the cradle and the calibrations are checked with each). */
+  private gunTypes(b: BuildData): number[] {
+    const sec = b.loadout?.secondary;
+    const s0 = sec?.weaponId ? this.g.weapons.get(sec.weaponId) : undefined;
+    return [
+      ...new Set([this.w0.weaponType, s0?.weaponType ?? this.w0.weaponType]),
+    ];
+  }
+
+  /**
+   * The rules of the assumptions (OptSettings.assumptions) on the settings of the cradle, the food
+   * and the calibrations of a build (in place; their effect objects must be the build's own).
+   */
+  private rulesOf(
+    b: BuildData,
+    parts: { cradle?: boolean; food?: boolean; calib?: boolean },
+  ) {
+    const g = this.g;
+    const s = this.settings;
+    const sc = this.scenarioOf(b);
+    if (parts.cradle && g.cradle && b.cradle.on !== false)
+      for (const wt of this.gunTypes(b))
+        applyAssumptions(
+          cradleBonuses(b.cradle.slots, g.cradle.data, b.cradle.effects, wt, sc)
+            .effects,
+          b.cradle.effects,
+          s,
+        );
+    if (parts.food && g.food)
+      applyAssumptions(
+        foodBonuses(b.food, g.food.data, sc).effects,
+        b.food.effects,
+        s,
+      );
+    const calib = g.calibration?.data;
+    if (parts.calib && calib) {
+      applyAssumptions(
+        calibResult(calib, b.calib, this.w0.weaponType).effects,
+        b.calib.effects,
+        s,
+      );
+      const sec = b.loadout?.secondary;
+      const s0 = sec?.weaponId ? g.weapons.get(sec.weaponId) : undefined;
+      if (sec && s0)
+        applyAssumptions(
+          calibResult(calib, sec.calib, s0.weaponType).effects,
+          sec.calib.effects,
+          s,
+        );
+    }
+  }
+
+  /** The rules of the assumptions on the settings of the secondary weapon's mod (in place). */
+  private secModRules(m: ModSlotState, v: SlotView | null) {
+    if (v)
+      applyAssumptions(
+        v.entries.flatMap((e) =>
+          e.effects
+            .filter(isModelEffect)
+            .map((x) => ({ key: x.key, effect: x })),
+        ),
+        m.effects,
+        this.settings,
+      );
+  }
+
+  /** The main weapon with the calibration of a build. */
+  private weaponOf(b: BuildData): Weapon {
+    const k = JSON.stringify(b.calib);
+    let w = this.calibrated.get(k);
+    if (!w) {
+      w = calibratedWeapon(this.w0, this.g.calibration?.data, b.calib);
+      this.calibrated.set(k, w);
+    }
+    return w;
+  }
+
+  /** The guns of the loadout with the secondary weapon's calibration of a build. */
+  private loadoutOf(b: BuildData): LoadoutContext {
+    const sec = b.loadout.secondary;
+    const s0 = sec.weaponId ? this.g.weapons.get(sec.weaponId) : undefined;
+    const calib = this.g.calibration?.data;
+    if (!s0 || !calib || !sec.calib?.print)
+      return { ...this.lc, weapons: this.g.weapons };
+    const k = `${s0.id}|${JSON.stringify(sec.calib)}`;
+    let lc = this.loadouts.get(k);
+    if (!lc) {
+      lc = {
+        ...this.lc,
+        weapons: new Map(this.g.weapons).set(
+          s0.id,
+          calibratedWeapon(s0, calib, sec.calib),
+        ),
+      };
+      this.loadouts.set(k, lc);
+    }
+    return lc;
+  }
+
   private viewOf(
     s: Pick<ModSlotState, "slot" | "code" | "level" | "shiny">,
   ): Promise<SlotView | null> {
@@ -355,17 +552,26 @@ export class OptEngine implements OptScorer {
     const mods = g.mods!;
     const armor = g.armor!.data;
     const genes: OptGene[] = [];
-    const modOpts: OptModOption[][] = [];
-    const armorOpts: OptArmorOption[][] = [];
+    const options: OptOption[][] = [];
     const start: number[] = [];
     const before: number[] = [];
     const inv = s.source === "inventory";
-    for (const slot of MOD_SLOTS) {
-      const cur = b.mods.find((m) => m.slot === slot)!;
+    const add = (gene: OptGene, list: OptOption[], st: number, n: number) => {
+      genes.push(gene);
+      options.push(list);
+      start.push(st);
+      before.push(n);
+    };
+    const modOptions = async (
+      slot: ModSlot,
+      pinned: boolean,
+      cur: ModSlotState,
+    ): Promise<{ list: OptModOption[]; n: number }> => {
       let list: OptModOption[];
-      const pinned = s.pins.mods.includes(slot);
       if (pinned)
-        list = [{ code: cur.code, level: cur.level, shiny: cur.shiny }];
+        list = [
+          { kind: "mod", code: cur.code, level: cur.level, shiny: cur.shiny },
+        ];
       else if (inv) {
         list = inventory
           .filter(
@@ -374,6 +580,7 @@ export class OptEngine implements OptScorer {
           )
           .filter((x) => mods.byCode.get(x.code)?.slot === slot)
           .map((x) => ({
+            kind: "mod" as const,
             code: x.code,
             level: x.level,
             shiny: x.shiny,
@@ -390,19 +597,31 @@ export class OptEngine implements OptScorer {
         list = mods.data.mods
           .filter((m) => m.slot === slot)
           .map((m) => ({
+            kind: "mod" as const,
             code: m.code,
             level,
             shiny: s.caps.shiny && !!m.shinyCode,
           }));
       }
-      before.push(list.length);
+      const n = list.length;
       if (!pinned) list = await this.prefilterMods(slot, list);
       if (!list.length)
-        list = [{ code: null, level: MAX_MOD_LEVEL, shiny: false }];
-      genes.push({ key: `mod:${slot}`, kind: "mod", slot, size: list.length });
-      modOpts.push(list);
+        list = [
+          { kind: "mod", code: null, level: MAX_MOD_LEVEL, shiny: false },
+        ];
+      return { list, n };
+    };
+    for (const slot of MOD_SLOTS) {
+      const cur = b.mods.find((m) => m.slot === slot)!;
+      const pinned = s.pins.mods.includes(slot);
+      const { list, n } = await modOptions(slot, pinned, cur);
       // the current item stays a start unless only inventory items may be used
-      start.push(pinned ? 0 : inv ? this.indexOfMod(list, cur) : -1);
+      add(
+        { key: `mod:${slot}`, kind: "mod", slot, size: list.length },
+        list,
+        pinned ? 0 : inv ? this.indexOfMod(list, cur) : -1,
+        n,
+      );
     }
     for (const slot of ARMOR_SLOTS) {
       const cur = b.armor.slots.find((x) => x.slot === slot)!;
@@ -413,6 +632,7 @@ export class OptEngine implements OptScorer {
       if (pinned)
         list = [
           {
+            kind: "armor",
             id: cur.id,
             tier: cur.tier,
             star: cur.star,
@@ -428,6 +648,7 @@ export class OptEngine implements OptScorer {
           )
           .filter((x) => armor.partById.get(x.partId)?.slot === slot)
           .map((x) => ({
+            kind: "armor" as const,
             id: x.partId,
             tier: x.tier,
             star: x.star,
@@ -450,35 +671,39 @@ export class OptEngine implements OptScorer {
               .map((t) => t.star)
               .filter((t) => t <= s.caps.armorStar);
             return {
+              kind: "armor" as const,
               id: p.id,
               tier: tiers.length ? Math.max(...tiers) : p.tiers[0].tier,
               star: stars.length ? Math.max(...stars) : p.stars[0].star,
-              // the hide of the slot stays (it is crafted into the part; see docs/research.md)
+              // the hide of the slot stays (it is crafted into the part); the hide genes change it
               hide: cur.hide,
               set: p.suit,
             };
           });
       }
-      before.push(list.length);
+      const n = list.length;
       if (!pinned) list = this.prefilterArmor(list);
       const keyOf = (id: string | null) =>
         !!id && !!armor.partById.get(id)?.key;
       // only Key Gear for this slot (a small inventory): an empty slot, so that one piece can stay
       if (!list.length || (!pinned && list.every((x) => keyOf(x.id))))
-        list = [...list, { id: null, tier: 5, star: 1, hide: null, set: 0 }];
-      genes.push({
-        key: `armor:${slot}`,
-        kind: "armor",
-        slot,
-        size: list.length,
-        sets: list.map((x) => x.set),
-        currentSet: setOf(cur.id),
-        // Key Gear: one piece at a time (a hard rule, see lib/optimizer.ts meetsSetRule)
-        keys: list.map((x) => keyOf(x.id)),
-        currentKey: keyOf(cur.id),
-      });
-      armorOpts.push(list);
-      start.push(
+        list = [
+          ...list,
+          { kind: "armor", id: null, tier: 5, star: 1, hide: null, set: 0 },
+        ];
+      add(
+        {
+          key: `armor:${slot}`,
+          kind: "armor",
+          slot,
+          size: list.length,
+          sets: list.map((x) => x.set),
+          currentSet: setOf(cur.id),
+          // Key Gear: one piece at a time (a hard rule, see lib/optimizer.ts meetsSetRule)
+          keys: list.map((x) => keyOf(x.id)),
+          currentKey: keyOf(cur.id),
+        },
+        list,
         pinned
           ? 0
           : inv
@@ -493,9 +718,334 @@ export class OptEngine implements OptScorer {
                 ),
               )
             : -1,
+        n,
       );
     }
-    return { genes, start, mods: modOpts, armor: armorOpts, before };
+
+    // ---- phase 2: hides (best items only: in the inventory a hide belongs to its part)
+    const hides = armor.hides;
+    if (s.axes.hides && !inv && hides?.hides.length) {
+      const useful = new Map(
+        (hides.sets ?? [])
+          .filter((x) => x.effect.effects.some(inModel))
+          .map((x) => [x.tag, x.need]),
+      );
+      for (const slot of ARMOR_SLOTS) {
+        if (s.pins.armor.includes(slot)) continue;
+        const cur = b.armor.slots.find((x) => x.slot === slot)!;
+        const all = hides.hides
+          .filter((h) => h.effects[slot])
+          .sort((p, q) => q.quality - p.quality || Number(p.id) - Number(q.id));
+        const familyOf = (id: string | null) => {
+          const tag = id ? (hides.byId.get(id)?.effects[slot]?.tag ?? 0) : 0;
+          return useful.has(tag) ? tag : 0;
+        };
+        const rows = all.map((h) => {
+          const fx = h.effects[slot]!.effect.effects.filter(inModel);
+          const sig = signature(fx);
+          // the part's HP and Psi Intensity grow with the hide (Psi Intensity: status damage)
+          sig.attrs.set("hide:stat", h.statBonus);
+          return {
+            o: { kind: "hide" as const, hide: h.id },
+            key: `${familyOf(h.id)}|${sig.key}`,
+            attrs: sig.attrs,
+            inert: false,
+          };
+        });
+        const list = dominanceFilter(rows).map((r) => r.o);
+        if (list.length < 2) continue;
+        const families = list.map((x) => familyOf(x.hide));
+        add(
+          {
+            key: `hide:${slot}`,
+            kind: "hide",
+            slot,
+            size: list.length,
+            families,
+            currentFamily: familyOf(cur.hide),
+            familyNeed: Math.max(4, ...[...useful.values()]),
+          },
+          list,
+          -1,
+          all.length,
+        );
+      }
+    }
+
+    // ---- the cradle: the overrides of the scenario's list with an effect for the guns
+    const cradle = g.cradle;
+    if (s.axes.cradle && s.cradle && cradle && b.cradle.on !== false) {
+      const listView = cradleListOf(cradle, b.cradle.slots);
+      const ids = listView ? listView.stages.flatMap((st) => st.ids) : [];
+      const types = this.gunTypes(b);
+      const buffs = new Set<number>();
+      const kept: string[] = [];
+      for (const id of ids) {
+        const o = cradle.data.byId.get(id);
+        if (!o || (o.buffId && buffs.has(o.buffId))) continue;
+        // without an effect of the damage model for one of the guns it changes nothing
+        const counts = o.effect.effects.some(
+          (e) => inModel(e) && types.some((wt) => weaponTypeOk(e, wt)),
+        );
+        if (!counts) continue;
+        if (o.buffId) buffs.add(o.buffId);
+        kept.push(id);
+      }
+      const exclOf = (id: string | null) => {
+        const o = id ? cradle.data.byId.get(id) : undefined;
+        return o ? String(o.buffId || o.id) : id;
+      };
+      const list: OptCradleOption[] = [
+        { kind: "cradle", id: null },
+        ...kept.map((id) => ({ kind: "cradle" as const, id })),
+      ];
+      const slots = Math.min(
+        b.cradle.slots.length,
+        listView?.slots || b.cradle.slots.length,
+      );
+      const seen = new Set<string>();
+      if (kept.length)
+        for (let i = 0; i < slots; i++) {
+          const cur = b.cradle.slots[i] ?? null;
+          let ce = exclOf(cur);
+          // an override (or its buff) twice in the build counts once: the second one is no key
+          if (ce !== null && seen.has(ce)) ce = null;
+          if (ce !== null) seen.add(ce);
+          add(
+            {
+              key: `cradle:${i}`,
+              kind: "cradle",
+              slot: String(i),
+              size: list.length,
+              group: "cradle",
+              excl: list.map((x) => exclOf(x.id)),
+              currentExcl: ce,
+              empty: 0,
+            },
+            list,
+            -1,
+            ids.length + 1,
+          );
+        }
+    }
+
+    // ---- calibrations of the guns
+    const calib = g.calibration?.data;
+    const sec = b.loadout?.secondary;
+    const guns: {
+      slot: "main" | "secondary";
+      id: string;
+      type: number;
+      state: CalibState;
+      tier: number;
+      star: number;
+    }[] = [
+      {
+        slot: "main",
+        id: this.w0.id,
+        type: this.w0.weaponType,
+        state: b.calib,
+        tier: b.tier,
+        star: b.star,
+      },
+    ];
+    const s0 =
+      sec?.use && sec.weaponId ? g.weapons.get(sec.weaponId) : undefined;
+    if (sec && s0)
+      guns.push({
+        slot: "secondary",
+        id: s0.id,
+        type: s0.weaponType,
+        state: sec.calib,
+        tier: sec.tier,
+        star: sec.star,
+      });
+    if (s.axes.calib && calib) {
+      const roll = (r: { min: number; max: number }) =>
+        s.caps.calibRoll >= 1
+          ? null
+          : Math.round((r.min + s.caps.calibRoll * (r.max - r.min)) * 1000) /
+            1000;
+      for (const gun of guns) {
+        let list: OptCalibOption[];
+        const none = { print: "", attack: null, sub: "", subValue: null };
+        if (inv)
+          list = inventory
+            .filter(
+              (x): x is Extract<InventoryItem, { kind: "weapon" }> =>
+                x.kind === "weapon" && x.weaponId === gun.id,
+            )
+            .map((x) => ({
+              kind: "calib" as const,
+              calib: x.calib ? { ...x.calib } : { ...none },
+              tier: x.tier,
+              star: x.star,
+              item: x.id,
+            }));
+        else
+          list = [
+            { kind: "calib", calib: { ...none } },
+            ...printsFor(calib, gun.type).flatMap((p) =>
+              (p.subs.length ? p.subs : [null]).map((sub) => ({
+                kind: "calib" as const,
+                calib: {
+                  print: p.id,
+                  attack: p.attack ? roll(p.attack) : null,
+                  sub: sub?.id ?? "",
+                  subValue: sub ? roll(sub) : null,
+                },
+              })),
+            ),
+          ];
+        if (list.length < (inv ? 1 : 2)) continue;
+        const curKey = calibKey(gun.state);
+        const at = list.findIndex(
+          (x) =>
+            calibKey(x.calib) === curKey &&
+            (x.tier ?? gun.tier) === gun.tier &&
+            (x.star ?? gun.star) === gun.star,
+        );
+        add(
+          {
+            key: `calib:${gun.slot}`,
+            kind: "calib",
+            slot: gun.slot,
+            size: list.length,
+            ...(inv
+              ? {
+                  group: "weaponItem",
+                  excl: list.map((x) => x.item ?? null),
+                  currentExcl: null,
+                }
+              : {}),
+          },
+          list,
+          inv ? Math.max(0, at) : -1,
+          list.length,
+        );
+      }
+    }
+
+    // ---- food: one food and one drink (the Chef: two of each), only items of the damage model
+    const food = g.food;
+    if (s.axes.food && food && b.food.on !== false) {
+      const limit = foodLimit(b.food.chef);
+      const places = foodPlaces(b, food.data);
+      const buffOf = (id: string | null) => {
+        const f = id ? food.data.byId.get(id) : undefined;
+        return f ? String(f.buffId) : id;
+      };
+      for (const kind of ["food", "drink"] as const) {
+        const items = food.data.items.filter((f) => f.kind === kind);
+        const rows = items
+          .map((f) => {
+            const fx = f.effect.effects.filter(inModel);
+            const sig = signature(fx);
+            return {
+              o: { kind: "food" as const, id: f.id },
+              key: sig.key,
+              attrs: sig.attrs,
+              inert: !fx.length,
+            };
+          })
+          .filter((r) => !r.inert);
+        const list: OptFoodOption[] = [
+          { kind: "food", id: null },
+          ...dominanceFilter(rows).map((r) => r.o),
+        ];
+        if (list.length < 2) continue;
+        for (let p = 0; p < limit; p++)
+          add(
+            {
+              key: `food:${kind}:${p}`,
+              kind: "food",
+              slot: `${kind}:${p}`,
+              size: list.length,
+              group: "food",
+              excl: list.map((x) => buffOf(x.id)),
+              currentExcl: buffOf(places[kind][p] ?? null),
+            },
+            list,
+            -1,
+            items.length + 1,
+          );
+      }
+    }
+
+    // ---- the secondary weapon's mod (it counts only when the plan uses the weapon; a cold burst never does)
+    const cold = s.mode === "burst" && !s.prep;
+    if (s.axes.secMod && sec && s0 && !cold) {
+      const cur = sec.mods[0];
+      const { list, n } = await modOptions("weapon", false, cur);
+      for (const o of list)
+        if (o.code) {
+          const k = {
+            slot: "weapon" as const,
+            code: o.code,
+            level: o.level,
+            shiny: o.shiny,
+          };
+          this.secViews.set(
+            `${o.code}|${o.level}|${o.shiny}`,
+            await this.viewOf(k),
+          );
+        }
+      add(
+        {
+          key: "secMod:weapon",
+          kind: "secMod",
+          slot: "weapon",
+          size: list.length,
+        },
+        list,
+        inv ? this.indexOfMod(list, cur) : -1,
+        n,
+      );
+      // the inventory: one mod item is in one weapon only
+      if (inv) {
+        const main = genes.findIndex((x) => x.key === "mod:weapon");
+        const si = genes.length - 1;
+        for (const i of [main, si]) {
+          genes[i].group = "weaponMod";
+          genes[i].excl = (options[i] as OptModOption[]).map(
+            (x) => x.item ?? null,
+          );
+          genes[i].currentExcl = null;
+        }
+        if (
+          start[si] >= 0 &&
+          start[si] === start[main] &&
+          genes[si].excl![start[si]]
+        ) {
+          const free = genes[si].excl!.findIndex(
+            (x, k) => k !== start[main] && x !== genes[main].excl![start[main]],
+          );
+          start[si] = Math.max(0, free);
+        }
+      }
+    }
+    // the inventory: one gun item for one gun
+    if (inv) {
+      const cg = genes
+        .map((x, i) => (x.group === "weaponItem" ? i : -1))
+        .filter((i) => i >= 0);
+      if (cg.length === 2) {
+        const [a, c] = cg;
+        const ka = genes[a].excl![start[a]];
+        if (ka && genes[c].excl![start[c]] === ka) {
+          const free = genes[c].excl!.findIndex((x) => x !== ka);
+          if (free >= 0) start[c] = free;
+          else {
+            // one item of the gun: the secondary keeps the build's calibration (no gene)
+            genes.splice(c, 1);
+            options.splice(c, 1);
+            start.splice(c, 1);
+            before.splice(c, 1);
+          }
+        }
+      }
+    }
+    return { genes, start, options, before };
   }
 
   private indexOfMod(list: OptModOption[], cur: ModSlotState): number {
@@ -649,11 +1199,16 @@ export class OptEngine implements OptScorer {
         custom: { ...src.armor.custom },
       },
     };
+    const opts = this.space.options;
+    let cradleChanged = false;
+    let foodChanged = false;
+    let calibChanged = false;
+    let places: Record<FoodKind, (string | null)[]> | null = null;
     this.space.genes.forEach((gene, i) => {
       const k = genome[i];
       if (k < 0) return;
-      if (gene.kind === "mod") {
-        const o = this.space.mods[i][k];
+      const o = opts[i][k];
+      if (o.kind === "mod" && gene.kind === "mod") {
         const m = b.mods.find((x) => x.slot === gene.slot)!;
         if (m.code === o.code && m.level === o.level && m.shiny === o.shiny)
           return;
@@ -664,8 +1219,7 @@ export class OptEngine implements OptScorer {
         m.code = o.code;
         m.level = o.level;
         m.shiny = o.shiny;
-      } else {
-        const o = this.space.armor[i - MOD_SLOTS.length][k];
+      } else if (o.kind === "armor") {
         const x = b.armor.slots.find(
           (y) => y.slot === gene.slot,
         )! as ArmorSlotState;
@@ -675,8 +1229,114 @@ export class OptEngine implements OptScorer {
         x.tier = o.tier;
         x.star = o.star;
         x.hide = o.hide;
+      } else if (o.kind === "hide") {
+        const x = b.armor.slots.find((y) => y.slot === gene.slot)!;
+        if (x.hide === o.hide) return;
+        dropKeys(b.armor, `hide:${x.slot}`);
+        x.hide = o.hide;
+      } else if (o.kind === "cradle") {
+        const at = Number(gene.slot);
+        if ((b.cradle.slots[at] ?? null) === o.id) return;
+        if (!cradleChanged)
+          b.cradle = {
+            ...b.cradle,
+            slots: [...b.cradle.slots],
+            effects: { ...b.cradle.effects },
+          };
+        cradleChanged = true;
+        b.cradle.slots[at] = o.id;
+      } else if (o.kind === "food") {
+        places ??= foodPlaces(b, this.g.food!.data);
+        const [kind, p] = gene.slot.split(":") as [FoodKind, string];
+        const list = places[kind];
+        if ((list[Number(p)] ?? null) === o.id) return;
+        while (list.length <= Number(p)) list.push(null);
+        list[Number(p)] = o.id;
+        foodChanged = true;
+      } else if (o.kind === "calib") {
+        const main = gene.slot === "main";
+        const cur = main ? b.calib : b.loadout.secondary.calib;
+        const tier = o.tier ?? (main ? b.tier : b.loadout.secondary.tier);
+        const star = o.star ?? (main ? b.star : b.loadout.secondary.star);
+        const same =
+          calibKey(cur) === calibKey(o.calib) &&
+          tier === (main ? b.tier : b.loadout.secondary.tier) &&
+          star === (main ? b.star : b.loadout.secondary.star);
+        if (same) return;
+        const next: CalibState = {
+          ...o.calib,
+          // the settings of the style's effects stay with the same blueprint
+          effects: cur.print === o.calib.print ? { ...cur.effects } : {},
+        };
+        calibChanged = true;
+        if (main) {
+          b.calib = next;
+          b.tier = tier;
+          b.star = star;
+        } else
+          b.loadout = {
+            ...b.loadout,
+            secondary: { ...b.loadout.secondary, calib: next, tier, star },
+          };
+      } else if (o.kind === "mod" && gene.kind === "secMod") {
+        const m = b.loadout.secondary.mods[0];
+        if (
+          m &&
+          m.code === o.code &&
+          m.level === o.level &&
+          m.shiny === o.shiny
+        )
+          return;
+        const keep = !!m && m.code === o.code;
+        const next: ModSlotState = {
+          slot: "weapon",
+          code: o.code,
+          level: o.level,
+          shiny: o.shiny,
+          effects: keep ? { ...m.effects } : {},
+          custom: keep ? [...m.custom] : [],
+        };
+        b.loadout = {
+          ...b.loadout,
+          secondary: { ...b.loadout.secondary, mods: [next] },
+        };
+        if (rules)
+          this.secModRules(
+            next,
+            this.secViews.get(`${o.code}|${o.level}|${o.shiny}`) ?? null,
+          );
       }
     });
+    if (foodChanged && places) {
+      const p = places as Record<FoodKind, (string | null)[]>;
+      b.food = {
+        ...b.food,
+        items: [...p.food, ...p.drink].filter((x): x is string => !!x),
+        effects: { ...b.food.effects },
+      };
+    }
+    if (calibChanged) {
+      b.calib = { ...b.calib, effects: { ...b.calib.effects } };
+      const sec = b.loadout.secondary;
+      b.loadout = {
+        ...b.loadout,
+        secondary: {
+          ...sec,
+          calib: { ...sec.calib, effects: { ...sec.calib.effects } },
+        },
+      };
+    }
+    if (rules && (cradleChanged || foodChanged || calibChanged))
+      this.rulesOf(b, {
+        cradle: cradleChanged,
+        food: foodChanged,
+        calib: calibChanged,
+      });
+    if (calibChanged && this.autoDistance)
+      b.scenario = {
+        ...b.scenario,
+        distance: String(buildAutoDistance(this.g, b)),
+      };
     if (this.autoMaxStamina)
       b.scenario = {
         ...b.scenario,
@@ -742,14 +1402,16 @@ export class OptEngine implements OptScorer {
   private async simulateBuild(b: BuildData, level: OptLevel): Promise<SimView> {
     const g = this.g;
     const views = await this.modsOf(b, true);
-    const armor = this.armorOf(b, true);
+    // the guns with the calibrations of this build
+    const w = this.weaponOf(b);
+    const armor = this.armorOf(b, true, w);
     const sc = this.scenarioOf(b);
     const cradleCtx = g.cradle;
     const cradle = cradleCtx
-      ? computeCradle(cradleCtx, b.cradle, this.w.weaponType, sc)
+      ? computeCradle(cradleCtx, b.cradle, w.weaponType, sc)
       : null;
     const lc: LoadoutContext = {
-      ...this.lc,
+      ...this.loadoutOf(b),
       cradleFor: cradleCtx
         ? (wt) => computeCradle(cradleCtx, b.cradle, wt, sc)
         : undefined,
@@ -761,7 +1423,7 @@ export class OptEngine implements OptScorer {
     const food = g.food ? computeFood(g.food, b.food, sc) : null;
     const plan = await loadoutPlan(
       this.sim,
-      this.w,
+      w,
       b,
       this.tv,
       views,
@@ -790,10 +1452,11 @@ export class OptEngine implements OptScorer {
   private async fastOf(b: BuildData) {
     const g = this.g;
     const views = await this.modsOf(b, true);
-    const armor = this.armorOf(b, true).result;
+    const w = this.weaponOf(b);
+    const armor = this.armorOf(b, true, w).result;
     const sc = this.scenarioOf(b);
     const cradle = g.cradle
-      ? computeCradle(g.cradle, b.cradle, this.w.weaponType, sc)
+      ? computeCradle(g.cradle, b.cradle, w.weaponType, sc)
       : null;
     const dev = g.deviation
       ? computeDeviation(g.deviation, b.deviation, sc)
@@ -801,7 +1464,7 @@ export class OptEngine implements OptScorer {
     const food = g.food ? computeFood(g.food, b.food, sc) : null;
     const ws = simSettingsOf(b).weakspotRate;
     const numbers = computeBuild(
-      this.w,
+      w,
       { ...b, bonuses: { ...b.bonuses, weakspotHitRate: String(ws * 100) } },
       this.tv,
       [
@@ -863,6 +1526,7 @@ export class OptEngine implements OptScorer {
       dps: r.dps,
       total: r.total,
       seconds: r.burst?.seconds ?? r.settings.duration,
+      tail: null,
       split: r.split,
       eff: fast.numbers.eff,
       assumed,
