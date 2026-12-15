@@ -3961,6 +3961,12 @@ the kill as a red mark. Optimizer: the rating "Time to kill" (only with an enemy
 the kill; the score is the HP per second to the kill, the results show the seconds and the difference
 in seconds).
 
+Knowledge base: the kind `enemy` (`lib/kb/registry.ts`, the same catalog): a list with class and species
+filters, an automatic page per prototype (HP by level and mode, the factors of grade, players and
+scenario difficulty, body parts, the defense of the start buffs with their buffs, the phases, the codex
+text), the article `articles/enemy-mechanics` and the texts of Calamity Owl and Shadow Hound
+(docs/knowledge-base.md, `enemy`).
+
 Examples (T5 ★1, no mods, 30 % weakspot hits, level 50 solo, the fight ends with the kill):
 
 | Build | Gnawer (12,480 HP) | Shadow Hound 420110 (843,550 HP) | Calamity Owl (2,277,580 HP) |

@@ -266,7 +266,7 @@ function checkElement(f: KbFile, e: KbElement, out: KbProblem[]): void {
     case "StatTable":
       if (!a.of) err("`of` is missing");
       if (!a.fields && !a.table) err("give `fields` or `table`");
-      if (def && a.table && !def.tables?.[a.table])
+      if (def && a.table && !def.tables?.[a.table] && !def.grids?.[a.table])
         err(
           `kind "${ref!.kind}" has no table "${a.table}" (tables: ${Object.keys(def.tables ?? {}).join(", ") || "none"})`,
         );

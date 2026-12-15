@@ -12,7 +12,12 @@ import { KbEntityRow } from "./kb-entity-link";
 import { KbIcon, qualityText } from "./kb-icon";
 import { KbCard, KbEntityPage, KbPageTitle } from "./kb-layouts";
 import { KbMissingBadge, kbStateTitles } from "./kb-states";
-import { SourcesView, StatListView, StatTableView } from "./kb-stat-table";
+import {
+  GridView,
+  SourcesView,
+  StatListView,
+  StatTableView,
+} from "./kb-stat-table";
 import { sourceText } from "./kb-value";
 import { kbLabels } from "./labels";
 import { kbEntityPath } from "./paths";
@@ -184,6 +189,19 @@ export const KbEntity = component$<KbEntityProps>((props) => {
                 key={`${entityKey}:${x.id}`}
                 kind={kind}
                 table={{ ...x }}
+                L={L}
+              />
+            ))}
+          </div>
+        )}
+        {st === "ok" && v && v.grids.length > 0 && (
+          <div class={cn("grid gap-4", v.grids.length > 1 && "xl:grid-cols-2")}>
+            {v.grids.map((x) => (
+              <GridView
+                key={`${entityKey}:${x.id}`}
+                kind={kind}
+                grid={{ ...x, rows: x.rows.map((r) => [...r]) }}
+                lang={locale.lang}
                 L={L}
               />
             ))}

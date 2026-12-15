@@ -92,14 +92,14 @@ Frontmatter (YAML):
 ## 4. Syntax reference
 
 References: `<kind>:<id>`. Kinds: `weapon`, `mod`, `armor`, `set`, `calibration`, `buff`, `food`, `hide`,
-`deviation`, `item`, `unit`, `attr`, `formula`, `param`. Numbers in attributes use braces: `tier={5}`.
+`deviation`, `item`, `unit`, `enemy`, `attr`, `formula`, `param`. Numbers in attributes use braces: `tier={5}`.
 
 | Component | Attributes | Shows |
 |---|---|---|
 | `<V of field [tier] [star] [level] [format] />` | `of` reference, `field` (section 4.2) | a value in the line: `1,183` |
 | `<Stat of field [tier] [star] [level] [format] [label] />` | as `<V>`; `label` replaces the field name | a small card with name and value |
 | `<StatTable of fields="a, b" [tier] [star] [level] />` | fields as a comma list | name/value list |
-| `<StatTable of table="tiers" />` | a table of the kind (section 4.2) | rows per tier, star or level |
+| `<StatTable of table="tiers" />` | a table or a list of the kind (section 4.2) | rows per tier, star or level; a list: rows per item (body parts, phases …) |
 | `<Quote of text [tier] [star] [level] [inline] [bullets] />` | a text of the kind (section 4.2) | the game text, its highlights and source |
 | `<Quote table row column [inline] />` | table without `data/` (`item_data`, `buff/buff_data`), row key, column | a game text from a table cell; `desc_value` of the row fills `{1}` … |
 | `<Quote tkey="<Chinese source text>" />` | key of `translate_data_<lang>` | last resort: keys change with updates (kb:check warns) |
@@ -281,6 +281,43 @@ Name: the name of the unit in the game ("Ice Cube"); the item that creates it is
 | `maxCount` | number | — | the most units that exist at once (`—`: no limit) |
 | `createdBy` | text | — | name of the item that creates it |
 
+#### `enemy`
+
+An enemy of the game. Id: the `combat_prototype_data` key of the prototype (one enemy can have several
+prototypes: elite, leader and boss versions, other dungeons). The records come from the enemy catalog of the
+extraction (the loader of the damage tools). Variant `level`: the level of the enemy (default 50, else the
+nearest level with HP). The list filters by class (the type) and by species.
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `class` | text | — | normal, elite, leader or boss (UI label) |
+| `species` | text | — | species (UI label) |
+| `hpNovice` | number | level | max HP in the novice mode (`—`: no row at this level) |
+| `hpSolo` | number | level | max HP solo |
+| `hpSquad` | number | level | max HP in a squad |
+| `hpRaid` | number | level | max HP in a base raid |
+| `levelMin` | number | — | lowest level with HP |
+| `levelMax` | number | — | highest level with HP |
+| `gradeMax` | x | — | HP factor of the highest dungeon grade (1–9); `—` without grades |
+| `grade99` | x | — | HP factor of the special grade 99 |
+| `players4` | x | — | HP factor with four players in the open world |
+| `weakRate` | x | — | DMG factor of the best weak spot (`—`: no weak spot) |
+| `bodyRate` | x | — | DMG factor of the normal body part with the highest factor |
+| `damageReduction` | pct | — | DMG reduction of the start buffs (without a condition) |
+| `vulnerability` | pct | — | vulnerability of the start buffs (without a condition) |
+| `phases` | number | — | immunity phases in the start buffs |
+| `phaseAt` | pct | — | HP threshold of the first phase that has a threshold and a duration |
+| `phaseLock` | pct | — | HP lock of that phase |
+| `phaseSeconds` | s | — | duration of that phase |
+| `floor` | pct | — | the HP never fall below this share (a lock without an end) |
+
+Texts: `codex` (the codex description, if the enemy has an entry).
+Tables: `hp` (rows: the first level, every tenth, the last; columns: the four modes).
+Lists (`<StatTable table>`): `parts` (body part, type, DMG factor), `defense` (attribute, value, buff,
+condition: every change of the start buffs), `phases` (kind, HP threshold or "cast by a skill", HP lock,
+duration or "until a mechanic ends it", buff), `grades` (grade, HP factor), `players` (players, HP factor),
+`stages` (scenario difficulty, where it applies, HP factor at the default level).
+
 #### `attr`
 
 | Field | Format | Variants | Value |
@@ -440,7 +477,7 @@ related: [formula:damage, attr:crit_rate]
 <Sources of="formula:damage attr:crit_rate" />
 ```
 
-Examples in the repository: `weapon/kukri`, `mod/ferocious-charge`, `articles/damage-formula`,
+Examples in the repository: `weapon/kukri`, `mod/ferocious-charge`, `enemy/calamity-owl`, `articles/damage-formula`, `articles/enemy-mechanics` (lists of an entity with `<StatTable table>`),
 `articles/fire-cycle` (a formula from the game scripts, values of several kinds, community observations).
 
 ## 6. Finding ids, fields and quote keys
@@ -460,7 +497,8 @@ Ids: `weapon` = blueprint (`gun_blueprint_data`), `mod` = mod code (`new_mod_pro
 item of the first tier, `set` = `suit_data` key, `buff` = buff id (`buff_level_data`), `item` = `item_data`
 key, `unit` = `combat_prototype_data` key of a unit that a throw item creates (`behavior_player_throw_*`),
 `food` and `calibration` = item number, `hide` = item number, `deviation` =
-`deviation_combat_config_data` key, `attr` = `char_property_data` key (`crit_rate`), `formula` = `damage`,
+`deviation_combat_config_data` key, `enemy` = `combat_prototype_data` key of an enemy, `attr` =
+`char_property_data` key (`crit_rate`), `formula` = `damage`,
 `param` = key of `global_params_data`.
 
 ## 7. Errors and missing data
@@ -495,10 +533,13 @@ A new kind:
 1. Add the id to `KB_KINDS` in `lib/kb/types.ts`.
 2. Add a `KbKindDef` to `KB_REGISTRY` in `lib/kb/registry.ts`: `load` (reuse a loader of `lib/`),
    `id`, `name`, optional `type`, `icons`, `iconStyle`, `quality`, `defaults`, `ranges`; `fields` (each
-   with `format`, `variants`, `get`, `source`), `texts`, `tables`, `main` (fields of the page), `list`
-   (columns of the list), `related`, `sources`.
-3. Add the names to `components/kb/labels.ts` (kind, kinds, kindInfo, new field and text names) and the
-   kind to a group in `KB_GROUPS` (`components/kb/kb-home.tsx`).
+   with `format`, `variants`, `get`, `source`), `texts`, `tables` (rows of a variant), `grids` (lists of
+   items that are no variant: rows of cells with a value, its format, a source or a link to another
+   entity; `<StatTable table>` shows them too), `main` (fields of the page), `list` (columns of the
+   list), `facets` (fields the list filters by besides the type), `related`, `sources`.
+3. Add the names to `components/kb/labels.ts` (kind, kinds, kindInfo, new field, column, text, table
+   and list names, UI labels of values) and the kind to a group in `KB_GROUPS`
+   (`components/kb/kb-home.tsx`: start page and sidebar).
 4. `npm run i18n.extract`, then the German texts in `app/i18n/de/kb.json`.
 5. Update the tables of this guide (section 4.2), run `npx vitest run tests/kb.test.ts` and the build.
 

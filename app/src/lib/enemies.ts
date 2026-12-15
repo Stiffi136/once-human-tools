@@ -126,6 +126,17 @@ export interface EnemyEntry {
   defense?: EnemyDefense;
   /** Effects of the init buffs that need a condition (not applied): attribute, value. */
   conditional?: [string, number][];
+  /**
+   * Every change of the defense attributes by the init buffs: attribute, value (a fraction; absolute
+   * for an absolute max_hp), the buff whose tree changes it, 1 when it needs a condition.
+   */
+  effects?: [string, number, string, 0 | 1][];
+  /** The init buffs (combat_prototype_data init_buff_dict). */
+  init?: string[];
+  /** The codex entry (text_no of book_collect_model_unit_2_no_data: a row of client/book_collect_model_data). */
+  codex?: string;
+  /** The unit trigger file (the body parts). */
+  trigger?: string;
   phases?: EnemyPhase[];
   /** The HP never falls below this share (a NodeLockHp without an end: dies only by a script). */
   floor?: number;
@@ -410,12 +421,16 @@ export async function buildEnemyCatalog(readRaw: (key: string) => Promise<Value 
   const stages = [...stageMap.values()].sort((a, b) => a.id - b.id);
   for (const s of stages) s.rows.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 
-  // codex icons by prototype (unit id -> base_npc_data -> combat_prototype_no)
+  // codex icons and entries by prototype (unit id -> base_npc_data -> combat_prototype_no)
   const icons = new Map<string, string>();
+  const codex = new Map<string, string>();
   for (const unit of Object.keys(book).sort()) {
     const icon = book[unit]?.icon_path;
     const proto = npcs[unit]?.combat_prototype_no;
-    if (typeof icon === "string" && icon && proto !== undefined && proto !== null && !icons.has(String(proto))) icons.set(String(proto), icon);
+    if (proto === undefined || proto === null) continue;
+    if (typeof icon === "string" && icon && !icons.has(String(proto))) icons.set(String(proto), icon);
+    const text = book[unit]?.text_no;
+    if (text !== undefined && text !== null && text !== "" && !codex.has(String(proto))) codex.set(String(proto), String(text));
   }
 
   // the effects of the init buffs (an evaluator on the same reads)
@@ -460,8 +475,11 @@ export async function buildEnemyCatalog(readRaw: (key: string) => Promise<Value 
     if (g !== undefined) e.grade = g;
     const icon = icons.get(id);
     if (icon) e.icon = icon;
+    const cx = codex.get(id);
+    if (cx) e.codex = cx;
     // body parts
     const trig = typeof p.unit_trigger_file === "string" ? p.unit_trigger_file : "";
+    if (trig) e.trigger = trig;
     if (trig) {
       const t = obj((await read("data/unit_triggers/" + trig)) ?? undefined);
       const bp = obj(t.body_params);
@@ -483,6 +501,7 @@ export async function buildEnemyCatalog(readRaw: (key: string) => Promise<Value 
     const init = (Array.isArray(p.init_buff_dict) ? p.init_buff_dict : []).map((x) => num(x)).filter((x) => x > 0);
     const statics: [string, number][] = [];
     const conditional: [string, number][] = [];
+    const effects: [string, number, string, 0 | 1][] = [];
     const phases: EnemyPhase[] = [];
     let floor: number | null = null;
     const seen = new Set<number>();
@@ -493,8 +512,11 @@ export async function buildEnemyCatalog(readRaw: (key: string) => Promise<Value 
           if (x.target !== "self" || !DEFENSE_ATTR.test(x.attr)) continue;
           const v = round(x.value + x.perStack * x.maxStacks, 4);
           const absolute = x.attr === "max_hp" && Math.abs(v) >= MAX_HP_SHARE;
-          if (!x.conditions.length && !x.duration && !absolute) statics.push([x.attr, v]);
+          const cond = !!x.conditions.length || !!x.duration || absolute;
+          if (!cond) statics.push([x.attr, v]);
           else if (!conditional.some(([a, y]) => a === x.attr && y === v)) conditional.push([x.attr, v]);
+          const buff = String(x.source ?? b).split(":")[0] || String(b);
+          if (!effects.some(([a, y, f]) => a === x.attr && y === v && f === buff)) effects.push([x.attr, v, buff, cond ? 1 : 0]);
         }
       } catch {
         // a buff the evaluator cannot read: no defense from it
@@ -506,6 +528,8 @@ export async function buildEnemyCatalog(readRaw: (key: string) => Promise<Value 
     const defense = defenseOf(statics);
     if (Object.keys(defense).length) e.defense = defense;
     if (conditional.length) e.conditional = conditional;
+    if (effects.length) e.effects = effects;
+    if (init.length) e.init = init.map(String);
     if (phases.length) e.phases = phases;
     if (floor !== null) e.floor = floor;
     enemies.push(e);

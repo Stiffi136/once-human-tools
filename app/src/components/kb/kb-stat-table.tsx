@@ -8,7 +8,8 @@ import {
 } from "@qwikest/icons/lucide";
 import { inlineTranslate, useSpeakLocale } from "qwik-speak";
 import { parseRef } from "../../lib/kb/format";
-import type { KbStatView, KbTableView } from "../../lib/kb/resolve";
+import type { KbGridView, KbStatView, KbTableView } from "../../lib/kb/resolve";
+import { kbEntityPath } from "./paths";
 import type { KbKind, KbSource } from "../../lib/kb/types";
 import { gameLang } from "../../speak-config";
 import { DATA_REF_CLASS } from "../common/semantic-colors";
@@ -102,6 +103,72 @@ export const StatTableView = (props: {
   </div>
 );
 
+/**
+ * A list of an entity that is no variant table (body parts, phases): one row per item, the columns
+ * of the registry; a cell with an entity is a link to its page.
+ */
+export const GridView = (props: {
+  kind: KbKind;
+  grid: KbGridView;
+  lang: string;
+  L: KbLabels;
+}) => (
+  <div class="overflow-hidden rounded-md border" data-kb-grid={props.grid.id}>
+    <table class="w-full text-sm">
+      <caption class="bg-muted/40 text-muted-foreground border-b px-3 py-1.5 text-left text-xs font-medium">
+        {props.L.table(props.grid.id)}
+      </caption>
+      <thead class="text-muted-foreground text-xs">
+        <tr>
+          {props.grid.columns.map((c, i) => (
+            <th
+              key={c}
+              class={cn(
+                "px-3 py-1.5 font-medium",
+                i === 0 ? "text-left" : "text-right",
+              )}
+            >
+              {props.L.field(props.kind, c)}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {props.grid.rows.map((row, r) => (
+          <tr key={r} class="border-t">
+            {row.map((c, i) => (
+              <td
+                key={i}
+                class={cn(
+                  "px-3 py-1.5",
+                  i === 0 ? "text-left" : "text-right",
+                  c?.source && DATA_REF_CLASS,
+                )}
+                title={sourceText(c?.source)}
+              >
+                {c?.ref ? (
+                  <a
+                    href={kbEntityPath(props.lang, {
+                      kind: c.ref.kind,
+                      id: c.ref.id,
+                    })}
+                    class="text-primary hover:underline"
+                    data-kb-grid-link={`${c.ref.kind}:${c.ref.id}`}
+                  >
+                    {c.ref.name}
+                  </a>
+                ) : (
+                  props.L.shown(c)
+                )}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+);
+
 /** The sources of an entity: table, row (and column). */
 export const SourcesView = (props: { sources: KbSource[] }) => (
   <ul
@@ -132,7 +199,8 @@ export interface StatTableProps {
 type Loaded =
   | { state: "loading" | "no-data" | "missing" | "error" }
   | { state: "fields"; stats: (KbStatView | null)[] }
-  | { state: "table"; table: KbTableView };
+  | { state: "table"; table: KbTableView }
+  | { state: "grid"; grid: KbGridView };
 
 /**
  * A table of values: `<StatTable of="weapon:13910401" fields="attack, critRate" />` or
@@ -175,11 +243,14 @@ export const StatTable = component$<StatTableProps>((props) => {
       if (p.table) {
         const e = await r.entity(ref, lang);
         const t = e?.tables.find((x) => x.id === p.table);
+        const g = e?.grids.find((x) => x.id === p.table);
         res.value = !e
           ? { state: "missing" }
           : t
             ? { state: "table", table: t }
-            : { state: "error" };
+            : g
+              ? { state: "grid", grid: g }
+              : { state: "error" };
         return;
       }
       const values = await Promise.all(
@@ -225,7 +296,10 @@ export const StatTable = component$<StatTableProps>((props) => {
       {v.state === "table" && (
         <StatTableView kind={kind} table={v.table} L={L} />
       )}
-      {v.state !== "fields" && v.state !== "table" && (
+      {v.state === "grid" && (
+        <GridView kind={kind} grid={v.grid} lang={locale.lang} L={L} />
+      )}
+      {v.state !== "fields" && v.state !== "table" && v.state !== "grid" && (
         <div class="bg-background/60 rounded-md border px-4 py-3 text-sm">
           {props.table ? (
             <span class="text-muted-foreground">{L.table(props.table)}: </span>

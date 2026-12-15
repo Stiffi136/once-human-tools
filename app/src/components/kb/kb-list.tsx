@@ -40,6 +40,8 @@ export const KbList = component$<{ kind: string }>((props) => {
   const state = useSignal<"loading" | "ok" | "no-data" | "error">("loading");
   const query = useSignal("");
   const type = useSignal("");
+  /** The chosen value of each facet (KbListView.facets), "" = all. */
+  const facetSel = useSignal<string[]>([]);
   const shown = useSignal(PAGE);
 
   // eslint-disable-next-line qwik/no-use-visible-task -- the game data is in IndexedDB: browser only
@@ -72,20 +74,29 @@ export const KbList = component$<{ kind: string }>((props) => {
         total: 0,
         rows: [] as KbListView["rows"],
         types: [] as KbShown[],
+        facets: [] as KbShown[][],
       };
     const q = query.value.trim().toLowerCase();
     const keyOf = (s: KbShown | null) => (s ? (s.enumKey ?? s.text) : "");
     const types = new Map<string, KbShown>();
     for (const r of d.rows) if (r.type) types.set(keyOf(r.type), r.type);
+    const facets = d.facets.map(() => new Map<string, KbShown>());
+    for (const r of d.rows)
+      r.facets.forEach((f, i) => {
+        if (f) facets[i].set(keyOf(f), f);
+      });
+    const sel = facetSel.value;
     const rows = d.rows.filter(
       (r) =>
         (!q || r.name.toLowerCase().includes(q) || r.id.includes(q)) &&
-        (!type.value || keyOf(r.type) === type.value),
+        (!type.value || keyOf(r.type) === type.value) &&
+        d.facets.every((_, i) => !sel[i] || keyOf(r.facets[i]) === sel[i]),
     );
     return {
       total: rows.length,
       rows: rows.slice(0, shown.value),
       types: [...types.values()],
+      facets: facets.map((m) => [...m.values()]),
     };
   });
 
@@ -95,6 +106,12 @@ export const KbList = component$<{ kind: string }>((props) => {
   });
   const onType = $((e: Event) => {
     type.value = (e.target as HTMLSelectElement).value;
+    shown.value = PAGE;
+  });
+  const onFacet = $((i: number, value: string) => {
+    const next = [...facetSel.value];
+    next[i] = value;
+    facetSel.value = next;
     shown.value = PAGE;
   });
 
@@ -147,6 +164,36 @@ export const KbList = component$<{ kind: string }>((props) => {
                     </option>
                   ))}
               </select>
+            )}
+            {(data.value?.facets ?? []).map((facet, i) =>
+              (f.facets[i]?.length ?? 0) > 1 ? (
+                <select
+                  key={facet}
+                  class={fieldClass}
+                  data-kb-list-facet={facet}
+                  aria-label={L.field(kind, facet)}
+                  onChange$={(_, el) => onFacet(i, el.value)}
+                >
+                  <option value="">
+                    {`${L.field(kind, facet)}: ${t("kb.list.all@@all")}`}
+                  </option>
+                  {f.facets[i]
+                    .map((x) => ({
+                      key: x.enumKey ?? x.text,
+                      label: L.shown(x),
+                    }))
+                    .sort((a, b) => a.label.localeCompare(b.label))
+                    .map((x) => (
+                      <option
+                        key={x.key}
+                        value={x.key}
+                        selected={x.key === facetSel.value[i]}
+                      >
+                        {x.label}
+                      </option>
+                    ))}
+                </select>
+              ) : null,
             )}
           </div>
         )}

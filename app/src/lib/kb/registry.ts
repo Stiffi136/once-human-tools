@@ -24,9 +24,24 @@ import {
   type Weapon,
   type WeaponStar,
 } from "../weapons";
+import {
+  baseHp,
+  defaultParts,
+  gradeFactor,
+  gradesOf,
+  levelsOf,
+  partsOf,
+  playersFactor,
+  simPhases,
+  stageFactor,
+  type EnemyCatalog,
+  type EnemyEntry,
+} from "../enemies";
+import { loadEnemies } from "../enemy-target";
 import type {
   AnyKindDef,
   KbFieldDef,
+  KbGridCell,
   KbKind,
   KbKindDef,
   KbLoadContext,
@@ -924,6 +939,283 @@ const unitKind: KbKindDef<SummonedUnit> = {
   ],
 };
 
+// ---------------------------------------------------------------- enemies
+
+/** An enemy of the game data (the catalog of lib/enemies.ts, the loader of the calculator). */
+export interface KbEnemy {
+  e: EnemyEntry;
+  /** The whole catalog (a function: the record of a page stays small for the diff of the data page). */
+  cat: () => EnemyCatalog;
+  /** Levels with HP in any mode, ascending. */
+  levels: number[];
+  /** The codex row (client/book_collect_model_data), null without one. */
+  codex: Row | null;
+}
+
+const ENEMY_MODE_FIELDS: Record<string, string> = { hpNovice: "00", hpSolo: "01", hpSquad: "02", hpRaid: "03" };
+const SPECIES_KEYS = ["none", "metas", "deviants", "rosetta", "vultures", "animals", "machines", "greatOnes", "deviations"];
+const CLASS_KEYS: Record<number, string> = { 1: "normal", 2: "elite", 3: "boss", 5: "leader" };
+
+const loadKbEnemies = shared(async (ctx): Promise<KbEnemy[]> => {
+  const [d, codex] = await Promise.all([loadEnemies(ctx.getTable), tableOf(ctx, "client/book_collect_model_data")]);
+  if (!d) return [];
+  return d.catalog.enemies.map((e) => {
+    const levels = new Set<number>();
+    for (const [mode] of e.modes) for (const l of levelsOf(d.catalog, e, String(mode))) levels.add(l);
+    return {
+      e,
+      cat: () => d.catalog,
+      levels: [...levels].sort((a, b) => a - b),
+      codex: (e.codex && codex[e.codex]) || null,
+    };
+  });
+});
+
+/** The default level: 50, else the nearest level with HP. */
+const enemyLevel = (x: KbEnemy): number =>
+  x.levels.length ? x.levels.reduce((a, b) => (Math.abs(b - 50) < Math.abs(a - 50) ? b : a)) : 1;
+
+/** The unit no of a prototype, level and mode (11 digits). */
+const unitNo = (id: string, level: number, mode: string) => `${id}${String(level).padStart(3, "0")}${mode}`;
+
+const hpField = (mode: string): KbFieldDef<KbEnemy> => ({
+  format: "number",
+  variants: ["level"],
+  get: (x, v) => (levelsOf(x.cat(), x.e, mode).includes(v.level) ? baseHp(x.cat(), x.e, mode, v.level) : null),
+  source: (x, v) => ({ table: "combat_property_data", row: unitNo(x.e.id, v.level, mode), column: "max_hp" }),
+});
+
+/** The HP levels of the table: the first, every tenth, the last. */
+const hpLevels = (x: KbEnemy): number[] => {
+  const out = x.levels.filter((l, i) => i === 0 || i === x.levels.length - 1 || l % 10 === 0);
+  return [...new Set(out)];
+};
+
+const firstPhase = (x: KbEnemy) => simPhases(x.e)[0] ?? null;
+
+/** Defense attributes with a name of the UI (components/kb/labels.ts, "enemy.attr.<attr>"). */
+const ENEMY_ATTRS = new Set([
+  "ignore_dam_rate",
+  "hurt_deepen_rate",
+  "max_hp",
+  "ignore_crit_dam_rate",
+  "ignore_weak_dam_rate",
+  "attack_type_ignore_dam_rate_remote",
+  "attack_type_ignore_dam_rate_dot",
+  "attack_type_ignore_dam_remote",
+  "attack_type_ignore_dam_dot",
+  "attack_type_ignore_dam_melee",
+  ...["physics", "fire", "ice", "lightning", "explode"].flatMap((e) => [
+    `element_type_ignore_dam_rate_${e}`,
+    `element_type_ignore_dam_${e}`,
+  ]),
+]);
+const enemyEnum = (s: string) => `enum:enemy.${s}`;
+const buffCell = (id: string): KbGridCell => ({ value: id, format: "id", ref: { kind: "buff", id } });
+
+const enemyKind: KbKindDef<KbEnemy> = {
+  kind: "enemy",
+  load: loadKbEnemies,
+  id: (x) => x.e.id,
+  name: (x) => x.e.name as GameText,
+  type: (x) => enemyEnum(`class.${CLASS_KEYS[x.e.cls] ?? "normal"}`),
+  icons: (x) => (x.e.icon ? [x.e.icon] : []),
+  iconStyle: "plain",
+  defaults: (x) => ({ tier: 1, star: 1, level: enemyLevel(x) }),
+  ranges: (x) => ({ level: x.levels }),
+  fields: {
+    class: {
+      format: "text",
+      get: (x) => enemyEnum(`class.${CLASS_KEYS[x.e.cls] ?? "normal"}`),
+      source: (x) => ({ table: "combat_prototype_data", row: x.e.id, column: "unit_prototype" }),
+    },
+    species: {
+      format: "text",
+      get: (x) => enemyEnum(`species.${SPECIES_KEYS[x.e.species] ?? "none"}`),
+      source: (x) => ({ table: "combat_prototype_data", row: x.e.id, column: "unit_species" }),
+    },
+    ...Object.fromEntries(Object.entries(ENEMY_MODE_FIELDS).map(([f, m]) => [f, hpField(m)])),
+    levelMin: { format: "number", get: (x) => x.levels[0] ?? null },
+    levelMax: { format: "number", get: (x) => x.levels[x.levels.length - 1] ?? null },
+    gradeMax: {
+      format: "x",
+      get: (x) => {
+        const g = gradesOf(x.cat(), x.e).filter((n) => n < 99);
+        return g.length ? Math.max(...g.map((n) => gradeFactor(x.cat(), x.e, n))) : null;
+      },
+      source: (x) => ({ table: "combat_difficulty_prototype_data", row: `${x.e.id}09`, column: "max_hp" }),
+    },
+    grade99: {
+      format: "x",
+      get: (x) => (gradesOf(x.cat(), x.e).includes(99) ? gradeFactor(x.cat(), x.e, 99) : null),
+      source: (x) => ({ table: "combat_difficulty_prototype_data", row: `${x.e.id}99`, column: "max_hp" }),
+    },
+    players4: {
+      format: "x",
+      get: (x) => playersFactor(x.cat(), x.e.cls, 4),
+      source: (x) => ({ table: "combat_unit_property_auto_adjust_data", row: `(${x.e.cls}, 4)`, column: "max_hp" }),
+    },
+    weakRate: {
+      format: "x",
+      get: (x) => {
+        const w = partsOf(x.e).filter((p) => p[1] === 1);
+        return w.length ? Math.max(...w.map((p) => p[2])) : null;
+      },
+      source: (x) => ({ table: `unit_triggers/${x.e.trigger ?? ""}`, column: "body_params.body_list.dam_rate" }),
+    },
+    bodyRate: {
+      format: "x",
+      get: (x) => {
+        const b = defaultParts(x.e).body;
+        return partsOf(x.e).find((p) => p[0] === b)?.[2] ?? null;
+      },
+      source: (x) => ({ table: `unit_triggers/${x.e.trigger ?? ""}`, column: "body_params.body_list.dam_rate" }),
+    },
+    damageReduction: {
+      format: "pct",
+      get: (x) => x.e.defense?.damageReduction ?? null,
+      source: (x) => ({ table: "combat_prototype_data", row: x.e.id, column: "init_buff_dict" }),
+    },
+    vulnerability: {
+      format: "pct",
+      get: (x) => x.e.defense?.vulnerability ?? null,
+      source: (x) => ({ table: "combat_prototype_data", row: x.e.id, column: "init_buff_dict" }),
+    },
+    phases: { format: "number", get: (x) => (x.e.phases?.length ? x.e.phases.length : null) },
+    phaseAt: {
+      format: "pct",
+      get: (x) => firstPhase(x)?.at ?? null,
+      source: (x) => ({ table: "buff/buff_data", row: `(${firstPhase(x)?.buff ?? ""}, 1)`, column: "logic_tree_data" }),
+    },
+    phaseLock: {
+      format: "pct",
+      get: (x) => {
+        const p = firstPhase(x);
+        return p && p.kind === "lock" ? p.lock : null;
+      },
+      source: (x) => ({ table: "buff/buff_data", row: `(${firstPhase(x)?.buff ?? ""}, 1)`, column: "logic_tree_data" }),
+    },
+    phaseSeconds: {
+      format: "s",
+      get: (x) => firstPhase(x)?.seconds ?? null,
+      source: (x) => ({ table: "buff/buff_data", row: `(${firstPhase(x)?.buff ?? ""}, 1)`, column: "logic_tree_data" }),
+    },
+    floor: {
+      format: "pct",
+      get: (x) => x.e.floor ?? null,
+      source: (x) => ({ table: "combat_prototype_data", row: x.e.id, column: "init_buff_dict" }),
+    },
+  },
+  texts: {
+    codex: {
+      get: (x) => (x.codex && isGameText(x.codex.content1) ? { text: x.codex.content1 as GameText, values: [] } : null),
+      source: (x) => ({ table: "client/book_collect_model_data", row: x.e.codex, column: "content1" }),
+    },
+  },
+  tables: {
+    hp: { rows: "level", columns: ["hpNovice", "hpSolo", "hpSquad", "hpRaid"], values: hpLevels },
+  },
+  grids: {
+    parts: {
+      columns: ["part", "partType", "partRate"],
+      rows: (x) =>
+        partsOf(x.e).map((p) => {
+          const source = { table: `unit_triggers/${x.e.trigger ?? ""}`, row: p[0], column: "dam_rate" };
+          return [
+            { value: p[0], format: "text" },
+            { value: enemyEnum(`part.${p[1]}`), format: "text" },
+            { value: p[2], format: "x", source },
+          ];
+        }),
+    },
+    defense: {
+      columns: ["attribute", "value", "buff", "condition"],
+      rows: (x) =>
+        (x.e.effects ?? []).map(([attr, v, buff, cond]) => [
+          // the game's name when the attribute has a page, else the name of the UI
+          { value: ENEMY_ATTRS.has(attr) ? enemyEnum(`attr.${attr}`) : attr, format: "text", ref: { kind: "attr", id: attr } },
+          {
+            value: v,
+            format: attr === "max_hp" && Math.abs(v) >= 5 ? "number" : /ignore_dam_(remote|dot|melee|fire|ice|lightning|explode|physics)$/.test(attr) ? "number" : "pct",
+            source: { table: "buff/buff_data", row: `(${buff}, 1)`, column: "logic_tree_data" },
+          },
+          buffCell(buff),
+          { value: enemyEnum(cond ? "cond.conditional" : "cond.static"), format: "text" },
+        ]),
+    },
+    phases: {
+      columns: ["phaseKind", "phaseAt", "phaseLock", "phaseSeconds", "buff"],
+      rows: (x) =>
+        (x.e.phases ?? []).map((p) => {
+          const source = { table: "buff/buff_data", row: `(${p.buff}, 1)`, column: "logic_tree_data" };
+          return [
+            { value: enemyEnum(`phase.${p.full ? "full" : p.kind}`), format: "text" },
+            p.at === null ? { value: enemyEnum("at.skill"), format: "text" } : { value: p.at, format: "pct", source },
+            p.kind === "lock" ? { value: p.lock, format: "pct", source } : { value: null },
+            p.seconds === null ? { value: enemyEnum("until.mechanic"), format: "text" } : { value: p.seconds, format: "s", source },
+            buffCell(p.buff),
+          ];
+        }),
+    },
+    grades: {
+      columns: ["grade", "factor"],
+      rows: (x) =>
+        gradesOf(x.cat(), x.e).map((n) => [
+          { value: n, format: "number" },
+          {
+            value: gradeFactor(x.cat(), x.e, n),
+            format: "x",
+            source: { table: "combat_difficulty_prototype_data", row: `${x.e.id}${String(n).padStart(2, "0")}`, column: "max_hp" },
+          },
+        ]),
+    },
+    players: {
+      columns: ["players", "factor"],
+      rows: (x) =>
+        [1, 2, 3, 4].map((n) => [
+          { value: n, format: "number" },
+          {
+            value: playersFactor(x.cat(), x.e.cls, n),
+            format: "x",
+            source: { table: "combat_unit_property_auto_adjust_data", row: `(${x.e.cls}, ${n})`, column: "max_hp" },
+          },
+        ]),
+    },
+    stages: {
+      columns: ["stage", "stageRange", "factor"],
+      rows: (x) => {
+        const level = enemyLevel(x);
+        return x.cat().stages.map((s) => [
+          { value: s.id, format: "id" },
+          { value: enemyEnum(`range.${s.range}`), format: "text" },
+          {
+            value: stageFactor(x.cat(), s.id, x.e.cls, level),
+            format: "x",
+            source: { table: "season_monster_difficulty_adjustment_data", row: String(s.id), column: "max_hp" },
+          },
+        ]);
+      },
+    },
+  },
+  main: ["class", "species", "levelMin", "levelMax", "hpSolo", "hpSquad", "gradeMax", "players4", "weakRate", "phases", "floor"],
+  list: ["class", "species", "hpSolo"],
+  facets: ["species"],
+  related: (x) => {
+    const ids = new Set<string>([...(x.e.init ?? []), ...(x.e.phases ?? []).map((p) => p.buff)]);
+    return [...ids].slice(0, 12).map((id) => ({ kind: "buff" as const, id }));
+  },
+  sources: (x) => {
+    const lv = enemyLevel(x);
+    const out: KbSource[] = [{ table: "combat_prototype_data", row: x.e.id }];
+    for (const [mode] of x.e.modes) out.push({ table: "combat_property_data", row: unitNo(x.e.id, lv, String(mode)), column: "max_hp" });
+    if (x.e.grade !== undefined) out.push({ table: "combat_difficulty_prototype_data", row: `${x.e.id}01` });
+    out.push({ table: "combat_unit_property_auto_adjust_data", row: `(${x.e.cls}, 1)` });
+    if (x.e.trigger) out.push({ table: `unit_triggers/${x.e.trigger}` });
+    if (x.e.codex) out.push({ table: "client/book_collect_model_data", row: x.e.codex });
+    return out;
+  },
+};
+
 // ---------------------------------------------------------------- game rules
 
 export interface KbAttr {
@@ -1041,6 +1333,7 @@ export const KB_REGISTRY: Record<KbKind, AnyKindDef> = {
   deviation: deviationKind,
   item: itemKind,
   unit: unitKind,
+  enemy: enemyKind,
   attr: attrKind,
   formula: formulaKind,
   param: paramKind,

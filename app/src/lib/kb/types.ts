@@ -20,6 +20,7 @@ export const KB_KINDS = [
   "deviation",
   "item",
   "unit",
+  "enemy",
   "attr",
   "formula",
   "param",
@@ -113,6 +114,23 @@ export interface KbTableDef<R> {
   values(r: R): number[];
 }
 
+/** A cell of a grid: a value with its format, or a link to an entity (`ref`; `value` is the fallback text). */
+export interface KbGridCell {
+  value: KbFieldValue;
+  format?: KbFormat;
+  ref?: KbRef;
+  source?: KbSource;
+}
+
+/**
+ * A list of an entity that is no variant table (the body parts of an enemy, its phases): rows of
+ * cells under named columns (the names: components/kb/labels.ts, grid columns).
+ */
+export interface KbGridDef<R> {
+  columns: string[];
+  rows(r: R): KbGridCell[][];
+}
+
 /** One kind of entity: how its records are loaded and what they show. */
 export interface KbKindDef<R> {
   kind: KbKind;
@@ -136,6 +154,10 @@ export interface KbKindDef<R> {
   fields: Record<string, KbFieldDef<R>>;
   texts?: Record<string, KbTextDef<R>>;
   tables?: Record<string, KbTableDef<R>>;
+  /** Lists of the page that are no variant table (`<StatTable table>` shows them too). */
+  grids?: Record<string, KbGridDef<R>>;
+  /** Fields that the list can filter by, besides the type (e.g. the species of an enemy). */
+  facets?: string[];
   /** Fields of the stat block of the automatic page (and of the list columns: `list`). */
   main: string[];
   list?: string[];

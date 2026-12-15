@@ -102,7 +102,9 @@ are 116,000 rows), so the snapshot keeps the catalog (538 KB, 64 KB gzip) and no
 numbers are no reason to keep a tree (`decodeForScan` skips `derived/`). The sources file lists the
 keys a derived item was made of in `derived` (as `texts/<lang>`). Game version 2464723 with schema 4:
 the pack `data` has 46 keys, 6.88 MB (2 keys and 0.07 MB more: the catalog and the codex table of the
-enemy icons).
+enemy icons). The knowledge base pages of the enemies add the codex texts
+(`client/book_collect_model_data`) and the dungeon affixes of the article (`combat_affix_data`, whose buff
+ids bring about 160 trees): 7,262 keys, 33.87 MB in all (0.5 MB more).
 
 `game.fingerprint` of the manifest is the content fingerprint of the game files (section 8) without
 the part of the resource archives, plus `|icons:<count>:<hash>` of the icon entries (path, `crc`,

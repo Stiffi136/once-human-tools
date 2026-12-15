@@ -221,6 +221,8 @@ A community video of 2024-09-27, a patch of 2025-06.
         expect(part, `${k} text ${t}`).toContain(`\`${t}\``);
       for (const t of Object.keys(d.tables ?? {}))
         expect(part, `${k} table ${t}`).toContain(`\`${t}\``);
+      for (const t of Object.keys(d.grids ?? {}))
+        expect(part, `${k} grid ${t}`).toContain(`\`${t}\``);
     }
   });
 

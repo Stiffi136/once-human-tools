@@ -73,6 +73,17 @@ export interface KbTableView {
   data: { value: number; cells: (KbShown | null)[] }[];
 }
 
+/** A cell of a grid: a shown value, or a link to an entity (`ref`: its summary; `text` the fallback). */
+export interface KbGridCellView extends KbShown {
+  ref?: KbEntitySummary;
+}
+
+export interface KbGridView {
+  id: string;
+  columns: string[];
+  rows: (KbGridCellView | null)[][];
+}
+
 export interface KbTextView {
   id: string;
   rich: RichView;
@@ -84,6 +95,8 @@ export interface KbEntityView extends KbEntitySummary {
   defaults: KbVariant;
   stats: KbStatView[];
   tables: KbTableView[];
+  /** Lists that are no variant table (KbKindDef.grids). */
+  grids: KbGridView[];
   texts: KbTextView[];
   related: KbEntitySummary[];
   sources: KbSource[];
@@ -91,11 +104,15 @@ export interface KbEntityView extends KbEntitySummary {
 
 export interface KbListRow extends KbEntitySummary {
   cells: (KbShown | null)[];
+  /** Values of the facets of the kind (filters of the list). */
+  facets: (KbShown | null)[];
 }
 
 export interface KbListView {
   kind: KbKind;
   columns: string[];
+  /** Fields the list can filter by besides the type (KbKindDef.facets). */
+  facets: string[];
   rows: KbListRow[];
 }
 
@@ -304,6 +321,20 @@ export class KbResolver {
         data: values.map((x: number) => ({ value: x, cells: t.columns.map((c: string) => field(c, { ...v, [t.rows]: x })) })),
       });
     }
+    const grids: KbGridView[] = [];
+    for (const [id, g] of Object.entries(def.grids ?? {})) {
+      const rows: (KbGridCellView | null)[][] = [];
+      for (const row of g.rows(r)) {
+        const cells: (KbGridCellView | null)[] = [];
+        for (const c of row) {
+          const s = this.shown(c.value, c.format ?? "text", lang, tr);
+          const ref = c.ref ? await this.summary(c.ref, lang) : null;
+          cells.push(ref ? { text: ref.name, ref } : s && { ...s, source: c.source ?? null });
+        }
+        rows.push(cells);
+      }
+      if (rows.length) grids.push({ id, columns: [...g.columns], rows });
+    }
     const texts: KbTextView[] = [];
     for (const [id, td] of Object.entries(def.texts ?? {})) {
       const t = td.get(r, v);
@@ -322,6 +353,7 @@ export class KbResolver {
       defaults: def.defaults ? v : {},
       stats,
       tables,
+      grids,
       texts,
       related,
       sources: def.sources(r),
@@ -333,19 +365,18 @@ export class KbResolver {
     const def = KB_REGISTRY[kind];
     const [records, tr] = await Promise.all([this.recordsOf(kind), this.translator(lang)]);
     const columns = def.list ?? [];
+    const facets = def.facets ?? [];
     const rows: KbListRow[] = [];
     for (const r of records.values()) {
       const v = this.variantOf(def, r, {});
-      rows.push({
-        ...this.summaryOf(def, r, lang, tr),
-        cells: columns.map((c) => {
-          const f = def.fields[c];
-          return f ? this.withSource(this.shown(f.get(r, v), f.formatOf?.(r) ?? f.format, lang, tr), def, f, r, v) : null;
-        }),
-      });
+      const cell = (c: string) => {
+        const f = def.fields[c];
+        return f ? this.withSource(this.shown(f.get(r, v), f.formatOf?.(r) ?? f.format, lang, tr), def, f, r, v) : null;
+      };
+      rows.push({ ...this.summaryOf(def, r, lang, tr), cells: columns.map(cell), facets: facets.map(cell) });
     }
     rows.sort((a, b) => a.name.localeCompare(b.name, lang) || a.id.localeCompare(b.id));
-    return { kind, columns, rows };
+    return { kind, columns, facets, rows };
   }
 
   /** Names of all entities of some kinds (the search). */

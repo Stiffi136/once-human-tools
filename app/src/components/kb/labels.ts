@@ -39,6 +39,7 @@ export function kbLabels(): KbLabels {
     deviation: t("kb.kinds.deviation@@Combat deviations"),
     item: t("kb.kinds.item@@Items"),
     unit: t("kb.kinds.unit@@Created units"),
+    enemy: t("kb.kinds.enemy@@Enemies"),
     attr: t("kb.kinds.attr@@Attributes"),
     formula: t("kb.kinds.formula@@Formulas"),
     param: t("kb.kinds.param@@Global parameters"),
@@ -56,6 +57,7 @@ export function kbLabels(): KbLabels {
     deviation: t("kb.kind.deviation@@Deviation"),
     item: t("kb.kind.item@@Item"),
     unit: t("kb.kind.unit@@Created unit"),
+    enemy: t("kb.kind.enemy@@Enemy"),
     attr: t("kb.kind.attr@@Attribute"),
     formula: t("kb.kind.formula@@Formula"),
     param: t("kb.kind.param@@Parameter"),
@@ -82,6 +84,9 @@ export function kbLabels(): KbLabels {
     item: t("kb.info.item@@All items with a name and a description."),
     unit: t(
       "kb.info.unit@@Units and objects that items create: HP, life time, limit.",
+    ),
+    enemy: t(
+      "kb.info.enemy@@Enemies: HP by mode and level, body parts, defense, immunity phases.",
     ),
     attr: t("kb.info.attr@@Character attributes and their limits."),
     formula: t("kb.info.formula@@The formulas of the game data."),
@@ -177,6 +182,41 @@ export function kbLabels(): KbLabels {
     maxCount: t("kb.field.maxCount@@Max. at once"),
     createdBy: t("kb.field.createdBy@@Created by"),
     "deviation.skill": t("kb.field.deviationSkill@@Automatic attack"),
+    "enemy.class": t("kb.field.enemyClass@@Class"),
+    "enemy.species": t("kb.field.enemySpecies@@Species"),
+    "enemy.hpNovice": t("kb.field.enemyHpNovice@@HP (novice)"),
+    "enemy.hpSolo": t("kb.field.enemyHpSolo@@HP (solo)"),
+    "enemy.hpSquad": t("kb.field.enemyHpSquad@@HP (squad)"),
+    "enemy.hpRaid": t("kb.field.enemyHpRaid@@HP (base raid)"),
+    "enemy.levelMin": t("kb.field.enemyLevelMin@@Lowest level"),
+    "enemy.levelMax": t("kb.field.enemyLevelMax@@Highest level"),
+    "enemy.gradeMax": t(
+      "kb.field.enemyGradeMax@@HP factor of the highest grade",
+    ),
+    "enemy.grade99": t("kb.field.enemyGrade99@@HP factor of grade 99"),
+    "enemy.players4": t("kb.field.enemyPlayers4@@HP factor with 4 players"),
+    "enemy.weakRate": t("kb.field.enemyWeakRate@@DMG factor of the weak part"),
+    "enemy.bodyRate": t("kb.field.enemyBodyRate@@DMG factor of the body"),
+    "enemy.damageReduction": t("kb.field.enemyDamageReduction@@DMG reduction"),
+    "enemy.vulnerability": t("kb.field.enemyVulnerability@@Vulnerability"),
+    "enemy.phases": t("kb.field.enemyPhases@@Immunity phases"),
+    "enemy.phaseAt": t("kb.field.enemyPhaseAt@@Phase at HP"),
+    "enemy.phaseLock": t("kb.field.enemyPhaseLock@@HP locked at"),
+    "enemy.phaseSeconds": t("kb.field.enemyPhaseSeconds@@Duration"),
+    "enemy.phaseKind": t("kb.field.enemyPhaseKind@@Kind"),
+    "enemy.floor": t("kb.field.enemyFloor@@HP never below"),
+    "enemy.part": t("kb.field.enemyPart@@Body part"),
+    "enemy.partType": t("kb.field.enemyPartType@@Type"),
+    "enemy.partRate": t("kb.field.enemyPartRate@@DMG factor"),
+    "enemy.attribute": t("kb.field.enemyAttribute@@Attribute"),
+    "enemy.value": t("kb.field.enemyValue@@Value"),
+    "enemy.buff": t("kb.field.enemyBuff@@Buff"),
+    "enemy.condition": t("kb.field.enemyCondition@@Condition"),
+    "enemy.grade": t("kb.field.enemyGrade@@Grade"),
+    "enemy.factor": t("kb.field.enemyFactor@@HP factor"),
+    "enemy.players": t("kb.field.enemyPlayers@@Players"),
+    "enemy.stage": t("kb.field.enemyStage@@Difficulty"),
+    "enemy.stageRange": t("kb.field.enemyStageRange@@Applies"),
   };
   const texts: Record<string, string> = {
     trait: t("kb.text.trait@@Weapon trait"),
@@ -200,6 +240,7 @@ export function kbLabels(): KbLabels {
     battle: t("kb.text.battle@@Battle skill"),
     ultimate: t("kb.text.ultimate@@Ultimate"),
     "deviation.skill": t("kb.text.deviationSkill@@Automatic attack"),
+    codex: t("kb.text.codex@@Codex"),
   };
   const enums: Record<string, string> = {
     "slot.weapon": t("kb.enum.slotWeapon@@Weapon"),
@@ -214,10 +255,99 @@ export function kbLabels(): KbLabels {
     permanent: t("kb.enum.permanent@@permanent"),
     yes: t("kb.enum.yes@@yes"),
     no: t("kb.enum.no@@no"),
+    "enemy.class.normal": t("kb.enum.enemyNormal@@Normal"),
+    "enemy.class.elite": t("kb.enum.enemyElite@@Elite"),
+    "enemy.class.leader": t("kb.enum.enemyLeader@@Leader"),
+    "enemy.class.boss": t("kb.enum.enemyBoss@@Boss"),
+    "enemy.species.none": t("kb.enum.speciesNone@@None"),
+    "enemy.species.metas": t("kb.enum.speciesMetas@@Metas"),
+    "enemy.species.deviants": t("kb.enum.speciesDeviants@@Deviants"),
+    "enemy.species.rosetta": t("kb.enum.speciesRosetta@@Rosetta"),
+    "enemy.species.vultures": t("kb.enum.speciesVultures@@Vultures"),
+    "enemy.species.animals": t("kb.enum.speciesAnimals@@Animals"),
+    "enemy.species.machines": t("kb.enum.speciesMachines@@Machines"),
+    "enemy.species.greatOnes": t("kb.enum.speciesGreatOnes@@Great Ones"),
+    "enemy.species.deviations": t("kb.enum.speciesDeviations@@Deviations"),
+    "enemy.part.0": t("kb.enum.partNormal@@normal"),
+    "enemy.part.1": t("kb.enum.partWeak@@weak spot"),
+    "enemy.part.2": t("kb.enum.partHard@@hard"),
+    "enemy.phase.lock": t("kb.enum.phaseLock@@HP lock"),
+    "enemy.phase.invincible": t("kb.enum.phaseInvincible@@invincible"),
+    "enemy.phase.full": t("kb.enum.phaseFull@@invincible (full)"),
+    "enemy.at.skill": t("kb.enum.phaseSkill@@cast by a skill"),
+    "enemy.until.mechanic": t(
+      "kb.enum.phaseMechanic@@until a mechanic ends it",
+    ),
+    "enemy.cond.static": t("kb.enum.condStatic@@always"),
+    "enemy.cond.conditional": t("kb.enum.condConditional@@with a condition"),
+    "enemy.range.1": t("kb.enum.rangeAll@@everywhere"),
+    "enemy.range.2": t("kb.enum.rangeOpen@@outside dungeons"),
+    "enemy.range.3": t("kb.enum.rangeDungeon@@in dungeons"),
+    "enemy.attr.ignore_dam_rate": t("kb.enum.attrDr@@DMG reduction"),
+    "enemy.attr.hurt_deepen_rate": t("kb.enum.attrVuln@@Vulnerability"),
+    "enemy.attr.max_hp": t("kb.enum.attrMaxHp@@Max HP"),
+    "enemy.attr.ignore_crit_dam_rate": t(
+      "kb.enum.attrCritDr@@Crit DMG reduction",
+    ),
+    "enemy.attr.ignore_weak_dam_rate": t(
+      "kb.enum.attrWeakDr@@Weakspot DMG reduction",
+    ),
+    "enemy.attr.attack_type_ignore_dam_rate_remote": t(
+      "kb.enum.attrWeaponDr@@Weapon DMG reduction",
+    ),
+    "enemy.attr.attack_type_ignore_dam_rate_dot": t(
+      "kb.enum.attrStatusDr@@Status DMG reduction",
+    ),
+    "enemy.attr.attack_type_ignore_dam_remote": t(
+      "kb.enum.attrWeaponImmune@@Immune to weapon DMG",
+    ),
+    "enemy.attr.attack_type_ignore_dam_dot": t(
+      "kb.enum.attrStatusImmune@@Immune to status DMG",
+    ),
+    "enemy.attr.attack_type_ignore_dam_melee": t(
+      "kb.enum.attrMeleeImmune@@Immune to melee DMG",
+    ),
+    "enemy.attr.element_type_ignore_dam_rate_physics": t(
+      "kb.enum.attrPhysRes@@Physical resistance",
+    ),
+    "enemy.attr.element_type_ignore_dam_rate_fire": t(
+      "kb.enum.attrBlazeRes@@Blaze resistance",
+    ),
+    "enemy.attr.element_type_ignore_dam_rate_ice": t(
+      "kb.enum.attrFrostRes@@Frost resistance",
+    ),
+    "enemy.attr.element_type_ignore_dam_rate_lightning": t(
+      "kb.enum.attrShockRes@@Shock resistance",
+    ),
+    "enemy.attr.element_type_ignore_dam_rate_explode": t(
+      "kb.enum.attrBlastRes@@Blast resistance",
+    ),
+    "enemy.attr.element_type_ignore_dam_physics": t(
+      "kb.enum.attrPhysImmune@@Immune to physical DMG",
+    ),
+    "enemy.attr.element_type_ignore_dam_fire": t(
+      "kb.enum.attrBlazeImmune@@Immune to Blaze DMG",
+    ),
+    "enemy.attr.element_type_ignore_dam_ice": t(
+      "kb.enum.attrFrostImmune@@Immune to Frost DMG",
+    ),
+    "enemy.attr.element_type_ignore_dam_lightning": t(
+      "kb.enum.attrShockImmune@@Immune to Shock DMG",
+    ),
+    "enemy.attr.element_type_ignore_dam_explode": t(
+      "kb.enum.attrBlastImmune@@Immune to Blast DMG",
+    ),
   };
   const tables: Record<string, string> = {
     tiers: t("kb.table.tiers@@By tier"),
     stars: t("kb.table.stars@@By star"),
+    hp: t("kb.table.hp@@HP by level and mode"),
+    parts: t("kb.table.parts@@Body parts"),
+    defense: t("kb.table.defense@@Defense of the start buffs"),
+    phases: t("kb.table.phases@@Immunity phases"),
+    grades: t("kb.table.grades@@HP by dungeon grade"),
+    players: t("kb.table.players@@HP by players (open world)"),
+    stages: t("kb.table.stages@@HP by scenario difficulty"),
   };
   const variant = (k: KbKind, key: KbVariantKey, n: number): string => {
     if (key === "tier") return t("kb.variant.tier@@Tier {{n}}", { n: n });
