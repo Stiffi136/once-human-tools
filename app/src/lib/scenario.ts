@@ -36,6 +36,11 @@ export interface Scenario {
   /** The player's stamina in % of the maximum, the same for the whole fight (0..100). */
   stamina: number;
   /**
+   * Share of the shots that hit (0..1): a miss deals no damage, fires no "on hit" effect and fires
+   * the "after a miss" effects (Frugal Style). The weakspot share is a share of the hits.
+   */
+  hitRate: number;
+  /**
    * The player's max stamina (points): the absolute stamina checks of the data ("Stamina at least
    * 120") compare stamina / 100 × maxStamina. Automatic: 100 + the build's Max Stamina bonuses.
    */
@@ -99,6 +104,7 @@ export const DEFAULT_SCENARIO: Scenario = {
   distance: FALLBACK_DISTANCE,
   stamina: 100,
   maxStamina: BASE_MAX_STAMINA,
+  hitRate: 1,
 };
 
 /** The inputs of the scenario (strings as typed, like the other inputs of a build). */
@@ -119,6 +125,8 @@ export interface ScenarioState {
   stamina: string;
   /** Max stamina in points; empty: automatic (100 + the build's bonuses, see buildMaxStamina). */
   maxStamina: string;
+  /** Hit rate in % of the shots. Added later: older builds get their simulation's hit rate (sim.hitRate). */
+  hitRate: string;
 }
 
 export const SCENARIO_FIELDS: (keyof ScenarioState)[] = [
@@ -130,6 +138,7 @@ export const SCENARIO_FIELDS: (keyof ScenarioState)[] = [
   "distance",
   "stamina",
   "maxStamina",
+  "hitRate",
 ];
 
 export const DEFAULT_SCENARIO_STATE: ScenarioState = {
@@ -141,6 +150,7 @@ export const DEFAULT_SCENARIO_STATE: ScenarioState = {
   distance: "",
   stamina: "100",
   maxStamina: "",
+  hitRate: "100",
 };
 
 export const defaultScenarioState = (): ScenarioState => ({ ...DEFAULT_SCENARIO_STATE });
@@ -152,10 +162,13 @@ const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x =
  * distance of the falloff that older builds kept among the bonuses (`bonuses.distance`); it is the
  * scenario's distance when the scenario has none.
  */
-export function restoreScenarioState(raw: unknown, legacyDistance?: unknown): ScenarioState {
+export function restoreScenarioState(raw: unknown, legacyDistance?: unknown, legacyHitRate?: unknown): ScenarioState {
   const out = defaultScenarioState();
   const old = typeof legacyDistance === "number" && Number.isFinite(legacyDistance) ? String(legacyDistance) : legacyDistance;
   if (typeof old === "string") out.distance = old.trim();
+  // the hit rate was a setting of the simulation (sim.hitRate) before it moved into the scenario
+  const oldHit = typeof legacyHitRate === "number" && Number.isFinite(legacyHitRate) ? String(legacyHitRate) : legacyHitRate;
+  if (typeof oldHit === "string" && oldHit.trim()) out.hitRate = oldHit.trim();
   if (!isObject(raw)) return out;
   for (const k of SCENARIO_FIELDS) {
     const v = raw[k];
@@ -218,6 +231,7 @@ export function scenarioOf(
     distance: clamp(n(s.distance, autoDist), 0, MAX_DISTANCE),
     stamina: clamp(n(s.stamina, DEFAULT_SCENARIO.stamina), 0, 100),
     maxStamina: clamp(n(s.maxStamina, autoMax), 1, MAX_MAX_STAMINA),
+    hitRate: clamp(n(s.hitRate, 100) / 100, 0, 1),
     ...own,
   };
 }
@@ -298,7 +312,8 @@ export type ScenarioAxis =
   | "target"
   | "status"
   | "keyword"
-  | "combat";
+  | "combat"
+  | "hit";
 
 export function scenarioAxis(c: Condition): ScenarioAxis | null {
   switch (c.id) {
@@ -313,6 +328,8 @@ export function scenarioAxis(c: Condition): ScenarioAxis | null {
       return "airborne";
     case "combat":
       return c.value === 1 || c.value === 2 ? "combat" : null;
+    case "miss":
+      return "hit";
     case "height":
       return "height";
     case "behind":
@@ -454,6 +471,10 @@ export function conditionRule(
     case "distance":
       if (c.id === "nearby") return nearbyRule(c, sc.distance);
       return { share: distanceShare(c, sc.distance), decided: true };
+    case "hit":
+      // "after a miss, the next hit …" (Frugal Style): the share of the hits after a miss is the
+      // share of the misses (the simulation runs the tree: the next hit, the round back)
+      return { share: 1 - sc.hitRate, decided: true };
     case "combat":
       // the fight is one long combat: a hit starts it, 6 s without one end it (the simulation
       // follows it: only the hits before the first one are out of combat); the static values and

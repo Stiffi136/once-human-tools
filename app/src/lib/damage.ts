@@ -139,8 +139,13 @@ export interface DamageInput {
   /** DMG against the enemy type (normal, elite, boss, ...). */
   enemyDmg: number;
   vulnerability: number;
-  /** Share of hits on a weakspot, 0..1. */
+  /** Share of the hits on a weakspot, 0..1 (of the hits, not of the shots). */
   weakspotHitRate: number;
+  /**
+   * Share of the shots that hit, 0..1 (missing: 1; the combat scenario's hit rate): a miss deals no
+   * damage and triggers no keyword ("on hit").
+   */
+  hitRate?: number;
   /** Distance to the target in m (with falloff). */
   distance?: number;
   falloff?: Falloff | null;
@@ -393,7 +398,13 @@ export function falloffFactor(falloff: Falloff | null | undefined, distance: num
 }
 
 export function computeDamage(input: DamageInput): DamageResult {
-  const i = cappedInput(input);
+  const capped = cappedInput(input);
+  // misses: no damage, no keyword trigger (the keywords trigger on a hit)
+  const hitRate = clamp01(capped.hitRate ?? 1);
+  const i =
+    capped.keyword && hitRate < 1
+      ? { ...capped, keyword: { ...capped.keyword, chance: capped.keyword.chance * hitRate } }
+      : capped;
   const f = falloffFactor(i.falloff, i.distance);
   // the attribute: base × (1 + Magazine %), within 1 … 9999, int(round()) with Python's round
   // (CompPropertyFormula._calc_attr_by_base_formula, AffixUtils.adjust_attr_val)
@@ -436,8 +447,9 @@ export function computeDamage(input: DamageInput): DamageResult {
     : reloadTime(i.reloadSeconds, i.reloadEff);
   const reloadBase = i.reload ? reloadTimeOf(i.reload, 0, magazine) : Math.max(0, i.reloadSeconds);
   const cycleTime = magazineTime + reloadSeconds;
-  const magazineDamage = averageShot * magazine;
-  const burstDps = interval > 0 ? averageShot / interval : 0;
+  // the damage per shot fired (averageShot is per shot that hits)
+  const magazineDamage = averageShot * hitRate * magazine;
+  const burstDps = interval > 0 ? (averageShot * hitRate) / interval : 0;
   const sustainedDps = cycleTime > 0 ? magazineDamage / cycleTime : 0;
   const firingShare = cycleTime > 0 ? magazineTime / cycleTime : 0;
 

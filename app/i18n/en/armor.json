@@ -43,6 +43,7 @@
       "keyword": "keyword trigger",
       "kill": "on kill",
       "magazine": "magazine ammo",
+      "miss": "after a miss",
       "nearby": "enemies within {{n}} m",
       "nearbyAny": "an enemy within {{n}} m",
       "nearbyNone": "no enemy within {{n}} m",

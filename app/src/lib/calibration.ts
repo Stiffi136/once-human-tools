@@ -37,6 +37,7 @@ import {
 } from "./buff-effects";
 import { bucketOf, bucketOfBase, type Bucket, type BucketValue } from "./mods";
 import type { GameText, GetTable, Weapon } from "./weapons";
+import type { Scenario } from "./scenario";
 
 type Row = Record<string, Value>;
 type Table = Record<string, Row>;
@@ -348,6 +349,8 @@ export interface CalibEffectInstance {
   inModel: boolean;
   /** Average value with the setting; 0 if not counted. */
   value: number;
+  /** Index of its value in CalibResult.bonuses (missing: none, e.g. a weapon value). */
+  bonusIndex?: number;
 }
 
 /** The numbers of a calibration on a weapon. */
@@ -369,7 +372,13 @@ export interface CalibResult {
 export const calibEffectKey = (i: number): string => `calib:${i}`;
 
 /** The numbers of a calibration for a weapon type (0 = unknown: the blueprint counts). */
-export function calibResult(data: CalibrationData, state: CalibState | undefined, weaponType = 0): CalibResult {
+export function calibResult(
+  data: CalibrationData,
+  state: CalibState | undefined,
+  weaponType = 0,
+  /** The combat scenario (the hit rate decides "after a miss": Frugal Style); missing: none. */
+  scenario: Scenario | null = null,
+): CalibResult {
   const print = state?.print ? (data.byId.get(state.print) ?? null) : null;
   const empty: CalibResult = {
     print,
@@ -399,11 +408,15 @@ export function calibResult(data: CalibrationData, state: CalibState | undefined
     const setting = state.effects[key] ?? defaultSetting(effect);
     const stat = WEAPON_STAT_ATTRS[effect.attr];
     const inModel = effect.target === "self" && (effect.bucket !== "other" || !!stat);
-    const value = inModel ? effectValue(effect, setting) : 0;
-    out.effects.push({ key, effect, setting, inModel, value });
+    const value = inModel ? effectValue(effect, setting, scenario) : 0;
+    const inst: CalibEffectInstance = { key, effect, setting, inModel, value };
+    out.effects.push(inst);
     if (!inModel || !value) return;
     if (stat) out.stats[stat] += value;
-    else out.bonuses.push({ bucket: effect.bucket, attr: effect.attr, value });
+    else {
+      inst.bonusIndex = out.bonuses.length;
+      out.bonuses.push({ bucket: effect.bucket, attr: effect.attr, value });
+    }
   });
   return out;
 }
@@ -412,6 +425,11 @@ export function calibResult(data: CalibrationData, state: CalibState | undefined
 export type CalibratedWeapon = Weapon & {
   /** Bucket values of the calibration (they count only for this weapon; computeBuild adds them). */
   calibBonuses?: BucketValue[];
+  /**
+   * The style buff of the calibration and its effects (the simulation runs its tree: Frugal Style
+   * after a miss), with the index of each effect's value in calibBonuses.
+   */
+  calibStyle?: { buffId: number; level: number; name: GameText; effects: CalibEffectInstance[] };
 };
 
 /**
@@ -420,9 +438,15 @@ export type CalibratedWeapon = Weapon & {
  * damage.ts reloadTime) in `calibBonuses`. Without a calibration (or for another weapon type): the
  * weapon itself.
  */
-export function calibratedWeapon(w: Weapon, data: CalibrationData | null | undefined, state: CalibState | undefined): CalibratedWeapon {
+export function calibratedWeapon(
+  w: Weapon,
+  data: CalibrationData | null | undefined,
+  state: CalibState | undefined,
+  /** The combat scenario of the build (see calibResult). */
+  scenario: Scenario | null = null,
+): CalibratedWeapon {
   if (!data || !state?.print) return w;
-  const r = calibResult(data, state, w.weaponType);
+  const r = calibResult(data, state, w.weaponType, scenario);
   if (!r.print || r.otherWeapon) return w;
   const s = r.stats;
   const div = (x: number, rate: number) => (rate > -1 ? x / (1 + rate) : x);
@@ -434,6 +458,9 @@ export function calibratedWeapon(w: Weapon, data: CalibrationData | null | undef
     equipTime: div(w.equipTime, s.draw),
     unequipTime: div(w.unequipTime, s.holster),
     calibBonuses: r.bonuses,
+    ...(r.print.buffId
+      ? { calibStyle: { buffId: r.print.buffId, level: r.print.level || 1, name: r.print.style, effects: r.effects } }
+      : {}),
   };
 }
 

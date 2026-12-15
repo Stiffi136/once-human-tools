@@ -672,11 +672,12 @@ export const Calculator = component$(() => {
     ),
   );
 
+  // the scenario for the calibration panels (the hit rate decides Frugal Style)
+  const calibScenario = useComputed$(() => scenarioOf(build.scenario));
+
   const result = useComputed$(() => {
     const w0 = selected.value;
     if (!w0) return null;
-    // the calibration of the main weapon (only for it)
-    const w = calibratedWeapon(w0, calibCtx.value?.data, build.calib);
     const sc = scenarioOf(
       build.scenario,
       autoDistance.value,
@@ -684,9 +685,12 @@ export const Calculator = component$(() => {
       autoMaxStamina.value,
       build.target.enemyClass,
     );
+    // the calibration of the main weapon (only for it; the hit rate decides Frugal Style)
+    const w = calibratedWeapon(w0, calibCtx.value?.data, build.calib, sc);
     return computeBuild(
       w,
       {
+        scenario: build.scenario,
         tier: build.tier,
         star: build.star,
         bonuses: build.bonuses,
@@ -1570,6 +1574,7 @@ export const Calculator = component$(() => {
                   weaponType={Number(secW.weaponType)}
                   slot="secondary"
                   labels={bucketLabels(bucketLabel)}
+                  scenario={calibScenario}
                 />
               </div>
             )}
@@ -1722,6 +1727,7 @@ export const Calculator = component$(() => {
                   weaponType={Number(w.weaponType)}
                   slot="main"
                   labels={bucketLabels(bucketLabel)}
+                  scenario={calibScenario}
                 />
 
                 {traitView.value && (

@@ -1,4 +1,9 @@
 import {
+  scenarioDecides,
+  scenarioRule,
+  type Scenario,
+} from "../../lib/scenario";
+import {
   $,
   component$,
   useComputed$,
@@ -48,6 +53,8 @@ export interface CalibrationPanelProps {
   slot: string;
   /** Display names of the buckets (see bucketLabels in bucket-labels.ts). */
   labels?: Record<string, string>;
+  /** The combat scenario of the build (the hit rate decides Frugal Style); missing: none. */
+  scenario?: Signal<Scenario | null>;
 }
 
 /**
@@ -56,7 +63,7 @@ export interface CalibrationPanelProps {
  * effects of the style. The values count only for this weapon (see lib/calibration.ts).
  */
 export const CalibrationPanel = component$<CalibrationPanelProps>(
-  ({ ctx, status, state, weaponType, slot, labels }) => {
+  ({ ctx, status, state, weaponType, slot, labels, scenario }) => {
     const t = inlineTranslate();
     const unNote = unavailableNoter();
     const fn = useFormatNumber();
@@ -66,7 +73,9 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
       ctx.value ? calibOptions(ctx.value, weaponType) : [],
     );
     const view = useComputed$(() =>
-      ctx.value ? calibView(ctx.value, state, weaponType) : null,
+      ctx.value
+        ? calibView(ctx.value, state, weaponType, scenario?.value ?? null)
+        : null,
     );
 
     // last state before "no calibration": comes back when the same blueprint is chosen again
@@ -156,6 +165,10 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
       const conditional =
         x.conditions.length > 0 || x.duration > 0 || x.perStack !== 0;
       const maxStacks = x.maxStacks;
+      // decided by the scenario (Frugal Style: the share of the misses)
+      const sc = scenario?.value ?? null;
+      const decided = !!sc && scenarioDecides(x, sc);
+      const share = decided ? (scenarioRule(x, sc!)?.share ?? 0) : 0;
       return (
         <EffectRow
           key={`${slot}:${printId}:${key}`}
@@ -164,7 +177,12 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
           setting={{ on: set.on, stacks: set.stacks, uptime: set.uptime }}
           maxStacks={maxStacks}
           conditional={conditional}
-          mode={conditional ? "assumed" : "static"}
+          mode={decided ? "scenario" : conditional ? "assumed" : "static"}
+          simText={
+            decided
+              ? fn(share, { style: "percent", maximumFractionDigits: 1 })
+              : undefined
+          }
           onChange$={$((next: EffectSetting) => {
             state.effects[key] = { ...next };
           })}

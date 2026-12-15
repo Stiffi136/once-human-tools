@@ -334,13 +334,11 @@ export function restoreBonuses(raw: unknown): Bonuses {
 /**
  * Settings of the combat simulation of a build (numbers as typed; see lib/simulation.ts).
  * The result always shows the simulation; older builds had a field "view" ("average" or
- * "sim"): it is dropped.
+ * "sim"): it is dropped, and "hitRate", which is the combat scenario's now (ScenarioState.hitRate).
  */
 export interface SimSettingsState {
   /** Seconds. */
   duration: string;
-  /** Hit rate in %. */
-  hitRate: string;
   /** Weakspot rate in %, empty = the build's "weakspot hit rate". */
   weakspotRate: string;
   /** expected: evenly spread outcomes (one run, reproducible); random: Monte Carlo. */
@@ -351,7 +349,6 @@ export interface SimSettingsState {
 
 export const DEFAULT_SIM: SimSettingsState = {
   duration: "60",
-  hitRate: "100",
   weakspotRate: "",
   mode: "expected",
   runs: "50",
@@ -362,7 +359,8 @@ export function restoreSim(raw: unknown): SimSettingsState {
   const out = { ...DEFAULT_SIM };
   if (!isObject(raw)) return out;
   if (raw.mode === "random" || raw.mode === "expected") out.mode = raw.mode;
-  for (const k of ["duration", "hitRate", "weakspotRate", "runs"] as const) {
+  // the hit rate moved into the combat scenario (restoreBuild takes an older build's along)
+  for (const k of ["duration", "weakspotRate", "runs"] as const) {
     const v = raw[k];
     if (typeof v === "string") out[k] = v;
     else if (typeof v === "number" && Number.isFinite(v)) out[k] = String(v);
@@ -638,7 +636,11 @@ export function restoreBuild(raw: unknown): BuildData {
   out.calib = restoreCalibState(raw.calib);
   out.food = restoreFoodState(raw.food);
   // older builds kept the distance of the falloff among the bonuses: now the scenario's distance
-  out.scenario = restoreScenarioState(raw.scenario, isObject(raw.bonuses) ? raw.bonuses.distance : undefined);
+  out.scenario = restoreScenarioState(
+    raw.scenario,
+    isObject(raw.bonuses) ? raw.bonuses.distance : undefined,
+    isObject(raw.sim) ? raw.sim.hitRate : undefined,
+  );
   return out;
 }
 

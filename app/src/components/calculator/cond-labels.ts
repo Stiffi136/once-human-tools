@@ -90,6 +90,8 @@ export function conditionLabeler(): ConditionLabel {
         return t("armor.cond.death@@on death");
       case "reload":
         return t("armor.cond.reload@@after reload");
+      case "miss":
+        return t("armor.cond.miss@@after a miss");
       case "magazine":
         return t("armor.cond.magazine@@magazine ammo");
       case "hp": {

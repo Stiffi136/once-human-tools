@@ -43,6 +43,7 @@
       "keyword": "Schlüsselwort ausgelöst",
       "kill": "bei Kill",
       "magazine": "Munition im Magazin",
+      "miss": "nach einem Fehlschuss",
       "nearby": "Gegner im Umkreis von {{n}} m",
       "nearbyAny": "ein Gegner im Umkreis von {{n}} m",
       "nearbyNone": "kein Gegner im Umkreis von {{n}} m",

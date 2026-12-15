@@ -323,6 +323,8 @@ export function computeBuild(
     enemyDmg: pct(bonuses.enemyDmg) + m.enemyDmg,
     vulnerability: pct(bonuses.vulnerability) + m.vulnerability,
     weakspotHitRate: pct(bonuses.weakspotHitRate),
+    // the combat scenario's hit rate (a share of the shots; the weakspot share is one of the hits)
+    hitRate: scenarioOf(b.scenario).hitRate,
     distance: Number.isFinite(distance) ? distance : undefined,
     falloff: w.falloff,
     attackPct: m.attackPct,
@@ -561,7 +563,12 @@ export async function evaluateBuild(
   const b = resolveScenario(g, build);
   const w0 = b.weaponId ? g.weapons.get(b.weaponId) : undefined;
   if (!w0) return null;
-  const w = calibratedWeapon(w0, g.calibration?.data, b.calib);
+  const w = calibratedWeapon(
+    w0,
+    g.calibration?.data,
+    b.calib,
+    scenarioOf(b.scenario),
+  );
   const tv = g.keywords
     ? await traitViewOf(w, g.keywords, g.traitNames.get(w.id) ?? "", g.getTable)
     : null;

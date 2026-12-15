@@ -77,7 +77,7 @@ import {
   type KeywordContext,
   type TraitView,
 } from "./build-calc";
-import { calibratedWeapon } from "../../lib/calibration";
+import { calibratedWeapon, type CalibratedWeapon } from "../../lib/calibration";
 import {
   scenarioDecides,
   scenarioOf,
@@ -110,7 +110,8 @@ export interface SimEffect {
     | "armor"
     | "cradle"
     | "deviation"
-    | "food";
+    | "food"
+    | "calibration";
   name: string;
   /** Bound to the weapon (trait, weapon mod). */
   bound?: boolean;
@@ -263,7 +264,8 @@ export function simSettingsOf(b: BuildData): SimSettings {
       600,
       Math.max(5, n(s.duration, DEFAULT_SIM_SETTINGS.duration)),
     ),
-    hitRate: Math.min(1, Math.max(0, n(s.hitRate, 100) / 100)),
+    // the combat scenario's hit rate (it was a setting of the simulation before)
+    hitRate: scenarioOf(b.scenario).hitRate,
     weakspotRate: Math.min(
       1,
       Math.max(
@@ -666,6 +668,24 @@ export async function simPlan(
     }
   }
 
+  // the style of the weapon's calibration (Frugal Style: after a miss a round back and Attack on
+  // the next hit): its tree runs with the weapon (bound to it)
+  const calibStyle = (w as CalibratedWeapon).calibStyle;
+  const calibRoot =
+    calibStyle &&
+    calibStyle.effects.some((x) => x.inModel && conditional(x.effect))
+      ? { buffId: calibStyle.buffId, level: calibStyle.level }
+      : null;
+  if (calibStyle && calibRoot)
+    candidates.push({
+      root: calibRoot,
+      source: "calibration",
+      name:
+        gameText(calibStyle.name, c.keywords.tr) || String(calibStyle.buffId),
+      skip: () => calibStyle.effects.every((x) => !x.setting.on),
+      bound: true,
+    });
+
   // buffs of active effects that cap an attribute (NodeLimitAttr), also the static ones
   const limitRoots = await limitRootsOf(getTable, c, b, views, armor, cradle);
   const allRoots = [
@@ -978,6 +998,23 @@ export async function simPlan(
     for (const v of devResult.bonuses)
       if (v.attr === "custom") modValues.push(v);
   }
+  // the calibration's style: a simulated effect leaves the static values of the weapon
+  let wStatic: CalibratedWeapon = w;
+  if (calibStyle && calibRoot) {
+    const drop = new Set<number>();
+    for (const x of calibStyle.effects) {
+      if (!x.inModel) continue;
+      const key = `${prefix === MAIN_MODS ? "calib" : "calib2"}:${x.key.split(":")[1]}`;
+      if (
+        !classify(key, x.effect, calibRoot, x.setting.on) &&
+        x.bonusIndex !== undefined
+      )
+        drop.add(x.bonusIndex);
+    }
+    const all = (w as CalibratedWeapon).calibBonuses ?? [];
+    if (drop.size)
+      wStatic = { ...w, calibBonuses: all.filter((_, i) => !drop.has(i)) };
+  }
   // a root that runs but whose effects are all assumptions (airborne, HP threshold): averages
   // (a root for its rounds only stays simulated: Renegade Set (4))
   for (const [root, eff] of listed)
@@ -998,7 +1035,7 @@ export async function simPlan(
     staticLimits(program, buffKey(r.buffId, r.level)),
   );
   const numbers = computeBuild(
-    w,
+    wStatic,
     b,
     tvStatic,
     modValues,
@@ -1728,7 +1765,7 @@ export async function simOfBuild(
   if (!w0 || !g.keywords) return null;
   // the calibration of each gun counts only for it (lib/calibration.ts)
   const calib = g.calibration?.data;
-  const w = calibratedWeapon(w0, calib, b.calib);
+  const w = calibratedWeapon(w0, calib, b.calib, scenarioOf(b.scenario));
   const getTable = g.getTable ?? tableByKey;
   const tv = await traitViewOf(
     w,
@@ -1761,7 +1798,12 @@ export async function simOfBuild(
       sec0 && calib && b.loadout.secondary.calib?.print
         ? new Map(g.weapons).set(
             sec0.id,
-            calibratedWeapon(sec0, calib, b.loadout.secondary.calib),
+            calibratedWeapon(
+              sec0,
+              calib,
+              b.loadout.secondary.calib,
+              scenarioOf(b.scenario),
+            ),
           )
         : g.weapons,
     melee: g.melee ?? new Map(),

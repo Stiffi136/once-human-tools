@@ -360,7 +360,8 @@ export class OptEngine implements OptScorer {
     if (!w0) throw new Error("no-weapon");
     const calib = g.calibration?.data;
     this.w0 = w0;
-    this.w = calibratedWeapon(w0, calib, b.calib);
+    // the scenario of the search is fixed: its hit rate decides "after a miss" (Frugal Style)
+    this.w = calibratedWeapon(w0, calib, b.calib, scenarioOf(b.scenario));
     const getTable = g.getTable!;
     this.tv = await traitViewOf(
       this.w,
@@ -386,7 +387,12 @@ export class OptEngine implements OptScorer {
         sec0 && calib && b.loadout.secondary.calib?.print
           ? new Map(g.weapons).set(
               sec0.id,
-              calibratedWeapon(sec0, calib, b.loadout.secondary.calib),
+              calibratedWeapon(
+                sec0,
+                calib,
+                b.loadout.secondary.calib,
+                scenarioOf(b.scenario),
+              ),
             )
           : g.weapons,
       melee: g.melee ?? new Map(),
@@ -504,7 +510,12 @@ export class OptEngine implements OptScorer {
     const k = JSON.stringify(b.calib);
     let w = this.calibrated.get(k);
     if (!w) {
-      w = calibratedWeapon(this.w0, this.g.calibration?.data, b.calib);
+      w = calibratedWeapon(
+        this.w0,
+        this.g.calibration?.data,
+        b.calib,
+        scenarioOf(b.scenario),
+      );
       this.calibrated.set(k, w);
     }
     return w;
@@ -524,7 +535,7 @@ export class OptEngine implements OptScorer {
         ...this.lc,
         weapons: new Map(this.g.weapons).set(
           s0.id,
-          calibratedWeapon(s0, calib, sec.calib),
+          calibratedWeapon(s0, calib, sec.calib, scenarioOf(b.scenario)),
         ),
       };
       this.loadouts.set(k, lc);

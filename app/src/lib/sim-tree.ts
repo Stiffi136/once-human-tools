@@ -112,6 +112,7 @@ const TASK = new Set([
   "NodeAttackEvent",
   "NodeAttackEventWithCount",
   "NodeAttackEmptyEvent",
+  "NodeBulletMissEvent",
   "NodeKillEvent",
   "NodeReloadSucEvent",
   "NodeCustomEvent",
@@ -1641,6 +1642,8 @@ export class TreeRuntime {
         return;
       }
       case "NodeAttackEmptyEvent":
+      // a shot that misses (bullet_miss_checker: Frugal Style): the shot's "miss" event
+      case "NodeBulletMissEvent":
         if (ev.kind === "miss" && unit === "self") this.trigger(t, "trigger", { attacker: "self" });
         return;
       case "NodeKillEvent": {
@@ -1745,6 +1748,7 @@ export class TreeRuntime {
         case "NodeAttackEvent":
         case "NodeAttackEventWithCount":
         case "NodeAttackEmptyEvent":
+        case "NodeBulletMissEvent":
         case "NodeKillEvent":
         case "NodeReloadSucEvent":
         case "NodeCustomEvent":

@@ -315,6 +315,9 @@ function nodeCondition(
       return [{ id: "death" }];
     case "NodeReloadSucEvent":
       return [{ id: "reload" }];
+    case "NodeBulletMissEvent":
+      // a shot that misses (bullet_miss_checker): Frugal Style
+      return [{ id: "miss" }];
     case "NodeKeywordEvent":
       return [{ id: "keyword" }];
     case "NodeAttrChangeTask":

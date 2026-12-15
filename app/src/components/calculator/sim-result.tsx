@@ -313,7 +313,7 @@ export const SimResult = component$<SimResultProps>((props) => {
 
   const field = (
     label: string,
-    key: "duration" | "hitRate" | "weakspotRate" | "runs",
+    key: "duration" | "weakspotRate" | "runs",
     unit: string,
     placeholder = "",
   ) => (
@@ -1120,7 +1120,6 @@ export const SimResult = component$<SimResultProps>((props) => {
         </summary>
         <div class="grid grid-cols-2 gap-2 pb-2">
           {field(t("calc.sim.duration@@Duration"), "duration", "s", "60")}
-          {field(t("calc.sim.hitRate@@Hit rate"), "hitRate", "%", "100")}
           {field(
             t("calc.sim.weakspotRate@@Weakspot hits"),
             "weakspotRate",

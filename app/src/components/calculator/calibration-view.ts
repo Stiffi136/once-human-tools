@@ -4,6 +4,7 @@
  * the state in lib/builds.ts (`calib` of the main and the secondary weapon).
  * No Qwik code here, so the logic can be tested.
  */
+import type { Scenario } from "../../lib/scenario";
 import {
   calibResult,
   printsFor,
@@ -125,8 +126,10 @@ export function calibView(
   ctx: CalibContext,
   state: CalibState | undefined,
   weaponType = 0,
+  /** The combat scenario (the hit rate decides "after a miss"); missing: none. */
+  scenario: Scenario | null = null,
 ): CalibView | null {
-  const r = calibResult(ctx.data, state, weaponType);
+  const r = calibResult(ctx.data, state, weaponType, scenario);
   const p = r.print;
   if (!p || !state) return null;
   const total = p.subs.reduce((a, s) => a + s.weight, 0);

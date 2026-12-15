@@ -1,6 +1,7 @@
 /**
  * The combat scenario of the build (lib/scenario.ts): the player's HP, shield and stamina, the time
- * in the air, the height above the target, the hits from behind and the distance to the target. One
+ * in the air, the height above the target, the hits from behind, the distance to the target and the
+ * hit rate. One
  * value per quantity: the calculator and the build optimizer count every effect that depends on one
  * of them with this value, so effects for low and for full HP (or stamina) never count at the same
  * time.
@@ -280,6 +281,22 @@ export const ScenarioEditor = component$<ScenarioEditorProps>((props) => {
                 "calc.scenario.distanceDecides@@Falloff, Wild, Distant Strike, Secluded Strike, Precision Load",
               )
         }
+      />
+      <ScenarioField
+        id={`${pre}-hit-rate`}
+        label={t("calc.scenario.hitRate@@Hit rate")}
+        unit="%"
+        hint={t(
+          "calc.scenario.hitRateHint@@Share of your shots that hit the target. A miss deals no damage and triggers no effect “on hit”, but the effects “after a miss” (Frugal Style: a round back, Attack on the next hit). The weakspot hits are a share of the hits. Before this was a setting of the simulation.",
+        )}
+        scenario={sc}
+        field="hitRate"
+        min={0}
+        max={100}
+        step={5}
+        decides={t(
+          "calc.scenario.hitRateDecides@@Misses, Frugal Style, effects on hit",
+        )}
       />
       <ScenarioField
         id={`${pre}-stamina`}
