@@ -185,6 +185,7 @@
       "modeLabel": "Modus",
       "more": "{{more}} weitere: Suche einen Namen, um die Liste einzugrenzen.",
       "noData": "Die Gegner sind nicht in diesen Spieldaten (lies deine Spieldaten neu ein oder warte auf die nächsten Daten der Seite).",
+      "noMatch": "Kein Gegner passt.",
       "noPhases": "Keine Phasen in den Start-Buffs dieses Gegners.",
       "noWeak": "Keine (keine Schwachstelle)",
       "none": "Keine",

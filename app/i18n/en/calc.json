@@ -185,6 +185,7 @@
       "modeLabel": "Mode",
       "more": "{{more}} more: search a name to narrow the list.",
       "noData": "The enemies are not in this game data (read your game data again, or wait for the site's next data).",
+      "noMatch": "No enemy matches.",
       "noPhases": "No phases in the init buffs of this enemy.",
       "noWeak": "None (no weakspot)",
       "none": "None",

@@ -35,7 +35,7 @@
  *      (tests/browser/load-game.js), then open <base>/ in the same tab (same origin, own port).
  *   2. Start with an empty build (the check replaces the build in localStorage of the origin).
  *   3. Run this body in the page; the last line calls it and returns [{ name, ok, detail }].
- *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "kill", "plan", "features", "replay"), in
+ *      A call with a step name runs only that step ("setup", "switch", "replace", "weapons", "segmented", "armor-segmented", "kill", "plan", "features", "replay", "enemy"), in
  *      this order. "weapons" chooses the main, secondary and melee weapon (and the secondary's
  *      mod) and visits the weapon tabs. "cradle" runs the cradle part alone (about 45 s; it
  *      starts with an empty cradle). "deviation" runs the deviation part alone (about 30 s; with
@@ -80,6 +80,13 @@
  * Why: a computed that was null made the derived props of the weapon panel throw, the render stopped,
  * and the page stayed full while the stored build was empty (README, "Nullable alias"). Needs a build
  * from a clean profile (own port); the step saves a build in it. "newbuild" runs it alone; "all" runs it last.
+ *
+ * Enemy ("enemy", also in "all" after "replay"): the enemy picker (search, the class filter), Calamity
+ * Owl (its card, HP, phase), the players and the level (the HP follows), an own HP: the time to kill in
+ * the result with and without its phase (about 40 s), the replay with the enemy (its icon frame, the
+ * HP bar, the lock in the middle of the fight, the kill at the end), no weakspot part, another enemy
+ * (Gnawer: the card follows), the optimizer's rating "Time to kill" (a search of 10 s), back to the
+ * training dummy; each state of the target section compared with a fresh page; no error is logged.
  *
  * Use a test origin (own port): the check overwrites the current build.
  */
@@ -2346,6 +2353,368 @@ async function slotPanelsCheck(step = "all") {
     }
   };
 
+  // ---- the enemy of the target (components/calculator/enemy-panel.tsx)
+  const TARGET = "Target";
+  const enemyState = () =>
+    JSON.parse(localStorage.getItem(KEY) ?? "{}").build?.target ?? {};
+  /** The enemy part of the target section and the numbers of the target (without the result). */
+  const enemySignature = (doc) => {
+    const sec = section(doc, TARGET);
+    const box = sec?.querySelector("[data-enemy-section]")?.closest("fieldset");
+    if (!box) return null;
+    const c = document.createElement("div");
+    c.appendChild(box.cloneNode(true));
+    for (const n of c.querySelectorAll("dialog, q\\:template")) n.remove();
+    for (const n of sec.querySelectorAll("input[id^=t-]")) {
+      const x = document.createElement("input");
+      x.type = "text";
+      x.value = `${n.id}=${n.value}`;
+      c.appendChild(x);
+    }
+    for (const n of sec.querySelectorAll("select")) {
+      if (box.contains(n)) continue;
+      const x = document.createElement("input");
+      x.type = "text";
+      x.value = `select=${n.value}`;
+      c.appendChild(x);
+    }
+    document.body.appendChild(c);
+    try {
+      return signatureOf(c);
+    } finally {
+      c.remove();
+    }
+  };
+  const enemyTruth = async () => {
+    const stored = localStorage.getItem(KEY);
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:1280px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1";
+    document.body.appendChild(frame);
+    try {
+      await new Promise((r) => {
+        frame.onload = r;
+        frame.src = location.href;
+      });
+      const doc = frame.contentDocument;
+      const id = JSON.parse(stored).build.target.enemy?.id;
+      await waitFor(
+        () =>
+          id
+            ? doc.querySelector(`[data-enemy-card="${id}"]`)
+            : doc.querySelector("[data-enemy-choose]"),
+        "the enemy in the fresh page",
+        30000,
+      );
+      await sleep(800);
+      return enemySignature(doc);
+    } finally {
+      frame.remove();
+      localStorage.setItem(KEY, stored);
+    }
+  };
+  const pickEnemy = async (query, id) => {
+    const sec = section(document, TARGET);
+    const btn =
+      sec.querySelector("[data-enemy-choose]") ??
+      buttonByText(sec.querySelector("[data-enemy-section]"), /^Change$/);
+    btn.click();
+    const dlg = await waitFor(
+      () => document.querySelector("dialog[open]"),
+      "the enemy picker",
+    );
+    const search = dlg.querySelector("input[type=search]");
+    search.value = query;
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    const row = await waitFor(
+      () => dlg.querySelector(`[data-enemy="${id}"]`),
+      `the enemy ${id} in the picker`,
+    );
+    row.click();
+    await waitFor(
+      () => !document.querySelector("dialog[open]"),
+      "picker closes",
+    );
+    await sleep(700);
+  };
+  const enemyField = async (field, value) => {
+    const el = section(document, TARGET).querySelector(
+      `[data-enemy-field="${field}"]`,
+    );
+    if (el.type === "checkbox") {
+      if (el.checked !== value) el.click();
+    } else {
+      el.value = value;
+      el.dispatchEvent(
+        new Event(el.tagName === "SELECT" ? "change" : "input", {
+          bubbles: true,
+        }),
+      );
+    }
+    await sleep(400);
+  };
+  const killText = async () => {
+    await sleep(500);
+    await waitFor(
+      () =>
+        /\d/.test(
+          document.querySelector('[data-testid="sim-kill"]')?.textContent ?? "",
+        ),
+      "the time to kill in the result",
+      30000,
+    );
+    await sleep(1200);
+    const box = document.querySelector('[data-testid="sim-kill"]');
+    return {
+      time: norm(
+        box.querySelector('[data-testid="sim-kill-time"]').textContent,
+      ),
+      text: norm(box.innerText),
+    };
+  };
+  /**
+   * The enemy of the target: the picker (search, class filter), the card, mode, level, grade,
+   * players, own HP, body parts, phases, the time to kill in the result, another enemy, back to the
+   * training dummy; each state compared with a fresh page; the replay with the enemy (HP bar, the
+   * kill); the optimizer's rating "Time to kill".
+   */
+  const visitEnemy = async (label) => {
+    const name = (x) => `${label}: enemy: ${x}`;
+    const w = () => section(document, WEAPONS);
+    const stored = () => JSON.parse(localStorage.getItem(KEY) ?? "{}").build;
+    if (!stored()?.weaponId) {
+      await weaponTab(0);
+      await pickIn(w(), /^(Choose a weapon|Change weapon)$/, 5);
+    }
+    const errors = [];
+    const logError = console.error;
+    console.error = (...a) => {
+      errors.push(a.map(String).join(" "));
+      logError(...a);
+    };
+    const compare = async (what) => {
+      const want = await enemyTruth();
+      const d = diff(enemySignature(document), want);
+      check(name(`${what}: matches a fresh page`), !d, d);
+    };
+    try {
+      await waitFor(
+        () => section(document, TARGET)?.querySelector("[data-enemy-section]"),
+        "the enemy section",
+        30000,
+      );
+      // the class filter of the picker
+      section(document, TARGET).querySelector("[data-enemy-choose]")?.click();
+      const dlg = await waitFor(
+        () => document.querySelector("dialog[open]"),
+        "the enemy picker",
+      );
+      dlg.querySelector('[data-enemy-filter="boss"]').click();
+      await sleep(300);
+      const rows = [...dlg.querySelectorAll("[data-enemy]")];
+      check(
+        name("the filter 'Boss' shows bosses"),
+        rows.length > 20 && rows.every((r) => /Boss/.test(r.textContent)),
+        `${rows.length} rows`,
+      );
+      dlg.querySelector("button[aria-label=Close]")?.click();
+      await waitFor(() => !document.querySelector("dialog[open]"), "closes");
+      // Calamity Owl: boss, its phase
+      await pickEnemy("Calamity Owl", "911730");
+      const t1 = enemyState();
+      check(
+        name("Calamity Owl: stored with its class and species"),
+        t1.enemy?.id === "911730" &&
+          t1.enemyClass === "boss" &&
+          t1.species === "deviants",
+        JSON.stringify(t1.enemy),
+      );
+      check(
+        name("its card, HP and phase"),
+        /Calamity Owl/.test(
+          section(document, TARGET).querySelector("[data-enemy-name]")
+            ?.textContent ?? "",
+        ) &&
+          /\d/.test(
+            section(document, TARGET).querySelector("[data-enemy-hp]")
+              ?.textContent ?? "",
+          ) &&
+          section(document, TARGET).querySelectorAll("[data-enemy-phase]")
+            .length === 1,
+        section(document, TARGET).querySelector("[data-enemy-hp]")?.textContent,
+      );
+      await compare("Calamity Owl");
+      // mode, level, grade, players: the HP follows
+      const hp = () =>
+        Number(
+          (
+            section(document, TARGET).querySelector("[data-enemy-hp]")
+              ?.textContent ?? ""
+          ).replace(/\D/g, ""),
+        );
+      const h0 = hp();
+      await enemyField("players", "4");
+      const h4 = hp();
+      check(name("4 players: more HP"), h4 > h0, `${h0} -> ${h4}`);
+      await enemyField("players", "1");
+      await enemyField("level", "30");
+      check(name("level 30: less HP"), hp() < h0, `${h0} -> ${hp()}`);
+      await compare("level 30");
+      // own HP: a short fight with the lock of 40 s
+      await enemyField("hp", "60000");
+      check(name("own HP"), hp() === 60000, String(hp()));
+      const k1 = await killText();
+      check(
+        name("the time to kill in the result, with the phase"),
+        /^[\d.,]+ s$/.test(k1.time) && /immunity phases/.test(k1.text),
+        `${k1.time} | ${k1.text}`,
+      );
+      await enemyField("phases", false);
+      const k2 = await killText();
+      const sec = (x) => Number(x.time.replace(/[^\d.]/g, ""));
+      check(
+        name("without the phase: about 40 s faster"),
+        sec(k1) - sec(k2) > 35 && sec(k1) - sec(k2) < 41,
+        `${k1.time} | ${k2.time}`,
+      );
+      await enemyField("phases", true);
+      await compare("own HP");
+      // the replay with the enemy
+      document.querySelector('[data-testid="replay-open"]').click();
+      const root = await waitFor(
+        () => document.querySelector("dialog[open] [data-replay]"),
+        "the replay",
+        30000,
+      );
+      await sleep(400);
+      const toggle = document.querySelector('[data-testid="replay-toggle"]');
+      if (root.dataset.playing === "true") toggle.click();
+      check(
+        name("replay: the enemy instead of the dummy"),
+        root.querySelector('[data-target="enemy"]') &&
+          /Calamity Owl/.test(
+            root.querySelector('[data-testid="replay-target-name"]')
+              .textContent,
+          ) &&
+          !root.querySelector('[data-testid="replay-hp"]').hidden,
+        root.querySelector('[data-testid="replay-target-name"]').textContent,
+      );
+      // the middle of the fight: in the lock (the bar is light, "immune")
+      const line = root.querySelector('[data-testid="replay-timeline"]');
+      const end = Number(line.getAttribute("aria-valuemax"));
+      const r = line.getBoundingClientRect();
+      const at = (x) => ({
+        bubbles: true,
+        clientX: r.left + r.width * x,
+        clientY: r.top + 10,
+        pointerId: 92,
+      });
+      line.dispatchEvent(new PointerEvent("pointerdown", at(0.5)));
+      line.dispatchEvent(new PointerEvent("pointerup", at(0.5)));
+      await sleep(300);
+      const hpText = () =>
+        norm(root.querySelector('[data-testid="replay-hp-text"]').textContent);
+      check(
+        name("replay: the lock in the middle of the fight"),
+        /immune/.test(hpText()) &&
+          root.querySelector('[data-testid="replay-hp"]').dataset.phase ===
+            "true",
+        hpText(),
+      );
+      root.querySelector('[data-act="end"]').click();
+      await sleep(300);
+      check(
+        name("replay: the kill at the end"),
+        /Killed at/.test(hpText()) && end > 40,
+        `${hpText()} (${end} s)`,
+      );
+      document
+        .querySelector('dialog[open] button[aria-label="Close the replay"]')
+        .click();
+      await waitFor(() => !document.querySelector("dialog[open]"), "closes");
+      // body parts: no weakspot
+      await enemyField("weakPart", "");
+      check(
+        name("no weakspot part: stored"),
+        enemyState().enemy?.weakPart === "" && enemyState().weakPartRate === "",
+        JSON.stringify(enemyState().enemy),
+      );
+      await compare("no weakspot");
+      // another enemy in the same place: the card follows
+      await pickEnemy("Gnawer", "210111");
+      check(
+        name("Gnawer: stored, the card follows"),
+        enemyState().enemy?.id === "210111" &&
+          enemyState().enemyClass === "normal" &&
+          /Gnawer/.test(
+            section(document, TARGET).querySelector("[data-enemy-name]")
+              ?.textContent ?? "",
+          ),
+        JSON.stringify(enemyState().enemy),
+      );
+      await compare("Gnawer");
+      // the optimizer: the rating "Time to kill"
+      document.querySelector("[data-opt-open]").click();
+      const opt = await waitFor(
+        () => document.querySelector('dialog[open] [data-opt-mode="kill"]'),
+        "the optimizer",
+      );
+      check(
+        name("optimizer: the rating 'Time to kill' is there"),
+        !opt.disabled,
+        "",
+      );
+      opt.click();
+      const budget = document.querySelector("dialog[open] [data-opt-budget]");
+      budget.value = "10";
+      budget.dispatchEvent(new Event("change", { bubbles: true }));
+      await sleep(200);
+      document.querySelector("dialog[open] [data-opt-start]").click();
+      await waitFor(
+        () => document.querySelector("dialog[open] [data-opt-results]"),
+        "the results of the optimizer",
+        90000,
+      );
+      const best = norm(
+        document.querySelector("dialog[open] [data-opt-result]")?.textContent ??
+          "",
+      );
+      check(
+        name("optimizer: the results rate the time to kill"),
+        /\d s ?to kill/.test(best) &&
+          /to kill/.test(
+            document.querySelector("dialog[open] [data-opt-results]")
+              .textContent,
+          ),
+        best.slice(0, 160),
+      );
+      document.querySelector("dialog[open] button[aria-label=Close]")?.click();
+      await waitFor(
+        () => !document.querySelector("dialog[open]"),
+        "closes",
+        5000,
+      ).catch(() => {});
+      // back to the training dummy
+      buttonByText(section(document, TARGET), /^Training dummy$/).click();
+      await sleep(600);
+      check(
+        name("back to the training dummy"),
+        enemyState().enemy === null &&
+          enemyState().enemyClass === "any" &&
+          !document.querySelector('[data-testid="sim-kill"]'),
+        JSON.stringify(enemyState().enemy),
+      );
+      await compare("training dummy");
+      check(
+        name("no error was logged"),
+        errors.length === 0,
+        errors.join(" | "),
+      );
+    } finally {
+      console.error = logError;
+    }
+  };
+
   // ---- the plan of the switches in the result: after a change of a weapon, a mod, a calibration, the
   // deviation or the switches, the text of the plan, the timeline and the DPS must equal a fresh page
   const planStored = () =>
@@ -2880,6 +3249,7 @@ async function slotPanelsCheck(step = "all") {
     if (step === "all" || step === "plan") await visitPlan("plan");
     if (step === "all" || step === "features") await visitFeatures("features");
     if (step === "all" || step === "replay") await visitReplay("replay");
+    if (step === "all" || step === "enemy") await visitEnemy("enemy");
     if (step === "all" || step === "newbuild") await visitNewBuild("new build");
     if (step === "segmented") await checkSegmented("segmented");
     if (step === "armor-segmented") await checkArmorSegmented("segmented");

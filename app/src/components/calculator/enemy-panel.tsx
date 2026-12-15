@@ -82,7 +82,10 @@ export const EnemyPicker = component$<{
   const cls = useSignal<EnemyClass | "">("");
   const phases = useSignal(false);
   useTask$(({ track }) => {
-    if (track(() => show.value)) search.value = "";
+    if (!track(() => show.value)) return;
+    search.value = "";
+    cls.value = "";
+    phases.value = false;
   });
   const list = useComputed$(() =>
     filterEnemies(rows, search.value).filter(
@@ -137,7 +140,7 @@ export const EnemyPicker = component$<{
           <PickerGroup
             title={t("calc.enemy.all@@Enemies of the game data")}
             cols={3}
-            empty={count ? "" : t("calc.enemy.none@@No enemy matches.")}
+            empty={count ? "" : t("calc.enemy.noMatch@@No enemy matches.")}
           >
             {shown.map((r) => (
               <button

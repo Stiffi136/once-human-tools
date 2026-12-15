@@ -439,7 +439,10 @@ export const SimResult = component$<SimResultProps>((props) => {
               />
             </div>
             <div class="flex items-baseline gap-3">
-              <div class="text-[1.7rem] leading-9 font-semibold tracking-tight tabular-nums">
+              <div
+                class="text-[1.7rem] leading-9 font-semibold tracking-tight tabular-nums"
+                data-testid="sim-kill-time"
+              >
                 {kill.at !== null
                   ? `${killAt} s`
                   : t("calc.sim.notKilled@@not killed")}
