@@ -32,12 +32,12 @@ import {
 import { defaultCalibState } from "./calibration";
 import { MOD_SLOTS } from "./mods";
 import { DEFAULT_SCENARIO_STATE } from "./scenario";
-import { routePath } from "../speak-config";
+import { routes, SHARE_HASH_PREFIX } from "../site-routes";
 
 /** Version of the payload. A newer link is refused; an older one is migrated (`migrate`). */
 export const SHARE_VERSION = 1;
-/** The hash fragment of a shared build starts with this. */
-export const SHARE_PREFIX = "#b=";
+/** The hash fragment of a shared build starts with this ("#b=", one place: site-routes.ts). */
+export const SHARE_PREFIX = SHARE_HASH_PREFIX;
 /** Longest payload that is read (characters of base64url). */
 export const MAX_SHARE_CHARS = 16_000;
 /** Largest unpacked payload (bytes of JSON). */
@@ -575,14 +575,11 @@ export async function encodeShare(build: BuildData): Promise<string> {
 }
 
 /**
- * Route of the calculator page, where a shared link opens (`routePath` adds the base path and the
- * language). The one place of this path: the links of `shareUrl` follow it.
+ * The whole link of a build: the calculator page in a language (`routes.calculator` of
+ * site-routes.ts, the one place of its path, with the base path), with the build in the hash.
  */
-export const CALCULATOR_ROUTE = "/";
-
-/** The whole link of a build: the calculator page in a language, with the build in the hash. */
 export async function shareUrl(build: BuildData, lang: string, origin: string = globalThis.location?.origin ?? ""): Promise<string> {
-  return `${origin}${routePath(lang, CALCULATOR_ROUTE)}${await encodeShare(build)}`;
+  return `${origin}${routes.calculator(lang)}${await encodeShare(build)}`;
 }
 
 /** Whether a hash fragment is a shared build (it may still be broken). */

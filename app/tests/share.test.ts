@@ -543,10 +543,10 @@ describe("share links: the address", () => {
   it("points to the calculator page in the language, with the build in the hash", async () => {
     const hash = await encodeShare(typical());
     expect(await shareUrl(typical(), "en", "https://x.test")).toBe(
-      `https://x.test/${hash}`,
+      `https://x.test/calculator/${hash}`,
     );
     expect(await shareUrl(typical(), "de", "https://x.test")).toBe(
-      `https://x.test/de/${hash}`,
+      `https://x.test/de/calculator/${hash}`,
     );
   });
 });

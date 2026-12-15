@@ -115,7 +115,8 @@
  * link (the calculator page with "#b=1.…", its length shown, copied or a field to copy), a new empty
  * build; a page with the link shows the dialog of the shared build: "Discard" (nothing stored, the
  * hash gone), "Compare as B" (B is the shared build), a broken link (a message), the German page
- * (German texts); then the link in this tab (only the hash changes): "Save as a new build and load
+ * (German texts), the link with the old address of the calculator (the landing page sends it on to the
+ * calculator); then the link in this tab (only the hash changes): "Save as a new build and load
  * it" gives the original build (the stored build and every section), and the page equals a fresh page.
  *
  * Use a test origin (own port): the check overwrites the current build.
@@ -2757,9 +2758,12 @@ async function slotPanelsCheck(step = "all") {
       frame.onload = r;
       frame.src = url;
     });
-    const doc = frame.contentDocument;
+    // the document of the frame, read anew: the landing page sends an old link on to the calculator
     await waitFor(
-      () => doc.querySelector("dialog[open] [data-shared-dialog]"),
+      () =>
+        frame.contentDocument?.querySelector(
+          "dialog[open] [data-shared-dialog]",
+        ),
       "the dialog of the shared build",
       60000,
     );
@@ -2883,10 +2887,7 @@ async function slotPanelsCheck(step = "all") {
       frame.remove();
 
       // the German page: the same link, German texts
-      const de = url.replace(
-        /(\/once-human-tools)?\/(#)/,
-        (m, base) => `${base ?? ""}/de/#`,
-      );
+      const de = url.replace("/calculator/#", "/de/calculator/#");
       frame = await openFrame(de);
       frames.push(frame);
       fdoc = frame.contentDocument;
@@ -2899,6 +2900,26 @@ async function slotPanelsCheck(step = "all") {
             fdoc.querySelector("[data-shared-info]")?.innerText ?? "",
           ),
         de,
+      );
+      fdoc.querySelector("[data-shared-discard]").click();
+      await sleep(500);
+      frame.remove();
+
+      // a link with the old address (the landing page, where the calculator was): on to the calculator
+      const old = url.replace("/calculator/#", "/#");
+      frame = await openFrame(old);
+      frames.push(frame);
+      fdoc = frame.contentDocument;
+      check(
+        name(
+          "old address: the landing page goes on to the calculator, the dialog shows the build",
+        ),
+        old !== url &&
+          frame.contentWindow.location.pathname === location.pathname &&
+          /Weapon/.test(
+            fdoc.querySelector("[data-shared-info]")?.innerText ?? "",
+          ),
+        `${old.slice(0, old.indexOf("#") + 6)}… -> ${frame.contentWindow.location.pathname}`,
       );
       fdoc.querySelector("[data-shared-discard]").click();
       await sleep(500);

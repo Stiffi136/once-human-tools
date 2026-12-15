@@ -8,15 +8,17 @@ framework code) and `app/src/components/calculator/share-ui.tsx` (the two dialog
 ## Address
 
 ```
-https://<site>/<base>/[de/]#b=<version>.<payload>
+https://<site>/<base>/[de/]calculator/#b=<version>.<payload>
 ```
 
 - The build is in the hash fragment: browsers do not send it to the server, and the static site
   needs no route for it.
-- `shareUrl(build, lang)` makes the whole link: the calculator page (`CALCULATOR_ROUTE`, through
-  `routePath`, so with the base path and the language of the page that made it) and the hash. It is
-  the one place of the path of the calculator page: a move of the calculator changes
-  `CALCULATOR_ROUTE` only.
+- `shareUrl(build, lang)` makes the whole link: the calculator page (`routes.calculator(lang)` of
+  `app/src/site-routes.ts`, so with the base path and the language of the page that made it) and the
+  hash. `site-routes.ts` is the one place of the path of the calculator page and of the prefix `#b=`.
+- A link with the address of the landing page (`/<base>/[de/]#b=…`, where the calculator was at
+  first) still works: the landing page sends it on to the calculator with the same hash
+  (`shareRedirectScript`, see [development guide](development.md#pages-and-routes)).
 - The calculator page reads the hash when it starts and on `hashchange` (a link pasted into the
   address bar of an open tab only changes the hash). The dialog shows when the calculator has its
   game data. After a choice (or Escape) the hash leaves the address (`history.replaceState`), so a
