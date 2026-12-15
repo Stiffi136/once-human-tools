@@ -635,7 +635,10 @@ const buffKind: KbKindDef<KbBuff> = {
   id: (b) => b.id,
   name: (b) => buffRow(b, 1).buff_name ?? b.id,
   type: (b) => game(buffRow(b, 1).buff_type),
-  icons: (b) => [str(buffRow(b, 1).icon_path)].filter(Boolean),
+  // the icon of level 1, then the ones of the other levels (3 buffs change it per level)
+  icons: (b) => [
+    ...new Set([buffRow(b, 1), ...b.levels.map((l) => buffRow(b, l))].map((r) => str(r.icon_path)).filter(Boolean)),
+  ],
   iconStyle: "plain",
   defaults: (b) => ({ tier: 1, star: 1, level: b.levels[0] }),
   ranges: (b) => ({ level: b.levels }),

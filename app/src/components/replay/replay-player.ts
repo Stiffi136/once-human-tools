@@ -9,6 +9,8 @@
  * Browser only.
  */
 import { iconUrl } from "../../lib/data";
+import { ELEMENT_ICONS } from "../../lib/icons";
+import type { Element } from "../../lib/keywords";
 import { isAbsoluteBucket, type ModelBucket } from "../../lib/mods";
 import type { LogBuff, LogShot } from "../../lib/sim-log";
 import {
@@ -30,8 +32,6 @@ import type { ArmKey } from "../../lib/simulation";
 import type { ReplayData } from "./replay-calc";
 import { layoutNumbers, MERGE, numberText } from "./replay-numbers";
 import {
-  buffName,
-  buffSource,
   buildRows,
   fill,
   hitElement,
@@ -54,7 +54,6 @@ import {
   drawTimeline,
   TIMELINE,
   timeX,
-  WINDOW_FILL,
   xTime,
   type TimelineModel,
 } from "./replay-timeline";
@@ -89,17 +88,6 @@ const TONE_CLASS: Record<LogRow["tone"], string> = {
   buff: "text-emerald-300",
   action: "text-muted-foreground",
 };
-
-// glyphs of the buff tiles without a game icon (24 px box, stroke icons)
-const GLYPH: Record<LogBuff["kind"], string> = {
-  buff: '<path d="M12 19V5M5 12l7-7 7 7"/>',
-  keyword: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
-  status: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
-  skill:
-    '<path d="m12 3 2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/>',
-};
-const svg = (inner: string) =>
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-4">${inner}</svg>`;
 
 interface Tile {
   el: HTMLElement;
@@ -158,6 +146,7 @@ export class ReplayPlayer {
   private readonly sceneCtx: CanvasRenderingContext2D;
   private readonly lineCtx: CanvasRenderingContext2D;
   private dpr = 1;
+  private destroyed = false;
 
   constructor(
     private readonly root: HTMLElement,
@@ -307,6 +296,7 @@ export class ReplayPlayer {
     this.el["log-inner"].style.height = `${this.rows.length * ROW_H}px`;
 
     this.makeTiles();
+    this.loadElementIcons();
     this.bind();
     this.resize();
     this.setSpeed(1);
@@ -316,63 +306,54 @@ export class ReplayPlayer {
 
   // ------------------------------------------------------------ set up
 
-  /** One tile per buff (all its spans), in the order of the first appearance. */
+  /**
+   * The tiles of the buffs (rendered by replay-view.tsx from replayTiles, `data-buff` = the key of
+   * the buff) with all spans of each buff.
+   */
   private makeTiles() {
-    const { data, labels } = this;
-    for (const b of [...data.log.buffs].sort((a, c) => a.from - c.from)) {
+    const els = new Map<string, HTMLElement>();
+    for (const el of this.root.querySelectorAll<HTMLElement>("[data-buff]"))
+      els.set(el.dataset.buff ?? "", el);
+    for (const b of this.data.log.buffs) {
       const known = this.tiles.get(b.key);
       if (known) {
         known.spans.push(b);
         continue;
       }
-      const name = buffName(data, labels, b);
-      const source = buffSource(data, b);
-      const el = document.createElement("div");
-      el.className = "flex w-[4.4rem] flex-col items-center gap-0.5";
-      el.hidden = true;
-      el.dataset.buff = b.key;
-      el.title = source
-        ? `${name} · ${fill(labels.from, { name: source })}`
-        : name;
-      const colour =
-        b.kind === "buff"
-          ? b.unit === "enemy"
-            ? "#fca5a5"
-            : "#6ee7b7"
-          : (WINDOW_FILL[b.status ?? b.keyword ?? b.kind] ?? "#7dd3fc");
-      el.innerHTML =
-        `<div class="bg-background relative flex size-10 items-center justify-center overflow-hidden rounded-md border" style="color:${colour};border-color:${colour}55">` +
-        `<span data-i class="flex size-full items-center justify-center">${svg(GLYPH[b.kind])}</span>` +
-        `<span data-b class="absolute inset-x-0 bottom-0 h-[3px] origin-left" style="background:${colour}"></span>` +
-        `<span data-s class="bg-background/90 text-foreground absolute top-0 right-0 rounded-bl-sm px-1 text-[11px] leading-4 font-semibold tabular-nums"></span>` +
-        `</div>` +
-        `<div data-n class="text-foreground/90 w-full truncate text-center text-[10px] leading-3"></div>` +
-        `<div data-l class="text-muted-foreground text-[10px] leading-3 tabular-nums"></div>`;
-      el.querySelector<HTMLElement>("[data-n]")!.textContent = name;
-      const tile: Tile = {
+      const el = els.get(b.key);
+      if (!el) continue;
+      this.tiles.set(b.key, {
         el,
         stacks: el.querySelector<HTMLElement>("[data-s]")!,
         left: el.querySelector<HTMLElement>("[data-l]")!,
         bar: el.querySelector<HTMLElement>("[data-b]")!,
         spans: [b],
-        shown: false,
+        shown: !el.hidden,
         lastStacks: -1,
         lastLeft: "",
         lastBar: "",
-      };
-      this.tiles.set(b.key, tile);
-      this.el[b.unit === "self" ? "self-buffs" : "enemy-buffs"].append(el);
-      // the icon of the buff in the game, when the game data of the page has it
-      const icon = b.kind === "buff" ? data.buffs[b.id ?? 0]?.icon : "";
-      if (icon)
-        void iconUrl(icon).then((url) => {
-          if (!url) return;
-          const img = document.createElement("img");
-          img.src = url;
-          img.alt = "";
-          img.className = "size-8 object-contain";
-          el.querySelector<HTMLElement>("[data-i]")!.replaceChildren(img);
-        });
+      });
+    }
+  }
+
+  /** The element icons of the game for the status numbers (the scene draws a glyph until one is loaded). */
+  private loadElementIcons() {
+    const icons: NonNullable<SceneModel["elementIcons"]> = {};
+    this.scene.elementIcons = icons;
+    const wanted = new Set(
+      this.scene.hitElement.filter((e): e is Element => e !== null),
+    );
+    for (const e of wanted) {
+      void iconUrl(ELEMENT_ICONS[e]).then((url) => {
+        if (!url || this.destroyed) return;
+        const img = new Image();
+        img.onload = () => {
+          if (this.destroyed) return;
+          icons[e] = img;
+          if (!this.playing) this.render();
+        };
+        img.src = url;
+      });
     }
   }
 
@@ -634,6 +615,7 @@ export class ReplayPlayer {
   }
 
   destroy() {
+    this.destroyed = true;
     cancelAnimationFrame(this.raf);
     this.playing = false;
     for (const fn of this.cleanup) fn();

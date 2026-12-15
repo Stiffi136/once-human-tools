@@ -58,6 +58,11 @@ export interface SceneModel {
   hitElement: (Element | null)[];
   fmt: (x: number) => string;
   missText: string;
+  /**
+   * The element icons of the game (ELEMENT_ICONS in lib/icons.ts), set by the player when they are
+   * loaded; an element without one is drawn as a glyph.
+   */
+  elementIcons?: Partial<Record<Element, CanvasImageSource>>;
 }
 
 /** Where things are in the scene, in CSS px. */
@@ -79,7 +84,7 @@ const FONT = `800 ${FONT_PX}px ui-sans-serif, system-ui, "Segoe UI", Roboto, san
 const TAG_LIFE = 1.3;
 const TRACER_LIFE = 0.14;
 
-// icons of the elements in a 16 px box (drawn left of a status number)
+// glyphs of the elements in a 16 px box (drawn left of a status number without the game's icon)
 const ICONS: Record<Element, (c: CanvasRenderingContext2D) => void> = {
   blaze: (c) => {
     c.beginPath();
@@ -144,18 +149,28 @@ function edgeText(
   c.fillText(text, x, 0);
 }
 
-/** A number with the icon of its element (if any), centred. */
+/** A number with the icon of its element (if any), centred: the game's icon, else a glyph. */
 function drawNumber(
   c: CanvasRenderingContext2D,
   text: string,
   style: NumberStyle,
   element: Element | null,
+  icons?: SceneModel["elementIcons"],
 ) {
   if (!element) {
     edgeText(c, text, DAMAGE_COLOURS[style]);
     return;
   }
   const w = c.measureText(text).width;
+  const img = icons?.[element];
+  if (img) {
+    // the game's icon is a bit larger than the glyph (it has a transparent margin)
+    const size = 17;
+    const x1 = -(w + size + 2) / 2;
+    c.drawImage(img, x1, -size / 2 - 1, size, size);
+    edgeText(c, text, DAMAGE_COLOURS[style], x1 + size + 2 + w / 2);
+    return;
+  }
   const icon = 13;
   const x0 = -(w + icon + 3) / 2;
   c.save();
@@ -277,7 +292,7 @@ export function drawScene(
     const a = n.head ? l.head : l.body;
     at(a.x + p.x * l.scale, a.y + p.y * l.scale, p.scale * l.scale);
     c.globalAlpha = p.alpha;
-    drawNumber(c, m.texts[i], n.style, n.element);
+    drawNumber(c, m.texts[i], n.style, n.element, m.elementIcons);
   }
   c.globalAlpha = 1;
 

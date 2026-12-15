@@ -9,7 +9,14 @@
 import type { BuildData } from "../../lib/builds";
 import type { JobControl } from "../../lib/calc-jobs";
 import { gameText, tableByKey } from "../../lib/data";
-import type { Element, KeywordId, KeywordKind } from "../../lib/keywords";
+import { keywordIconNames } from "../../lib/icons";
+import {
+  keywordHolder,
+  KEYWORD_SPECS,
+  type Element,
+  type KeywordId,
+  type KeywordKind,
+} from "../../lib/keywords";
 import type { SimLog } from "../../lib/sim-log";
 import { analyzeBuff, buffKey } from "../../lib/sim-tree";
 import {
@@ -21,6 +28,7 @@ import {
   type SimSettings,
   type SimSkill,
 } from "../../lib/simulation";
+import type { TargetStatus } from "../../lib/target";
 import type { GameContext } from "../calculator/build-calc";
 import { simOfBuild, type SimView } from "../calculator/sim-calc";
 
@@ -67,6 +75,13 @@ export interface ReplayData {
   arms: Partial<Record<ArmKey, ReplayArm>>;
   /** Buffs of the log by buff id. */
   buffs: Record<string, ReplayBuffInfo>;
+  /**
+   * Icon files of the keyword tiles (best first; GameIcon shows the first that exists): the icon of
+   * the buff column of the game, then the keyword's icon of the mod screen (keywordIcons).
+   */
+  keywordIcons: Partial<Record<KeywordId, string[]>>;
+  /** Icon files of the status tiles of the target (the same way). */
+  statusIcons: Partial<Record<TargetStatus, string[]>>;
   /** The deviation skills by index: kind and element of the hits (element_type; null: no hits). */
   skills: { kind: SimSkill["kind"]; element: number | null }[];
   /** Element of the combat deviation's own hits (element_type), null: none. */
@@ -91,6 +106,81 @@ const armOf = (
       : null,
   };
 };
+
+/**
+ * The buff of each status of the target whose icon the game's buff column shows: the keyword buff
+ * (buff_tag_data `buff` of the status tag), frozen the state 110403100 of Frost Vortex.
+ */
+export const STATUS_BUFF: Record<
+  TargetStatus,
+  { buff: number; keyword?: KeywordId }
+> = {
+  burn: { buff: 110200000, keyword: "burn" },
+  surge: { buff: 110300000, keyword: "surge" },
+  vortex: { buff: 110400000, keyword: "vortex" },
+  mark: { buff: 110500000, keyword: "bullseye" },
+  frozen: { buff: 110403100 },
+  tearer: { buff: 111000000 },
+};
+
+/**
+ * The icon of a keyword or status in the buff column of a unit ("player" or "enemy"): the icon of
+ * the buff itself, else of the first buff of its family (1102xxxxx … for Burn: the states and
+ * sub-buffs) with an icon that the column shows. Power Surge 110300000 has none, its state
+ * 110305000 has `debuff_lightning.png`; Fortress Warfare 110600000 none, 110600100 `skill_buff_bcdy_m.png`.
+ */
+export function columnIcon(
+  levels: Rows,
+  buff: number,
+  column: "player" | "enemy",
+): string {
+  const own = levels[`(${buff}, 1)`]?.icon_path;
+  if (typeof own === "string" && own) return own;
+  const family = Math.floor(buff / 100000);
+  let best: [number, string] | null = null;
+  for (const k in levels) {
+    const r = levels[k];
+    const id = Number(r?.buff_template_id);
+    if (
+      Math.floor(id / 100000) !== family ||
+      r[`show_in_${column}_column`] !== 1
+    )
+      continue;
+    const icon = r.icon_path;
+    if (typeof icon === "string" && icon && (!best || id < best[0]))
+      best = [id, icon];
+  }
+  return best?.[1] ?? "";
+}
+
+/** The icon lists of the keyword and status tiles (see ReplayData.keywordIcons). */
+export function tileIcons(
+  levels: Rows,
+  tabs: Rows,
+): Pick<ReplayData, "keywordIcons" | "statusIcons"> {
+  const tab = keywordIconNames(tabs as never);
+  const keywordIcons: ReplayData["keywordIcons"] = {};
+  for (const k of KEYWORD_SPECS) {
+    const column = keywordHolder(k.id) === "self" ? "player" : "enemy";
+    const list = [columnIcon(levels, k.buffId, column), tab[k.status] ?? ""];
+    keywordIcons[k.id] = [...new Set(list.filter(Boolean))];
+  }
+  const statusIcons: ReplayData["statusIcons"] = {};
+  for (const [st, s] of Object.entries(STATUS_BUFF) as [
+    TargetStatus,
+    (typeof STATUS_BUFF)[TargetStatus],
+  ][]) {
+    const spec = s.keyword
+      ? KEYWORD_SPECS.find((k) => k.id === s.keyword)
+      : undefined;
+    const list = [
+      columnIcon(levels, s.buff, "enemy"),
+      spec ? (tab[spec.status] ?? "") : "",
+    ];
+    statusIcons[st] = [...new Set(list.filter(Boolean))];
+  }
+  return { keywordIcons, statusIcons };
+}
 
 /** The replay of a simulation that ran (`view`) with its input: one logged run and the names. */
 export async function replayOf(
@@ -129,10 +219,15 @@ export async function replayOf(
     ...new Set(log.buffs.flatMap((b) => (b.id !== undefined ? [b.id] : []))),
   ];
   const buffs: ReplayData["buffs"] = {};
+  const getTable = g.getTable ?? tableByKey;
+  const rows = (await getTable("data/buff_level_data").catch(
+    () => ({}),
+  )) as Rows;
+  // an older snapshot has no keyword table: the tiles then have the icons of the buffs only
+  const tabs = (await getTable("client/effect_keyword_tab_config_data").catch(
+    () => ({}),
+  )) as Rows;
   if (ids.length) {
-    const rows = (await (g.getTable ?? tableByKey)(
-      "data/buff_level_data",
-    ).catch(() => ({}))) as Rows;
     const nameOf = (id: number) => {
       const n = rows[`(${id}, 1)`]?.buff_name;
       return n ? gameText(n as never, tr) : "";
@@ -182,6 +277,7 @@ export async function replayOf(
     },
     arms,
     buffs,
+    ...tileIcons(rows, tabs),
     skills: (input.skills ?? []).map((x) => ({
       kind: x.kind,
       element: x.hits ? x.hits.element : null,

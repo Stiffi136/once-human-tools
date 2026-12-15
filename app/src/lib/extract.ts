@@ -251,7 +251,8 @@ export function resArchives<T>(files: Record<string, T>): [string, T][] {
  * game files (new key prefix, other blob format). It is part of the fingerprint, so a stored version
  * is read again by a new app, and a snapshot of another extraction is not used for incremental reading.
  * 1: the first app; 2: content fingerprint, texts/<lang> of the incremental reading; 3: the icon
- * sources are stored with the icons (icon pack, icons not decoded again). */
+ * sources are stored with the icons (icon pack, icons not decoded again). More icon names (new
+ * folders in icons.ts) need no new version: the stored icons stay valid, a new reading adds the rest. */
 export const EXTRACT_SCHEMA = 3;
 
 /** The winning entry of a wanted path: later archives override earlier ones. */
@@ -465,7 +466,7 @@ export async function unpackEntries(
   return { items, failed, sources };
 }
 
-/** The icon names that the tables reference (weapons, mods, armor, hides, cradle, deviations …). */
+/** The icon names that the tables reference (weapons, mods, armor, hides, cradle, deviations, buffs, keywords …). */
 export function wantedIcons(get: (key: string) => Uint8Array | undefined): Set<string> {
   const table = (key: string) => {
     const blob = get(key);
@@ -486,6 +487,8 @@ export function wantedIcons(get: (key: string) => Uint8Array | undefined): Set<s
     deviationConfigs: table("data/deviation_combat_config_data"),
     calibPrints: table("data/gun_correct_print_data"),
     itemUse: table("data/item_use_para_data"),
+    buffLevels: table("data/buff_level_data"),
+    keywordTabs: table("client/effect_keyword_tab_config_data"),
   });
 }
 

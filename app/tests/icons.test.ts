@@ -7,8 +7,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  ELEMENT_ICONS,
   ICON_FOLDERS,
+  buffIconNames,
   collectIconNames,
+  keywordIconNames,
   cropFromMeta,
   decodePvrDxt5,
   encodePng,
@@ -29,6 +32,12 @@ import {
 import { readIndex } from "../src/lib/npk";
 import { Zstd } from "../src/lib/zstd";
 import { makeNpk, readTar, type Item } from "./npk-fixtures";
+
+/** The keys of collectIconNames without the element icons (which it always adds). */
+const tableKeys = (keys: Set<string>) =>
+  [...keys]
+    .filter((k) => !Object.values(ELEMENT_ICONS).map(iconKey).includes(k))
+    .sort();
 
 const GF = path.resolve(__dirname, "../../gamefiles");
 const TAR = path.join(GF, "oh-icons.tar");
@@ -231,7 +240,7 @@ describe("icon names", () => {
       forge: "f1.png",
     });
     expect(modIconNames(mods)).toEqual({ "7": "m.png", "8": "m.png" });
-    expect([...collectIconNames({ blueprints, items, mods })].sort()).toEqual([
+    expect(tableKeys(collectIconNames({ blueprints, items, mods }))).toEqual([
       "icon/e1",
       "icon/f1",
       "icon/m",
@@ -556,7 +565,7 @@ describe("icon names of hides and cradle overrides", () => {
       },
       cradle: { "5014": { icon_path: "meme_cbt2_icon_skill_wqzsd.png" } },
     });
-    expect([...keys].sort()).toEqual([
+    expect(tableKeys(keys)).toEqual([
       "icon/icon_xgrs_17",
       "icon/meme_cbt2_icon_skill_wqzsd",
     ]);
@@ -577,12 +586,133 @@ describe("icon names of the combat deviations", () => {
       },
       deviationConfigs: { "99000001": {}, "99000035": {} },
     });
-    expect([...keys].sort()).toEqual([
+    expect(tableKeys(keys)).toEqual([
       "icon/containments_cbt2_sco_me01",
       "icon/containments_cbt2_sco_me35",
     ]);
     expect(ICON_FOLDERS).toContain(
       "ui/dynamic_texpack/contain_system_ui/containment_icon/",
     );
+  });
+});
+
+describe("icon names of the buffs, keywords and elements", () => {
+  const buffLevels = {
+    "(110200000, 1)": {
+      buff_template_id: 110200000,
+      icon_path: "debuff_fire.png",
+    },
+    "(110200001, 1)": {
+      buff_template_id: 110200001,
+      icon_path: "debuff_fire.png",
+    },
+    "(470000400, 1)": {
+      buff_template_id: 470000400,
+      icon_path: "tacticalsquad_icon_survival_v1.png",
+    },
+    "(470000400, 2)": {
+      buff_template_id: 470000400,
+      icon_path: "tacticalsquad_icon_survival_v2.png",
+    },
+    // a name without an extension (3 rows of the game)
+    "(5000, 1)": { buff_template_id: 5000, icon_path: "sub_icon_defense_blue" },
+    "(110300000, 1)": { buff_template_id: 110300000, icon_path: "" },
+  };
+  const keywordTabs = {
+    "8": {
+      buff_tag_id: 301,
+      icon_path:
+        "ui/dynamic_texpack/control_library_v2/meme_cbt2_tab_icon_burn.png",
+    },
+    "2": {
+      buff_tag_id: 302,
+      icon_path:
+        "ui/dynamic_texpack/control_library_v2/meme_cbt2_tab_icon_powersurges.png",
+    },
+  };
+
+  it("takes the icon of every buff level, the keyword tabs and the element icons", () => {
+    expect(buffIconNames(buffLevels).sort()).toEqual([
+      "debuff_fire.png",
+      "sub_icon_defense_blue",
+      "tacticalsquad_icon_survival_v1.png",
+      "tacticalsquad_icon_survival_v2.png",
+    ]);
+    expect(keywordIconNames(keywordTabs)).toEqual({
+      301: "ui/dynamic_texpack/control_library_v2/meme_cbt2_tab_icon_burn.png",
+      302: "ui/dynamic_texpack/control_library_v2/meme_cbt2_tab_icon_powersurges.png",
+    });
+    const keys = collectIconNames({ buffLevels, keywordTabs });
+    expect([...keys].sort()).toEqual([
+      "icon/common_v4_icon_explosion_1",
+      "icon/common_v4_icon_fire_1",
+      "icon/common_v4_icon_ice_1",
+      "icon/common_v4_icon_radiation_1",
+      "icon/debuff_fire",
+      "icon/meme_cbt2_tab_icon_burn",
+      "icon/meme_cbt2_tab_icon_powersurges",
+      "icon/sub_icon_defense_blue",
+      "icon/tacticalsquad_icon_survival_v1",
+      "icon/tacticalsquad_icon_survival_v2",
+    ]);
+    // the element icons are there without any table
+    expect(collectIconNames({}).size).toBe(4);
+  });
+
+  it("finds them in the buff, keyword and element folders, after the older folders", async () => {
+    const img = pvr(4, 4, [block(255, 255, zeros(16), 0x07e0, 0, zeros(16))]);
+    const R = "ui\\dynamic_texpack\\";
+    const a = makeNpk([
+      stored(R + "hud_main_ui\\buff_hud_icon\\debuff_fire.pvr", img),
+      stored(R + "all_icon_res\\sub_icon\\sub_icon_defense_blue.pvr", img),
+      stored(
+        R +
+          "hive_ui_v3\\tactics_squad_skill\\tacticalsquad_icon_survival_v1.pvr",
+        img,
+      ),
+      stored(
+        R + "hud_main_ui\\buff_tower_sky\\tower_sky_boss\\buff_boss_01.pvr",
+        img,
+      ),
+      stored(R + "control_library_v2\\meme_cbt2_tab_icon_burn.pvr", img),
+      stored(R + "card_new_ui_v2\\common_v4_icon_fire_1.pvr", img),
+      // the same name in a weapon folder wins over the buff folder
+      stored(R + "all_icon_res\\weapon_icon_v3\\buff_both.pvr", img),
+      stored(R + "hud_main_ui\\buff_ui\\buff_both.pvr", img),
+      // not an icon folder (the effects' copy of the keyword icons)
+      stored(
+        "ui\\texpack\\fx_vx_pc\\fx_common\\keyword\\meme_cbt2_tab_icon_burn.pvr",
+        img,
+      ),
+    ]);
+    const found = await locateIcons(
+      [["res_normal_pack_331.npk", file(a)]],
+      new Set([
+        "icon/debuff_fire",
+        "icon/sub_icon_defense_blue",
+        "icon/tacticalsquad_icon_survival_v1",
+        "icon/buff_boss_01",
+        "icon/meme_cbt2_tab_icon_burn",
+        "icon/common_v4_icon_fire_1",
+        "icon/buff_both",
+      ]),
+    );
+    expect(found.size).toBe(7);
+    expect(found.get("icon/meme_cbt2_tab_icon_burn")!.pvr.entry.path).toBe(
+      "ui/dynamic_texpack/control_library_v2/meme_cbt2_tab_icon_burn.pvr",
+    );
+    expect(found.get("icon/buff_both")!.pvr.entry.path).toContain(
+      "weapon_icon_v3",
+    );
+    const old = ICON_FOLDERS.indexOf(
+      "ui/dynamic_texpack/all_icon_res/drawing_icon/",
+    );
+    expect(found.get("icon/debuff_fire")!.rank).toBeGreaterThan(old);
+    const icons = await unpackIcons(found, null as unknown as Zstd);
+    expect(icons).toHaveLength(7);
+    const png = await readPng(
+      icons.find(([k]) => k === "icon/debuff_fire")![1],
+    );
+    expect([png.w, png.h]).toEqual([4, 4]);
   });
 });

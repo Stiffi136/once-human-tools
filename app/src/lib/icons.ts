@@ -8,6 +8,7 @@
  *   3. unpackIcons:      read the entry, zstd, PVR3/DXT5 -> RGBA, crop the border, encode PNG
  */
 import type { Value } from "./bindict";
+import type { Element } from "./keywords";
 import { readIndex, type NpkEntry } from "./npk";
 import type { Zstd } from "./zstd";
 
@@ -46,7 +47,36 @@ export const ICON_FOLDERS = [
   // calibration blueprints (item_data icon of gun_correct_print_data; food and drinks: item_icon_new,
   // item_icon_sea, item_icon, item_icon_rubbish_new above)
   "all_icon_res/drawing_icon/",
+  // buffs (buff_level_data icon_path, checked with the index collection: all 206 names, each in one
+  // folder only): the HUD buff column first, then the other buff and skill folders
+  "hud_main_ui/buff_hud_icon/",
+  "hud_main_ui/buff_cizhui_hud_icon/",
+  "hud_main_ui/buff_ui/",
+  "all_icon_res/sub_icon/",
+  "all_icon_res/mods_icon/",
+  "all_icon_res/skill_icon/", // with sub folders
+  "all_icon_res/abnormal_skill_icon/",
+  "hive_ui_v3/tactics_squad_skill/",
+  "hud_main_ui/buff_tower_sky/", // with sub folders
+  "hud_main_ui/node_hud_island_ui/",
+  "hud_main_ui/lifestage_hud_area_res/",
+  // keywords (client_data effect_keyword_tab_config_data icon_path)
+  "control_library_v2/",
+  // the element icons of the damage numbers (ELEMENT_ICONS)
+  "card_new_ui_v2/",
 ].map((f) => ROOT + f);
+
+/**
+ * Icons of the elements next to a damage number of status damage (the number prefab of the game,
+ * `ui_auto/ui_ui_3d_pc_hurt_font_ui_dm_hurt_font`: states fire, ice, electric, explosion). The names
+ * are in that script, not in a table.
+ */
+export const ELEMENT_ICONS: Record<Element, string> = {
+  blaze: "common_v4_icon_fire_1.png",
+  frost: "common_v4_icon_ice_1.png",
+  shock: "common_v4_icon_radiation_1.png",
+  blast: "common_v4_icon_explosion_1.png",
+};
 
 type Row = Record<string, Value>;
 type Table = Record<string, Row>;
@@ -158,7 +188,35 @@ export function foodIconNames(use: Table, items: Table): string[] {
   return [...out];
 }
 
-/** All icon names (cache keys, "icon/<name>") that the weapon, mod, armor, hide, cradle, deviation, calibration and food tables use. */
+/** Icon file names of the buffs (buff_level_data icon_path of every level). */
+export function buffIconNames(levels: Table): string[] {
+  const out = new Set<string>();
+  for (const k in levels) {
+    const p = levels[k]?.icon_path;
+    if (typeof p === "string" && p) out.add(p);
+  }
+  return [...out];
+}
+
+/**
+ * Icon file per keyword status (buff tag 301 Burn … 312 Shrapnel = `KeywordSpec.status`), from
+ * client_data effect_keyword_tab_config_data (`icon_path` is a full path,
+ * "ui/dynamic_texpack/control_library_v2/meme_cbt2_tab_icon_burn.png").
+ */
+export function keywordIconNames(tabs: Table): Record<number, string> {
+  const out: Record<number, string> = {};
+  for (const k in tabs) {
+    const r = tabs[k];
+    const tag = Number(r?.buff_tag_id);
+    if (tag && typeof r.icon_path === "string" && r.icon_path) out[tag] = r.icon_path;
+  }
+  return out;
+}
+
+/**
+ * All icon names (cache keys, "icon/<name>") that the weapon, mod, armor, hide, cradle, deviation,
+ * calibration, food, buff and keyword tables use, and the element icons of the damage numbers.
+ */
 export function collectIconNames(tables: {
   blueprints?: Table;
   items?: Table;
@@ -175,6 +233,10 @@ export function collectIconNames(tables: {
   calibPrints?: Table;
   /** item_use_para_data (food and drinks). */
   itemUse?: Table;
+  /** buff_level_data (the buffs). */
+  buffLevels?: Table;
+  /** client_data effect_keyword_tab_config_data (the keywords). */
+  keywordTabs?: Table;
 }): Set<string> {
   const keys = new Set<string>();
   for (const w of Object.values(weaponIconNames(tables.blueprints ?? {}, tables.items ?? {}))) {
@@ -188,6 +250,9 @@ export function collectIconNames(tables: {
     for (const n of deviationIconNames(tables.deviations, tables.deviationConfigs)) keys.add(iconKey(n));
   for (const n of calibIconNames(tables.calibPrints ?? {}, tables.items ?? {})) keys.add(iconKey(n));
   for (const n of foodIconNames(tables.itemUse ?? {}, tables.items ?? {})) keys.add(iconKey(n));
+  for (const n of buffIconNames(tables.buffLevels ?? {})) keys.add(iconKey(n));
+  for (const n of Object.values(keywordIconNames(tables.keywordTabs ?? {}))) keys.add(iconKey(n));
+  for (const n of Object.values(ELEMENT_ICONS)) keys.add(iconKey(n));
   return keys;
 }
 

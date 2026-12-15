@@ -203,7 +203,9 @@ describe("armor icons", () => {
           armorBlueprints: bp as never,
           items: items as never,
         }),
-      ].sort(),
+      ]
+        .filter((k) => !k.startsWith("icon/common_v4_icon_")) // the element icons
+        .sort(),
     ).toEqual(["icon/icon_armor_m_hat1_128", "icon/icon_armor_m_hat1_256"]);
     for (const f of [
       "armor_icon/male/",

@@ -29,12 +29,18 @@ import {
   readIconPack,
   reencodePng,
 } from "../src/lib/icon-pack";
-import { crc32, encodePng, type IconLocation } from "../src/lib/icons";
+import {
+  collectIconNames,
+  crc32,
+  encodePng,
+  type IconLocation,
+} from "../src/lib/icons";
 import { iconFile, type SnapshotManifest } from "../src/lib/snapshot-format";
 import { SnapshotData } from "../src/lib/snapshot";
 import { chooseSource } from "../src/lib/source-choice";
 import { tar, untar } from "../src/lib/tar";
 import { buildSnapshot, SnapshotBuildError } from "../scripts/snapshot/build";
+import { takeIconPack } from "../scripts/snapshot/icon-pack";
 import { gameFolder } from "../scripts/snapshot/files";
 import { snapshotFiles } from "../scripts/snapshot/site-files";
 import { openSnapshot } from "../scripts/snapshot/verify";
@@ -243,6 +249,101 @@ describe("icon pack: make and read", () => {
     await expect(readIconPack(enc.encode("x".repeat(2000)))).rejects.toThrow(
       IconPackError,
     );
+  });
+});
+
+describe("icon pack with buff, keyword and element icons", () => {
+  it("roundtrip: the generator takes the wanted ones and reports the missing ones", async () => {
+    const R = "ui/dynamic_texpack/";
+    const list: [string, string, number][] = [
+      ["icon/debuff_fire", "hud_main_ui/buff_hud_icon/debuff_fire", 4],
+      [
+        "icon/sub_icon_defense_blue",
+        "all_icon_res/sub_icon/sub_icon_defense_blue",
+        5,
+      ],
+      [
+        "icon/meme_cbt2_tab_icon_burn",
+        "control_library_v2/meme_cbt2_tab_icon_burn",
+        6,
+      ],
+      ["icon/common_v4_icon_fire_1", "card_new_ui_v2/common_v4_icon_fire_1", 7],
+      ["icon/buff_old_unused", "hud_main_ui/buff_ui/buff_old_unused", 8],
+    ];
+    const icons: [string, Uint8Array][] = [];
+    const sources: ItemSource[] = [];
+    for (const [key, p, seed] of list) {
+      icons.push([key, otherDeflate(await png(8, 8, seed))]);
+      sources.push(
+        src("res_normal_pack_331.npk", `${R}${p}.pvr`, seed, 100 + seed, key),
+      );
+      sources.push(
+        src("res_normal_pack_331.npk", `${R}${p}.pvr.meta`, seed * 10, 50, key),
+      );
+    }
+    const wanted = collectIconNames({
+      buffLevels: {
+        "(110200000, 1)": {
+          buff_template_id: 110200000,
+          icon_path: "debuff_fire.png",
+        },
+        "(5000, 1)": {
+          buff_template_id: 5000,
+          icon_path: "sub_icon_defense_blue",
+        },
+        "(6000, 1)": {
+          buff_template_id: 6000,
+          icon_path: "buff_not_in_pack.png",
+        },
+      },
+      keywordTabs: {
+        "8": {
+          buff_tag_id: 301,
+          icon_path: `${R}control_library_v2/meme_cbt2_tab_icon_burn.png`,
+        },
+      },
+    });
+    const made = await makeIconPack({
+      meta: {
+        svn: 2464723,
+        packageType: "steam",
+        fingerprint: "c4:1:x|res:1:2:3",
+        iconsWanted: wanted.size,
+      },
+      icons,
+      sources,
+      appBuild: "test",
+      extractSchema: EXTRACT_SCHEMA,
+    });
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oh-buffpack-"));
+    const file = path.join(tmp, made.name);
+    fs.writeFileSync(file, join(made.parts));
+    const p = await takeIconPack([file], 2464723, wanted);
+    expect(p.icons.map(([k]) => k)).toEqual([
+      "icon/common_v4_icon_fire_1",
+      "icon/debuff_fire",
+      "icon/meme_cbt2_tab_icon_burn",
+      "icon/sub_icon_defense_blue",
+    ]);
+    // the generator's PNG files are the Node encoding of the same pixels
+    for (const [k, b] of p.icons) {
+      const orig = icons.find(([x]) => x === k)![1];
+      expect(await checkPng(b)).toBe(null);
+      expect(same(b, await reencodePng(orig))).toBe(true);
+    }
+    expect(p.missing.sort()).toEqual([
+      "icon/buff_not_in_pack",
+      "icon/common_v4_icon_explosion_1",
+      "icon/common_v4_icon_ice_1",
+      "icon/common_v4_icon_radiation_1",
+    ]);
+    expect(p.unused).toBe(1);
+    const fire = p.sources.filter((x) => x.keys.includes("icon/debuff_fire"));
+    expect(fire.map((x) => x.path).sort()).toEqual([
+      `${R}hud_main_ui/buff_hud_icon/debuff_fire.pvr`,
+      `${R}hud_main_ui/buff_hud_icon/debuff_fire.pvr.meta`,
+    ]);
+    fs.rmSync(tmp, { recursive: true, force: true });
   });
 });
 

@@ -15,6 +15,17 @@ import {
   layoutNumbers,
   NUMBER_CAP,
 } from "../src/components/replay/replay-numbers";
+import {
+  columnIcon,
+  tileIcons,
+  type ReplayData,
+} from "../src/components/replay/replay-calc";
+import type { ReplayLabels } from "../src/components/replay/replay-rows";
+import {
+  buffIcons,
+  replayTiles,
+  TILE_GLYPH,
+} from "../src/components/replay/replay-tiles";
 import { restoreBuild, type BuildData } from "../src/lib/builds";
 import type { JobControl } from "../src/lib/calc-jobs";
 import { NO_KEYWORD_BONUSES, type DamageInput } from "../src/lib/damage";
@@ -442,6 +453,125 @@ describe("event log of the simulation", () => {
 
 // ---------------------------------------------------------------- real builds
 
+const LABELS = {
+  status: { surge: "Power Surge" },
+  skillBuff: "Buff: {name}",
+  buffUnknown: "Buff {id}",
+  from: "from {name}",
+  ultimate: "Ultimate",
+  battle: "Battle skill",
+} as unknown as ReplayLabels;
+
+describe("buff tiles of the replay: the icon of the game, else the glyph", () => {
+  const span = (b: Partial<SimLog["buffs"][number]>) =>
+    ({
+      unit: "self",
+      from: 0,
+      to: 5,
+      steps: [[0, 1, 5]],
+      ...b,
+    }) as SimLog["buffs"][number];
+  const data = (buffs: SimLog["buffs"]) =>
+    ({
+      log: { buffs },
+      arms: {
+        main: {
+          name: "KAM",
+          keyword: { id: "fortress", name: "Fortress Warfare" },
+        },
+      },
+      buffs: {
+        "1": {
+          name: "With icon",
+          source: "",
+          icon: "buff_damage_up.png",
+          shown: true,
+        },
+        "2": { name: "Without icon", source: "Trait", icon: "", shown: false },
+      },
+      keywordIcons: { fortress: ["skill_buff_bcdy_m.png", "tab_fortress.png"] },
+      statusIcons: { surge: ["debuff_lightning.png"] },
+      skills: [{ kind: "battle", element: null }],
+    }) as unknown as ReplayData;
+
+  it("takes the icon of the buff, the keyword or the status; none: the glyph of the kind", () => {
+    const d = data([
+      span({ key: "b:2", kind: "buff", id: 2, from: 1 }),
+      span({ key: "b:1", kind: "buff", id: 1, from: 0 }),
+      span({ key: "b:1", kind: "buff", id: 1, from: 3 }), // a second span: the same tile
+      span({
+        key: "kw:fortress",
+        kind: "keyword",
+        keyword: "fortress",
+        arm: "main",
+      }),
+      span({ key: "st:surge", kind: "status", status: "surge", unit: "enemy" }),
+      span({
+        key: "st:frozen",
+        kind: "status",
+        status: "frozen",
+        unit: "enemy",
+      }),
+      span({ key: "sk:0", kind: "skill", skill: 0 }),
+      span({ key: "b:9", kind: "buff", id: 9, unit: "enemy" }), // not in the names of the replay
+    ]);
+    const tiles = replayTiles(d, LABELS);
+    expect(tiles.map((x) => [x.key, x.icons])).toEqual([
+      ["b:1", ["buff_damage_up.png"]],
+      ["kw:fortress", ["skill_buff_bcdy_m.png", "tab_fortress.png"]],
+      ["st:surge", ["debuff_lightning.png"]],
+      ["st:frozen", []],
+      ["sk:0", []],
+      ["b:9", []],
+      ["b:2", []],
+    ]);
+    expect(tiles.find((x) => x.key === "b:2")).toMatchObject({
+      name: "Without icon",
+      title: "Without icon · from Trait",
+      kind: "buff",
+    });
+    expect(tiles.find((x) => x.key === "b:9")!.name).toBe("Buff 9");
+    // every kind has a glyph for the tiles without an icon
+    for (const x of tiles) expect(TILE_GLYPH[x.kind]).toMatch(/^</);
+    // an older replay without icon lists (an older worker): the glyph
+    const old = {
+      ...d,
+      keywordIcons: undefined,
+      statusIcons: undefined,
+    } as unknown as ReplayData;
+    expect(buffIcons(old, d.log.buffs[3])).toEqual([]);
+  });
+
+  it("the icon of the buff column: the buff's own, else the first of its family that the column shows", () => {
+    const levels = {
+      "(110300000, 1)": { buff_template_id: 110300000, icon_path: "" },
+      "(110305000, 1)": {
+        buff_template_id: 110305000,
+        icon_path: "debuff_lightning.png",
+        show_in_enemy_column: 1,
+      },
+      "(110301000, 1)": {
+        buff_template_id: 110301000,
+        icon_path: "self_only.png",
+        show_in_player_column: 1,
+      },
+      "(110200000, 1)": {
+        buff_template_id: 110200000,
+        icon_path: "debuff_fire.png",
+      },
+    };
+    expect(columnIcon(levels, 110300000, "enemy")).toBe("debuff_lightning.png");
+    expect(columnIcon(levels, 110300000, "player")).toBe("self_only.png");
+    expect(columnIcon(levels, 110200000, "player")).toBe("debuff_fire.png");
+    expect(columnIcon(levels, 110800000, "enemy")).toBe("");
+    // without the keyword table (an older snapshot): only the icons of the buffs
+    const { keywordIcons, statusIcons } = tileIcons(levels, {});
+    expect(keywordIcons.surge).toEqual(["debuff_lightning.png"]);
+    expect(keywordIcons.bomber).toEqual([]);
+    expect(statusIcons.burn).toEqual(["debuff_fire.png"]);
+  });
+});
+
 describe.skipIf(!haveGameData)("replay of real builds", () => {
   let g: GameContext;
   const ctl: JobControl = {
@@ -620,6 +750,33 @@ describe.skipIf(!haveGameData)("replay of real builds", () => {
     ).toBeLessThan(0.01);
     // no second entry for the status (the keyword shows it)
     expect(log.buffs.some((b) => b.kind === "status")).toBe(false);
+    // the icons of the tiles: the buff column of the game, then the keyword icon of the mod screen
+    const tab = (n: string) =>
+      `ui/dynamic_texpack/control_library_v2/meme_cbt2_tab_icon_${n}.png`;
+    expect(d.keywordIcons.burn).toEqual(["debuff_fire.png", tab("burn")]);
+    expect(d.keywordIcons.vortex).toEqual([
+      "debuff_ice.png",
+      tab("frostvortex"),
+    ]);
+    expect(d.keywordIcons.fortress).toEqual([
+      "skill_buff_bcdy_m.png",
+      tab("heavyloading"),
+    ]);
+    expect(d.keywordIcons.fastGunner).toEqual([
+      "skill_buff_dyxhddx_d.png",
+      tab("fastgunner"),
+    ]);
+    expect(d.keywordIcons.bomber).toEqual([tab("unstablebombs")]);
+    expect(d.statusIcons).toEqual({
+      burn: ["debuff_fire.png", tab("burn")],
+      surge: ["debuff_lightning.png", tab("powersurges")],
+      vortex: ["debuff_ice.png", tab("frostvortex")],
+      mark: ["debuff_weakness_down.png", tab("huntermark")],
+      frozen: ["debuff_ice.png"],
+      tearer: ["buff_boss_affix_23.png"],
+    });
+    const tile = replayTiles(d, LABELS).find((x) => x.kind === "keyword")!;
+    expect(tile.icons).toEqual(["debuff_fire.png", tab("burn")]);
     const tracked = sim.stacks.find((x) => x.key === "kw")!;
     const fromLog = burn.reduce((a, b) => a + stackSeconds(b, 0, 60), 0);
     const sampled = tracked.values.reduce((a, v) => a + v, 0);

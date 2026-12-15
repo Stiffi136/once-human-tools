@@ -30,6 +30,7 @@ import {
   ReplayTarget,
   type ReplayTargetType,
 } from "./replay-target";
+import { replayTiles, TILE_GLYPH, type ReplayTile } from "./replay-tiles";
 import { ARM_FILL, TIMELINE } from "./replay-timeline";
 
 export interface ReplayViewProps {
@@ -44,6 +45,75 @@ export interface ReplayViewProps {
 export type ReplayRoot = HTMLElement & { replayStats?: () => ReplayStats };
 
 const ARMS: ArmKey[] = ["main", "secondary", "melee"];
+
+/** The glyph of a tile's kind (the fallback without a game icon), in the tile's colour. */
+const TileGlyph = (props: { kind: ReplayTile["kind"]; colour: string }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    class="size-4"
+    style={{ color: props.colour }}
+    aria-hidden="true"
+    dangerouslySetInnerHTML={TILE_GLYPH[props.kind]}
+  />
+);
+
+/**
+ * A buff tile (hidden until the player shows it): the icon of the game (GameIcon, loaded when the
+ * tile becomes visible), else the glyph of its kind; the stacks, the bar and the time left are
+ * filled by the player (`data-s`, `data-b`, `data-l`). Inline component: rendered once per replay.
+ */
+const BuffTile = (props: { tile: ReplayTile }) => {
+  const c = props.tile.colour;
+  const icons = [...props.tile.icons];
+  const kind = props.tile.kind;
+  return (
+    <div
+      data-buff={props.tile.key}
+      hidden
+      title={props.tile.title}
+      class="flex w-[4.4rem] flex-col items-center gap-0.5"
+    >
+      <div
+        class="bg-background relative flex size-10 items-center justify-center overflow-hidden rounded-md border"
+        style={{ color: c, borderColor: `${c}55` }}
+      >
+        <span data-i class="flex size-full items-center justify-center">
+          {icons.length ? (
+            <GameIcon key={props.tile.key} name={icons} class="size-8">
+              <TileGlyph kind={kind} colour={c} />
+            </GameIcon>
+          ) : (
+            <TileGlyph kind={kind} colour={c} />
+          )}
+        </span>
+        <span
+          data-b
+          class="absolute inset-x-0 bottom-0 h-[3px] origin-left"
+          style={{ background: c }}
+        />
+        <span
+          data-s
+          class="bg-background/90 text-foreground absolute top-0 right-0 rounded-bl-sm px-1 text-[11px] leading-4 font-semibold tabular-nums"
+        />
+      </div>
+      <div
+        data-n
+        class="text-foreground/90 w-full truncate text-center text-[10px] leading-3"
+      >
+        {props.tile.name}
+      </div>
+      <div
+        data-l
+        class="text-muted-foreground text-[10px] leading-3 tabular-nums"
+      />
+    </div>
+  );
+};
 
 const panelTitle =
   "text-muted-foreground text-[11px] font-medium tracking-wide uppercase";
@@ -165,6 +235,9 @@ export const ReplayView = component$<ReplayViewProps>((props) => {
   const end = d.log.truncatedAt ?? d.log.end;
   const endText = end.toFixed(1);
   const speedLabel = t("replay.speed@@Speed");
+  const tiles = replayTiles(d, labels);
+  const selfTiles = tiles.filter((x) => x.unit === "self");
+  const enemyTiles = tiles.filter((x) => x.unit !== "self");
 
   // eslint-disable-next-line qwik/no-use-visible-task -- canvas, animation frames and DOM sizes: browser only
   useVisibleTask$(({ cleanup }) => {
@@ -264,7 +337,11 @@ export const ReplayView = component$<ReplayViewProps>((props) => {
               data-rp="self-buffs"
               data-testid="replay-self-buffs"
               class="flex flex-wrap gap-x-1 gap-y-2"
-            />
+            >
+              {selfTiles.map((x) => (
+                <BuffTile key={x.key} tile={x} />
+              ))}
+            </div>
             <div data-rp="no-self" class="text-muted-foreground text-xs">
               {labels.noBuffs}
             </div>
@@ -374,7 +451,11 @@ export const ReplayView = component$<ReplayViewProps>((props) => {
                 data-rp="enemy-buffs"
                 data-testid="replay-enemy-buffs"
                 class="flex flex-wrap justify-center gap-x-1 gap-y-2"
-              />
+              >
+                {enemyTiles.map((x) => (
+                  <BuffTile key={x.key} tile={x} />
+                ))}
+              </div>
               <div data-rp="no-enemy" hidden />
             </div>
             <div class="text-muted-foreground mt-1 text-[11px]">
