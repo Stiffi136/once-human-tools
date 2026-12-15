@@ -20,6 +20,7 @@ Checked against the Fextralife wiki (datamined values per tier):
 | damage per tier | `equip_origin_data[equip_origin_id].gun_preset_attack` |
 | stars 1–6 | `gun_blueprint_attr_data["(blueprint, star)"]`: `preset_attack_radio` (damage ×1.00 … ×1.25), `E0100` crit rate, `E0200` crit DMG, `E0300` weakspot DMG, `fixed_skill_code` (weapon trait), `perk_slot_calibration_max` |
 | fire rate, magazine, range, reload | `gun_base_params_data[gun_no]`: `weapon_rpm_affix_value`, `weapon_magazine_size_affix_value`, `weapon_range_affix_value`, `reload_loop_affix_value` (the reload speed v), `reload_loop_template_no` → `gun_reload_formula_template_data` (reload time a·v² + b·v + c), swing times, `reload_time_rate_empty`, `clip_reload_mode`; `reload_loop_time` (s) is only the weapon card's text (see "Reload time") |
+| shot cycle | `gun_base_params_data`: `single_time_interval` / `auto_time_interval` (by `default_shoot_mode`), `plug_time`, `shoot_time_to_trigger_plug` (bolt pull after every n-th shot); `weapon_rpm_affix_value` = 60 / (interval + plug_time / n) is the card's value (see "Shot cycle") |
 | damage falloff | `dis_damage_value1` = (full damage range, 1.0), `dis_damage_value2` = (min damage range, factor) |
 | pellets | `client_data/bullet_pattern_data[bullet_pattern_no].bullet_num` |
 | weapon type | `gun_kind_name`; `weapon_prototype_data[prototype_no].weapon_type` |
@@ -1295,8 +1296,9 @@ hit", cooldowns, "a weakspot hit always triggers", extra triggers.
    changes of the trees), then the hit event (`NodeAttackEvent`, `attack_checker`): on-hit
    effects count from the next shot. Changes made by the magazine or shot events count for
    this shot (Finale B.P. delays its last-bullet bonus by 0.2 s for this reason).
-4. Next shot after 60 / RPM (with the fire rate of this moment). After the last bullet: the
-   interval, then the reload with the Reload Efficiency of the moment it begins (see "Reload
+4. Next shot after the shot cycle of this moment (see "Shot cycle"): the interval I = I0 / (1 + fire
+   rate), after a shot with a bolt pull max(I, I × (1 − Post-Fire Delay) + bolt pull). After the last
+   bullet: the interval (no bolt pull), then the reload with the Reload Efficiency of the moment it begins (see "Reload
    efficiency"), then "reload done" (`NodeReloadSucEvent`) and a full magazine.
 5. Timers (delays, loops, end of buff durations, DoT ticks) run in time order between shots.
 
@@ -1490,7 +1492,8 @@ traits trigger their keyword there, so they use the chance of the average model)
 pick up (`NodeCreateEngineBall`).
 
 Example SN700 - Finale (tier 5, star 1, magazine 5, 40 RPM, reload 3.6 s, no mods or armor,
-30 % weakspot hits, 60 s, expected values): average model 692 sustained DPS (40 % per shot,
+30 % weakspot hits, 60 s, expected values; numbers before the shot cycle and the reload of the
+template, now 755 / 1,470 DPS, see "Shot cycle"): average model 692 sustained DPS (40 % per shot,
 1 Shrapnel hit); simulation 1,197 DPS: weapon 589, Shrapnel 216, extra triggers 393. Procs
 58 % of the shots (40 % + weakspot hits always), Reverb 0–4 per magazine (reset by the
 reload), more hit parts per Reverb stack, +5 % Attack per stack on the last bullet, and on
@@ -1914,6 +1917,7 @@ the input of the run) and logs one run. "One random fight" logs a run in the ran
 | `events` | in time order: `shot` (weapon, rounds left, magazine, `miss`), `hit` (source of the damage split, weapon, `dmg`, `n` equal parts, `crit`, `weak`, `off`: before the fight), `proc` (weapon, hits = triggers × parts), `swap`, `cast` (deviation skill), `kill` |
 | `hand` | the weapon in hand ("switch" between two) with its magazine, a step at each change |
 | `reloads` | from, to, `done` (false: a weapon switch or a refill ended it, or the fight ended) |
+| `plugs` | the bolt pulls (see "Shot cycle"): weapon, from, to, `done` (false: a switch broke it) |
 | `buffs` | spans of a buff on the player or the target; `steps`: [time, stacks, end of the duration] |
 | `bonuses` | per bucket of the damage model: [time, value] of what the trees and skill buffs add |
 | `summary` | total, split by source and weapon, shots, hits, reloads, procs of the run |
@@ -2317,8 +2321,8 @@ fire rate +20 %, 2,732 DPS (roll at its minimum, 34 %: 2,420 DPS).
   from `gun_blueprint_terms_map_data`) is not offered: weapons calibrated before 2.3.1 can be
   entered with own bonuses.
 - Range: the falloff distances grow with the range rate (assumption; the game's use of
-  `weapon_range_add_rate` was not decoded). Bolt-pulling speed and post-fire delay of the sniper
-  styles, mobility, stability, accuracy, aiming speed, building DMG: text only.
+  `weapon_range_add_rate` was not decoded). Mobility, stability, accuracy, aiming speed, building DMG:
+  text only. Bolt-pulling Speed and Reduced Post-Fire Delay (Rapid Sniper) count (see "Shot cycle").
 - The roll D0102 is taken as `attackPct` of the weapon (its UI name is "Weapon DMG Bonus", but its
   attribute is D01 `attack` with type 2, not E42 Weapon DMG). Not checked in the game.
 - The melee styles (Hard-striker, Light-striker) are not offered: the calculator has no calibration
@@ -2507,6 +2511,194 @@ Pioneer 1,660 → 1,660 (average 1,631 → 1,633).
 - An assumption with an uptime counts linearly in the sum: T / (1 + x + u · y), not the mean of
   T / (1 + x + y) and T / (1 + x).
 
+## Shot cycle
+
+Code: `app/src/lib/damage.ts` (`shotCycle`, `magazineSeconds`, `shotSpecOf`, `ShotCycle`,
+`DamageInput.shotCycle` / `.plugSpeed` / `.postFireReduce` / `.cancelDelay`, `DamageResult.shot`, the
+bounds `FIRE_RATE_*`, `PLUG_SPEED_*`, `POST_FIRE_*`), `app/src/lib/weapons.ts` (`shotInterval`,
+`plugTime`, `shotsPerPlug`, `shotIntervalOf`), `app/src/lib/mods.ts` (buckets `plugSpeed`,
+`postFireReduce`), `app/src/lib/scenario.ts` (`cancel`, `cancelDelay`), `app/src/lib/simulation.ts`
+(`shoot`: the interval of each shot; `Arm.plugShots` / `.plugUntil` / `.plugBroken`),
+`app/src/lib/sim-log.ts` (`LogPlug`, `SimLog.plugs`); tests in `app/tests/shot-cycle.test.ts`.
+
+Weapons with a bolt pull (拉栓, `plug`): the bolt-action sniper rifles (SN700, AWM, AWS.338) and the
+pump shotguns (S870, DP12 / DB12). All other guns (semi-automatic sniper rifles HAMR, M82A1, SR2000,
+WA2000, SKS, EBR-14; bows and crossbows; the automatic and semi-automatic guns) have none.
+
+### Formula (game scripts)
+
+Fields of `gun_base_params_data[gun_no]`:
+
+| Field | Meaning |
+|---|---|
+| `single_time_interval`, `auto_time_interval`, `burst_time_interval` | I0, the seconds between two shots of the fire mode (`default_shoot_mode` 1 single, 3 auto; no gun of the calculator has 2 burst) |
+| `plug_time` | P0, the seconds of a bolt pull or pump |
+| `shoot_time_to_trigger_plug` | n: a bolt pull after every n-th shot (bolt-action and S870: 1, DP12 / DB12: 2, 0: none) |
+| `shoot_back_swing_time(_plug)` | the way back to idle after a shot; it does not block the next shot (the calculator uses it only for the moment a switch can start) |
+| `weapon_rpm_affix_value` | the card's RPM = 60 / (I0 + P0 / n) |
+
+Bytecode (read with `tools/opcode_map.py`; disassemblies of the research kept outside of the repo):
+
+```
+SubCompGunParamsServer.update_shoot_interval:    I = I0 / (1 + weapon_rpm_add_rate)        (shoot_loop_time_server)
+SubCompGunParamsServer._update_shoot_plug_time:  P = P0 × (1 − weapon_plug_speed_add_rate)
+CompShootBase.on_fire_imp:  the fire step takes I; with IS_PLUG_GUN_BIT and a bolt pull due
+                            (shoot_gun_plug_map[item]): I × (1 − weapon_shootbackswing_plug_time_reduce)
+CompShootBase.on_plug_imp:  then a timer of P (_on_plug_end_cb clears the bolt pull)
+CompShootPlayerClient._check_base_condition_valid: no shot while a bolt pull is due, none before
+                            now − last_shoot_time + 0.01 ≥ I, none in the steps ShootFrontWing and ShootPlug
+SubCompGunRuntimeParamsBase._update_shoot_num_to_trigger_plug: after each shot the counter + 1 (mod n);
+                            at n and with rounds left (cur_clip_left_client > 0) a bolt pull is due;
+                            the reload resets the counter (update_runtime_data_when_reload_finish)
+dcs_extend/common/shoot_utility.get_gun_shoot_interval: I0 + P0 / n (the card)
+```
+
+So, with I = I0 / (1 + fire rate), P = P0 × (1 − Bolt-pulling Speed), r = Reduced Post-Fire Delay:
+
+```
+a shot with a bolt pull after it:   T = max(I, I × (1 − r) + P)
+a shot without (n > 1, the others): T = I
+the magazine of m rounds:           m × I + floor((m − 1) / n) × (T − I)   (no bolt pull after the last round)
+then the reload                     (see "Reload efficiency")
+```
+
+Bounds (`char_property_data`, `AffixUtils.adjust_attr_val`: clamped, then `round(x, 3)`):
+`weapon_plug_speed_add_rate` (Q22) −10 … 0.999, `weapon_shootbackswing_plug_time_reduce` (Q23) 0 … 0.8,
+`weapon_rpm_add_rate` (Q09) −0.9 … 5 (the calculator clamps the fire rate but does not round it).
+
+**The fire rate shortens only I**, not the bolt pull. The weapon card of the game
+(`get_gun_shoot_attr_weapon_rpm`: 60 / ((I0 + P0 / n) / (1 + fire rate))) scales the whole cycle, so it
+shows more than the fight has: SN700 with fire rate +20 %: card 48 RPM, fight 60 / (0.5 / 1.2 + 1.0) =
+42.4 RPM.
+
+Check of the formula: 60 / (I0 + P0 / n) rounds to the card's RPM for all 105 guns of the blueprints
+(SN700 0.5 + 1.0 = 1.5 s = 40 RPM; AWS.338 0.54 + 0.95 = 40.3; S870 0.37 + 0.38 = 80; DP12 0.355 +
+0.4333 / 2 = 105; SOCR 0.1166 s auto = 515; G17 - Water Gun 0.1465 s single = 410), test
+`shot-cycle.test.ts`.
+
+### In the calculator
+
+- **Weapon** (`weapons.ts`): `shotInterval` (I0 of the default fire mode), `plugTime`, `shotsPerPlug`.
+  `rpm` stays the card's value (weapon panels, knowledge base). A hand-made weapon without the fields:
+  60 / rpm, no bolt pull.
+- **Average model** (`computeDamage`): `shotCycle` with the fire rate, the bolt speed, the Post-Fire
+  Delay and animation canceling of the scenario; the fire rate of the result is 60 / the mean seconds
+  per shot ((n − 1) × I + T) / n; the burst DPS uses that mean; the magazine time has no bolt pull
+  after the last round; the keyword gets one chance per shot of the magazine (firing share = magazine
+  × mean / cycle). Fast Gunner's fire rate (a factor of its own) also shortens only I. The result
+  shows a row "Bolt pull: 0.25 s + 0.5 s → 0.75 s" (the fire step, the bolt pull, the time to the next
+  shot) for a gun with a bolt pull.
+- **Simulation** (`shoot`): the interval of each shot with the values of that moment: T after a shot
+  with a bolt pull (every n-th, with rounds left), else I; after the last round I, then the reload. A
+  weapon switch during a due or running bolt pull breaks it: when the gun is drawn again, the full P
+  runs before its next shot (`_break_relate_state_plugging` keeps `shoot_gun_plug_map`; the timer
+  starts again with the whole `shoot_plug_time_server`). A switch can start after
+  `shoot_back_swing_time` as before.
+- **Replay**: the log has the bolt pulls (`SimLog.plugs`: from the end of the fire step to the end of
+  the bolt pull; `done` false: broken by a switch). The event log shows "Bolt pull SN700 · 0.5 s", the
+  timeline darkens them lighter than the reloads, the magazine card shows a bar while one runs.
+- **Buckets** `plugSpeed` and `postFireReduce`: one sum of all sources each, like every bucket (the
+  calibration of the weapon in hand, mods, armor, cradle, food, deviation, own bonuses); they are no
+  longer "Not in the damage model". On a gun without a bolt pull they count but change nothing.
+
+### Census (svn 2464723, all items of the calculator)
+
+- `weapon_plug_speed_add_rate` in 7 logic trees: 303500100 (the style Rapid Sniper), 30350010100,
+  30350010300, 342202000 (+10 % with fire rate +10 % and Crit DMG +40 %), 342301200, 343501000
+  (+50 %), 499006360 (+20 % with reload, ADS, draw); `weapon_shootbackswing_plug_time_reduce` in 3:
+  303500100, 30350010100, 30350010200. Only 303500100 belongs to an item of the calculator; no table
+  refers to the others (`kb:find` finds none of them).
+- The affixes Q2200 ("Bolt-pulling Speed +x %") and Q2300 ("Reduced Post-Fire Delay +x %") exist in
+  `affix_prototype_data`, but no item rolls them (no mod, armor part, hide, cradle override, food or
+  calibration pool refers to them).
+- **Sources: 3 calibration blueprints, 6 effects**: Rapid Sniper rare (30399154, buff 303500100 level 1),
+  epic (30399157, level 2), legendary (30399160, level 3), each with Bolt-pulling Speed and Reduced
+  Post-Fire Delay. Mods, sets, armor parts, hides, cradle, food, deviation traits and weapon traits:
+  none.
+
+### Rapid Shot Style
+
+`gun_correct_print_data` `correct_style_id` 2, values from `buff_level_data` and the trees
+(`NodeChangeAttr`):
+
+| Blueprint (weapon type) | Buff | Rare | Epic | Legendary |
+|---|---|---|---|---|
+| Rapid Sniper (5, all sniper rifles) | 303500100 | Bolt +30 %, Post-Fire Delay −30 %, Reload Efficiency +10 %, Attack −7.5 % | +40 / −40 / +15 / −10 | +50 / −50 / +15 / −10 |
+| 12-Gauge (2, shotguns) | 303200300 | fire rate +15 %, aiming speed +35 %, Attack −7.5 % | +20 / +50 / −10 | +25 / +50 / −10 |
+| Rapid Assault Rifle (4) | 303400100 | fire rate +10 %, Reload Efficiency +7.5 %, Attack −7.5 % | +15 / +10 / −10 | +20 / +10 / −10 |
+| P22 (1, pistols) | 303100200 | fire rate +15 %, Magazine +24 %, Attack −10 % | +20 / +32 / −15 | +25 / +40 / −15 |
+| Rapid Machine Gun (6) | 303600200 | fire rate +5 %, accuracy −35, after 2 s of fire +5 % | +7.5 / −50 / +7.5 | +10 / −50 / +10 |
+
+All of them count now except the aiming speed (`aiming_speed_add_rate`: the ADS time, not in the
+damage model) and the accuracy. On a semi-automatic sniper rifle Rapid Sniper gives only Reload
+Efficiency and the Attack malus (no bolt pull: the Post-Fire factor works only when a bolt pull is due).
+On a pump shotgun the 12-Gauge fire rate shortens only I: S870 +25 % gives 88.8 RPM (+11 %), not 100.
+
+### Animation canceling (combat scenario)
+
+A community technique, no official value, not measured in the game (sources: Reddit "Any way to
+animation cancel while sniping?" and "Small issue with sprint to interrupt gun cocking", both about
+September 2024; Devs Talk June 2025 on the Post-Fire Delay; videos 2024–2026): right after a shot the
+player taps a movement key, rolls or leaves and re-enters the scope. In the scripts:
+`CompShootPlayerClient.exit_relate_state` calls `_recover_broken_plug_when_relate_state_exit` when the
+player leaves shooting, aiming, scoping, reloading, plugging or the over-the-shoulder view; with a bolt
+pull due that does not run yet, the flow jumps to ShootPlug at once (`jump_flow_action`), so the rest of
+the fire step (the Post-Fire Delay) is skipped. The bolt pull itself cannot be skipped, and the shot
+interval I stays a lower bound:
+
+```
+canceling on:  T = max(I, δ + P)        δ = the reaction time from the shot to the cancel
+```
+
+- Scenario values: "Animation canceling" on / off (default off) and the reaction time δ in s (default
+  0.1, 0 … 1). Off: the formula above. In the shared editor of the calculator and the optimizer dialog,
+  with the note "Community technique, no official value; not measured in the game".
+- Only guns with a bolt pull; the last round of a magazine has no bolt pull, so nothing to cancel.
+- **Decision**: one switch, no separate zoom cancel. The cancel by scope (leave and re-enter the ADS)
+  may cost the front swing of the re-aim (`ads_time` ≈ 0.25 s; the step ShootFrontWing blocks a shot),
+  but how the flow orders it with the bolt pull is not decoded; which state a short movement tap ends
+  is not decoded either. A player who cancels by scope can set a larger δ (e.g. 0.35 s).
+- Assumptions: the cancel always works, after every shot with a bolt pull, with the same δ; server
+  latency is not counted.
+
+### Numbers before / after
+
+T5 ★1, 30 % weakspot hits, 60 s, expected values, no mods or armor; "Rapid": the style's legendary
+blueprint with the Attack roll at its maximum (+50 %, style −10 %); canceling δ = 0.1 s. RPM of the
+result / average model sustained DPS / simulation DPS:
+
+| Build | before | after |
+|---|---|---|
+| SN700 - Finale | 40 / 687 / 1,197 | 40 / 755 / 1,470 (no bolt pull after the last round: 6 instead of 5 magazines and 3 shots) |
+| SN700 - Finale, Rapid | 40 / 1,068 / 2,150 | 80 / 1,705 / 2,952 |
+| SN700 - Finale, canceling | — | 54.5 / 896 / 1,612 |
+| SN700 - Finale, Rapid + canceling | — | 100 / 1,872 / 3,274 |
+| AWS.338 - Bullseye | 40 / 1,153 / 1,438 | 40.3 / 1,267 / 1,544 |
+| AWS.338 - Bullseye, Rapid | 40 / 1,780 / 2,261 | 80.5 / 2,849 / 3,422 |
+| AWS.338 - Bullseye, Rapid + canceling | — | 104.3 / 3,172 / 3,887 |
+| S870 - Sandstorm | 80 / 1,366 / 1,485 | 80 / 1,416 / 1,485 |
+| S870 - Sandstorm, 12-Gauge | 100 / 2,290 / 2,399 | 88.8 / 2,237 / 2,261 |
+| S870 - Sandstorm, canceling | — | 125 / 1,727 / 1,733 |
+| DB12 - Raining Cash | 105 / 1,552 / 2,806 | 105 / 1,603 / 2,858 |
+| DB12 - Raining Cash, 12-Gauge | 131.3 / 2,579 / 4,267 | 119.8 / 2,560 / 4,267 |
+| DB12 - Raining Cash, canceling | — | 135.1 / 1,776 / 3,015 |
+| M82A1 (semi-automatic) | 85 / 729 / 755 | 84.5 / 726 / 740 (I0 = 0.71 s: 84.5 RPM, the card rounds to 85) |
+| M82A1, Rapid Sniper | 85 / 1,157 / 1,222 | 84.5 / 1,153 / 1,222 (only Reload Efficiency and Attack) |
+
+Other guns change only by the interval of the data instead of the card's rounded RPM (ACS12 0.333 s:
+180.2 instead of 180 RPM, +0.1 %). The Finale B.P. reference number of the other sections (1,197 sim
+DPS) is 1,470 now; their tables keep the numbers of their time. The optimizer with the calibrations as
+its only axis (sustained) picks Rapid Sniper legendary for the Finale (test).
+
+### Assumptions and open points
+
+- The default fire mode of each gun (`default_shoot_mode`); other modes are not offered.
+- After the last round the reload begins after I (the fire step), as before after the interval.
+- The bolt pull is the same with and without aiming; sprinting ("Sprint to Interrupt Gun Cocking",
+  `SPRINT_BREAK_PLUG`) is not modelled.
+- Bows (`IS_ACC_STRENGTH`: drawing the string) and crossbows: interval and reload as before.
+- Animation canceling: see above (reaction time, no zoom cost, always successful).
+
 ## Food and drinks
 
 Code: `app/src/lib/food.ts` (data, rules, state, `foodBonuses`), `components/calculator/food-view.ts`
@@ -2597,6 +2789,7 @@ comparison and the build optimizer use the same values, so two effects for contr
 | Distance to the target (m) | empty: automatic, the full-damage range of the guns | the falloff of the guns, `NodeDistanceDamage` (Wild, Distant Strike), `NodeGetAoiEntity` of enemy units with a count check (Secluded Strike, Head-on Conflict), `NodeCompareVector` of a hit's attacker and victim in a tree that runs (Precision Load); see "Distance to the target" |
 | Stamina (% of the max) | 100 | the player's stamina: `attr_value_checker` sp (points: stamina / 100 × max stamina), `attr_percent_comp_checker` sp / max_sp (a threshold in %), levels per share of lost stamina (`NodeChangeAttr` whose `extra_level` falls with sp / max_sp: Power of Striving); see "Stamina" |
 | Max stamina (points) | empty: automatic, 100 + the Max Stamina of the hides, food and deviation traits | the absolute stamina thresholds ("at least 120"); see "Stamina" |
+| Animation canceling (on / off, reaction time in s) | off, 0.1 s | the time of a shot with a bolt pull: max(I, δ + P) instead of max(I, I × (1 − r) + P); only guns with a bolt pull; a community technique, no official value (see "Shot cycle") |
 
 The defaults are the character that the simulation assumed before (full HP and stamina, on the
 ground, the same height, hits from the front, no shield, no falloff). Older builds get them.
