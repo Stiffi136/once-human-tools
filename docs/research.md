@@ -1595,6 +1595,133 @@ Back to the setting before takes about 75 ms (the worker's cache).
 - `NodeWeaponEffect` counts per weapon type (`weapon_max_times` keys 0, 2, 5) with the
   weapon's `weapon_type`; the mapping is not checked.
 
+## Simulation replay
+
+Code: `app/src/lib/sim-log.ts` (the event log), `app/src/lib/sim-replay.ts` (reading it),
+`app/src/components/replay/` (`replay-calc.ts`: the job of the calculation worker; `replay-dialog.tsx`,
+`replay-view.tsx`: the dialog; `replay-player.ts`: clock and display; `replay-scene.ts`,
+`replay-numbers.ts`: the scene; `replay-timeline.ts`, `replay-rows.ts`, `replay-target.tsx`), tests in
+`app/tests/sim-replay.test.ts`, step "replay" of `app/tests/browser/slot-panels-check.js`.
+
+The button "Replay" of the result (next to "DPS over time"; with a comparison also a button for
+build B) opens a dialog that plays the simulated fight: the shots, the hits with their damage, the
+triggers, the buffs on the player and the target, the magazine and the reloads.
+
+### The event log
+
+A normal simulation writes no log: `runOnce` gets a `LogSink` only from `simulateLog(input, settings,
+result)`. The hooks are `log?.x(...)` calls; measured in Node (median of 7 × 300 simulations of 60 s):
+SN700 - Finale 0.71 ms before and 0.73 ms after, KAM - Pioneer 1.10 / 1.10 ms, ACS12 - Pyroclasm
+Starter with a mod and armor 1.01 / 1.06 ms (within the noise of the measurement). A logged run takes
+about 0.5 ms more (1.2 to 1.6 ms). The optimizer and the calculator never ask for a log.
+
+`simulateLog` runs one fight with the plan of the weapon switches and the skill timings of a result
+(no search): in the expected mode this is the fight of the result, so the sum of the logged hits is
+the total damage; in the random mode it is run 1 of the result (seed of the settings). The page asks
+the calculation worker (job kind "replay", channel "replay", after "main" in the priority); the worker
+takes the result from its cache of the last simulations, builds the plan of the build again (it holds
+the input of the run) and logs one run. "One random fight" logs a run in the random mode instead
+(real crits and weakspot hits; its total is not the result).
+
+`SimLog` (plain JSON; a fight of 60 s is 10 to 100 kB):
+
+| Part | Content |
+|---|---|
+| `events` | in time order: `shot` (weapon, rounds left, magazine, `miss`), `hit` (source of the damage split, weapon, `dmg`, `n` equal parts, `crit`, `weak`, `off`: before the fight), `proc` (weapon, hits = triggers × parts), `swap`, `cast` (deviation skill), `kill` |
+| `hand` | the weapon in hand ("switch" between two) with its magazine, a step at each change |
+| `reloads` | from, to, `done` (false: a weapon switch or a refill ended it, or the fight ended) |
+| `buffs` | spans of a buff on the player or the target; `steps`: [time, stacks, end of the duration] |
+| `bonuses` | per bucket of the damage model: [time, value] of what the trees and skill buffs add |
+| `summary` | total, split by source and weapon, shots, hits, reloads, procs of the run |
+| `truncatedAt` | the second at which the log reached its limit (60,000 entries), else null |
+
+- Hits of one moment with the same source and outcome are one event with `n` parts (the pellets of
+  a shot, 23 of the 25 Shrapnel hits of a last bullet); `dmg` is their sum.
+- The tracks (`hand`, `reloads`, `buffs`, `bonuses`) are not hooks: after each step of the fight the
+  log reads the state (`LogProbe`) and writes a step where it changed.
+- Buffs: the buffs of the logic trees by buff id (copies add up), without the keyword buffs and
+  without the permanent buffs that only carry the effects of an item (the roots). The keywords of
+  the weapons have their own entries (kind "keyword": Burn stacks, Frost Vortex traps and the mark on
+  the target; Fast Gunner and Fortress Warfare on the player), the other statuses of the target kind
+  "status" (Power Surge, a status of the target section), the buffs of the deviation skills "skill".
+- Names: `buff_level_data` `buff_name` of the buff, and the name of the root whose tree casts it
+  (`analyzeBuff(...).buffs`). `icon_path` of the buff is in the data of the replay, but the icon pack
+  of the app has no buff icons yet: the tiles show a glyph per kind.
+
+Tests: a run with the log has the numbers of the run without it; the sum of the hits is the total
+damage (also by source and by weapon); the stacks and spans of the log agree with the samples of the
+result (Reverb of the Finale, Burn, the mark of the secondary weapon, the buffs of a kill: within 1 %
+or 2 %); `simulate` never calls the log.
+
+### The damage numbers of the game
+
+Scripts: `ui/PanelFlapNumber` (the numbers, "flap numbers" or "jump words" in the code),
+`ui_auto/ui_ui_3d_pc_hurt_font_ui_dm_hurt_font` (the states of the number prefab),
+`ui/scene_ui_part/head_bar/UIDamageStackMgr` (the merged number), tables
+`client_data/flap_number_data` and `flap_number_shotgun_data`.
+
+- **State of a number** (`FlapNode._init_ori`): `nml` first; an element (`element_type` FIRE, ICE,
+  LIGHTNING, EXPLODE) switches to `fire` / `ice` / `electric` / `explosion` and shows the icon of the
+  element; `low_attack` (reduced damage) to `reduce` with its icon; then `crit_attack` switches to
+  `strike`, else `weak_attack` to `weakness`. So **a crit wins over a weakspot hit** (a crit on a
+  weakspot looks like a crit), and status damage that crits has the crit style and keeps the icon of
+  its element.
+- **Styles**: each state sets a font style of the prefab: `nml` → `bb3`, `strike` → `b30`,
+  `weakness` → `b31`, the elements and `reduce` → `b112` (with `common_v4_icon_fire_1.png`,
+  `…_ice_1`, `…_radiation_1`, `…_explosion_1`, `…_injuryreduction_1`), font size 34. **The colours of
+  these font styles are in the UI resources, not in the script data** (the scripts only name the
+  keys). The replay uses the colours as players describe them: white normal, orange crit, red
+  weakspot, a light blue with the icon of the element for status damage (`DAMAGE_COLOURS` in
+  `replay-numbers.ts`; sky blue, because turquoise means "value of the game data" in the app).
+- **Movement** (`flap_number_data`, key (jump_word_sub_no, is_crit); `shoot_const.
+  WEAPON_TYPE_JUMP_WORD_MAP`: damage over time 97, a status burst 98, melee 99, the guns 100 to 105):
+  a pop from `S1` to `S2` in `T_SCALE` s (crit: larger), `T1` ≈ 0.7 s until the fade, `T5` = 0.2 s of
+  fade, the offset `DELTA_X` / `DELTA_Y` from the hit (guns +75 / −30 px: to the right; damage over
+  time −75: to the left). The replay uses the rows 100, 97, 98 and 99 (`FLAP`).
+- **Many hits**: the game shows at most 80 numbers at once on the PC (`FLAP_CULL_PARAMS`: pc and
+  console 80, mobile 40) and adds up the hits of a target in one number above its head bar
+  (`UIDamageStackMgr`: a hit at most `MERGE_TIME` 0.3 s after the one before adds to the number; then
+  it fades for `MERGE_FADE_TIME` 0.7 s and rises up to 36 px; size from `MERGE_S1` 1.55 to `MERGE_S2`
+  2.015). The replay does both: at most 80 numbers (the newest), at most 30 per event, the numbers of
+  one moment on a spiral around the hit point, keyword hits 12 ms apart, and the merged number at the
+  top of the scene (its size grows up to the highest merged number of the fight).
+
+### The view
+
+- The scene is a canvas above the target. Everything in it is a function of the time of the fight
+  (no animation state): a pause, a jump or a single step shows the frame of that moment. The numbers
+  live in display time (at 4 × a number covers 4 × the fight time), so the speed does not change how
+  long a number is readable.
+- The target is the component `ReplayTarget` (`type`: "dummy" today). A new target is an entry in
+  `REPLAY_TARGETS` (size of its picture, the points of head and body) and its picture; the player
+  moves it with CSS variables (shake, flash at the body or, for a weakspot hit, at the head).
+- The player (`ReplayPlayer`) changes the elements of the view directly, once per animation frame,
+  without a render of the page framework; texts and styles are written only when they change, and no
+  size is read in a frame. Measured in the production build (Chromium without a GPU, 1600 × 1000,
+  5 s each at 1 × and 4 ×; SN700 - Finale with 25 Shrapnel hits, KAM - Pioneer, ACS12 - Pyroclasm
+  Starter with Burn, a build with weapon switches and deviation skills): 60.0 frames per second
+  (16.7 ms per frame, no frame over 20 ms), 0.15 to 0.9 ms of script per frame, up to 48 numbers at
+  once. The dialog has a plain dark backdrop: the blur of the other dialogs is painted again with
+  every frame of the scene (45 frames per second without a GPU).
+- Keys: space play / pause, ← → single step (the next or last time with an event), Shift + ← → 5 s,
+  Home / End, ↑ ↓ speed (0.25 × to 4 ×). A click or drag on the timeline jumps; a click on a row of
+  the event log jumps to its time. With `prefers-reduced-motion` the replay does not start by itself,
+  the numbers stand still and fade, the target does not shake and the shots have no tracers.
+
+### Assumptions and open points
+
+- In the expected mode a hit has the mean damage of its outcomes; the colour of its number is the
+  outcome that the simulation drew for the triggers (evenly spread), not what the number is made of.
+  "One random fight" shows real outcomes.
+- Every weakspot hit goes to the head of the target, every other hit to the body; keyword hits use
+  the weakspot share of the weapon (as the simulation).
+- The pellets of a shot are equal parts of the shot's damage in the log (in the random mode a shot's
+  pellets can have different outcomes; the log has their sum and "crit" if one of them crits).
+- The colours of the numbers are not the game's font styles (see above); the buff tiles have no game
+  icons (the icon pack has none).
+- The replay of a result of the build optimizer: take the result as build B ("Compare as B"), then
+  the replay button of B. The optimizer's burst rating (first magazine) has no replay of its own.
+
 ## Weapon swap
 
 Code: `app/src/lib/simulation.ts` (`SimLoadout`, `SwapPlan`, `searchPlans`, the fight in
