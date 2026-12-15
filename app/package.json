@@ -1,5 +1,6 @@
 {
   "name": "once-human-tools-app",
+  "license": "MIT",
   "description": "Once Human game data in the browser (static site)",
   "engines": {
     "node": "^18.17.0 || ^20.3.0 || >=21.0.0"

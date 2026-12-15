@@ -5,6 +5,13 @@ data from your own game installation, so the numbers match the game.
 
 > Fan project. Not affiliated with, endorsed by or connected to Starry Studio or NetEase.
 
+> **Early version.** The tools do not cover the whole game yet. Some effects are only shown as text
+> or rest on assumptions, and some numbers were never checked in the game
+> ([docs/in-game-checks.md](docs/in-game-checks.md)). Treat the results as a guide, not as the truth.
+
+> **Made with AI.** Most of the code, the documentation and the knowledge base texts were written
+> with AI assistants, guided and tested by a human. Expect mistakes; reports are welcome.
+
 **Website:** https://stiffi136.github.io/once-human-tools/
 
 ## Features
@@ -57,4 +64,5 @@ builds; it then works with the visitor's own game data only.
 
 ## License
 
-This repository has no license file yet, so no license is granted for now.
+[MIT](LICENSE). The game data, names and images of Once Human belong to their owners and are not
+covered by this license.
