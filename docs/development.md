@@ -109,8 +109,14 @@ base path (`BASE_PATH`, `/once-human-tools/`).
 ### Knowledge base
 
 The knowledge base (`/kb/`) has a page for every weapon, mod, armor part, set, buff, item and more,
-made in the browser from the visitor's game data (lists with search, a start page, a search over names
-and articles), and articles. Its texts are MDX files in `app/src/content/kb` (English and German) with
+made in the browser from the visitor's game data (a start page, a search over names and articles, and
+a list per kind), and articles. A list has a search, filters from the game data (weapons: type, rarity,
+keyword, ammunition; mods: slot, variant, keyword, core effect; enemies: class, species, immunity
+phase, weak spot …; several at once, with the count of each option), sortable columns (numbers by
+size, the rarity in the game's order) and pages of 100 rows; the search, the filters, the sorting and
+the page are in the query of the address (`/kb/weapon/?rarity=4&sort=attack&dir=desc`), so a link, a
+reload and the language switch show the same list. The tables of an entity page sort by a click on a
+column head too. Its texts are MDX files in `app/src/content/kb` (English and German) with
 placeholders for values and quotes of the game texts; without game data the text and structure stay
 readable. Writing texts and adding kinds: [knowledge base guide](knowledge-base.md) (written for
 AI agents).
@@ -250,7 +256,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `deviations.ts` | combat deviations: skill debuff by Skill Rating (behaviour trees `behavior_sco_me*`), own hits, traits, battle skill and ultimate (`behavior/player/*`, Activity Rating) |
 | `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
 | `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
-| `kb/` | knowledge base: registry of the kinds (loaders, fields, texts), resolver, data source (see [guide](knowledge-base.md)) |
+| `kb/` | knowledge base: registry of the kinds (loaders, fields, texts, list columns and filters), resolver, lists (`list.ts`: sorting, filters, pages, the state in the address), data source (see [guide](knowledge-base.md)) |
 | `optimizer.ts` | build optimizer: settings, the deterministic search over mods, armor and the axes of phase 2 (starts from set combinations, hide families and a greedy cradle, local search with candidate passes, finalists), exclusions, rank check of the rating levels, the wildcard check of the results (the workers and the game data: `components/calculator/optimizer-engine.ts`, `opt-client.ts`) |
 | `mod-collection.ts` | the mod collection of the game (tabs, groups per core effect, tiles per mod: the order tables, or derived from the mods), the mods of the inventory for the quick add view (best copy, one entry per mod), the game's tile order |
 | `share.ts` | share links: a build as the hash of the calculator's address (`#b=1.<payload>`), reading with limits and migration (see [sharing](sharing.md)) |
@@ -463,6 +469,20 @@ knowledge base and the data page; `/#b=…` and `/de/#b=…` go on to the calcul
 and another fragment stays; the landing page, the calculator, the knowledge base and the data page
 open in English and German, the header marks their section, and the footer has its notes and links.
 Run it after changes to the routes, the layout or the landing page.
+
+`tests/browser/kb-check.js` checks the lists of the knowledge base. It needs no game files (the data
+snapshot of the build is enough): serve the build, open `http://localhost:5391/once-human-tools/kb/`
+and run the body of the file in the page. It returns `[{ name, ok, detail }]`: the weapons sort by
+Attack (first click from the highest, numbers and not texts) and by rarity (the game's order), the
+address gets `?sort=attack&dir=desc`; a rarity chip, an option of the "Type" list, two options of one
+filter and the search narrow the list, the count, the chips of the active filters and the address
+follow, "Reset filters" shows all again; the address with the query in a new frame, and the German page
+with the same query, show the same rows; another list of the navigation opens without the query, "back"
+and "forward" show each list with its query; the buffs and the items have pages (`?page=2`), a filter
+starts at page 1; a search without a match shows the empty state; the list of every other kind opens
+and sorts; the HP table of an enemy page sorts by a column (highest first, lowest first, the order of
+the data). Run it after changes to the lists, the registry's `list`, `facets` and `filters`, or the
+knowledge base routes.
 
 ## Python tools
 

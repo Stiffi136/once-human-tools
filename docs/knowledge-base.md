@@ -170,6 +170,7 @@ Tables: `tiers`, `stars`.
 |---|---|---|---|
 | `slot` | text | — | slot (UI label) |
 | `frame` | text | — | variant name (<Wild> …) |
+| `core` | text | — | name of the core effect (the group of the game's mod overview) |
 | `coreLevel` | number | level | core effect level (1–5) at a mod level |
 | `maxLevel` | number | — | highest mod level |
 | `item` | id | — | item number |
@@ -181,6 +182,7 @@ Texts: `core` (level), `shiny`, `sub1` (level), `sub2` (level), `sub3` (level), 
 | Field | Format | Variants | Value |
 |---|---|---|---|
 | `slot` | text | — | slot (UI label) |
+| `keyGear` | text | — | Key Gear: yes or no (UI label) |
 | `set` | text | — | set name |
 | `hp` | number | tier, star | HP |
 | `psi` | number | tier, star | Psi Intensity |
@@ -303,7 +305,7 @@ Name: the name of the unit in the game ("Ice Cube"); the item that creates it is
 An enemy of the game. Id: the `combat_prototype_data` key of the prototype (one enemy can have several
 prototypes: elite, leader and boss versions, other dungeons). The records come from the enemy catalog of the
 extraction (the loader of the damage tools). Variant `level`: the level of the enemy (default 50, else the
-nearest level with HP). The list filters by class (the type) and by species.
+nearest level with HP). The list filters by class, species, immunity phase and weak spot (section 4.4).
 
 | Field | Format | Variants | Value |
 |---|---|---|---|
@@ -403,7 +405,7 @@ Each text colour has one meaning. The tokens are in `app/src/global.css`, the cl
 | Warm grey | `game-highlight-note` | a side note in a game text (the game's sand colour) | as above |
 | Gold, underlined | – | a keyword of the game with its explanation | as above |
 | Orange | `primary` | links, heading bars, controls | everywhere |
-| Grey, green, blue, violet, gold, red | `quality-0` … `quality-5` | the rarity of an item, mod or armor part (name, dot) | item names, pickers, lists |
+| Grey, green, blue, violet, gold, red | `quality-0` … `quality-5` | the rarity of an item, mod or armor part (name, dot) | item names, pickers, lists (name, rarity column, rarity chips), the rarity badge of an entity page |
 | (darker, saturated) | `quality-frame-0` … `quality-frame-5` | border of a tile with this rarity | pickers, lists |
 
 Rules:
@@ -444,6 +446,60 @@ Tailwind colours (`emerald-400` …) for a rarity.
   (the old emerald-400: 11.6); to `game-highlight` (pink-300): 48.1. Contrast on `background`
   (zinc-950): 6.7 (green), 4.1 (blue), 6.1 (violet), 10.5 (gold). Do not change the game's colours; if
   turquoise and green still look too similar, move `data-ref` towards blue (cyan-300: 28.4).
+
+### 4.4 Lists: columns, sorting, filters
+
+The list of a kind (`/kb/<kind>/`) comes from the registry: `list` names the columns, `facets` the
+filters. The code is in `app/src/lib/kb/list.ts` (sorting, filters, pages, the state in the address; pure
+functions with tests) and `app/src/components/kb/kb-list.tsx`.
+
+| Kind | Columns (`list`) | Filters (`facets`) |
+|---|---|---|
+| `weapon` | type, attack, rpm, magazine, critRate, critDmg, weakspotDmg | type, rarity, keyword (of the trait), ammo (the caliber, named by its plain bullet) |
+| `mod` | slot, core, frame | slot, frame (General, Violent …), keyword (weapon mods), core (core effect) |
+| `armor` | slot, set, hp, psi | slot, rarity, set, keyGear |
+| `set` | pieces | rarity, pieces |
+| `calibration` | style, attackMin, attackMax, subs, seasonal | style, rarity, seasonal |
+| `ammo` | attackBonus, psiBonus, guns | rarity, weaponType (the guns that load it) |
+| `buff` | type, duration, maxStacks, levels | type, source (weapon trait, mod, set bonus, ammunition, food), lasting (a limited time or permanent), icon (yes, no) |
+| `food` | kind, effect, duration | kind, rarity, category (what the effect changes) |
+| `hide` | statBonus | rarity |
+| `deviation` | battle, ultimate | role |
+| `item` | type, weight, stack, durability | type, rarity |
+| `unit` | createdBy, hpPsiFactor, lifetime, maxCount | — |
+| `enemy` | class, species, hpSolo, levelMin, levelMax, weakRate, phases | class, species, phase (has an immunity phase), weak (has a weak spot) |
+| `attr` | attrId, min, max, init | valueKind (rate or number) |
+| `formula` | version, leaves, exprs, targets | — |
+| `param` | value | valueKind (number, text, list) |
+
+- **Columns.** Every column sorts by a click on its head, also the name, the rarity (kinds with one) and
+  the id: numbers by size (first click from the highest), texts by the language of the page (first click
+  from A), the rarity in the game's order, rows without a value last. A field can give the order of a UI
+  label with `sort` (the slots and the enemy classes in the game's order, "permanent" after every
+  duration). The columns are in the order of their importance: a window below 1280 px shows the first
+  three, below 1536 px the first five. The list shows 100 rows per page.
+- **Filters.** An id of `facets` is a field, a filter of `filters` (a value that is no field: `get`, or
+  `load` when it needs other tables; `deferred: true` when it reads other kinds, so the page shows the
+  list first and adds the filter then), or `rarity`. A kind with a `quality` gets the rarity filter at the
+  end when `facets` does not place it. A filter can have several values per record (the roles of a
+  deviation). The list shows a filter that has two or more options and at most one option per two
+  records; options with the same text are one option. Seven options or fewer are chips, more are a list
+  with a search. Several options of one filter: any of them; several filters: all of them. Each option
+  shows how many rows it would give.
+- **Option keys.** An option has a key that does not depend on the language: the number, the last part
+  of a UI label (`helmet`), an id of the game data (the keyword status `301`, the item number of a
+  bullet), else `t` and a hash of the game text's source text. So a link with filters works in English
+  and German, and the language switch keeps the query.
+- **The address.** The search, the filters, the sorting and the page are in the query of the address:
+  `/kb/weapon/?q=kuk&type=tuylh0g&rarity=4,3&sort=attack&dir=desc&page=2` (`q`, one parameter per filter
+  with its option keys, `sort` = `name`, `rarity`, `id` or a column, `dir` = `asc` or `desc`, `page`).
+  The plain list has no query. The page writes the query with `history.replaceState` (no new history
+  entry) and reads it when the list opens: a reload, a link, "back" and the language switch show the
+  same list. What a list does not have (an old filter, an unknown option) is left out. A filter id MUST
+  NOT be `id`, `q`, `sort`, `dir` or `page`.
+- **Tables of an entity page** (`<StatTable table>`, tiers, stars, HP by level, body parts, phases …)
+  sort by a click on a column head too (three rows or more): first click, second click the other way,
+  third click the order of the game data again. This sorting is not in the address.
 
 ## 5. Templates
 
@@ -565,28 +621,32 @@ key, `unit` = `combat_prototype_data` key of a unit that a throw item creates (`
 |---|---|
 | `app/src/lib/kb/types.ts` | kinds, references, formats, the types of the registry |
 | `app/src/lib/kb/registry.ts` | per kind: loader (the calculator's loaders), fields, texts, tables, related, sources |
-| `app/src/lib/kb/resolve.ts` | `KbResolver`: values, quotes, entity pages, lists, search names as plain data |
+| `app/src/lib/kb/resolve.ts` | `KbResolver`: values, quotes, entity pages, lists (columns, filters with their options), search names as plain data |
+| `app/src/lib/kb/list.ts` | lists: sorting, filters, counts of the options, pages, the state in the query of the address (pure functions; section 4.4) |
 | `app/src/lib/kb/source.ts`, `source-app.ts` | `KbDataSource`: the data source; in the browser the game data in use (own data in IndexedDB or the snapshot, `lib/data-source.ts`) |
-| `app/src/components/kb/` | components: `<V>`, `<Quote>` …, layouts (`kb-layouts.tsx`), entity page, list, start page, search, labels (`labels.ts`, asset `kb`) |
+| `app/src/components/kb/` | components: `<V>`, `<Quote>` …, layouts (`kb-layouts.tsx`), entity page, list (`kb-list.tsx`), sortable tables (`kb-sort-table.tsx`), start page and navigation (`kb-home.tsx`, glyphs of the kinds: `kb-kind-icon.tsx`), search, labels (`labels.ts`, asset `kb`) |
 | `app/src/content/kb/index.ts` | the MDX files as documents (frontmatter, title, entity) |
 | `app/src/routes/[...lang]/kb/` | routes: start page, `[kind]` (list and `?id=`), `[kind]/[slug]` (texts) |
 | `app/scripts/kb/` | `kb:check` (`check.ts`, `scan.ts`), `kb:find`, the Node data source (gamefiles/json) |
-| `app/tests/kb.test.ts` | tests; the data tests skip without `gamefiles/json` |
+| `app/tests/kb.test.ts`, `app/tests/kb-list.test.ts` | tests (the second: sorting, filters, pages, the address, the lists of every kind); the data tests skip without `gamefiles/json` |
+| `app/tests/browser/kb-check.js` | browser check of the lists and the sortable tables (docs/development.md, "Browser checks") |
 
 A new kind:
 
 1. Add the id to `KB_KINDS` in `lib/kb/types.ts`.
 2. Add a `KbKindDef` to `KB_REGISTRY` in `lib/kb/registry.ts`: `load` (reuse a loader of `lib/`),
    `id`, `name`, optional `type`, `icons`, `iconStyle`, `quality`, `defaults`, `ranges`; `fields` (each
-   with `format`, `variants`, `get`, `source`), `texts`, `tables` (rows of a variant), `grids` (lists of
-   items that are no variant: rows of cells with a value, its format, a source or a link to another
-   entity; `<StatTable table>` shows them too), `main` (fields of the page), `list` (columns of the
-   list), `facets` (fields the list filters by besides the type), `related`, `sources`.
-3. Add the names to `components/kb/labels.ts` (kind, kinds, kindInfo, new field, column, text, table
-   and list names, UI labels of values) and the kind to a group in `KB_GROUPS`
-   (`components/kb/kb-home.tsx`: start page and sidebar).
+   with `format`, `variants`, `get`, `source`, optional `sort`), `texts`, `tables` (rows of a variant),
+   `grids` (lists of items that are no variant: rows of cells with a value, its format, a source or a
+   link to another entity; `<StatTable table>` shows them too), `main` (fields of the page), `list`
+   (columns of the list, the most important first), `facets` and `filters` (the filters of the list,
+   section 4.4), `related`, `sources`.
+3. Add the names to `components/kb/labels.ts` (kind, kinds, kindInfo, new field, column, filter, text,
+   table and list names, UI labels of values and options) and the kind to a group in `KB_GROUPS`
+   (`components/kb/kb-home.tsx`: start page and sidebar) and a glyph to `kb-kind-icon.tsx`.
 4. `npm run i18n.extract`, then the German texts in `app/i18n/de/kb.json`.
-5. Update the tables of this guide (section 4.2), run `npx vitest run tests/kb.test.ts` and the build.
+5. Update the tables of this guide (sections 4.2 and 4.4), run `npx vitest run tests/kb.test.ts
+   tests/kb-list.test.ts` and the build.
 
 A kind that needs data the cache did not hold yet (the `unit` kind reads the logic trees
 `behavior_player_throw_*`) also needs it in `wanted()` of `app/src/lib/extract.ts`. Visitors read their game
@@ -595,6 +655,14 @@ data once more to get it; until then the kind is empty. The loader MUST cope wit
 A new field: add it to `fields` of the kind (with a label in `labels.ts` if the name is new) and to
 section 4.2. A field returns a number (formatted by `format`), a text, `{ game: <game text> }`, or
 `"enum:<key>"` (a UI label of `labels.ts`); `null` when the entity has no value.
+
+A new filter of a list: add its id to `facets` of the kind. A field needs nothing more. A value that is
+no field goes into `filters` (`get`, or `load` for other tables; an option is `{ key, label, order }`
+with a stable key, see section 4.4). Add the name of the filter (`fields` of `labels.ts`, as
+`<kind>.<id>` if the name differs by kind) and the UI labels of its options (`enums`), update the table
+of section 4.4, and run `npx vitest run tests/kb-list.test.ts` (it checks the filters of every kind).
+`npm run snapshot:build` traces what the lists read: a filter that reads a table the snapshot does not
+hold yet needs a new snapshot.
 
 The data source: the components get the data only through `KbResolver` and `KB_SOURCE`
 (`components/kb/kb-client.ts`) = `appDataSource` (`lib/kb/source-app.ts`). It reads through `data.ts`,
@@ -607,3 +675,12 @@ compares every KB page with the snapshot and with the full data.
 Qwik rules (docs/development.md, "Qwik pitfalls"): a `component$` gets plain strings or copies as props, never an MDX
 document (`Content` cannot be serialized: pass `kind`/`slug`/`lang`). Links to `?id=` pages are plain
 links (`KbLink`): Qwik City drops the query of a client-side navigation to a static page.
+
+The query of a page: a static page knows its query only in the browser, and during a client-side
+navigation Qwik City changes its location (`useLocation().url`) before the address of the window.
+Read the query with `browserQuery(loc.url)` (`components/kb/paths.ts`: the window's query on the first
+load, the location's after a navigation). The list writes its state with `history.replaceState` and
+keeps `history.state` (Qwik City's scroll positions), only while the window shows the path of the list.
+A link of the navigation to the list that is open reloads the page without the query (the plain list).
+The labels of `kbLabels()` are functions: use them in the render function, not inside `useComputed$`
+or a task (a QRL cannot capture them).
