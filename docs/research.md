@@ -1267,7 +1267,7 @@ the Skill Rating come from `NodeGetDeviationDegree`, `NodeBBLoadFloatData` and
 | | Battle skill "Butterfly Swarm" (`me01_skill01`) | Ultimate "Mitsuko's Guidance" (`me01_bigskill01`) |
 |---|---|---|
 | Resource | cooldown 15 s, 1 charge | all Deviant Power (a full bar of 100) |
-| Busy hands | 0.46 s of 1.0 s | 1.2 s of 2.0 s |
+| Busy hands | 0.46 s of 1.0 s, then the weapon is drawn again (take-out, state 45; SN700 - Finale: 1.01 s in all, see "The cast and the weapon switch state") | 1.2 s of 2.0 s (no take-out) |
 | Hits | 5 × 120 % Psi Intensity as Weapon DMG, up to 3 targets within 40 m | none |
 | Buff | none | 18 s (buff 550000181): every hit is a weakspot hit (`non_weak_convert_to_weak_rate` 100), Weapon DMG +(rating + 5) / 10 × 30 % (rating 5: +30 %), 100 % magazine refill |
 | On the target | none | 550000184 for 10 s: Weapon DMG taken +(rating + 5) / 10 × 34 % |
@@ -1311,11 +1311,15 @@ table of the same rating; its use is not known.
 - Deviant Power per second: not in the tables the app reads. Default:
   `deviation_base_data.containment_recover_base` (Butterfly 1.1 per s: the second ultimate
   after 91 s, so one per minute); setting "Deviant Power per second" and "Full Deviant Power at
-  the start" (default on).
+  the start" (default on). Traits whose trees give Deviant Power add to it (see "Deviant Power from
+  the trees").
 - Old builds have both skills off (their numbers stay the same); a newly chosen deviation has
   both on.
-- Not counted: summons, areas and effects without a known model (the card says "parts are not in
-  the simulation"), traits that give Deviant Power, the 3 targets of Butterfly Swarm (one target).
+- Not counted: summons without known trees, areas and effects without a known model (the card says
+  "parts are not in the simulation" and the reason), the 3 targets of Butterfly Swarm (one target).
+  Summons with known trees (Voodoo Doll, Snowsprite): see "Summons of the skills".
+- A cast that hides the weapon with the take-out flag draws it again: the weapon switch state for the
+  trees (see "The cast and the weapon switch state").
 
 **Example** (SN700 - Finale T5 ★1, weakspot hit rate 30 %, Psi Intensity 500, 60 s,
 Butterfly's Emissary rating 5 without own hits, automatic timing; measured before the game scenarios, with
@@ -1542,6 +1546,208 @@ Code: `sim-tree.ts` (`matchAttack`, `AttackInfo.weaponNo`, `AttackInfo.source`),
 (`flightTime`, `SKILL_FLIGHT_DISTANCE`), `deviations.ts` (`treeStart`, `missileFlight`, `targetRange`,
 `SKILL_HIT_DELAY` / `SKILL_HIT_SPACING` for data without a timing), `sim-calc.ts` (`itemNoOf`); tests in `app/tests/skill-hit-source.test.ts`,
 `app/tests/deviation-skills.test.ts`.
+
+### The cast and the weapon switch state
+
+**Finding (bytecode, svn 2464723): the cast of Butterfly Swarm puts the player in the weapon switch state, so it
+ends Reverb of SN700 - Finale; the ultimate does not.** The chain:
+
+1. The behaviour `behavior/player/me01_skill01` hides the weapon at 0 (`EffectHandHoldVisible`, `visible`
+   false, `use_take_out_behavior` true, `reset` true) and shows it at 0.46 s (`visible` true,
+   `use_take_out_behavior` true).
+2. `EffectHandHoldVisible._do` (`dcs_extend/behavior_effect/EffectHandHoldVisible.pyc`) sends
+   `Cmd.SET_HAND_HOLD_VISIBLE` with `use_take_out_behavior` (default True); `CmdSetHandHoldVisible.CmdClient._do`
+   calls `show_hand_with_behavior` when it is set (else `show_main_hand`).
+3. `CompHandHoldAvatar.show_hand_with_behavior` (`dcs_extend/component/CompHandHold.pyc`): when the slot was
+   hidden, the item in hand is the hidden one and `cast_check(player, take_out)` passes, it calls
+   `take_out_hide_slot_with_behavior`. `CompHandHoldPlayer.take_out_hide_slot_with_behavior` sends
+   `_sync_server_hold_change` with `hold_change_behavior` "take_out", `force_change` True and the same item.
+4. The server (`CompHandHold.cast_hold_change_behavior`, `CompHandHoldServer.pyc`) casts the behaviour
+   `behavior/player/take_out`, whose `base_info.action_type` is 45 = `StateAction.HOLD_CHANGE` (as
+   `hold_change`, `take_in`, `take_out_gun_nml`: all 45). The player enters the weapon switch state.
+5. The Finale's tree 354508000, node 92: `state_checker` (`on_state_change::45`, `in_state` true) → node 93
+   `NodeDispelBuff` 354508010/020/030 (Reverb and the last-bullet buffs).
+6. **No `on_switch_gun`:** `CompHandHold.take_out` (server) returns at once when `hold_item_id` equals
+   `pending_item_id` (offsets 378–484), before `_set_hold_item`, which is the only place that bubbles
+   `EventType.on_switch_gun` (offsets 686–850, only for a firearm). So buffs with `destroy_condition_list` 9
+   (`SWITCH_GUN`) do **not** end by the cast; trees on state 45 (enter, leave, `state_checker`) do react.
+
+The ultimate "Mitsuko's Guidance" (`me01_bigskill01`) hides and shows the weapon with `use_take_out_behavior`
+**false**: `show_main_hand`, no take-out, no state 45, Reverb stays. Players report the same (Anestic: "a cast
+counts as a weapon switch"; WhiteZero: a charged shot vanishes at the swarm). The confirmed player tests fit: with
+the ultimate 4 Reverb after the swarm (the cast ends the stacks, then the 5 weakspot hits build 4), level ground
+exactly 1 per cast **every time** (without the reset, Reverb, which has no life time, would grow by 1 per cast).
+
+Open (native code): the default `reason` of the two effects is `behavior_effect_<effect_uid>` and differs per
+effect, so the show at 0.46 s may only end its own entry and the take-out may come with the `reset` of the hide at
+the end of the behaviour (1.0 s). Both are before the swarm's hits at 20 m (1.58 s); below about 10 m the hits could
+come first. The calculator takes the show effect (0.46 s).
+
+**Which skills draw again** (`DeviationActive.redraw`, `activeSkills` in `deviations.ts`): the first `visible`
+effect with `use_take_out_behavior` (default true) after a hide; else, a hide with it and `reset`: the end of the
+behaviour. 47 of the 68 skills of 34 deviations (Watcher has none; "[redraw]" below); not the ultimates of
+Butterfly's Emissary, Polar Jelly, Snowsprite, Chaos Snowsprite, Whalepup, Chuckles and Silent Statue, nor the
+battle skills of ZapCam (both), Mr. Wish (all three), Voodoo Doll, Blackblade, Silent Statue, Festering Gel,
+Enchanting Void, Zeno-Purifier (both), Zapamander and Whalepup. A general rule: a skill that hides the weapon with the take-out flag is a
+weapon switch for the trees of state 45 (Reverb of the Finale, Hit Bonus of AWS.338 - Bullseye: "switching weapons
+removes half the stacks", Weapon Symphony, Momentum Up, Deadshot, …), but not for `SWITCH_GUN` buffs.
+
+**In the simulation** (`SimSkill.redraw`, `cast` in `simulation.ts`): at `redraw` s after the cast the runtime
+gets "enter state 45", after the weapon's draw time (`equip_gun_time` ÷ (1 + `weapon_draw_speed_add_rate`);
+`SimInput.equipTime`) "leave". No `switch` event, no `endOnSwitch`. The hands are busy until the weapon is drawn
+(the take-out is a hold change; SN700 - Finale: 0.46 + 0.553 = 1.01 s instead of 0.46 s). The runtime follows
+state 45 in such a fight (`followSwitch`: the first draw at 0 s leaves the state too), and the tree analysis of the
+build counts it (`switching` in `sim-calc.ts`, `replay-calc.ts`). The automatic timing runs every combination with
+the reset, so it avoids a cast right before the last bullet with full stacks (Butterfly battle skill alone:
+"ready" 2,759, "before the last bullet" 1,795, "at a reload" 1,827 DPS). Tests: `skill-hit-source.test.ts`
+("the cast draws the weapon again"), `deviation-summons.test.ts`.
+
+**Numbers** (SN700 - Finale T5 ★1, 30 % weakspot hits, Psi Intensity 500, 60 s, 20 m, Butterfly rating 5,
+expected values, automatic timing): battle skill 3,064 → 2,786 (reset only) → 2,759 DPS (reset and draw, −10 %);
+both skills 7,248 → 6,590 → 5,747 DPS (−21 %); KAM - Pioneer at 24 m, both: 3,173 → 3,141. Without skills: 1,678.
+
+### Hits of the skills: rhythm, fields, debuffs
+
+`treeHits` (`deviations.ts`) reads a tree's hits and what starts them:
+
+- The value: `NodeAttack.attack_value` per point of Psi Intensity, as the slope between Psi Intensity 1 and 2
+  (a flat part such as `pvp_rate × pvp_damage` drops out). `NodeGetTargetFloatAttr` with its `percent`
+  (250 % of the doll), blackboard keys that the same tree saves (`NodeBBSaveFloatData`: "powerlevel" = the
+  rating), `NodeGetCombat20FloatData` and `pve_rate` = 1 (assumption, note `pveRate`).
+- Several hits of one cast: `NodeAttack`s with the same value, each carried by its own missile or field
+  (Butterfly Swarm: 5). Other `NodeAttack`s are branches (Silent Statue: one per element): 1 hit, "parts not in the
+  simulation".
+- Repeats: a `NodeSpellFieldMissile` with `multi_hit_target` checks every `collision_check_interval` s for
+  `max_fly_time` s; a `NodeAttackBox` in a `NodeBuffLoopTask` / `NodeLoopTask` comes every `loop_time` s.
+- A field that moves (`bullet_speed` ≥ 1, TerrainFollow): it starts at the `NodeCalculateOffsetPos` of its
+  `init_pos` and hits a target at the scenario's distance only when it is within half its box of the centre
+  (`SimSkillHits.zone`; assumption: the target stands straight ahead).
+- A box around the holder (a summon at the player): `range` = its size (`scale[0]`, at most
+  `simple_check.distance_data.max_distance`). A box at a missile's arrival: the missile's flight; a field that
+  waits before the missile (`OnMissileFinish`): its `max_fly_time` is added to the start.
+- Debuffs: `NodeCastBuffToTarget` next to the `NodeAttack` onto the hit unit (`NodeBreakHitInfo`), and those behind a
+  `buff_checker` of the summon's owner (`ifPlayerBuff`). Their changes come from `evaluateDeviation` (the buff's own
+  nodes; the evaluator now reads saved blackboard keys and `NodeMathFloor`); the simulation renews them at each hit
+  for their life time (`SimSkillHits.debuffs`).
+
+### Summons of the skills
+
+The player's skill trees summon units with `NodeTaskSummon` (`summon_data`: `ai_file`, `summon_prefab_id`,
+`combat_unit_no`, `duration`, `max_summon`, `deviation_consume_containment_once`, `deviation_containment_auto_delete`).
+The AI trees (`bt_sco_*`) are only on the server; `game_common/data/behavior/ai_behavior_map.pyc` names the
+behaviours of each AI (`behavior/sco_meNN/*.pyc`: timeline, `cd`, `EffectCreateLogicTreeNPC`), whose logic trees
+(`behavior_sco_meNN_*`, in the snapshot) carry the hits. The attacker snapshot of these hits is the owner's
+(`NodeGetTargetInfo` of `NodeGetSummonOwnerID`): the player's values; the units' own attack is "0"
+(`combat_inherit_property_data` 940581…). `SUMMON_RUNS` (`deviations.ts`) lists the trees per summon (by
+`summon_source`) with the start of their tree and, where the AI decides the rhythm, the index of the text value
+with the seconds. The summon's life: `summon_data.duration` (at most 3,600 s). Its Deviant Power use
+(`deviation_consume_containment_once` 20 and a cost per second behind the server switch
+`EnABLE_DEVIATION_COMBAT_CONTAINMENT_CONSUME`, `CompSummonDeviationServer._start_containment_cost_cb`) is not
+counted (note `summonLife`).
+
+**Voodoo Doll (99000047)**
+
+| | Battle skill "Cursed Haven" (`me47_skill01_pve`) | Ultimate "Life-Stealing Light" (`me47_bigskill01_pve`) |
+|---|---|---|
+| Resource | cooldown 10 s | all Deviant Power |
+| Busy hands / redraw | none (action 59, no hand effects) | 0.65 s; redraw at 0.27 s |
+| Effect | buff 5500104701 on the player, 10 s: Weapon, Status and Melee DMG +18 % (not rated); 5500104702 on the player, 10 s: Weapon, Status, Melee DMG taken +18 % (a downside) | summon 94047100501 (`base|6000000012`, AI `bt_sco_me47_curse_bigskill_pve`), 180 s; behaviour `sco_me47/born_bigskil_pve` (1.4 s) → tree `behavior_sco_me47_born_bigskil_pve_attach`: the doll attaches to the player (`socket_me47`) and casts buff 5500104703 on itself |
+| Hits | none | buff 5500104703: `NodeBuffLoopTask` 1 s (at once) → `NodeAttackBox` around the doll (scale 20, `max_distance` 20, 5 targets) → `NodeAttack` 2.5 × Psi Intensity × (rating + 5) / 10, `formula_attack_type` 4 (Status DMG), element 0 |
+| On the target | – | each hit: 5500104704 (1 s, renewed every second): `attack_type_ignore_dam_rate_remote` / `_dot` / `_melee` −0.3 − 0.06 × rating (rating 5: Weapon and Status DMG taken +60 %); if the player has 5500104702 (the battle skill): 5500104702 on the target too (+18 %, 10 s) |
+| Text | "+18 %, 18 %, 10 s" | "{2} = (rating + 5)/10 × 250 % … within 20 m, up to 5 enemies … (rating × 6 + 30) % Vulnerability to both the Metas and enemies; HP 100 % of the Meta's, shares 50 % of the damage" |
+
+The simulation: battle skill: the 18 % window (simulated, as before); ultimate: 1 hit per second for 180 s within
+20 m of the player and the vulnerability on the target (assumption: the doll stays its 180 s; nothing kills it).
+Example (Finale as above, 20 m): ultimate 1,678 → 4,525 DPS, both skills 1,980 → 5,986; at 25 m nothing (the area).
+Player video (youtube.com/watch?v=89nYWjNbQkA, 4:22, date not noted): "damage jumps from 177 to 297 per tick" with the ultimate (× 1.68); a Reddit post (r/OnceHumanOfficial 1xcokp6) calls its range "very limited".
+
+**Snow Sprite (Snowsprite, 99000058)**
+
+| | Battle skill "Frostblight Zone" (`me58_skill01_pve`) | Ultimate "Fairy Summon" (`me58_bigskill01_pve`) |
+|---|---|---|
+| Resource | cooldown 15 s; −2 s per Ice Crystal it detonates (not counted) | all Deviant Power |
+| Busy hands / redraw | 1.0 s (hidden at 0.023, no show): redraw at the end, 1.0 s | none |
+| Hits | tree `…_dream` at 0.35 s: `NodeSpellFieldMissile` (TerrainFollow, 5 m/s, from 5 m ahead, box 5 m, `multi_hit_target`, a check every 0.5 s, 3.5 s: 7 checks) → `NodeAttack` 1.2 × Psi Intensity, Status DMG, Frost; a target at 20 m is in the box at 2 checks (2.5 s, 3.0 s), at 10 m at 3 | summon 94058100501 (AI `bt_sco_me58_snow_bigskill_pve`, `duration` 2222 s): behaviour `sco_me58/me58_bigskill_attack_ice_pve` (1.5 s, tree at 0.327): `NodeAttackBox` around the sprite (5 m) → 20 × Psi Intensity × (rating + 5) / 10 (Status, Frost); `sco_me58/me58_bigskill_attack_bigice_pve` every 5 s (text value {4}): a field that waits 5 s, then an ice orb (8 m/s) → box of 8 m → 15 × Psi Intensity × (rating + 5) / 10 |
+| On the target | 5500105801: move speed −(18 + 6 × rating) % (not in the model) | each hit: 5500105802, 10 s: `attack_type_ignore_dam_rate_dot` −0.18 − 0.06 × rating (Status DMG taken +48 % at rating 5) |
+| Not counted | the Ice Crystals in the zone (detonation, cooldown cut) | the Ice Crystals ({6} every 3 s within 10 m: own summons with Frost Vortex hits, each costs 4.5 Deviant Power, buff 550005808) |
+
+The simulation: battle skill: 7 checks of the moving field, hits only where it passes the target (assumption: the
+target straight ahead at the scenario's distance); ultimate: the arrival (only within 5 m), then an orb every 5 s
+from 6.95 s after the cast plus the flight; each hit renews the vulnerability. Example (Finale, 20 m): battle skill
+1,713 → 1,747 DPS, ultimate 1,678 → 3,949, both 4,046; at 5 m: ultimate 4,210 (the arrival hits).
+
+### Deviant Power from the trees
+
+`NodeBuffDeviationContainment` (修改玩家异常物收容度, "change the player's Deviant Power") is in 8 skill trees and
+102 buff trees: ultimates −9999 (Butterfly `behavior_player_me01_bigskill01_up` node 48: the whole bar, as the
+calculator does), the upkeep of summons −0.5 … −10.5 (Snowsprite's crystals −4.5), the traits +1 … +25 (e.g.
+700001 "Energy Reflux" +25 at each skill cast: `keyword_event_checker` on 2001010, 2058010 …; 700043 +10 at an empty
+reload of a pistol; 700047 +10 per Weapon DMG hit beyond 15 m, `NodeCompareVector`, not run). The texts give other
+numbers (700001: 10; 700043: 5): the trees count. The simulation runs this node (`RuntimeHost.deviationPower`:
+into the bar of the skills that need Deviant Power, 0 … 100); traits whose tree has it run as roots when such a
+skill is used (`DeviationTrait.power`). The skill casts send the keyword events of their trees
+(`SimSkill.keywordEvents`, at the start of the tree). The regeneration per second stays
+`containment_recover_base` (no tree gives it).
+
+### Which deviations' skills count
+
+Svn 2464723, the 35 combat deviations, rating 5 (`activeSkills`; `DeviationActive.status`, `notes`). "simulated":
+from the trees; "assumption": simulated with the noted assumptions; "text": not in the simulation, with the reason.
+Notes: `pveRate` (the battle formula's PvE rate taken as 1: the value then matches the text), `zone`, `summonTrees`,
+`summonLife`, `aiRhythm`, `range`; reasons: `summon` (a summon without known trees), `area` (areas or fields without a
+readable hit), `defence`, `movement`, `noEffect`. "[redraw]": the cast draws the weapon again (state 45).
+
+| Deviation | Battle skill | Ultimate |
+|---|---|---|
+| Radiant One | text (summon) [redraw] | text (summon) [redraw] |
+| Crimson Insight: ZapCam | assumption: 1× 800 % Psi Weapon (pveRate) | simulated: buff all weakspot, attack, debuff_type_weak_dam_add_rate_mark, remote, species_dam_add_rate_ascender, weak_dam_rate [redraw] |
+| Butterfly's Emissary | simulated: 5× 120 % Psi Weapon [redraw] | simulated: buff all weakspot, remote; refill 100 % |
+| Polar Jelly | simulated: 1× 1300 % Psi Status [redraw] | text (summon) |
+| Festering Gel | text (noEffect) | text (summon) [redraw] |
+| Lonewolf's Whisper | assumption: 1× 800 % Psi Weapon (pveRate) [redraw] | text (summon) [redraw] |
+| Dr. Teddy | text (defence) [redraw] | text (summon) [redraw] |
+| Enchanting Void | text (defence) | text (noEffect) [redraw] |
+| Invincible Sun | simulated: 1× 1200 % Psi Status [redraw] | simulated: 1× 200 % Psi skill [redraw] |
+| Pyro Dino | assumption: 1× 900 % Psi Status (pveRate) [redraw] | text (summon) [redraw] |
+| By-the-Wind | text (summon) [redraw] | text (summon) [redraw] |
+| Mr. Wish | simulated: buff remote | simulated: buff attack, remote, skill_power [redraw] |
+| Grumpy Bulb | assumption: 1× 1400 % Psi Status (pveRate) [redraw] | text (summon) [redraw] |
+| Zeno-Purifier | text (area) | text (summon) [redraw] |
+| ZapCam | assumption: 1× 800 % Psi Weapon (pveRate) | simulated: buff all weakspot, attack, debuff_type_weak_dam_add_rate_mark, remote, species_dam_add_rate_ascender, weak_dam_rate [redraw] |
+| Voodoo Doll | simulated: buff dot, remote | assumption: summon: 1× 250 % Psi Status every 1 s (summonTrees, summonLife, range) [redraw] |
+| Shattered Maiden | text (noEffect) [redraw] | text (summon) [redraw] |
+| Mini Wonder | text (summon) [redraw] | text (summon) [redraw] |
+| Mini Feaster | text (summon) [redraw] | simulated: Status DMG taken +40 % on the target [redraw] |
+| Snowsprite | assumption: 1× 120 % Psi Status every 0.5 s (zone) [redraw] | assumption: summon: 1× 2000 % Psi Status; summon: 1× 1500 % Psi Status every 5 s (aiRhythm, summonTrees, summonLife, range) |
+| Zapamander | text (movement) | text (summon) [redraw] |
+| Whalepup | text (noEffect) | text (summon) |
+| Soul Summoner | assumption: 1× 600 % Psi Weapon (pveRate) [redraw] | text (summon) [redraw] |
+| Brave George | text (noEffect) [redraw] | text (summon) [redraw] |
+| Chuckles | text (noEffect) [redraw] | text (noEffect) |
+| Behemoth | assumption: 1× 3000 % Psi Status (pveRate) [redraw] | text (summon) [redraw] |
+| Watcher | – (no row in `deviation_combat_skill_data`) | – |
+| Strange Goose: Mr. Wish | simulated: buff remote | simulated: buff attack, remote, skill_power [redraw] |
+| Blackblade | assumption: 2× 1500 % Psi Status (pveRate) | text (summon) [redraw] |
+| Silent Statue | assumption: 1× 1500 % Psi Status (pveRate) | text (summon) |
+| Chaosaurus | assumption: 1× 500 % Psi Status (pveRate) [redraw] | text (summon) [redraw] |
+| Chaos Mr. Wish | text (noEffect) | text (summon) [redraw] |
+| Chaos Zeno-Purifier | text (area) | text (summon) [redraw] |
+| Chaos - Mini Wonder | text (summon) [redraw] | text (summon) [redraw] |
+| Chaos Snowsprite | text (summon) [redraw] | text (summon) |
+Before this version only Butterfly's Emissary, Polar Jelly, Invincible Sun, Mr. Wish (buffs), Voodoo Doll's battle
+skill, Mini Feaster's ultimate (debuff), ZapCam's ultimate and Snowsprite's battle skill (one hit) counted; the hits
+with a battle formula (Lonewolf's Whisper, ZapCam, Pyro Dino, Grumpy Bulb, Soul Summoner, Behemoth, Blackblade,
+Silent Statue, Chaosaurus) were "not readable". Code: `deviations.ts` (`treeHits`, `rhythmOf`, `debuffCastsOf`,
+`summonHits`, `SUMMON_RUNS`, `simHitsOf`, `textReasons`), `simulation.ts` (`SimSkillHits`, `cast`, `addPower`),
+`sim-tree.ts` (`NodeBuffDeviationContainment`), `buff-effects.ts` (saved blackboard keys, `NodeMathFloor`),
+`deviation-panel.tsx` (status line, groups of hits, debuffs); tests `app/tests/deviation-summons.test.ts`.
+
+**Data pipeline (not done in this version).** The summons' behaviours (`game_common/data/behavior/sco_me*/*.pyc`,
+1,328 files, 6.8 MB) and `behavior/ai_behavior_map.pyc` are not extracted (`wanted` in `extract.ts` keeps
+`behavior/player/me*` only); `SUMMON_RUNS` holds their tree names, starts and rhythms as constants. To read them:
+`wanted` for these paths, `EXTRACT_SCHEMA` 5, `SNAPSHOT_SCHEMA` 6 (the snapshot keeps `behavior/` in full: about
++1–2 MB packed), `npm run snapshot:update`, the snapshot tests; then `SUMMON_RUNS` can come from
+`ai_behavior_map` and the behaviour files.
 
 ## Keywords and status damage
 
