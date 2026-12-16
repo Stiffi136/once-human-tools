@@ -22,6 +22,7 @@ export const KB_KINDS = [
   "item",
   "unit",
   "enemy",
+  "dungeon",
   "attr",
   "formula",
   "param",

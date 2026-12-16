@@ -16,7 +16,7 @@ export const KB_GROUPS: { id: string; kinds: KbKind[] }[] = [
     kinds: ["weapon", "armor", "set", "mod", "calibration", "ammo"],
   },
   { id: "effects", kinds: ["buff", "food", "hide", "deviation"] },
-  { id: "enemies", kinds: ["enemy"] },
+  { id: "enemies", kinds: ["enemy", "dungeon"] },
   { id: "other", kinds: ["item", "unit"] },
   { id: "rules", kinds: ["attr", "formula", "param"] },
 ];
@@ -26,7 +26,7 @@ function groupNames() {
   return {
     equipment: t("kb.group.equipment@@Equipment"),
     effects: t("kb.group.effects@@Effects"),
-    enemies: t("kb.group.enemies@@Enemies"),
+    enemies: t("kb.group.enemies@@Enemies and dungeons"),
     other: t("kb.group.other@@Other"),
     rules: t("kb.group.rules@@Game rules"),
   } as Record<string, string>;

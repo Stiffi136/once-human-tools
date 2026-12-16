@@ -28,6 +28,7 @@ import {
 import {
   baseHp,
   defaultParts,
+  enemyHp,
   gradeFactor,
   gradesOf,
   levelsOf,
@@ -1028,7 +1029,35 @@ export interface KbEnemy {
   levels: number[];
   /** The codex row (client/book_collect_model_data), null without one. */
   codex: Row | null;
+  /** What the buffs of the boss skills do to the boss itself (ENEMY_SKILL_BUFFS), empty for most enemies. */
+  skills: EnemySkill[];
 }
+
+/** One effect of a skill buff on its caster: the phase, the attribute, the value, the life time (null: none). */
+export interface EnemySkill {
+  phase: string;
+  buff: string;
+  attr: string;
+  value: number;
+  seconds: number | null;
+}
+
+/**
+ * Buffs that boss skills cast on the boss itself: prototype → [phase, buff]. Neither the AI tree that
+ * picks the skill nor the behaviour file that casts the buff is read by the app, so the ids are listed
+ * here; the effects (attribute, value, life time) are read from the logic tree of the buff.
+ * fork: the tuning fork phases (green and blue); wings: the wing volley; dissonance: the
+ * Dissonance Variation shield; window: the vulnerability after it.
+ */
+const ENEMY_SKILL_BUFFS: Record<string, [phase: string, buff: number][]> = {
+  "421111": [
+    ["fork", 970110306],
+    ["wings", 970110338],
+    ["dissonance", 970110338],
+    ["window", 970110262],
+  ],
+};
+const SKILL_ATTRS = new Set(["ignore_dam_rate", "hurt_deepen_rate"]);
 
 const ENEMY_MODE_FIELDS: Record<string, string> = { hpNovice: "00", hpSolo: "01", hpSquad: "02", hpRaid: "03" };
 const SPECIES_KEYS = ["none", "metas", "deviants", "rosetta", "vultures", "animals", "machines", "greatOnes", "deviations"];
@@ -1037,7 +1066,7 @@ const CLASS_KEYS: Record<number, string> = { 1: "normal", 2: "elite", 3: "boss",
 const loadKbEnemies = shared(async (ctx): Promise<KbEnemy[]> => {
   const [d, codex] = await Promise.all([loadEnemies(ctx.getTable), tableOf(ctx, "client/book_collect_model_data")]);
   if (!d) return [];
-  return d.catalog.enemies.map((e) => {
+  const list: KbEnemy[] = d.catalog.enemies.map((e) => {
     const levels = new Set<number>();
     for (const [mode] of e.modes) for (const l of levelsOf(d.catalog, e, String(mode))) levels.add(l);
     return {
@@ -1045,8 +1074,23 @@ const loadKbEnemies = shared(async (ctx): Promise<KbEnemy[]> => {
       cat: () => d.catalog,
       levels: [...levels].sort((a, b) => a - b),
       codex: (e.codex && codex[e.codex]) || null,
+      skills: [],
     };
   });
+  for (const x of list) {
+    for (const [phase, buff] of ENEMY_SKILL_BUFFS[x.e.id] ?? []) {
+      try {
+        const r = await ctx.ev.evaluate(buff, 1);
+        for (const f of r.effects) {
+          if (f.target !== "self" || !SKILL_ATTRS.has(f.attr)) continue;
+          x.skills.push({ phase, buff: String(buff), attr: f.attr, value: f.value, seconds: f.duration > 0 ? f.duration : null });
+        }
+      } catch {
+        // the tree is not in the data: no skill rows
+      }
+    }
+  }
+  return list;
 });
 
 /** The default level: 50, else the nearest level with HP. */
@@ -1089,6 +1133,36 @@ const ENEMY_ATTRS = new Set([
   ]),
 ]);
 const enemyEnum = (s: string) => `enum:enemy.${s}`;
+
+/**
+ * HP in a squad of n players (2–4): the squad HP of the level × the players factor of the class (the
+ * table that also adjusts the units of a dungeon with a team; no grade, no scenario factor).
+ */
+const hpTeamField = (n: number): KbFieldDef<KbEnemy> => ({
+  format: "number",
+  variants: ["level"],
+  get: (x, v) =>
+    levelsOf(x.cat(), x.e, "02").includes(v.level)
+      ? enemyHp(x.cat(), x.e, { id: x.e.id, mode: "02", level: v.level, grade: 0, players: n, stage: 0 }).total
+      : null,
+  source: (x, v) => ({ table: "combat_property_data", row: unitNo(x.e.id, v.level, "02"), column: "max_hp" }),
+});
+
+const skillSource = (x: KbEnemy, attr: string): KbSource => ({
+  table: "buff/buff_data",
+  row: `(${x.skills.find((k) => k.attr === attr)?.buff ?? ""}, 1)`,
+  column: "logic_tree_data",
+});
+
+/** The value of an attribute that the skill buffs of the boss give it (the largest one), null without one. */
+const skillField = (attr: string): KbFieldDef<KbEnemy> => ({
+  format: "pct",
+  get: (x) => {
+    const v = x.skills.filter((k) => k.attr === attr).map((k) => k.value);
+    return v.length ? Math.max(...v) : null;
+  },
+  source: (x) => skillSource(x, attr),
+});
 const buffCell = (id: string): KbGridCell => ({ value: id, format: "id", ref: { kind: "buff", id } });
 
 const enemyKind: KbKindDef<KbEnemy> = {
@@ -1113,6 +1187,7 @@ const enemyKind: KbKindDef<KbEnemy> = {
       source: (x) => ({ table: "combat_prototype_data", row: x.e.id, column: "unit_species" }),
     },
     ...Object.fromEntries(Object.entries(ENEMY_MODE_FIELDS).map(([f, m]) => [f, hpField(m)])),
+    ...Object.fromEntries([2, 3, 4].map((n) => [`hpTeam${n}`, hpTeamField(n)])),
     levelMin: { format: "number", get: (x) => x.levels[0] ?? null },
     levelMax: { format: "number", get: (x) => x.levels[x.levels.length - 1] ?? null },
     gradeMax: {
@@ -1183,6 +1258,13 @@ const enemyKind: KbKindDef<KbEnemy> = {
       get: (x) => x.e.floor ?? null,
       source: (x) => ({ table: "combat_prototype_data", row: x.e.id, column: "init_buff_dict" }),
     },
+    skillReduction: skillField("ignore_dam_rate"),
+    skillVulnerability: skillField("hurt_deepen_rate"),
+    skillVulnerabilitySeconds: {
+      format: "s",
+      get: (x) => x.skills.find((k) => k.attr === "hurt_deepen_rate")?.seconds ?? null,
+      source: (x) => skillSource(x, "hurt_deepen_rate"),
+    },
   },
   texts: {
     codex: {
@@ -1232,6 +1314,19 @@ const enemyKind: KbKindDef<KbEnemy> = {
             p.kind === "lock" ? { value: p.lock, format: "pct", source } : { value: null },
             p.seconds === null ? { value: enemyEnum("until.mechanic"), format: "text" } : { value: p.seconds, format: "s", source },
             buffCell(p.buff),
+          ];
+        }),
+    },
+    skills: {
+      columns: ["skillPhase", "attribute", "value", "phaseSeconds"],
+      rows: (x) =>
+        x.skills.map((k) => {
+          const source = { table: "buff/buff_data", row: `(${k.buff}, 1)`, column: "logic_tree_data" };
+          return [
+            { value: enemyEnum(`skill.${k.phase}`), format: "text" },
+            { value: enemyEnum(`attr.${k.attr}`), format: "text", ref: { kind: "attr", id: k.attr } },
+            { value: k.value, format: "pct", source },
+            k.seconds === null ? { value: enemyEnum("until.mechanic"), format: "text" } : { value: k.seconds, format: "s", source },
           ];
         }),
     },
@@ -1292,6 +1387,59 @@ const enemyKind: KbKindDef<KbEnemy> = {
     if (x.e.codex) out.push({ table: "client/book_collect_model_data", row: x.e.codex });
     return out;
   },
+};
+
+// ---------------------------------------------------------------- dungeons
+
+/** A dungeon or instance of the game data (dungeon_config_data): its name, difficulty, level and size. */
+export interface KbDungeon {
+  id: string;
+  row: Row;
+}
+
+const dungeonKind: KbKindDef<KbDungeon> = {
+  kind: "dungeon",
+  load: async (ctx) => {
+    const rows = await tableOf(ctx, "data/dungeon_config_data");
+    return Object.keys(rows)
+      .filter((id) => /^\d+$/.test(id) && isGameText(rows[id].dungeon_name))
+      .sort((a, b) => Number(a) - Number(b))
+      .map((id) => ({ id, row: rows[id] }));
+  },
+  id: (d) => d.id,
+  name: (d) => d.row.dungeon_name as GameText,
+  type: (d) => game(d.row.difficulty_text as GameText),
+  fields: {
+    difficulty: {
+      format: "text",
+      get: (d) => game(d.row.difficulty_text as GameText),
+      source: (d) => ({ table: "dungeon_config_data", row: d.id, column: "difficulty_text" }),
+    },
+    level: {
+      format: "number",
+      get: (d) => num(d.row.monster_level) || null,
+      source: (d) => ({ table: "dungeon_config_data", row: d.id, column: "monster_level" }),
+    },
+    recommendedLevel: {
+      format: "number",
+      get: (d) => num(d.row.recommand_level) || null,
+      source: (d) => ({ table: "dungeon_config_data", row: d.id, column: "recommand_level" }),
+    },
+    players: {
+      format: "number",
+      get: (d) => num(d.row.recommend_num) || null,
+      source: (d) => ({ table: "dungeon_config_data", row: d.id, column: "recommend_num" }),
+    },
+  },
+  texts: {
+    description: {
+      get: (d) => (isGameText(d.row.dungeon_description) ? { text: d.row.dungeon_description as GameText, values: [] } : null),
+      source: (d) => ({ table: "dungeon_config_data", row: d.id, column: "dungeon_description" }),
+    },
+  },
+  main: ["difficulty", "level", "recommendedLevel", "players"],
+  list: ["level", "players"],
+  sources: (d) => [{ table: "dungeon_config_data", row: d.id }],
 };
 
 // ---------------------------------------------------------------- game rules
@@ -1413,6 +1561,7 @@ export const KB_REGISTRY: Record<KbKind, AnyKindDef> = {
   item: itemKind,
   unit: unitKind,
   enemy: enemyKind,
+  dungeon: dungeonKind,
   attr: attrKind,
   formula: formulaKind,
   param: paramKind,

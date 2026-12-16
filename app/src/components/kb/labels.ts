@@ -41,6 +41,7 @@ export function kbLabels(): KbLabels {
     item: t("kb.kinds.item@@Items"),
     unit: t("kb.kinds.unit@@Created units"),
     enemy: t("kb.kinds.enemy@@Enemies"),
+    dungeon: t("kb.kinds.dungeon@@Dungeons"),
     attr: t("kb.kinds.attr@@Attributes"),
     formula: t("kb.kinds.formula@@Formulas"),
     param: t("kb.kinds.param@@Global parameters"),
@@ -60,6 +61,7 @@ export function kbLabels(): KbLabels {
     item: t("kb.kind.item@@Item"),
     unit: t("kb.kind.unit@@Created unit"),
     enemy: t("kb.kind.enemy@@Enemy"),
+    dungeon: t("kb.kind.dungeon@@Dungeon"),
     attr: t("kb.kind.attr@@Attribute"),
     formula: t("kb.kind.formula@@Formula"),
     param: t("kb.kind.param@@Parameter"),
@@ -92,6 +94,9 @@ export function kbLabels(): KbLabels {
     ),
     enemy: t(
       "kb.info.enemy@@Enemies: HP by mode and level, body parts, defense, immunity phases.",
+    ),
+    dungeon: t(
+      "kb.info.dungeon@@Dungeons and instances: difficulty, enemy level, team size.",
     ),
     attr: t("kb.info.attr@@Character attributes and their limits."),
     formula: t("kb.info.formula@@The formulas of the game data."),
@@ -203,6 +208,9 @@ export function kbLabels(): KbLabels {
     "enemy.hpSolo": t("kb.field.enemyHpSolo@@HP (solo)"),
     "enemy.hpSquad": t("kb.field.enemyHpSquad@@HP (squad)"),
     "enemy.hpRaid": t("kb.field.enemyHpRaid@@HP (base raid)"),
+    "enemy.hpTeam2": t("kb.field.enemyHpTeam2@@HP (squad of 2)"),
+    "enemy.hpTeam3": t("kb.field.enemyHpTeam3@@HP (squad of 3)"),
+    "enemy.hpTeam4": t("kb.field.enemyHpTeam4@@HP (squad of 4)"),
     "enemy.levelMin": t("kb.field.enemyLevelMin@@Lowest level"),
     "enemy.levelMax": t("kb.field.enemyLevelMax@@Highest level"),
     "enemy.gradeMax": t(
@@ -232,6 +240,22 @@ export function kbLabels(): KbLabels {
     "enemy.players": t("kb.field.enemyPlayers@@Players"),
     "enemy.stage": t("kb.field.enemyStage@@Difficulty"),
     "enemy.stageRange": t("kb.field.enemyStageRange@@Applies"),
+    "enemy.skillReduction": t(
+      "kb.field.enemySkillReduction@@DMG reduction in a skill phase",
+    ),
+    "enemy.skillVulnerability": t(
+      "kb.field.enemySkillVulnerability@@Vulnerability after a skill phase",
+    ),
+    "enemy.skillVulnerabilitySeconds": t(
+      "kb.field.enemySkillVulnerabilitySeconds@@Duration of that vulnerability",
+    ),
+    "enemy.skillPhase": t("kb.field.enemySkillPhase@@Skill phase"),
+    "dungeon.difficulty": t("kb.field.dungeonDifficulty@@Difficulty"),
+    "dungeon.level": t("kb.field.dungeonLevel@@Enemy level"),
+    "dungeon.recommendedLevel": t(
+      "kb.field.dungeonRecommendedLevel@@Recommended level",
+    ),
+    "dungeon.players": t("kb.field.dungeonPlayers@@Team size"),
   };
   const texts: Record<string, string> = {
     trait: t("kb.text.trait@@Weapon trait"),
@@ -261,6 +285,7 @@ export function kbLabels(): KbLabels {
       "kb.text.deviationControl@@Command skill (only in Deviation: Survive, Capture, Preserve)",
     ),
     codex: t("kb.text.codex@@Codex"),
+    "dungeon.description": t("kb.text.dungeonDescription@@Description"),
   };
   const enums: Record<string, string> = {
     "slot.weapon": t("kb.enum.slotWeapon@@Weapon"),
@@ -298,6 +323,12 @@ export function kbLabels(): KbLabels {
     "enemy.until.mechanic": t(
       "kb.enum.phaseMechanic@@until a mechanic ends it",
     ),
+    "enemy.skill.fork": t("kb.enum.skillFork@@tuning fork phases"),
+    "enemy.skill.wings": t("kb.enum.skillWings@@wing volley"),
+    "enemy.skill.dissonance": t(
+      "kb.enum.skillDissonance@@shield of the large resonance tube",
+    ),
+    "enemy.skill.window": t("kb.enum.skillWindow@@window after the shield"),
     "enemy.cond.static": t("kb.enum.condStatic@@always"),
     "enemy.cond.conditional": t("kb.enum.condConditional@@with a condition"),
     "enemy.range.1": t("kb.enum.rangeAll@@everywhere"),
@@ -368,6 +399,7 @@ export function kbLabels(): KbLabels {
     grades: t("kb.table.grades@@HP by dungeon grade"),
     players: t("kb.table.players@@HP by players (open world)"),
     stages: t("kb.table.stages@@HP by scenario difficulty"),
+    skills: t("kb.table.skills@@Effects of boss skills on the boss"),
   };
   const variant = (k: KbKind, key: KbVariantKey, n: number): string => {
     if (key === "tier") return t("kb.variant.tier@@Tier {{n}}", { n: n });

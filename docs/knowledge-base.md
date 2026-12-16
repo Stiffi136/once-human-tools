@@ -92,7 +92,7 @@ Frontmatter (YAML):
 ## 4. Syntax reference
 
 References: `<kind>:<id>`. Kinds: `weapon`, `mod`, `armor`, `set`, `calibration`, `buff`, `food`, `hide`,
-`deviation`, `item`, `unit`, `enemy`, `attr`, `formula`, `param`. Numbers in attributes use braces: `tier={5}`.
+`deviation`, `item`, `unit`, `enemy`, `dungeon`, `attr`, `formula`, `param`. Numbers in attributes use braces: `tier={5}`.
 
 | Component | Attributes | Shows |
 |---|---|---|
@@ -313,6 +313,9 @@ nearest level with HP). The list filters by class (the type) and by species.
 | `hpSolo` | number | level | max HP solo |
 | `hpSquad` | number | level | max HP in a squad |
 | `hpRaid` | number | level | max HP in a base raid |
+| `hpTeam2` | number | level | max HP in a squad of 2 players: the squad HP of the level × the players factor of the class (the factor that also adjusts the units of a dungeon by team size); no grade, no scenario factor |
+| `hpTeam3` | number | level | the same for 3 players |
+| `hpTeam4` | number | level | the same for 4 players |
 | `levelMin` | number | — | lowest level with HP |
 | `levelMax` | number | — | highest level with HP |
 | `gradeMax` | x | — | HP factor of the highest dungeon grade (1–9); `—` without grades |
@@ -327,13 +330,38 @@ nearest level with HP). The list filters by class (the type) and by species.
 | `phaseLock` | pct | — | HP lock of that phase |
 | `phaseSeconds` | s | — | duration of that phase |
 | `floor` | pct | — | the HP never fall below this share (a lock without an end) |
+| `skillReduction` | pct | — | DMG reduction that the skill buffs of the boss give it (`—` for bosses without a listed skill buff) |
+| `skillVulnerability` | pct | — | vulnerability that its skill buffs give it |
+| `skillVulnerabilitySeconds` | s | — | life time of that vulnerability |
 
 Texts: `codex` (the codex description, if the enemy has an entry).
 Tables: `hp` (rows: the first level, every tenth, the last; columns: the four modes).
 Lists (`<StatTable table>`): `parts` (body part, type, DMG factor), `defense` (attribute, value, buff,
 condition: every change of the start buffs), `phases` (kind, HP threshold or "cast by a skill", HP lock,
 duration or "until a mechanic ends it", buff), `grades` (grade, HP factor), `players` (players, HP factor),
-`stages` (scenario difficulty, where it applies, HP factor at the default level).
+`stages` (scenario difficulty, where it applies, HP factor at the default level), `skills` (skill phase,
+attribute, value, duration of the effects that skill buffs have on the boss itself).
+
+The skill buffs are the one part of the enemy data that is not read from the prototype: the buffs that a boss
+skill casts on its caster are listed per prototype in `ENEMY_SKILL_BUFFS` (`lib/kb/registry.ts`, today only the
+Hard version of The Echo, 421111) because the AI trees and behaviour files that name them are not read by the
+app. Their effects (attribute, value, life time) come from the logic trees of the buffs. Add a prototype there
+only with a source in the behaviour files and a test.
+
+#### `dungeon`
+
+A dungeon or instance with a name (`dungeon_config_data`). Id: `dun_no`. The list shows the difficulty text as its
+type. The boss and the time limit are not in this table (they are in the level files): name the boss with
+`<EntityLink of="enemy:…">` and quote the task text of the fight with `<Quote tkey>`.
+
+| Field | Format | Variants | Value |
+|---|---|---|---|
+| `difficulty` | text | — | difficulty (game text: Normal, Hard …) |
+| `level` | number | — | level of the enemies (`monster_level`; `—` if 0) |
+| `recommendedLevel` | number | — | recommended player level |
+| `players` | number | — | recommended team size |
+
+Texts: `description`.
 
 #### `attr`
 

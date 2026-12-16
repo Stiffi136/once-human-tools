@@ -357,6 +357,53 @@ describe.skipIf(!haveGameData)("kb with the game data", () => {
     ).toBe("unknown-field");
   });
 
+  it("The Echo War: dungeon fields and the HP, shield and window values of the boss", async () => {
+    const hard = { kind: "dungeon" as const, id: "716002" };
+    const v = async (
+      ref: { kind: "dungeon" | "enemy"; id: string },
+      f: string,
+      variant = {},
+    ) => (await r.value(ref, f, variant, "en")).text;
+    expect(await v(hard, "level")).toBe("60");
+    expect(await v(hard, "players")).toBe("4");
+    expect(await v(hard, "difficulty")).toBe("Hard");
+    expect(await v({ kind: "dungeon", id: "716001" }, "level")).toBe("50");
+    expect((await r.entity(hard, "de"))!.name).toBe("„Der Krieg des Echos“");
+
+    const echo = { kind: "enemy" as const, id: "421111" };
+    // squad HP × the players factor of the boss class (1 / 1.7 / 2.1 / 2.4): no grade, no scenario
+    const base = Number(
+      (await v(echo, "hpSquad", { level: 60 })).replace(/,/g, ""),
+    );
+    for (const [n, factor] of [
+      [2, 1.7],
+      [3, 2.1],
+      [4, 2.4],
+    ] as const)
+      expect(
+        Number((await v(echo, `hpTeam${n}`, { level: 60 })).replace(/,/g, "")),
+      ).toBe(Math.round(base * factor));
+    // the shield and the window of the skills (buffs read from their logic trees)
+    expect(await v(echo, "skillReduction")).toBe("90 %");
+    expect(await v(echo, "skillVulnerability")).toBe("200 %");
+    expect(await v(echo, "skillVulnerabilitySeconds")).toBe("10 s");
+    const skills = (await r.entity(echo, "en"))!.grids.find(
+      (g) => g.id === "skills",
+    )!;
+    expect(skills.rows.length).toBe(4);
+    // an enemy without skill buffs has no such values
+    expect(
+      (
+        await r.value(
+          { kind: "enemy", id: "420110" },
+          "skillReduction",
+          {},
+          "en",
+        )
+      ).state,
+    ).toBe("missing-value");
+  });
+
   it("lists are sorted by name and have the list columns", async () => {
     const l = await r.list("weapon", "en");
     expect(l.rows.length).toBeGreaterThan(50);
