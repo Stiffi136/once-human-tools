@@ -2,6 +2,7 @@ import { component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
 import { Link, useLocation } from "@builder.io/qwik-city";
 import { cn } from "@qwik-ui/utils";
 import { LuBookOpen, LuFileText } from "@qwikest/icons/lucide";
+import { KbKindIcon } from "./kb-kind-icon";
 import { inlineTranslate, useSpeakLocale } from "qwik-speak";
 import { docsOf, type KbDocKind } from "../../content/kb";
 import type { KbKind } from "../../lib/kb/types";
@@ -44,24 +45,26 @@ export const KbHome = component$(() => {
   useVisibleTask$(
     async () => {
       const r = await kbResolver();
-      if (r)
-        counts.value = await r.counts([
-          "weapon",
-          "mod",
-          "armor",
-          "set",
-          "buff",
-          "item",
-          "unit",
-          "attr",
-          "param",
-        ]);
+      if (!r) return;
+      // one kind after the other, each in an idle moment: the page stays responsive while the
+      // loaders of all kinds run (the lists open faster afterwards)
+      const got: Partial<Record<KbKind, number>> = {};
+      for (const k of KB_GROUPS.flatMap((g) => g.kinds)) {
+        Object.assign(got, await r.counts([k]));
+        counts.value = { ...got };
+        await new Promise<void>((done) =>
+          typeof requestIdleCallback === "function"
+            ? requestIdleCallback(() => done(), { timeout: 500 })
+            : setTimeout(done, 0),
+        );
+      }
     },
     { strategy: "document-ready" },
   );
 
   const articles = docsOf(locale.lang, "articles");
   const pages = docsOf(locale.lang).filter((d) => d.kind !== "articles");
+  const fmt = new Intl.NumberFormat(locale.lang);
   return (
     <div class="flex flex-col gap-4" data-kb-home>
       <div class="bg-card flex items-start gap-4 rounded-lg border p-5">
@@ -118,14 +121,22 @@ export const KbHome = component$(() => {
               <Link
                 key={k}
                 href={kbListPath(locale.lang, k)}
-                class="bg-card hover:border-primary/60 flex flex-col gap-1 rounded-lg border p-4 transition-colors"
+                class="group bg-card hover:border-primary/60 flex flex-col gap-1.5 rounded-lg border p-4 transition-colors"
                 data-kb-home-kind={k}
               >
-                <span class="flex items-baseline justify-between gap-2">
-                  <span class="text-sm font-medium">{L.kinds[k]}</span>
+                <span class="flex items-center gap-2">
+                  <span class="bg-primary/10 text-primary flex size-7 shrink-0 items-center justify-center rounded-md">
+                    <KbKindIcon kind={k} />
+                  </span>
+                  <span class="min-w-0 flex-1 truncate text-sm font-medium">
+                    {L.kinds[k]}
+                  </span>
                   {counts.value?.[k] !== undefined && (
-                    <span class="text-muted-foreground text-xs tabular-nums">
-                      {counts.value[k]}
+                    <span
+                      class="bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 text-[11px] leading-none tabular-nums"
+                      data-kb-home-count={k}
+                    >
+                      {fmt.format(counts.value[k] ?? 0)}
                     </span>
                   )}
                 </span>
@@ -148,10 +159,13 @@ export const KbHome = component$(() => {
               <Link
                 key={`${d.kind}/${d.slug}`}
                 href={kbDocPath(locale.lang, d.kind, d.slug)}
-                class="bg-card hover:border-primary/60 rounded-md border px-3 py-1.5 text-sm"
+                class="bg-card hover:border-primary/60 inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm transition-colors"
               >
+                <span class="text-primary">
+                  <KbKindIcon kind={d.kind} class="size-3.5" />
+                </span>
                 {d.title}
-                <span class="text-muted-foreground ml-1.5 text-xs">
+                <span class="text-muted-foreground text-xs">
                   {L.kind[d.kind]}
                 </span>
               </Link>
@@ -171,44 +185,64 @@ export const KbSidebar = component$(() => {
   const locale = useSpeakLocale();
   const loc = useLocation();
   const here = loc.url.pathname;
-  const item = (href: string, label: string, active: boolean) => (
+  const item = (
+    href: string,
+    label: string,
+    active: boolean,
+    kind: KbDocKind | "home",
+  ) => (
     <Link
       key={href}
       href={href}
       class={cn(
-        "rounded-sm px-2 py-1 text-sm transition-colors",
+        "group relative flex items-center gap-2 rounded-md px-2 py-1 text-sm transition-colors",
         active
           ? "bg-accent text-foreground font-medium"
-          : "text-muted-foreground hover:text-foreground",
+          : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
       )}
       aria-current={active ? "page" : undefined}
+      data-kb-nav-item={kind}
     >
-      {label}
+      {active && (
+        <span class="bg-primary absolute top-1.5 bottom-1.5 -left-px w-0.5 rounded-full" />
+      )}
+      <span
+        class={cn(
+          "shrink-0",
+          active
+            ? "text-primary"
+            : "text-muted-foreground/70 group-hover:text-foreground",
+        )}
+      >
+        <KbKindIcon kind={kind} />
+      </span>
+      <span class="truncate">{label}</span>
     </Link>
   );
   const home = kbHome(locale.lang);
   const kindPath = (k: KbDocKind) => kbListPath(locale.lang, k);
   return (
     <nav
-      class="flex flex-col gap-3"
+      class="bg-card/60 flex flex-col gap-3 rounded-lg border p-2"
       aria-label={t("kb.home.title@@Knowledge base")}
       data-kb-nav
     >
-      <div class="flex flex-col">
-        {item(home, t("kb.home.title@@Knowledge base"), here === home)}
+      <div class="flex flex-col gap-px">
+        {item(home, t("kb.home.overview@@Overview"), here === home, "home")}
         {item(
           kindPath("articles"),
           L.kinds.articles,
           here.startsWith(kindPath("articles")),
+          "articles",
         )}
       </div>
       {KB_GROUPS.map((g) => (
-        <div key={g.id} class="flex flex-col">
-          <span class="text-muted-foreground/70 px-2 pb-0.5 text-[11px] font-medium tracking-wide uppercase">
+        <div key={g.id} class="flex flex-col gap-px">
+          <span class="text-muted-foreground/70 px-2 pb-1 text-[11px] font-medium tracking-wide uppercase">
             {groups[g.id]}
           </span>
           {g.kinds.map((k) =>
-            item(kindPath(k), L.kinds[k], here.startsWith(kindPath(k))),
+            item(kindPath(k), L.kinds[k], here.startsWith(kindPath(k)), k),
           )}
         </div>
       ))}

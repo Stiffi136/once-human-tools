@@ -15,6 +15,11 @@ import { gameLang } from "../../speak-config";
 import { DATA_REF_CLASS } from "../common/semantic-colors";
 import { kbResolver } from "./kb-client";
 import { kbLabels, type KbLabels } from "./labels";
+import {
+  KbSortTable,
+  type KbSortCell,
+  type KbSortColumn,
+} from "./kb-sort-table";
 import { KbPlaceholder, kbStateTitles } from "./kb-states";
 import { sourceText } from "./kb-value";
 
@@ -58,116 +63,137 @@ export const StatListView = (props: {
   </dl>
 );
 
-/** A table of a variant: one row per tier (or star, level), one column per field. */
+/**
+ * Values with their names as tiles (the stat block of an entity page; the look of `<Stat>`): the
+ * name, the variant of the value (tier, star, level) and the value with its source as a tooltip.
+ */
+export const StatTilesView = (props: {
+  kind: KbKind;
+  stats: KbStatView[];
+  L: KbLabels;
+}) => (
+  <dl
+    class="grid grid-cols-3 gap-2 xl:grid-cols-4 2xl:grid-cols-5"
+    data-kb-stats={props.kind}
+  >
+    {props.stats.map((s) => {
+      const vs = props.L.variants(props.kind, s.variant);
+      return (
+        <div
+          key={s.field}
+          class="bg-background/60 flex min-w-0 flex-col gap-0.5 rounded-md border px-3 py-2"
+        >
+          <dt class="text-muted-foreground text-[11px] leading-tight font-medium tracking-wide uppercase">
+            {props.L.field(props.kind, s.field)}
+            {vs && <span class="ml-1 normal-case opacity-80">({vs})</span>}
+          </dt>
+          <dd
+            class={cn(
+              "text-base leading-snug break-words",
+              s.source && DATA_REF_CLASS,
+            )}
+            title={sourceText(s.source)}
+            data-kb-field={s.field}
+          >
+            {props.L.shown(s)}
+          </dd>
+        </div>
+      );
+    })}
+  </dl>
+);
+
+/** A column holds numbers when every cell with a value has one to sort by (also a column without values). */
+const numericColumn = (cells: ({ num?: number } | null)[]): boolean =>
+  cells.every((c) => !c || typeof c.num === "number");
+
+/** A table of a variant: one row per tier (or star, level), one column per field. Sortable. */
 export const StatTableView = (props: {
   kind: KbKind;
   table: KbTableView;
   L: KbLabels;
-}) => (
-  <div class="overflow-hidden rounded-md border" data-kb-table={props.table.id}>
-    <table class="w-full text-sm">
-      <thead class="bg-muted/40 text-muted-foreground text-xs">
-        <tr>
-          <th class="px-3 py-1.5 text-left font-medium">
-            {props.L.table(props.table.id)}
-          </th>
-          {props.table.columns.map((c) => (
-            <th key={c} class="px-3 py-1.5 text-right font-medium">
-              {props.L.field(props.kind, c)}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {props.table.data.map((row) => (
-          <tr key={row.value} class="border-t">
-            <td class="text-muted-foreground px-3 py-1.5">
-              {props.L.variant(props.kind, props.table.rows, row.value)}
-            </td>
-            {row.cells.map((c, i) => (
-              <td
-                key={i}
-                class={cn(
-                  "px-3 py-1.5 text-right",
-                  c?.source && DATA_REF_CLASS,
-                )}
-                title={sourceText(c?.source)}
-              >
-                {props.L.shown(c)}
-              </td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-);
+}) => {
+  const { kind, table, L } = props;
+  const columns: KbSortColumn[] = [
+    { label: L.table(table.id), numeric: false },
+    ...table.columns.map((c, i) => ({
+      label: L.field(kind, c),
+      numeric: numericColumn(table.data.map((row) => row.cells[i])),
+    })),
+  ];
+  const rows: KbSortCell[][] = table.data.map((row) => [
+    {
+      text: L.variant(kind, table.rows, row.value),
+      num: row.value,
+      muted: true,
+    },
+    ...row.cells.map((c) => ({
+      text: L.shown(c),
+      num: c?.num ?? null,
+      title: sourceText(c?.source),
+      data: !!c?.source,
+      muted: !c,
+    })),
+  ]);
+  return (
+    <KbSortTable
+      key={`table:${table.id}`}
+      marker="table"
+      id={String(table.id)}
+      columns={columns}
+      rows={rows}
+    />
+  );
+};
 
 /**
  * A list of an entity that is no variant table (body parts, phases): one row per item, the columns
- * of the registry; a cell with an entity is a link to its page.
+ * of the registry; a cell with an entity is a link to its page. Sortable.
  */
 export const GridView = (props: {
   kind: KbKind;
   grid: KbGridView;
   lang: string;
   L: KbLabels;
-}) => (
-  <div class="overflow-hidden rounded-md border" data-kb-grid={props.grid.id}>
-    <table class="w-full text-sm">
-      <caption class="bg-muted/40 text-muted-foreground border-b px-3 py-1.5 text-left text-xs font-medium">
-        {props.L.table(props.grid.id)}
-      </caption>
-      <thead class="text-muted-foreground text-xs">
-        <tr>
-          {props.grid.columns.map((c, i) => (
-            <th
-              key={c}
-              class={cn(
-                "px-3 py-1.5 font-medium",
-                i === 0 ? "text-left" : "text-right",
-              )}
-            >
-              {props.L.field(props.kind, c)}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {props.grid.rows.map((row, r) => (
-          <tr key={r} class="border-t">
-            {row.map((c, i) => (
-              <td
-                key={i}
-                class={cn(
-                  "px-3 py-1.5",
-                  i === 0 ? "text-left" : "text-right",
-                  c?.source && DATA_REF_CLASS,
-                )}
-                title={sourceText(c?.source)}
-              >
-                {c?.ref ? (
-                  <a
-                    href={kbEntityPath(props.lang, {
-                      kind: c.ref.kind,
-                      id: c.ref.id,
-                    })}
-                    class="text-primary hover:underline"
-                    data-kb-grid-link={`${c.ref.kind}:${c.ref.id}`}
-                  >
-                    {c.ref.name}
-                  </a>
-                ) : (
-                  props.L.shown(c)
-                )}
-              </td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-);
+}) => {
+  const { kind, grid, lang, L } = props;
+  const columns: KbSortColumn[] = grid.columns.map((c, i) => ({
+    label: L.field(kind, c),
+    left: i === 0,
+    numeric: numericColumn(
+      grid.rows.map((row) =>
+        row[i]?.ref ? { ...row[i], num: undefined } : row[i],
+      ),
+    ),
+  }));
+  const rows: KbSortCell[][] = grid.rows.map((row) =>
+    row.map((c) =>
+      c?.ref
+        ? {
+            text: c.ref.name,
+            href: kbEntityPath(lang, { kind: c.ref.kind, id: c.ref.id }),
+            link: `${c.ref.kind}:${c.ref.id}`,
+          }
+        : {
+            text: L.shown(c),
+            num: c?.num ?? null,
+            title: sourceText(c?.source),
+            data: !!c?.source,
+            muted: !c,
+          },
+    ),
+  );
+  return (
+    <KbSortTable
+      key={`grid:${grid.id}`}
+      marker="grid"
+      id={String(grid.id)}
+      caption={L.table(grid.id)}
+      columns={columns}
+      rows={rows}
+    />
+  );
+};
 
 /** The sources of an entity: table, row (and column). */
 export const SourcesView = (props: { sources: KbSource[] }) => (

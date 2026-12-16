@@ -15,12 +15,13 @@ import { KbMissingBadge, kbStateTitles } from "./kb-states";
 import {
   GridView,
   SourcesView,
-  StatListView,
   StatTableView,
+  StatTilesView,
 } from "./kb-stat-table";
 import { sourceText } from "./kb-value";
 import { kbLabels } from "./labels";
-import { kbEntityPath } from "./paths";
+import { kbEntityPath, kbHome, kbListPath } from "./paths";
+import { ITEM_QUALITY, MOD_QUALITY, qualityOf } from "../common/quality";
 
 export interface KbEntityProps {
   kind: string;
@@ -96,6 +97,23 @@ export const KbEntity = component$<KbEntityProps>((props) => {
         .join(" · ")
     : "";
   const entityKey = `${props.kind}:${props.id}`;
+  const typeText = st === "ok" && v?.type ? L.shown(v.type) : "";
+  // the rarity as a badge in the game's colour (items: also "common"; mods have none of their own)
+  const rarity =
+    st === "ok" && v?.qualityScale
+      ? {
+          quality: v.quality,
+          label: L.shown({
+            text: String(v.quality),
+            enumKey: `quality.${v.qualityScale === "mod" ? v.quality - 1 : v.quality}`,
+          }),
+          text: qualityText(v),
+          dot: qualityOf(
+            v.qualityScale === "mod" ? MOD_QUALITY : ITEM_QUALITY,
+            v.quality,
+          ).dot,
+        }
+      : null;
 
   return (
     <KbEntityPage>
@@ -121,16 +139,34 @@ export const KbEntity = component$<KbEntityProps>((props) => {
           <KbPageTitle
             kind={L.kind[kind]}
             title={name}
-            sub={st === "ok" && v ? L.shown(v.type) : undefined}
+            crumbs={[
+              {
+                href: kbHome(locale.lang),
+                label: t("kb.home.title@@Knowledge base"),
+              },
+              { href: kbListPath(locale.lang, kind), label: L.kinds[kind] },
+            ]}
           />
-          <div class="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <span class="font-mono">{entityKey}</span>
-            {ranges && <span>{ranges}</span>}
-            {st === "ok" && v && v.quality > 0 && (
-              <span class={cn("font-medium", qualityText(v))}>
-                {"◆".repeat(Math.min(v.quality, 5))}
+          <div class="text-muted-foreground flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+            {typeText && (
+              <span class="text-foreground text-sm" data-kb-entity-type>
+                {typeText}
               </span>
             )}
+            {rarity && (
+              <span
+                class={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-medium",
+                  rarity.text,
+                )}
+                data-kb-entity-rarity={rarity.quality}
+              >
+                <span class={cn("size-2 rounded-full", rarity.dot)} />
+                {rarity.label}
+              </span>
+            )}
+            {ranges && <span>{ranges}</span>}
+            <span class="font-mono opacity-80">{entityKey}</span>
             {st === "missing" && (
               <KbMissingBadge title={titles.missingEntity} />
             )}
@@ -172,17 +208,15 @@ export const KbEntity = component$<KbEntityProps>((props) => {
         )}
         {st === "ok" && v && v.stats.length > 0 && (
           <KbCard title={t("kb.entity.values@@Values")}>
-            <StatListView
-              kind={kind}
-              stats={[...v.stats]}
-              fields={v.stats.map((s) => String(s.field))}
-              L={L}
-            />
+            <StatTilesView kind={kind} stats={[...v.stats]} L={L} />
           </KbCard>
         )}
         {st === "ok" && v && v.tables.length > 0 && (
           <div
-            class={cn("grid gap-4", v.tables.length > 1 && "xl:grid-cols-2")}
+            class={cn(
+              "grid items-start gap-4",
+              v.tables.length > 1 && "2xl:grid-cols-2",
+            )}
           >
             {v.tables.map((x) => (
               <StatTableView
@@ -195,7 +229,12 @@ export const KbEntity = component$<KbEntityProps>((props) => {
           </div>
         )}
         {st === "ok" && v && v.grids.length > 0 && (
-          <div class={cn("grid gap-4", v.grids.length > 1 && "xl:grid-cols-2")}>
+          <div
+            class={cn(
+              "grid items-start gap-4",
+              v.grids.length > 1 && "xl:grid-cols-2",
+            )}
+          >
             {v.grids.map((x) => (
               <GridView
                 key={`${entityKey}:${x.id}`}
@@ -209,14 +248,14 @@ export const KbEntity = component$<KbEntityProps>((props) => {
         )}
       </div>
 
-      <div q:slot="text">
+      <div q:slot="text" class="empty:hidden">
         {st === "ok" && v && v.texts.length > 0 && (
           <KbCard title={t("kb.entity.gameTexts@@Game texts")}>
             <div class="flex flex-col gap-4">
               {v.texts.map((x) => (
                 <div
                   key={`${entityKey}:${x.id}`}
-                  class="flex flex-col gap-1"
+                  class="border-primary/40 flex flex-col gap-1 border-l-2 pl-3"
                   data-kb-text={x.id}
                 >
                   <h3 class="text-muted-foreground text-xs font-medium tracking-wide uppercase">
@@ -244,7 +283,7 @@ export const KbEntity = component$<KbEntityProps>((props) => {
         )}
       </div>
 
-      <div q:slot="article">
+      <div q:slot="article" class="empty:hidden">
         {props.hasArticle && (
           <section class="bg-card rounded-lg border px-6 py-5" data-kb-article>
             <div class="kb-prose">
@@ -254,10 +293,13 @@ export const KbEntity = component$<KbEntityProps>((props) => {
         )}
       </div>
 
-      <div q:slot="related">
+      <div q:slot="related" class="empty:hidden">
         {st === "ok" && v && v.related.length > 0 && (
-          <KbCard title={t("kb.entity.related@@Related")}>
-            <div class="-mx-2 flex flex-col">
+          <KbCard
+            title={t("kb.entity.related@@Related")}
+            count={v.related.length}
+          >
+            <div class="-mx-2 -my-1 flex flex-col">
               {v.related.map((x) => (
                 <KbEntityRow
                   key={`${x.kind}:${x.id}`}
@@ -271,7 +313,7 @@ export const KbEntity = component$<KbEntityProps>((props) => {
         )}
       </div>
 
-      <div q:slot="sources">
+      <div q:slot="sources" class="empty:hidden">
         {st === "ok" && v && (
           <KbCard title={t("kb.sources.title@@Sources")}>
             <SourcesView sources={[...v.sources]} />

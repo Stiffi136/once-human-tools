@@ -25,15 +25,15 @@ export default component$(() => {
   // A visible <Link> loads the code of its page at once. The landing page must stay small (no
   // calculator code before the visitor asks for it): there the links load nothing ahead.
   const ahead = here === homePath ? false : undefined;
-  // the query of a static page (e.g. /kb/weapon/?id=…) is only known in the browser: keep it in the language links
+  // the query of a static page (/kb/weapon/?id=…, the filters and the sorting of a knowledge base
+  // list) is only known in the browser: keep it in the language links. A list changes its query
+  // without a navigation, so the links read it again when the pointer or the focus reaches them.
   const search = useSignal("");
   // eslint-disable-next-line qwik/no-use-visible-task -- reads window.location
   useVisibleTask$(
     ({ track }) => {
       track(() => loc.url.href);
-      search.value = window.location.search.includes("id=")
-        ? window.location.search
-        : "";
+      search.value = window.location.search;
     },
     { strategy: "document-ready" },
   );
@@ -94,6 +94,8 @@ export default component$(() => {
           <nav
             class="bg-background ml-auto flex rounded-md border p-0.5"
             aria-label={t("app.language@@Language")}
+            onPointerEnter$={() => (search.value = window.location.search)}
+            onFocusIn$={() => (search.value = window.location.search)}
           >
             {Object.entries(LANG_NAMES).map(([lang, name]) => (
               // a full page load is needed to change the language

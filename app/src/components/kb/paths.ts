@@ -29,3 +29,15 @@ export function kbEntityPath(lang: string, ref: KbRef): string {
 }
 
 export const kbRefOf = (kind: KbKind, id: string): KbRef => ({ kind, id });
+
+/**
+ * The query of the page in the browser. The location of a static page has no query (it is known
+ * only in the browser), and Qwik City changes its location before the address of the window during
+ * a navigation: so the window's query counts on the first load, the location's after a navigation.
+ */
+export function browserQuery(url: URL): URLSearchParams {
+  const w = window.location;
+  return url.search || w.pathname !== url.pathname
+    ? url.searchParams
+    : new URLSearchParams(w.search);
+}

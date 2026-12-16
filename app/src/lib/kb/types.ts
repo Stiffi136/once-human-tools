@@ -90,6 +90,34 @@ export interface KbFieldDef<R> {
   variants?: KbVariantKey[];
   get(r: R, v: Required<KbVariant>): KbFieldValue;
   source?(r: R, v: Required<KbVariant>): KbSource;
+  /**
+   * The number that lists and tables sort by when it is not the shown value: the game's order of a
+   * label (slots, enemy classes), "permanent" after every duration. Without it: the number itself, or
+   * the shown text.
+   */
+  sort?(r: R, v: Required<KbVariant>): number | null;
+}
+
+/** One value of a list filter: a stable key (links keep it), what the list shows, its place among the options. */
+export interface KbFacetOption {
+  key: string;
+  label: KbFieldValue;
+  /** Position among the options (the game's order); without it the options are sorted by their label. */
+  order?: number;
+}
+
+/** The values of a record for a filter: none, one or several (the record matches each of them). */
+export type KbFacetGet<R> = (r: R) => KbFacetOption | KbFacetOption[] | null;
+
+/**
+ * A filter of the list that is no field (KbKindDef.filters): `get` reads the record; `load` first reads
+ * other tables or kinds (once per list) and returns the reader.
+ */
+export interface KbFacetDef<R> {
+  get?: KbFacetGet<R>;
+  load?(ctx: KbLoadContext): Promise<KbFacetGet<R>>;
+  /** `load` reads other kinds (slow): the page shows the list first and adds this filter when it is read. */
+  deferred?: boolean;
 }
 
 /** A game text of an entity: a template with "{1}" placeholders and its values. */
@@ -158,10 +186,20 @@ export interface KbKindDef<R> {
   tables?: Record<string, KbTableDef<R>>;
   /** Lists of the page that are no variant table (`<StatTable table>` shows them too). */
   grids?: Record<string, KbGridDef<R>>;
-  /** Fields that the list can filter by, besides the type (e.g. the species of an enemy). */
+  /**
+   * The filters of the list, in their order: field ids, ids of `filters`, or "rarity" (the rarity of
+   * `quality`; added at the end when it is not named). The list shows a filter that has two or more
+   * values and at most one value per two records.
+   */
   facets?: string[];
-  /** Fields of the stat block of the automatic page (and of the list columns: `list`). */
+  /** Filters that are no field: derived values (has a weak spot), values of other tables or kinds. */
+  filters?: Record<string, KbFacetDef<R>>;
+  /** Fields of the stat block of the automatic page. */
   main: string[];
+  /**
+   * Fields of the list columns (each sortable), the most important first: a narrow window shows only
+   * the first ones (components/kb/kb-list.tsx).
+   */
   list?: string[];
   /** Entities this one refers to (its trait buff, its set …). */
   related?(r: R): KbRef[];

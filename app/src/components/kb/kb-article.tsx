@@ -6,6 +6,7 @@ import { EntityLink } from "./kb-entity-link";
 import { KbArticlePage, KbCard, KbPageTitle } from "./kb-layouts";
 import { kbLabels } from "./labels";
 import { KbDocBody } from "./mdx";
+import { kbHome, kbListPath } from "./paths";
 
 /**
  * An article: title, tags, the MDX text, the related entities of the frontmatter. Props are
@@ -27,6 +28,16 @@ export const KbArticle = component$<{
           kind={L.kind.articles}
           title={d.title}
           sub={d.summary || undefined}
+          crumbs={[
+            {
+              href: kbHome(props.lang),
+              label: t("kb.home.title@@Knowledge base"),
+            },
+            {
+              href: kbListPath(props.lang, "articles"),
+              label: L.kinds.articles,
+            },
+          ]}
         />
         {d.tags.length > 0 && (
           <div class="flex flex-wrap gap-1.5">

@@ -42,12 +42,22 @@ const GOLD: QualityStyle = {
   border: "border-l-quality-frame-4",
 };
 
-/** Weapons and armor parts (item_data quality): 1 fine, 2 rare, 3 epic, 4 legendary. */
+const RED: QualityStyle = {
+  text: "text-quality-5",
+  dot: "bg-quality-5",
+  border: "border-l-quality-frame-5",
+};
+
+/**
+ * Weapons, armor parts and items (item_data quality): 1 fine, 2 rare, 3 epic, 4 legendary, 5 the
+ * game's red (a few items); 0 (common) is the plain style.
+ */
 export const ITEM_QUALITY: Record<number, QualityStyle> = {
   1: GREEN,
   2: BLUE,
   3: PURPLE,
   4: GOLD,
+  5: RED,
 };
 
 /** Mods (quality of the mod level): 1 common … 5 legendary. */

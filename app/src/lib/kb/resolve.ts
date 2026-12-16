@@ -8,12 +8,13 @@ import { gameText, localize, type Translate } from "../data";
 import { loadKeywords } from "../keywords";
 import { richLookup, richView, type RichLookup, type RichView } from "../../components/calculator/rich-view";
 import type { Value } from "../bindict";
-import { formatNumber, refKey } from "./format";
+import { facetOptionOf, formatNumber, refKey } from "./format";
 import { KB_REGISTRY } from "./registry";
 import type { KbDataSource, KbSourceInfo } from "./source";
 import {
   KB_KINDS,
   type AnyKindDef,
+  type KbFacetOption,
   type KbFieldValue,
   type KbFormat,
   type KbKind,
@@ -31,6 +32,8 @@ export interface KbShown {
   enumKey?: string;
   /** Where the value comes from (game table, row, column); the mark for turquoise text. */
   source?: KbSource | null;
+  /** The number to sort by: the value itself, or the order of a label (KbFieldDef.sort). */
+  num?: number;
 }
 
 export type KbValueView =
@@ -104,16 +107,30 @@ export interface KbEntityView extends KbEntitySummary {
 
 export interface KbListRow extends KbEntitySummary {
   cells: (KbShown | null)[];
-  /** Values of the facets of the kind (filters of the list). */
-  facets: (KbShown | null)[];
+  /** Per filter of the view (KbListView.facets): the keys of the options the row has. */
+  facets: string[][];
+}
+
+/** A filter of a list: its id (a field, a filter of the kind, or "rarity") and its options. */
+export interface KbFacetView {
+  id: string;
+  /** `count`: the rows of the list that have the option. */
+  options: { key: string; label: KbShown; order?: number; count: number }[];
 }
 
 export interface KbListView {
   kind: KbKind;
   columns: string[];
-  /** Fields the list can filter by besides the type (KbKindDef.facets). */
-  facets: string[];
+  /** Per column: its values are numbers (right-aligned; the first click sorts from the highest). */
+  numeric: boolean[];
+  /** The kind has a rarity (a column and a sort key "rarity"). */
+  rarity: boolean;
+  /** The filters of the list (KbKindDef.facets) that have something to choose. */
+  facets: KbFacetView[];
+  /** The rows in the order of their names. */
   rows: KbListRow[];
+  /** Filters that are still to be read (`KbResolver.list` with `defer`; `listPending` adds them). */
+  pending?: string[];
 }
 
 export interface KbSearchEntry {
@@ -122,7 +139,28 @@ export interface KbSearchEntry {
   name: string;
 }
 
-const NO_VARIANT: Required<KbVariant> = { tier: 1, star: 1, level: 1 };
+const NO_VARIANT: Required<KbVariant> = Object.freeze({ tier: 1, star: 1, level: 1 });
+/** "No variant given" of the lists (one object: a kind without defaults then needs no new one per row). */
+const NO_GIVEN: KbVariant = Object.freeze({});
+
+type FacetRead = (r: unknown, v: Required<KbVariant>) => KbFacetOption | KbFacetOption[] | null;
+/** A reader of a filter. `stable`: it returns the same option object for the same option (found by identity). */
+interface FacetReader {
+  read: FacetRead;
+  stable?: boolean;
+}
+
+/** Records that decide whether a list column holds numbers. */
+const NUMERIC_SAMPLE = 2000;
+
+/** A filter needs a choice (two options) and groups (at most one option per two rows). */
+const keepFacet = (options: number, rows: number): boolean => options >= 2 && options <= Math.max(2, rows / 2);
+
+/**
+ * A text that `cleanText` (lib/text.ts) would change: the game's markup ("#", "＃"), an HTML entity,
+ * or white space other than single spaces inside the text.
+ */
+export const hasMarkup = (s: string): boolean => /[#＃&]|[^\S ]| {2}|^ | $/.test(s);
 
 /** Placeholders "{0}" … -> "{1}" … (deviation texts count from 0). */
 const shiftPlaceholders = (s: string): string => s.replace(/\{(\d+)\}/g, (_, i: string) => `{${Number(i) + 1}}`);
@@ -133,6 +171,8 @@ export class KbResolver {
   private readonly translators = new Map<string, Promise<Translate | null>>();
   private readonly lookups = new Map<string, Promise<RichLookup>>();
   private keywords: ReturnType<typeof loadKeywords> | null = null;
+  /** Shown game texts by translator and source text: a list has few distinct types but many rows. */
+  private readonly shownTexts = new WeakMap<Translate, Map<string, string>>();
 
   constructor(
     readonly source: KbDataSource,
@@ -190,21 +230,47 @@ export class KbResolver {
   // ---- single values
 
   private variantOf(def: AnyKindDef, r: unknown, given: KbVariant): Required<KbVariant> {
+    if (!def.defaults && given === NO_GIVEN) return NO_VARIANT;
     const d = def.defaults?.(r) ?? NO_VARIANT;
     return { tier: given.tier ?? d.tier, star: given.star ?? d.star, level: given.level ?? d.level };
   }
 
+  /**
+   * A game text for display (data.ts gameText). A list has thousands of rows: a type is translated once
+   * per source text, and a name without markup skips the clean-up.
+   */
+  private gameText(v: Value, tr: Translate | null, once = true): string {
+    const key = (v as { args?: unknown[][] } | null)?.args?.[0]?.[0];
+    if (!tr || typeof key !== "string") return gameText(v, tr);
+    if (!once) {
+      const raw = tr(key);
+      return hasMarkup(raw) ? gameText(v, tr) : raw;
+    }
+    let cache = this.shownTexts.get(tr);
+    if (!cache) this.shownTexts.set(tr, (cache = new Map()));
+    let s = cache.get(key);
+    if (s === undefined) {
+      const raw = tr(key);
+      cache.set(key, (s = hasMarkup(raw) ? gameText(v, tr) : raw));
+    }
+    return s;
+  }
+
   private shown(v: KbFieldValue, format: KbFormat, lang: string, tr: Translate | null): KbShown | null {
     if (v === null || v === undefined) return null;
-    if (typeof v === "number") return { text: formatNumber(v, format, lang) };
+    if (typeof v === "number") return { text: formatNumber(v, format, lang), num: v };
     if (typeof v === "string") return v.startsWith("enum:") ? { text: v.slice(5), enumKey: v.slice(5) } : { text: v };
-    const t = gameText(v.game as Value, tr);
+    const t = this.gameText(v.game as Value, tr);
     return t ? { text: t } : null;
   }
 
-  /** A shown value with the source of its field (as `value` gives it). */
+  /** A shown value with the source of its field (as `value` gives it) and its sort number. */
   private withSource(s: KbShown | null, def: AnyKindDef, f: AnyKindDef["fields"][string], r: unknown, at: Required<KbVariant>): KbShown | null {
-    return s && { ...s, source: f.source?.(r, at) ?? def.sources(r)[0] ?? null };
+    if (!s) return null;
+    const out: KbShown = { ...s, source: f.source?.(r, at) ?? def.sources(r)[0] ?? null };
+    const n = f.sort?.(r, at);
+    if (typeof n === "number") out.num = n;
+    return out;
   }
 
   /** The value of a field: `format` overrides the field's format. */
@@ -274,12 +340,15 @@ export class KbResolver {
 
   // ---- entities
 
-  private summaryOf(def: AnyKindDef, r: unknown, lang: string, tr: Translate | null): KbEntitySummary {
+  /** `type`: with the second line of the entity (a list row has none: its columns show it). */
+  private summaryOf(def: AnyKindDef, r: unknown, lang: string, tr: Translate | null, type = true): KbEntitySummary {
+    const id = def.id(r);
     return {
       kind: def.kind,
-      id: def.id(r),
-      name: gameText(def.name(r) as Value, tr) || def.id(r),
-      type: def.type ? this.shown(def.type(r), "text", lang, tr) : null,
+      id,
+      // names are unique: not kept in the cache of the game texts
+      name: this.gameText(def.name(r) as Value, tr, false) || id,
+      type: type && def.type ? this.shown(def.type(r), "text", lang, tr) : null,
       icons: def.icons?.(r) ?? [],
       iconStyle: def.iconStyle ?? "plain",
       quality: def.quality?.(r) ?? 0,
@@ -360,23 +429,227 @@ export class KbResolver {
     };
   }
 
-  /** The list of a kind with the list columns of the registry, sorted by name. */
-  async list(kind: KbKind, lang: string): Promise<KbListView> {
-    const def = KB_REGISTRY[kind];
-    const [records, tr] = await Promise.all([this.recordsOf(kind), this.translator(lang)]);
-    const columns = def.list ?? [];
-    const facets = def.facets ?? [];
-    const rows: KbListRow[] = [];
-    for (const r of records.values()) {
-      const v = this.variantOf(def, r, {});
-      const cell = (c: string) => {
-        const f = def.fields[c];
-        return f ? this.withSource(this.shown(f.get(r, v), f.formatOf?.(r) ?? f.format, lang, tr), def, f, r, v) : null;
-      };
-      rows.push({ ...this.summaryOf(def, r, lang, tr), cells: columns.map(cell), facets: facets.map(cell) });
+  /** The ids of the filters of a kind, in their order (the rarity last when the registry does not place it). */
+  private facetIds(def: AnyKindDef): string[] {
+    const ids = [...(def.facets ?? [])];
+    if (def.quality && !ids.includes("rarity")) ids.push("rarity");
+    return ids;
+  }
+
+  /** The reader of a filter: the rarity, a filter of the kind (maybe with other tables), or a field. */
+  private async facetReader(def: AnyKindDef, id: string): Promise<FacetReader> {
+    const filter = def.filters?.[id];
+    const f = def.fields[id];
+    if (filter) {
+      if (!filter.load) return { read: filter.get ?? (() => null) };
+      const read = await filter.load(this.ctx).catch((e: unknown): FacetRead => {
+        console.warn(`[kb] ${def.kind}, filter ${id}: ${String((e as Error)?.message ?? e)}`);
+        return () => null;
+      });
+      return { read };
     }
-    rows.sort((a, b) => a.name.localeCompare(b.name, lang) || a.id.localeCompare(b.id));
-    return { kind, columns, facets, rows };
+    if (id === "rarity") {
+      const quality = def.quality;
+      if (!quality) return { read: () => null };
+      // one option object per rarity (a list has thousands of rows)
+      const made = new Map<number, KbFacetOption>();
+      return {
+        stable: true,
+        read: (r) => {
+          const q = quality(r);
+          let o = made.get(q);
+          if (!o) made.set(q, (o = { key: String(q), label: `enum:quality.${q}`, order: q }));
+          return o;
+        },
+      };
+    }
+    if (f && !f.sort && f.format === "text") {
+      // one option object per game text (by its source text) or plain value: no hash per row
+      const made = new Map<string | number, KbFacetOption | null>();
+      return {
+        stable: true,
+        read: (r, v) => {
+          const value = f.get(r, v);
+          if (value === null) return null;
+          const key = typeof value === "object" ? ((value.game as { args?: unknown[][] } | null)?.args?.[0]?.[0] as string | undefined) : value;
+          if (typeof key !== "string" && typeof key !== "number") return facetOptionOf(value);
+          let o = made.get(key);
+          if (o === undefined) made.set(key, (o = facetOptionOf(value)));
+          return o;
+        },
+      };
+    }
+    if (f) return { read: (r, v) => facetOptionOf(f.get(r, v), f.sort?.(r, v) ?? undefined) };
+    return { read: () => null };
+  }
+
+  /**
+   * Reads one filter for all rows: the option keys per row and the options. Options with the same
+   * shown text are one option (the game has types with two source texts for one name).
+   */
+  private readFacet(
+    reader: FacetReader,
+    def: AnyKindDef,
+    records: unknown[],
+    lang: string,
+    tr: Translate | null,
+  ): { keys: string[][]; options: KbFacetView["options"] } {
+    const options = new Map<string, KbFacetView["options"][number]>();
+    // rows with one option share its array of keys (never changed in place)
+    const single = new Map<string, string[]>();
+    const none: string[] = [];
+    const optionOf = (o: KbFacetOption): KbFacetView["options"][number] | null => {
+      let have = options.get(o.key);
+      if (!have) {
+        const label = this.shown(o.label, "number", lang, tr);
+        if (!label) return null;
+        options.set(o.key, (have = { key: o.key, label: { text: label.text, enumKey: label.enumKey }, order: o.order, count: 0 }));
+        single.set(o.key, [o.key]);
+      }
+      return have;
+    };
+    // a stable reader: the option and its array of keys by the identity of the option object
+    const known = reader.stable ? new Map<KbFacetOption, { have: KbFacetView["options"][number]; keys: string[] } | null>() : null;
+    const { read } = reader;
+    const keys = records.map((r) => {
+      const got = read(r, this.variantOf(def, r, NO_GIVEN));
+      if (!got) return none;
+      if (!Array.isArray(got)) {
+        if (known) {
+          let k = known.get(got);
+          if (k === undefined) {
+            const have = optionOf(got);
+            known.set(got, (k = have && { have, keys: single.get(got.key)! }));
+          }
+          if (!k) return none;
+          k.have.count++;
+          return k.keys;
+        }
+        const have = optionOf(got);
+        if (!have) return none;
+        have.count++;
+        return single.get(got.key)!;
+      }
+      const out: string[] = [];
+      for (const o of got) {
+        const have = optionOf(o);
+        if (have && !out.includes(o.key)) {
+          out.push(o.key);
+          have.count++;
+        }
+      }
+      return out;
+    });
+    // same text: the smallest key stands for all of them
+    const byLabel = new Map<string, string>();
+    for (const o of [...options.values()].sort((x, y) => (x.key < y.key ? -1 : 1))) {
+      const label = `${o.label.enumKey ?? ""}|${o.label.text}`;
+      if (!byLabel.has(label)) byLabel.set(label, o.key);
+    }
+    const same = new Map<string, string>();
+    for (const o of options.values()) {
+      const first = byLabel.get(`${o.label.enumKey ?? ""}|${o.label.text}`)!;
+      if (first !== o.key) same.set(o.key, first);
+    }
+    if (same.size) {
+      for (const o of options.values()) o.count = 0;
+      for (const k of same.keys()) options.delete(k);
+      for (let i = 0; i < keys.length; i++) {
+        if (keys[i].some((k) => same.has(k))) keys[i] = [...new Set(keys[i].map((k) => same.get(k) ?? k))];
+        for (const k of keys[i]) options.get(k)!.count++;
+      }
+    }
+    // an order that does not depend on the order of the records (the page sorts the options by their text)
+    const sorted = [...options.values()].sort((x, y) => (x.order ?? Infinity) - (y.order ?? Infinity) || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+    return { keys, options: sorted };
+  }
+
+  /**
+   * The list of a kind: the list columns of the registry and the filters of the kind with the options
+   * that its records have. The rows are sorted by name.
+   *
+   * `defer`: the filters that the registry marks as `deferred` (they read other kinds) are left out
+   * and named in `pending`; `listPending` adds them. The page shows the list first.
+   */
+  async list(kind: KbKind, lang: string, opt: { defer?: boolean } = {}): Promise<KbListView> {
+    const def = KB_REGISTRY[kind];
+    const [byId, tr] = await Promise.all([this.recordsOf(kind), this.translator(lang)]);
+    const records = [...byId.values()];
+    const columns = def.list ?? [];
+    const all = this.facetIds(def);
+    const pending = opt.defer ? all.filter((id) => def.filters?.[id]?.deferred) : [];
+    const ids = all.filter((id) => !pending.includes(id));
+    const read: { keys: string[][]; options: KbFacetView["options"] }[] = [];
+    for (const id of ids) read.push(this.readFacet(await this.facetReader(def, id), def, records, lang, tr));
+    // a filter needs a choice (two options) and groups (at most one option per two rows)
+    const keep = read.map((x) => keepFacet(x.options.length, records.length));
+    // per column: values that are numbers, and values that are texts (a UI label such as "permanent" is neither)
+    const numbers = columns.map(() => 0);
+    const texts = columns.map(() => 0);
+    const fields = columns.map((c: string) => def.fields[c] as AnyKindDef["fields"][string] | undefined);
+    const kept = read.filter((_, i) => keep[i]);
+    const rows: KbListRow[] = records.map((r, n) => {
+      const v = this.variantOf(def, r, NO_GIVEN);
+      // what a column holds: the first records decide (a list has up to 34,000)
+      if (n < NUMERIC_SAMPLE)
+        fields.forEach((f, i) => {
+          const raw = f?.get(r, v) ?? null;
+          if (typeof raw === "number") numbers[i]++;
+          else if (raw !== null && !(typeof raw === "string" && raw.startsWith("enum:"))) texts[i]++;
+        });
+      const row = { ...this.summaryOf(def, r, lang, tr, false), facets: kept.map((x) => x.keys[n]) } as KbListRow;
+      // the cells are made when a row is shown or sorted by a column: a list page shows 100 of up to 34,000 rows
+      let cells: (KbShown | null)[] | null = null;
+      Object.defineProperty(row, "cells", {
+        enumerable: true,
+        get: () =>
+          (cells ??= fields.map((f) =>
+            f ? this.withSource(this.shown(f.get(r, v), f.formatOf?.(r) ?? f.format, lang, tr), def, f, r, v) : null,
+          )),
+      });
+      return row;
+    });
+    const collator = new Intl.Collator(lang);
+    rows.sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id));
+    const view: KbListView = {
+      kind,
+      columns,
+      numeric: columns.map((_: string, i: number) => numbers[i] > 0 && texts[i] === 0),
+      rarity: !!def.quality,
+      facets: ids.map((id, i) => ({ id, options: read[i].options })).filter((_, i) => keep[i]),
+      rows,
+    };
+    if (pending.length) view.pending = pending;
+    return view;
+  }
+
+  /**
+   * The view with the filters that `list` left out (`pending`): a new view with the same rows (each
+   * row gets the keys of the new filters), the filters in the order of the registry.
+   */
+  async listPending(view: KbListView, lang: string): Promise<KbListView> {
+    if (!view.pending?.length) return view;
+    const def = KB_REGISTRY[view.kind];
+    const [byId, tr] = await Promise.all([this.recordsOf(view.kind), this.translator(lang)]);
+    const records = view.rows.map((row) => byId.get(row.id));
+    const order = this.facetIds(def);
+    // per filter id: the options and the keys per row (old filters: from the rows)
+    const got = new Map<string, { keys: string[][]; options: KbFacetView["options"] }>();
+    view.facets.forEach((f, i) => got.set(f.id, { options: f.options, keys: view.rows.map((row) => row.facets[i]) }));
+    for (const id of view.pending) {
+      const x = this.readFacet(await this.facetReader(def, id), def, records, lang, tr);
+      if (keepFacet(x.options.length, records.length)) got.set(id, x);
+    }
+    const ids = order.filter((id) => got.has(id));
+    view.rows.forEach((row, n) => (row.facets = ids.map((id) => got.get(id)!.keys[n])));
+    return {
+      kind: view.kind,
+      columns: view.columns,
+      numeric: view.numeric,
+      rarity: view.rarity,
+      facets: ids.map((id) => ({ id, options: got.get(id)!.options })),
+      rows: view.rows,
+    };
   }
 
   /** Names of all entities of some kinds (the search). */
@@ -401,4 +674,4 @@ export class KbResolver {
 
 const plainOf = (r: RichView): string => r.paragraphs.map((p) => p.map((s) => s.text).join("")).join("\n");
 
-export { refKey };
+export { facetOptionOf, refKey };

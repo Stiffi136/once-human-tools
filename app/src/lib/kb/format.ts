@@ -2,7 +2,7 @@
  * Knowledge base: references ("weapon:13910401") and the number formats of the values.
  * Same rules as the calculator: a space before "%", "s" and "m"; at most 2 decimals.
  */
-import { isKbKind, type KbFormat, type KbRef } from "./types";
+import { isKbKind, type KbFacetOption, type KbFieldValue, type KbFormat, type KbRef } from "./types";
 
 /** "weapon:13910401" -> { kind: "weapon", id: "13910401" }; null if the kind is unknown. */
 export function parseRef(s: string | undefined | null): KbRef | null {
@@ -51,4 +51,36 @@ export function formatNumber(n: number, format: KbFormat, lang: string): string 
     default:
       return num(n);
   }
+}
+
+/** A short stable key of a text (FNV-1a, base 36). */
+function hashKey(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/** The source text of a game text (the argument of lan_translate without its text id), "" if none. */
+function sourceTextOf(v: unknown): string {
+  const s = (v as { args?: unknown[][] } | null)?.args?.[0]?.[0];
+  return typeof s === "string" ? s.split("_$S@")[0] : typeof v === "string" ? v : "";
+}
+
+/**
+ * The option of a filter for a field value. The key does not depend on the language: the number, the
+ * last part of a UI label ("slot.helmet" -> "helmet"), a short plain text, else a hash of the game
+ * text's source text.
+ */
+export function facetOptionOf(v: KbFieldValue, order?: number): KbFacetOption | null {
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v === "number") return { key: String(v), label: v, order: order ?? v };
+  if (typeof v === "string") {
+    if (v.startsWith("enum:")) return { key: v.slice(v.lastIndexOf(".") + 1).replace(/^enum:/, ""), label: v, order };
+    return { key: /^[\w.-]{1,32}$/.test(v) ? v : `s${hashKey(v)}`, label: v, order };
+  }
+  const raw = sourceTextOf(v.game);
+  return raw ? { key: `t${hashKey(raw)}`, label: v, order } : null;
 }

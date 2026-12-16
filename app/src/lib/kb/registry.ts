@@ -11,7 +11,7 @@ import type { Value } from "../bindict";
 import { isCall } from "../bindict";
 import { loadCalibrations, type CalibPrint } from "../calibration";
 import { BEHAVIOR_PREFIX, formulaValue, loadDeviations, type CombatDeviation } from "../deviations";
-import { loadFood, type FoodItem } from "../food";
+import { foodCategories, loadFood, type FoodItem } from "../food";
 import { ammoFor, loadAmmo, type AmmoItem } from "../ammo";
 import type { Hide } from "../hides";
 import { coreLevelOf, loadMods, modDetails, type Mod, type ModData } from "../mods";
@@ -40,8 +40,11 @@ import {
   type EnemyEntry,
 } from "../enemies";
 import { loadEnemies } from "../enemy-target";
+import { facetOptionOf } from "./format";
 import type {
   AnyKindDef,
+  KbFacetGet,
+  KbFacetOption,
   KbFieldDef,
   KbGridCell,
   KbKind,
@@ -77,6 +80,32 @@ function shared<T>(load: (ctx: KbLoadContext) => Promise<T>): (ctx: KbLoadContex
 }
 
 const one = (v: Required<KbVariant>, k: keyof KbVariant): number => v[k];
+
+// ---------------------------------------------------------------- helpers of the list filters
+
+/** The option "yes" or "no" of a filter. */
+const yesNo = (yes: boolean): KbFacetOption => ({ key: yes ? "yes" : "no", label: yes ? "enum:yes" : "enum:no", order: yes ? 0 : 1 });
+
+/** The game's order of the slots (mods: the weapon first). */
+const SLOT_ORDER = ["weapon", ...ARMOR_SLOTS] as string[];
+const slotOrder = (slot: string): number => SLOT_ORDER.indexOf(slot);
+
+/** The names of the keywords (Burn, Shrapnel …) by status id (buff_tag_data = the genre of the weapon mods). */
+const keywordNames = shared(async (ctx): Promise<Map<number, GameText>> => {
+  const tags = await tableOf(ctx, "data/buff_tag_data");
+  const out = new Map<number, GameText>();
+  for (const k in tags) if (isGameText(tags[k].chs_name)) out.set(Number(k), tags[k].chs_name);
+  return out;
+});
+
+/** The option of a game text (null: no text). */
+const textOption = (v: GameText | undefined | null): KbFacetOption | null => facetOptionOf(game(v));
+
+/** The option of a keyword status id (null: no keyword). */
+const keywordOption = (names: Map<number, GameText>, status: number | undefined): KbFacetOption | null => {
+  const name = status ? names.get(status) : undefined;
+  return name ? { key: String(status), label: { game: name } } : null;
+};
 
 // ---------------------------------------------------------------- weapons
 
@@ -327,6 +356,26 @@ const weaponKind: KbKindDef<KbWeapon> = {
     trait: { format: "text", get: (w) => game(w.traitName) },
     type: { format: "text", get: (w) => game(w.kind) },
   },
+  facets: ["type", "rarity", "keyword", "ammo"],
+  filters: {
+    // the keyword of the trait (keyword_status_id), with the game's name
+    keyword: {
+      load: async (ctx) => {
+        const names = await keywordNames(ctx);
+        return (w) => keywordOption(names, (w.gun ?? w.melee)!.trait?.keywordStatus);
+      },
+    },
+    // the caliber of a gun, named by its plain bullet (the last of its list: the lowest quality)
+    ammo: {
+      load: async (ctx) => {
+        const data = await loadAmmo(ctx.getTable, ctx.ev);
+        return (w) => {
+          const plain = w.gun ? ammoFor(data, w.gun).at(-1) : undefined;
+          return plain ? { key: plain.id, label: { game: plain.name } } : null;
+        };
+      },
+    },
+  },
   texts: {
     trait: {
       get: (w) => w.traitText,
@@ -368,7 +417,7 @@ const weaponKind: KbKindDef<KbWeapon> = {
     "equipTime",
     "unequipTime",
   ],
-  list: ["type", "attack", "trait"],
+  list: ["type", "attack", "rpm", "magazine", "critRate", "critDmg", "weakspotDmg"],
   related: (w) => {
     const t = w.gun?.trait ?? w.melee?.trait;
     return t?.buffId ? [{ kind: "buff", id: String(t.buffId) }] : [];
@@ -419,8 +468,13 @@ const modKind: KbKindDef<KbMod> = {
   defaults: (m) => ({ tier: 1, star: 1, level: m.data.maxLevel }),
   ranges: (m) => ({ level: m.data.levels.map((l) => l.level) }),
   fields: {
-    slot: { format: "text", get: (m) => `enum:slot.${m.mod.slot}` },
+    slot: { format: "text", get: (m) => `enum:slot.${m.mod.slot}`, sort: (m) => slotOrder(m.mod.slot) },
     frame: { format: "text", get: (m) => game(m.mod.frameName) },
+    core: {
+      format: "text",
+      get: (m) => game(m.data.entry(m.mod.mainEntry, 1)?.name),
+      source: (m) => ({ table: "mod_entry_data", row: `(${m.mod.mainEntry}, 1)`, column: "name" }),
+    },
     coreLevel: { format: "number", variants: ["level"], get: (m, v) => coreLevelOf(m.data, v.level) },
     maxLevel: { format: "number", get: (m) => m.data.maxLevel },
     item: { format: "id", get: (m) => (m.mod.itemNo ? String(m.mod.itemNo) : null) },
@@ -446,8 +500,18 @@ const modKind: KbKindDef<KbMod> = {
     sub3: subText(2),
     sub4: subText(3),
   },
+  facets: ["slot", "frame", "keyword", "core"],
+  filters: {
+    // the keyword of a weapon mod (genre_lib = keyword status id)
+    keyword: {
+      load: async (ctx) => {
+        const names = await keywordNames(ctx);
+        return (m) => keywordOption(names, m.mod.genre);
+      },
+    },
+  },
   main: ["slot", "frame", "maxLevel"],
-  list: ["slot", "frame"],
+  list: ["slot", "core", "frame"],
   related: (m) => {
     const out: KbRef[] = [];
     const core = m.data.entry(m.mod.mainEntry, 1);
@@ -505,7 +569,13 @@ const armorKind: KbKindDef<KbArmor> = {
   defaults: (a) => ({ tier: Math.max(...a.part.tiers.map((t) => t.tier)), star: 1, level: 1 }),
   ranges: (a) => ({ tier: a.part.tiers.map((t) => t.tier), star: a.part.stars.map((s) => s.star) }),
   fields: {
-    slot: { format: "text", get: (a) => `enum:slot.${a.part.slot}` },
+    slot: { format: "text", get: (a) => `enum:slot.${a.part.slot}`, sort: (a) => slotOrder(a.part.slot) },
+    keyGear: {
+      format: "text",
+      get: (a) => (a.part.key ? "enum:yes" : "enum:no"),
+      sort: (a) => (a.part.key ? 0 : 1),
+      source: (a) => ({ table: "equip_origin_data", row: a.part.id, column: "suit_type" }),
+    },
     set: {
       format: "text",
       get: (a) => {
@@ -524,8 +594,9 @@ const armorKind: KbKindDef<KbArmor> = {
     },
   },
   tables: { tiers: { rows: "tier", columns: ["hp", "psi"], values: (a) => a.part.tiers.map((t) => t.tier) } },
+  facets: ["slot", "rarity", "set", "keyGear"],
   main: ["slot", "set", "hp", "psi"],
-  list: ["slot", "set", "hp"],
+  list: ["slot", "set", "hp", "psi"],
   related: (a) => (a.part.suit && a.data.setById.has(a.part.suit) ? [{ kind: "set", id: String(a.part.suit) }] : []),
   sources: (a) => [
     { table: "equip_blueprint_data", row: a.part.blueprint },
@@ -558,6 +629,7 @@ const setKind: KbKindDef<KbSet> = {
     pieces: { format: "number", get: (s) => Object.keys(s.set.parts).length },
   },
   texts: { bonus1: setBonus(1), bonus2: setBonus(2), bonus3: setBonus(3), bonus4: setBonus(4) },
+  facets: ["rarity", "pieces"],
   main: ["pieces"],
   list: ["pieces"],
   related: (s) =>
@@ -643,6 +715,42 @@ const loadKbBuffs = shared(async (ctx): Promise<KbBuff[]> => {
   return out.sort((a, b) => Number(a.id) - Number(b.id));
 });
 
+/** The kinds that can give a buff, in the order of the filter. */
+const BUFF_SOURCES = ["weapon", "mod", "set", "ammo", "food"] as const;
+
+/**
+ * What gives a buff: the trait of a weapon, the core or shiny effect of a mod, a set bonus, a bullet,
+ * a food. Read once per list from the loaders of these kinds; a buff that none of them names has no
+ * source. (The buffs of the calibration styles and of the enemies have no name: they are not in the list.)
+ */
+async function buffSources(ctx: KbLoadContext): Promise<KbFacetGet<KbBuff>> {
+  const by = new Map<string, Set<string>>();
+  const add = (id: number | string | undefined | null, source: (typeof BUFF_SOURCES)[number]) => {
+    if (!id || id === "0") return;
+    const key = String(id);
+    let set = by.get(key);
+    if (!set) by.set(key, (set = new Set()));
+    set.add(source);
+  };
+  const [weapons, mods, armor, ammo, food] = await Promise.all([
+    loadKbWeapons(ctx).catch(() => [] as KbWeapon[]),
+    loadKbMods(ctx).catch(() => [] as KbMod[]),
+    loadArmorData(ctx).catch(() => null),
+    loadAmmo(ctx.getTable, ctx.ev).catch(() => null),
+    loadFood(ctx.getTable, ctx.ev).catch(() => null),
+  ]);
+  for (const w of weapons) add((w.gun ?? w.melee)!.trait?.buffId, "weapon");
+  for (const m of mods) {
+    add(m.data.entry(m.mod.mainEntry, 1)?.buffId, "mod");
+    add(m.mod.shinyBuffId, "mod");
+  }
+  for (const s of armor?.sets ?? []) for (const b of s.bonuses) add(b.buffId, "set");
+  for (const a of ammo?.byId.values() ?? []) add(a.buffId, "ammo");
+  for (const f of food?.items ?? []) add(f.buffId, "food");
+  return (b) =>
+    [...(by.get(b.id) ?? [])].map((s) => ({ key: s, label: `enum:source.${s}`, order: BUFF_SOURCES.indexOf(s as (typeof BUFF_SOURCES)[number]) }));
+}
+
 const buffRow = (b: KbBuff, level: number): Row =>
   b.rows.get(level) ?? b.rows.get(b.levels.filter((l) => l <= level).pop() ?? b.levels[0]) ?? {};
 
@@ -666,6 +774,8 @@ const buffKind: KbKindDef<KbBuff> = {
         const t = num(b.info?.life_time, 0);
         return t > 0 ? t : b.info ? "enum:permanent" : null;
       },
+      // "permanent" after every duration
+      sort: (b) => (b.info && !(num(b.info.life_time, 0) > 0) ? Number.MAX_VALUE : null),
       source: (b) => ({ table: "buff/buff_data", row: `(${b.id}, 1)`, column: "life_time" }),
     },
     maxStacks: {
@@ -695,8 +805,18 @@ const buffKind: KbKindDef<KbBuff> = {
       source: (b, v) => ({ table: "buff_level_data", row: `(${b.id}, ${v.level})`, column: "buff_desc" }),
     },
   },
+  facets: ["type", "source", "lasting", "icon"],
+  filters: {
+    // what gives the buff: the kinds whose records name it (a trait, a core or shiny effect, a set bonus …)
+    source: { load: (ctx) => buffSources(ctx), deferred: true },
+    lasting: {
+      get: (b) =>
+        !b.info ? null : num(b.info.life_time, 0) > 0 ? { key: "timed", label: "enum:lasting.timed", order: 0 } : { key: "permanent", label: "enum:permanent", order: 1 },
+    },
+    icon: { get: (b) => yesNo(b.levels.some((l) => !!str(buffRow(b, l).icon_path))) },
+  },
   main: ["type", "duration", "maxStacks", "levels"],
-  list: ["type", "duration"],
+  list: ["type", "duration", "maxStacks", "levels"],
   sources: (b) => [
     { table: "buff_level_data", row: `(${b.id}, ${b.levels[0]})` },
     { table: "buff/buff_data", row: `(${b.id}, 1)` },
@@ -741,8 +861,15 @@ const foodKind: KbKindDef<FoodItem> = {
       source: (f) => ({ table: "buff_level_data", row: `(${f.buffId}, 1)`, column: "buff_desc" }),
     },
   },
+  facets: ["kind", "rarity", "category"],
+  filters: {
+    // what the effect changes (food.ts foodCategories: by its attribute changes)
+    category: {
+      get: (f) => foodCategories(f).map((c, i) => ({ key: c, label: `enum:foodCategory.${c}`, order: c === "other" ? 99 : i })),
+    },
+  },
   main: ["kind", "effect", "duration"],
-  list: ["kind", "duration"],
+  list: ["kind", "effect", "duration"],
   related: (f) => [{ kind: "buff", id: String(f.buffId) }],
   sources: (f) => [
     { table: "item_data", row: f.id },
@@ -801,6 +928,23 @@ const ammoKind: KbKindDef<KbAmmo> = {
       source: (a) => ({ table: "buff_level_data", row: `(${a.item.buffId}, 1)`, column: "buff_desc" }),
     },
   },
+  facets: ["rarity", "weaponType"],
+  filters: {
+    // the types of the guns that load the bullet
+    weaponType: {
+      load: async (ctx) => {
+        const kinds = new Map((await loadKbWeapons(ctx)).map((w) => [w.id, w.kind]));
+        return (a) => {
+          const out: KbFacetOption[] = [];
+          for (const id of a.guns) {
+            const o = textOption(kinds.get(id));
+            if (o && !out.some((x) => x.key === o.key)) out.push(o);
+          }
+          return out;
+        };
+      },
+    },
+  },
   main: ["attackBonus", "psiBonus", "guns"],
   list: ["attackBonus", "psiBonus", "guns"],
   related: (a) => [
@@ -854,8 +998,9 @@ const calibrationKind: KbKindDef<CalibPrint> = {
       source: (c) => ({ table: "buff_level_data", row: `(${c.buffId}, ${c.level})`, column: "buff_desc" }),
     },
   },
+  facets: ["style", "rarity", "seasonal"],
   main: ["style", "attackMin", "attackMax", "subs", "seasonal"],
-  list: ["style", "attackMax"],
+  list: ["style", "attackMin", "attackMax", "subs", "seasonal"],
   related: (c) => (c.buffId ? [{ kind: "buff", id: String(c.buffId) }] : []),
   sources: (c) => [
     { table: "gun_correct_print_data", row: c.id },
@@ -890,6 +1035,9 @@ const skillName = (d: CombatDeviation, kind: "battle" | "ultimate") => {
 
 const deviationKind: KbKindDef<CombatDeviation> = {
   kind: "deviation",
+  facets: ["role"],
+  // the roles of the deviation (deviations.ts: damage, buff, support)
+  filters: { role: { get: (d) => d.roles.map((r, i) => ({ key: r, label: `enum:role.${r}`, order: i })) } },
   load: async (ctx) => (await loadDeviations(ctx.getTable, ctx.ev, await ctx.keys(BEHAVIOR_PREFIX))).list,
   id: (d) => d.id,
   name: (d) => d.name,
@@ -970,8 +1118,9 @@ const itemKind: KbKindDef<KbItem> = {
       source: (i) => ({ table: "item_data", row: i.id, column: "gain_path" }),
     },
   },
+  facets: ["type", "rarity"],
   main: ["type", "weight", "stack", "durability"],
-  list: ["type"],
+  list: ["type", "weight", "stack", "durability"],
   sources: (i) => [{ table: "item_data", row: i.id }],
 };
 
@@ -1008,7 +1157,7 @@ const unitKind: KbKindDef<SummonedUnit> = {
     },
   },
   main: ["createdBy", "hpPsiFactor", "lifetime", "maxCount"],
-  list: ["createdBy", "lifetime"],
+  list: ["createdBy", "hpPsiFactor", "lifetime", "maxCount"],
   related: (u) => [{ kind: "item", id: u.itemId }],
   sources: (u) => [
     { table: "combat_prototype_data", row: u.id },
@@ -1062,6 +1211,8 @@ const SKILL_ATTRS = new Set(["ignore_dam_rate", "hurt_deepen_rate"]);
 const ENEMY_MODE_FIELDS: Record<string, string> = { hpNovice: "00", hpSolo: "01", hpSquad: "02", hpRaid: "03" };
 const SPECIES_KEYS = ["none", "metas", "deviants", "rosetta", "vultures", "animals", "machines", "greatOnes", "deviations"];
 const CLASS_KEYS: Record<number, string> = { 1: "normal", 2: "elite", 3: "boss", 5: "leader" };
+/** The classes from weak to strong (the order of lists and filters). */
+const CLASS_ORDER = ["normal", "elite", "leader", "boss"];
 
 const loadKbEnemies = shared(async (ctx): Promise<KbEnemy[]> => {
   const [d, codex] = await Promise.all([loadEnemies(ctx.getTable), tableOf(ctx, "client/book_collect_model_data")]);
@@ -1179,6 +1330,7 @@ const enemyKind: KbKindDef<KbEnemy> = {
     class: {
       format: "text",
       get: (x) => enemyEnum(`class.${CLASS_KEYS[x.e.cls] ?? "normal"}`),
+      sort: (x) => CLASS_ORDER.indexOf(CLASS_KEYS[x.e.cls] ?? "normal"),
       source: (x) => ({ table: "combat_prototype_data", row: x.e.id, column: "unit_prototype" }),
     },
     species: {
@@ -1371,8 +1523,12 @@ const enemyKind: KbKindDef<KbEnemy> = {
     },
   },
   main: ["class", "species", "levelMin", "levelMax", "hpSolo", "hpSquad", "gradeMax", "players4", "weakRate", "phases", "floor"],
-  list: ["class", "species", "hpSolo"],
-  facets: ["species"],
+  list: ["class", "species", "hpSolo", "levelMin", "levelMax", "weakRate", "phases"],
+  facets: ["class", "species", "phase", "weak"],
+  filters: {
+    phase: { get: (x) => yesNo(!!x.e.phases?.length) },
+    weak: { get: (x) => yesNo(partsOf(x.e).some((p) => p[1] === 1)) },
+  },
   related: (x) => {
     const ids = new Set<string>([...(x.e.init ?? []), ...(x.e.phases ?? []).map((p) => p.buff)]);
     return [...ids].slice(0, 12).map((id) => ({ kind: "buff" as const, id }));
@@ -1470,8 +1626,13 @@ const attrKind: KbKindDef<KbAttr> = {
     attrId: { format: "id", get: (a) => str(a.row.attr_id) || null },
     key: { format: "id", get: (a) => a.id },
   },
+  facets: ["valueKind"],
+  filters: {
+    // val_type 2: a rate (shown in percent), else a plain number
+    valueKind: { get: (a) => (num(a.row.val_type) === 2 ? { key: "rate", label: "enum:valueKind.rate", order: 0 } : { key: "number", label: "enum:valueKind.number", order: 1 }) },
+  },
   main: ["key", "attrId", "min", "max", "init"],
-  list: ["attrId", "min", "max"],
+  list: ["attrId", "min", "max", "init"],
   sources: (a) => [{ table: "char_property_data", row: a.id }],
 };
 
@@ -1507,7 +1668,7 @@ const formulaKind: KbKindDef<KbFormula> = {
     targets: { format: "number", get: (f) => count(f.data.Targets) },
   },
   main: ["version", "leaves", "attackerLeaves", "targetLeaves", "exprs", "targets"],
-  list: ["version", "exprs"],
+  list: ["version", "leaves", "exprs", "targets"],
   sources: (f) => [{ table: f.module }],
 };
 
@@ -1538,6 +1699,15 @@ const paramKind: KbKindDef<KbParam> = {
         return v === null || v === undefined ? null : JSON.stringify(v);
       },
       source: (p) => ({ table: "module/global_params_data", row: p.id, column: "value" }),
+    },
+  },
+  facets: ["valueKind"],
+  filters: {
+    valueKind: {
+      get: (p) => {
+        const k = typeof p.value === "number" ? "number" : typeof p.value === "string" || isGameText(p.value) ? "text" : p.value === null || p.value === undefined ? null : "list";
+        return k && { key: k, label: `enum:valueKind.${k}`, order: ["number", "text", "list"].indexOf(k) };
+      },
     },
   },
   main: ["value"],

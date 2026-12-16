@@ -3,11 +3,13 @@
  * (kb-entity.tsx, the routes) fill the slots. A design pass can change these files alone.
  */
 import { component$, Slot } from "@builder.io/qwik";
+import { Link } from "@builder.io/qwik-city";
 import { cn } from "@qwik-ui/utils";
 
-/** A card with a title like the panels of the calculator. */
+/** A card with a title like the panels of the calculator; `count`: a number next to the title. */
 export const KbCard = component$<{
   title?: string;
+  count?: number;
   class?: string;
   id?: string;
 }>((props) => (
@@ -17,6 +19,11 @@ export const KbCard = component$<{
         <h2 class="border-primary border-l-2 pl-2 text-sm font-semibold tracking-tight">
           {props.title}
         </h2>
+        {props.count !== undefined && (
+          <span class="bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 text-[11px] leading-none tabular-nums">
+            {props.count}
+          </span>
+        )}
         <div class="ml-auto flex items-center gap-2">
           <Slot name="actions" />
         </div>
@@ -77,18 +84,47 @@ export const KbArticlePage = component$(() => (
   </article>
 ));
 
-/** Title block of a page: kind, title, a line below (inline component). */
+/**
+ * Title block of a page: kind, title, a line below (inline component). `crumbs`: links above the
+ * title instead of the kind (the way back: knowledge base, list of the kind).
+ */
 export const KbPageTitle = (props: {
   kind: string;
   title: string;
   sub?: string;
   class?: string;
+  crumbs?: { href: string; label: string }[];
 }) => (
   <div class={cn("flex min-w-0 flex-col gap-0.5", props.class)}>
-    <span class="text-primary text-xs font-medium tracking-wide uppercase">
-      {props.kind}
-    </span>
-    <h1 class="truncate text-xl font-semibold tracking-tight">{props.title}</h1>
+    {props.crumbs?.length ? (
+      <nav
+        class="text-muted-foreground flex flex-wrap items-center gap-1 text-xs"
+        data-kb-crumbs
+      >
+        {props.crumbs.map((c, i) => (
+          <span key={c.href} class="inline-flex items-center gap-1">
+            {i > 0 && <span class="opacity-50">/</span>}
+            <Link
+              href={String(c.href)}
+              class={cn(
+                "hover:text-foreground hover:underline",
+                i === props.crumbs!.length - 1 &&
+                  "text-primary font-medium tracking-wide uppercase",
+              )}
+            >
+              {c.label}
+            </Link>
+          </span>
+        ))}
+      </nav>
+    ) : (
+      <span class="text-primary text-xs font-medium tracking-wide uppercase">
+        {props.kind}
+      </span>
+    )}
+    <h1 class="text-xl font-semibold tracking-tight text-balance">
+      {props.title}
+    </h1>
     {props.sub && <p class="text-muted-foreground text-sm">{props.sub}</p>}
   </div>
 );
