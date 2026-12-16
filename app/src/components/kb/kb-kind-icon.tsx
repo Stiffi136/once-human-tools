@@ -1,6 +1,7 @@
 import {
   LuBookOpen,
   LuBox,
+  LuCastle,
   LuCrosshair,
   LuFileText,
   LuFunctionSquare,
@@ -56,6 +57,8 @@ export const KbKindIcon = (props: {
       return <LuGhost class={c} />;
     case "enemy":
       return <LuSkull class={c} />;
+    case "dungeon":
+      return <LuCastle class={c} />;
     case "item":
       return <LuPackage class={c} />;
     case "unit":

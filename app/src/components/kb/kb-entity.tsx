@@ -266,6 +266,7 @@ export const KbEntity = component$<KbEntityProps>((props) => {
                     view={{
                       paragraphs: [...x.rich.paragraphs],
                       tips: { ...x.rich.tips },
+                      fallback: x.rich.fallback,
                     }}
                     bullets={x.rich.paragraphs.length > 1}
                     class="text-sm leading-relaxed"

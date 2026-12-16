@@ -247,7 +247,11 @@ export const CalibrationPanel = component$<CalibrationPanelProps>(
     const counted = v ? v.effects.filter((e) => e.inModel) : [];
     const outside = v ? v.effects.filter((e) => !e.inModel) : [];
     const rich: RichView | null = v
-      ? { paragraphs: v.rich.paragraphs, tips: v.rich.tips }
+      ? {
+          paragraphs: v.rich.paragraphs,
+          tips: v.rich.tips,
+          fallback: v.rich.fallback,
+        }
       : null;
     const icons = v ? [...v.icons] : [];
     const kind = v ? (v.kind === "auto" ? "auto" : "text") : "text";

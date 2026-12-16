@@ -52,6 +52,8 @@ export interface KbSortCell {
   /** A value from the game data (turquoise; needs `title`, see the colour rules of the guide). */
   data?: boolean;
   muted?: boolean;
+  /** `title` explains the text (the identifier behind a readable name): a dotted underline. */
+  hint?: boolean;
   /** A link to another page, and its mark for the tests (`data-kb-grid-link`). */
   href?: string;
   link?: string;
@@ -176,6 +178,13 @@ export const KbSortTable = component$<KbSortTableProps>((props) => {
                     >
                       {c.text}
                     </a>
+                  ) : c.hint ? (
+                    <span
+                      class="cursor-help underline decoration-zinc-600 decoration-dotted underline-offset-4"
+                      data-kb-hint={c.title}
+                    >
+                      {c.text}
+                    </span>
                   ) : (
                     c.text
                   )}

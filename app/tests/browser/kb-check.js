@@ -22,6 +22,9 @@
  * - navigation: a link of the navigation opens another list without the query of the last one;
  *   "back" shows the first list with its query again.
  * - entity: the tables of an enemy page sort by a click on a column head (numbers).
+ * - body parts: the page of The Echo names its parts ("Head (middle)", "Kopf (Mitte)") and has the
+ *   identifier of the game data as the tooltip; no Chinese text on the German pages (a game text
+ *   without a German translation shows the English one with a note).
  *
  * It changes no stored data.
  */
@@ -545,6 +548,7 @@ async function kbCheck() {
     "deviation",
     "unit",
     "enemy",
+    "dungeon",
     "attr",
     "formula",
     "param",
@@ -635,6 +639,69 @@ async function kbCheck() {
       );
     }
     e.remove();
+  }
+
+  // ---- body parts: a readable name, the identifier of the game data as the tooltip
+  for (const [lang, want] of [
+    ["en", "Head (middle)"],
+    ["de", "Kopf (Mitte)"],
+  ]) {
+    const { frame: e, done: ok } = await open(
+      `${base}${lang === "de" ? "/de" : ""}/kb/enemy/the-echo/`,
+      (w, d) => !!d.querySelector('[data-kb-grid="parts"] tbody tr'),
+    );
+    const cells = ok
+      ? [
+          ...e.contentDocument.querySelectorAll(
+            '[data-kb-grid="parts"] tbody tr td:first-child',
+          ),
+        ]
+      : [];
+    const names = cells.map((c) => c.innerText.trim());
+    const ids = cells.map(
+      (c) => c.querySelector("[data-kb-hint]")?.dataset.kbHint ?? "",
+    );
+    check(
+      `body parts (${lang}): readable names with the identifier as the tooltip`,
+      ok &&
+        names.includes(want) &&
+        ids.includes("head_m") &&
+        ids.includes("wing") &&
+        !names.some((n) => /_/.test(n)) &&
+        cells.every(
+          (c) => c.title === c.querySelector("[data-kb-hint]")?.dataset.kbHint,
+        ),
+      ok ? `${names.join(", ")} (${ids.join(", ")})` : "the page did not open",
+    );
+    if (ok)
+      check(
+        `game texts (${lang}): no Chinese text on the page`,
+        !/[\u4e00-\u9fff]/.test(e.contentDocument.body.innerText),
+        (/[^\n]*[\u4e00-\u9fff][^\n]*/.exec(
+          e.contentDocument.body.innerText,
+        ) ?? [""])[0].slice(0, 80),
+      );
+    e.remove();
+  }
+  {
+    // the article with quotes by translation key, in German: German or English texts, never Chinese
+    const { frame: a, done: ok } = await open(
+      `${base}/de/kb/articles/the-echo-war/`,
+      (w, d) =>
+        d.querySelectorAll('figure[data-kb-quote-state="ok"]').length >= 5 &&
+        !d.querySelector('[data-kb-quote-state="loading"]'),
+    );
+    const text = ok
+      ? a.contentDocument.querySelector("[data-kb-page]").innerText
+      : "";
+    check(
+      "game texts (de): the quotes of the Echo War article are German or English, not Chinese",
+      ok && !/[\u4e00-\u9fff]/.test(text),
+      ok
+        ? `${a.contentDocument.querySelectorAll("[data-kb-quote-state=ok]").length} quotes, ${a.contentDocument.querySelectorAll("[data-game-text-fallback]").length} with the note "English game text"; ${(/[^\n]*[\u4e00-\u9fff][^\n]*/.exec(text) ?? [""])[0].slice(0, 80)}`
+        : "the article did not open",
+    );
+    a.remove();
   }
 
   for (const f of frames) f.remove();

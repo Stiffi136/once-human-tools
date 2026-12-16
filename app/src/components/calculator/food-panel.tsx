@@ -291,6 +291,7 @@ export const FoodPanel = component$<FoodPanelProps>(
       const rich: RichView = {
         paragraphs: sv.rich.paragraphs,
         tips: sv.rich.tips,
+        fallback: sv.rich.fallback,
       };
       const icons = [...sv.icons];
       const kind = sv.effectKind === "auto" ? "auto" : "text";

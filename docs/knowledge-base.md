@@ -121,6 +121,13 @@ States (no setting needed): while the data loads a grey bar; without game data `
 "Load game data"); an id that is not in the data `—` with the badge "not in your data"; a wrong field
 `?field` in red.
 
+Game texts without a translation: when the game has no text in the language of the page (or only a
+Chinese one), the page shows the English text with the small note "(English game text)"; only a text
+that English does not have either is shown as the source text. This holds for every game text of the
+knowledge base and the calculator (`textLookup` of `app/src/lib/game-texts.ts`, the note: `RichView.fallback`
+and the `GameText` component). A `<Quote tkey>` whose key is in no translation table shows the key with
+the badge "not in your data".
+
 ### 4.2 Fields, texts and tables of the registry
 
 Source: `app/src/lib/kb/registry.ts`. `kb:find` prints the values of one entity.
@@ -344,6 +351,14 @@ duration or "until a mechanic ends it", buff), `grades` (grade, HP factor), `pla
 `stages` (scenario difficulty, where it applies, HP factor at the default level), `skills` (skill phase,
 attribute, value, duration of the effects that skill buffs have on the boss itself).
 
+Body parts: the game data names a part only with an identifier (`body_name`: `head_m`, `left_leg`,
+`weakness_l`), and has no display name for it (no table or translation is keyed by it; `part_hp_bar_name`,
+the name on the HP bar of a part with its own HP, exists for 23 of 1,650 parts and is not in the enemy
+catalog). The pages show a name that is derived from the identifier ("Head (middle)", "Kopf (Mitte)",
+`app/src/lib/enemy-parts.ts`: a small vocabulary, a side, a number; texts in the asset `app`, `part.*`)
+with the identifier as a tooltip; an identifier with an unknown word stays as it is. The calculator's part
+selection shows the same names. In a text, write about "the three heads" or "the weak spot", not the identifier.
+
 The skill buffs are the one part of the enemy data that is not read from the prototype: the buffs that a boss
 skill casts on its caster are listed per prototype in `ENEMY_SKILL_BUFFS` (`lib/kb/registry.ts`, today only the
 Hard version of The Echo, 421111) because the AI trees and behaviour files that name them are not read by the
@@ -353,7 +368,7 @@ only with a source in the behaviour files and a test.
 #### `dungeon`
 
 A dungeon or instance with a name (`dungeon_config_data`). Id: `dun_no`. The list shows the difficulty text as its
-type. The boss and the time limit are not in this table (they are in the level files): name the boss with
+type; it sorts and filters the difficulties in the game's order (`difficulty_val`: Normal, Hard, Pro, Nightmare). The boss and the time limit are not in this table (they are in the level files): name the boss with
 `<EntityLink of="enemy:…">` and quote the task text of the fight with `<Quote tkey>`.
 
 | Field | Format | Variants | Value |
@@ -467,7 +482,8 @@ functions with tests) and `app/src/components/kb/kb-list.tsx`.
 | `deviation` | battle, ultimate | role |
 | `item` | type, weight, stack, durability | type, rarity |
 | `unit` | createdBy, hpPsiFactor, lifetime, maxCount | — |
-| `enemy` | class, species, hpSolo, levelMin, levelMax, weakRate, phases | class, species, phase (has an immunity phase), weak (has a weak spot) |
+| `enemy` | class, species, hpSolo, hpSquad, levelMin, levelMax, weakRate, phases, skillReduction | class, species, phase (has an immunity phase), weak (has a weak spot), skillPhase (a boss skill changes the boss: the list `skills`) |
+| `dungeon` | difficulty, recommendedLevel, players, level | difficulty, players (team size), recommendedLevel, level (enemy level) |
 | `attr` | attrId, min, max, init | valueKind (rate or number) |
 | `formula` | version, leaves, exprs, targets | — |
 | `param` | value | valueKind (number, text, list) |
@@ -616,7 +632,9 @@ key, `unit` = `combat_prototype_data` key of a unit that a throw item creates (`
 | `kb:check` "has no field / text / table" | Use a field of section 4.2. If the value exists in the data but not in the registry, add the field (section 8); do not hard-code the value. |
 | `kb:check` "no value in the game data" | The entity has no value for the field (a melee weapon has no magazine). Remove the placeholder or use another field. |
 | `kb:check` "placeholder … missing or different" | Make the EN and DE files use the same placeholders. |
-| `kb:check` "has no German translation" | The game has no German text for this quote. Quote another cell, or keep the quote and add a `<Callout kind="note">`. |
+| `kb:check` warning "the game has no German text" | The German page shows the English text of this quote with the note "(English game text)". Fine as it is; quote another cell if one has a German text. |
+| `kb:check` "has no German or English translation" | No language of the page has a text for this quote: the page would show the Chinese source text. Quote another cell. |
+| `kb:check` "the key is in no translation table" | The `tkey` does not exist (a typo, or a game update changed the source text). Find the new key with `kb:find --cells`. |
 | a fact that is not in the data (animation times, server logic) | Write it only with a source (a test in the game) and without a reference to the calculator and inside `<Callout kind="assumption">`. |
 | no `gamefiles/json` | `kb:check` runs only the structure checks. Say in the report that the data checks did not run. MUST NOT guess ids. |
 

@@ -341,10 +341,18 @@ export const DeviationPanel = component$<DeviationPanelProps>(
           : t("deviation.type.skill@@skill DMG")
       : "";
     const skillRich: RichView | null = v
-      ? { paragraphs: v.skillRich.paragraphs, tips: v.skillRich.tips }
+      ? {
+          paragraphs: v.skillRich.paragraphs,
+          tips: v.skillRich.tips,
+          fallback: v.skillRich.fallback,
+        }
       : null;
     const controlRich: RichView | null = v
-      ? { paragraphs: v.controlRich.paragraphs, tips: v.controlRich.tips }
+      ? {
+          paragraphs: v.controlRich.paragraphs,
+          tips: v.controlRich.tips,
+          fallback: v.controlRich.fallback,
+        }
       : null;
     const devKey = v ? `${v.id}:${ratingShown}` : "";
     // how the deviation fights in the build's game scenario (see lib/deviations.ts deviationModeOf)
@@ -362,7 +370,11 @@ export const DeviationPanel = component$<DeviationPanelProps>(
     const playerSkills = v
       ? v.playerSkills.map((x) => ({
           ...x,
-          rich: { paragraphs: x.rich.paragraphs, tips: x.rich.tips },
+          rich: {
+            paragraphs: x.rich.paragraphs,
+            tips: x.rich.tips,
+            fallback: x.rich.fallback,
+          },
         }))
       : [];
 
@@ -717,6 +729,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                     const rich: RichView = {
                       paragraphs: tr.rich.paragraphs,
                       tips: tr.rich.tips,
+                      fallback: tr.rich.fallback,
                     };
                     const cardKey = `${v.id}:${id}:${ratingShown}`;
                     const traitKind = tr.kind;
@@ -781,6 +794,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                   const skillRich = {
                     paragraphs: x.rich.paragraphs,
                     tips: x.rich.tips,
+                    fallback: x.rich.fallback,
                   };
                   const kind = x.kind;
                   const useOn = !!x.use;

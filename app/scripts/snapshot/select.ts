@@ -24,8 +24,10 @@ import {
 } from "../../src/lib/tree-closure";
 import { readModule, resolveOpcodes } from "../../src/lib/pymodule";
 import {
+  FALLBACK_LANG,
   mergeTexts,
   textLookup,
+  type TextLookup,
   translationKeys,
 } from "../../src/lib/game-texts";
 import { loadGameContext } from "../../src/components/calculator/calc-engine";
@@ -126,13 +128,24 @@ export async function traceReads(
     if (!map) return null;
     const seen = looked.get(lang) ?? new Set<string>();
     looked.set(lang, seen);
-    const t = textLookup(map);
-    return (text: string) => {
-      seen.add(text);
+    // like data.ts: a text that the language does not have comes from the English texts, so the
+    // snapshot needs the English text of such a key too
+    const other = lang === FALLBACK_LANG ? null : base.textMap(FALLBACK_LANG);
+    const seenOther = looked.get(FALLBACK_LANG) ?? new Set<string>();
+    if (other) looked.set(FALLBACK_LANG, seenOther);
+    const t = textLookup(map, other);
+    const translate = ((text: string) => {
       const i = text.indexOf("_$S@");
-      if (i >= 0) seen.add(text.slice(0, i));
+      for (const s of t.origin(text) === "fallback"
+        ? [seen, seenOther]
+        : [seen]) {
+        s.add(text);
+        if (i >= 0) s.add(text.slice(0, i));
+      }
       return t(text);
-    };
+    }) as TextLookup;
+    translate.origin = t.origin;
+    return translate;
   };
   for (const lang of langs) {
     await loadGameContext(getTable, await translator(lang), () =>

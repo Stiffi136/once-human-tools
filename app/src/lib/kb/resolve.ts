@@ -4,7 +4,8 @@
  * One resolver per data version; it keeps the loaded records.
  */
 import { BuffEvaluator } from "../buff-effects";
-import { gameText, localize, type Translate } from "../data";
+import { gameText, localize, textOrigin, type Translate } from "../data";
+import { FALLBACK_LANG, type TextOrigin } from "../game-texts";
 import { loadKeywords } from "../keywords";
 import { richLookup, richView, type RichLookup, type RichView } from "../../components/calculator/rich-view";
 import type { Value } from "../bindict";
@@ -46,7 +47,11 @@ export type KbValueView =
   | { state: "unknown-field"; field: string };
 
 export type KbQuoteView =
-  | { state: "ok"; rich: RichView; plain: string; source: KbSource | null }
+  /**
+   * `rich.fallback`: the language has no text, this is the English one. `origin` "source": a
+   * translation key that no language has (the text is the key itself, the Chinese source text).
+   */
+  | { state: "ok"; rich: RichView; plain: string; source: KbSource | null; origin?: TextOrigin }
   | { state: "missing-entity" }
   | { state: "missing-value" }
   | { state: "unknown-field"; field: string };
@@ -332,16 +337,23 @@ export class KbResolver {
     const tr = await this.translator(lang);
     if (!tr) return { state: "missing-entity" };
     const s = tr(key);
-    if (s === key || !s) return { state: "missing-entity" };
+    if (!s) return { state: "missing-entity" };
+    // the language has no text for the key: the English one (with a note), else the key itself
+    const origin: TextOrigin = tr.origin?.(key) ?? (s === key ? "source" : "lang");
     const rich = await this.rich({ text: s, values: [] }, lang);
-    return { state: "ok", rich, plain: plainOf(rich), source: { table: `translate_data_${lang}`, row: key } };
+    if (origin === "fallback") rich.fallback = true;
+    const table = `translate_data_${origin === "fallback" ? FALLBACK_LANG : lang}`;
+    return { state: "ok", rich, plain: plainOf(rich), source: { table, row: key }, origin };
   }
 
   private async rich(t: KbTextValue, lang: string): Promise<RichView> {
     const [tr, lookup] = await Promise.all([this.translator(lang), this.lookup(lang)]);
     let raw = String(localize(t.text as Value, tr));
     if (t.zeroBased) raw = shiftPlaceholders(raw);
-    return richView(lookup, raw, t.values, tr);
+    const view = richView(lookup, raw, t.values, tr);
+    // the language has no text for it: the English one, with a note (lib/game-texts.ts)
+    if (textOrigin(t.text as Value, tr) === "fallback") view.fallback = true;
+    return view;
   }
 
   // ---- entities

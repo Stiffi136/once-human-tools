@@ -33,6 +33,7 @@ Rules for agents:
 | `summon_data` of `NodeTaskSummon`: `max_summon`, `deviation_consume_containment_once` | 35 trees | maximum count and Deviant Power cost of a summon (not counted) |
 | `dcs_extend/cpp_original_module` | 159 files | Python originals of native parts: missile flight, spell field sweep, hitbox choice, task flow |
 | editor docs (`EDITOR_BEGIN` blocks in the scripts, e.g. `sunshine2/Common/LogicEffect/LogicEffectArgs`) | 976 node types, 340 behaviour effects, 485 enums | descriptions and labels of node parameters and enums |
+| `unit_triggers/*` `body_params.body_list[].part_hp_bar_name` | 23 of 1,650 parts | the name on the HP bar of a body part with its own HP (a game text: "Terminal", "Gatling Gun"); the other parts have only the identifier `body_name`, which the app turns into a readable name (`lib/enemy-parts.ts`). Needs the enemy catalog of the extraction (`derived/enemies`) and a new snapshot |
 | `col_data` | 2,782 | hitboxes per model (bone, shape, size, part); needs skeletons from the res archives |
 
 ## In the res archives (index: `gamefiles/oh-npk-indexes.tar.gz`)

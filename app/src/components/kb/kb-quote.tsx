@@ -5,7 +5,11 @@ import { inlineTranslate, useSpeakLocale } from "qwik-speak";
 import { parseRef } from "../../lib/kb/format";
 import type { KbQuoteView } from "../../lib/kb/resolve";
 import { gameLang } from "../../speak-config";
-import { GameText } from "../calculator/game-text";
+import {
+  FALLBACK_NOTE_CLASS,
+  GameText,
+  englishTextNote,
+} from "../calculator/game-text";
 import { kbResolver } from "./kb-client";
 import { KbMissingBadge, kbStateTitles } from "./kb-states";
 import { sourceText } from "./kb-value";
@@ -99,11 +103,20 @@ export const Quote = component$<QuoteProps>((props) => {
         ? titles.error
         : "";
 
+  // the language of the page has no text: the English one with a note
+  const english = v.state === "ok" && v.rich.fallback ? englishTextNote() : "";
   if (props.inline)
     return v.state === "ok" ? (
-      <q class="text-foreground italic" title={source} data-kb-quote={source}>
-        {v.plain}
-      </q>
+      <>
+        <q class="text-foreground italic" title={source} data-kb-quote={source}>
+          {v.plain}
+        </q>
+        {english && (
+          <span class={cn(FALLBACK_NOTE_CLASS, "ml-1")} data-game-text-fallback>
+            {english}
+          </span>
+        )}
+      </>
     ) : (
       <span
         class={cn(
@@ -158,7 +171,17 @@ export const Quote = component$<QuoteProps>((props) => {
       <figcaption class="text-muted-foreground mt-2 flex items-center gap-1.5 text-[11px]">
         <LuQuote class="size-3 shrink-0" />
         <span>{t("kb.quote.label@@Game text")}</span>
-        <span class="font-mono opacity-80">{source}</span>
+        {props.tkey ? (
+          // a translation key is the Chinese source text: the table here, the key as the tooltip
+          <span class="cursor-help font-mono opacity-80" title={source}>
+            {`${source.split(" · ")[0]} · ${t("kb.quote.key@@text key")}`}
+          </span>
+        ) : (
+          <span class="font-mono opacity-80">{source}</span>
+        )}
+        {v.state === "ok" && v.origin === "source" && (
+          <KbMissingBadge title={titles.missingEntity} />
+        )}
       </figcaption>
     </figure>
   );

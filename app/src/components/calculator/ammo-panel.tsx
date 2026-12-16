@@ -66,7 +66,11 @@ export const AmmoPanel = component$<AmmoPanelProps>(
     const kind = v ? (v.kind === "auto" ? "auto" : "text") : "text";
     const rich: RichView | null =
       v && v.rich.paragraphs.length
-        ? { paragraphs: v.rich.paragraphs, tips: v.rich.tips }
+        ? {
+            paragraphs: v.rich.paragraphs,
+            tips: v.rich.tips,
+            fallback: v.rich.fallback,
+          }
         : null;
     // the effects of the passive buff outside the model: by name; many (AP ammo: the shield DMG
     // of 8 species) as one entry that points to the text

@@ -1,4 +1,5 @@
 import { Slot, component$ } from "@builder.io/qwik";
+import { inlineTranslate } from "qwik-speak";
 import { cn } from "@qwik-ui/utils";
 import type { RichSegment } from "../../lib/rich-text";
 import { gameHighlightClass } from "../common/semantic-colors";
@@ -10,6 +11,16 @@ export interface GameTextProps {
   /** One bullet per paragraph, as in the game (default: paragraphs without bullets). */
   bullets?: boolean;
   class?: string;
+}
+
+/** The note below a game text that is shown in English because the language of the page has none. */
+export const FALLBACK_NOTE_CLASS =
+  "text-muted-foreground text-[11px] leading-snug font-normal not-italic";
+
+/** "(English game text)" in the language of the page. Call in the render function. */
+export function englishTextNote(): string {
+  const t = inlineTranslate();
+  return t("app.gameText.english@@(English game text)");
 }
 
 /** Keywords: gold. */
@@ -87,12 +98,19 @@ export const GameText = component$<GameTextProps>(
         ),
       );
     if (!view.paragraphs.length) return null;
+    // the game has no text in the language of the page: the English one, with this note
+    const note = view.fallback ? englishTextNote() : "";
     if (!bullets)
       return (
         <div class={cn("flex flex-col gap-1 text-pretty", INLINE_TOOLTIP, cls)}>
           {view.paragraphs.map((p, i) => (
             <p key={i}>{para(p, i)}</p>
           ))}
+          {note && (
+            <p class={FALLBACK_NOTE_CLASS} data-game-text-fallback>
+              {note}
+            </p>
+          )}
         </div>
       );
     return (
@@ -105,6 +123,11 @@ export const GameText = component$<GameTextProps>(
             {para(p, i)}
           </li>
         ))}
+        {note && (
+          <li class={cn(FALLBACK_NOTE_CLASS, "pt-1")} data-game-text-fallback>
+            {note}
+          </li>
+        )}
       </ul>
     );
   },

@@ -10,14 +10,18 @@ export function decodeItem(key: string, blob: Uint8Array): Value {
   if (key.startsWith("derived/")) return JSON.parse(new TextDecoder().decode(blob)) as Value;
   return decode(blob, { compact: isCompactKey(key) });
 }
-import { mergeTexts, textLookup, translationKeys } from "./game-texts";
+import { FALLBACK_LANG, mergeTexts, textLookup, translationKeys, type TextOrigin } from "./game-texts";
 import { textsKey } from "./snapshot-format";
 import { cleanText } from "./text";
 import { iconKey, modIconNames, weaponIconNames, type WeaponIconNames } from "./icons";
 import { PyModuleError, REFERENCE_MODULES, readModule, resolveOpcodes, type OpcodeMap } from "./pymodule";
 
 type Rows = Record<string, Record<string, Value>>;
-export type Translate = (text: string) => string;
+/**
+ * The translator of a language: the text of a key. `origin` (the app's translators have it) says
+ * where the text comes from: the language, the English fallback, or the source text.
+ */
+export type Translate = ((text: string) => string) & { origin?(text: string): TextOrigin };
 
 const tables = new Map<string, Promise<Value>>();
 const modules = new Map<string, Promise<Record<string, unknown>>>();
@@ -128,32 +132,51 @@ export function moduleByKey(name: string): Promise<Record<string, unknown>> {
   return m;
 }
 
-/** Game text translator for a language ("en", "de"); null if the language was not extracted. */
+/** The merged texts of a language from the data in use; null if the language was not extracted. */
+async function textMap(lang: string): Promise<Map<string, string> | null> {
+  const b = await backend();
+  // the snapshot has the texts of a language in one map
+  if (b.texts) return b.texts(lang);
+  const all = (await b.meta())?.keys ?? [];
+  // own data read incrementally without a change: the snapshot's merged texts
+  if (all.includes(textsKey(lang))) {
+    const [blob] = await b.getBlobs([textsKey(lang)]);
+    if (!blob) return null;
+    return new Map(Object.entries(JSON.parse(new TextDecoder().decode(blob)) as Record<string, string>));
+  }
+  const keys = translationKeys(all, lang);
+  if (!keys.length) return null;
+  const blobs = await b.getBlobs(keys);
+  return mergeTexts(blobs.filter((x) => !!x).map((x) => decode(x!) as Record<string, string>));
+}
+
+/**
+ * Game text translator for a language ("en", "de"); null if the language was not extracted. A text
+ * that the language does not have comes from the English texts (game-texts.ts textLookup), only
+ * then from the source text; `origin` of the translator says which.
+ */
 export function translator(lang: string): Promise<Translate | null> {
   let t = translators.get(lang);
   if (!t) {
     const p: Promise<Translate | null> = (async () => {
-      const b = await backend();
-      // the snapshot has the texts of a language in one map
-      if (b.texts) {
-        const map = await b.texts(lang);
-        return map ? textLookup(map) : null;
-      }
-      const all = (await b.meta())?.keys ?? [];
-      // own data read incrementally without a change: the snapshot's merged texts
-      if (all.includes(textsKey(lang))) {
-        const [blob] = await b.getBlobs([textsKey(lang)]);
-        if (!blob) return null;
-        return textLookup(new Map(Object.entries(JSON.parse(new TextDecoder().decode(blob)) as Record<string, string>)));
-      }
-      const keys = translationKeys(all, lang);
-      if (!keys.length) return null;
-      const blobs = await b.getBlobs(keys);
-      return textLookup(mergeTexts(blobs.filter((x) => !!x).map((x) => decode(x!) as Record<string, string>)));
+      const [map, fallback] = await Promise.all([
+        textMap(lang),
+        lang === FALLBACK_LANG ? null : textMap(FALLBACK_LANG).catch(() => null),
+      ]);
+      return map ? textLookup(map, fallback) : null;
     })();
     t = keepAnswers(translators, lang, p);
   }
   return t;
+}
+
+/** Where the text of a game text comes from (see Translate); a plain text is its own. */
+export function textOrigin(value: Value, t: Translate | null): TextOrigin {
+  if (isCall(value) && value.__call__ === "lan_translate") {
+    const s = (value.args?.[0] as Value[] | undefined)?.[0];
+    if (typeof s === "string") return t ? (t.origin?.(s) ?? "lang") : "source";
+  }
+  return "lang";
 }
 
 /** Replace lan_translate(...) calls in a decoded value by text (original Chinese without a translator). */

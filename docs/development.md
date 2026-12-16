@@ -227,7 +227,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `snapshot-format.ts`, `snapshot.ts` | the data snapshot of the site: format, schema, lazy loading of its packs in the browser |
 | `snapshot-info.ts` | the game version and date of the site's snapshot as a constant of the build (landing page; no request, no snapshot code) |
 | `source-choice.ts`, `data-source.ts` | own data or snapshot (the newer game version, or the visitor's choice); the backend of `data.ts` |
-| `game-texts.ts` | translation tables: keys of a language, merging, lookup |
+| `game-texts.ts` | translation tables: keys of a language, merging, lookup (a text that the language does not have, or has only in Chinese, comes from the English texts, then from the source text; `origin` says which; the pages mark an English stand-in with "(English game text)") |
 | `versions.ts` | which version becomes active after an update, switching, fallback notices (pure functions) |
 | `validate.ts` | checks freshly extracted data (decode all tables, run the loaders, minimum counts) before it is stored |
 | `folder.ts` | folder access (File System Access API or `webkitdirectory`) |
@@ -237,6 +237,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `weapons.ts` | ranged weapons: tiers, stars, fire rate, magazine, falloff, pellets, switch times; melee weapons |
 | `damage.ts` | damage model: hits, keyword damage, averages, burst and sustained DPS |
 | `target.ts` | the target: enemy classes, species, statuses, presets, which bonuses count |
+| `enemy-parts.ts` | readable names of the enemies' body parts from their identifiers ("head_m": head, middle); the texts: `components/common/body-parts.ts` |
 | `enemies.ts`, `enemy-target.ts` | the enemy catalog of the extraction (`derived/enemies`: HP curves, grades, players, scenario difficulties, body parts, defense, immunity phases, icons) and an enemy as the target (its HP, the enemy of the simulation) |
 | `scenario.ts` | the combat scenario of a build (player HP, shield and stamina, time in the air, height, hits from behind, distance to the target): which effects it decides and with which share or stacks; the automatic distance and max stamina |
 | `buff-sources.ts` | which buffs a build can have (the items' buffs and what their trees cast; event buffs): a check of another buff that none gives turns its effect off |
@@ -481,7 +482,9 @@ with the same query, show the same rows; another list of the navigation opens wi
 and "forward" show each list with its query; the buffs and the items have pages (`?page=2`), a filter
 starts at page 1; a search without a match shows the empty state; the list of every other kind opens
 and sorts; the HP table of an enemy page sorts by a column (highest first, lowest first, the order of
-the data). Run it after changes to the lists, the registry's `list`, `facets` and `filters`, or the
+the data); the page of The Echo names its body parts ("Head (middle)", "Kopf (Mitte)") with the
+identifier of the game data as the tooltip, and the German pages show no Chinese text (a game text
+without a German translation: the English one with a note). Run it after changes to the lists, the registry's `list`, `facets` and `filters`, or the
 knowledge base routes.
 
 ## Python tools

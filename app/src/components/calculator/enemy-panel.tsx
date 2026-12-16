@@ -10,6 +10,7 @@ import {
 } from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
 import { LuShield, LuSkull, LuX } from "@qwikest/icons/lucide";
+import { bodyPartNames } from "../common/body-parts";
 import { inlineTranslate, useFormatNumber } from "qwik-speak";
 import {
   DEFAULT_TARGET,
@@ -204,6 +205,8 @@ export const EnemySection = component$<{
   const t = inlineTranslate();
   const fmt = useFormatNumber();
   const names = targetLabeler();
+  // readable names of the body parts (the identifier of the game data is the tooltip)
+  const partName = bodyPartNames();
   const show = useSignal(false);
   const tg = props.target;
 
@@ -539,14 +542,24 @@ export const EnemySection = component$<{
                 {v.parts
                   .filter((p) => p[1] !== 1)
                   .map((p) => (
-                    <option key={p[0]} value={p[0]} selected={s.part === p[0]}>
-                      {`${p[0]} · ×${fmt(p[2])}${p[1] === 2 ? ` · ${t("calc.enemy.hard@@hard")}` : ""}`}
+                    <option
+                      key={p[0]}
+                      value={p[0]}
+                      selected={s.part === p[0]}
+                      title={p[0]}
+                    >
+                      {`${partName(p[0])} · ×${fmt(p[2])}${p[1] === 2 ? ` · ${t("calc.enemy.hard@@hard")}` : ""}`}
                     </option>
                   ))}
                 {v.parts.every((p) => p[1] === 1) &&
                   v.parts.map((p) => (
-                    <option key={p[0]} value={p[0]} selected={s.part === p[0]}>
-                      {`${p[0]} · ×${fmt(p[2])}`}
+                    <option
+                      key={p[0]}
+                      value={p[0]}
+                      selected={s.part === p[0]}
+                      title={p[0]}
+                    >
+                      {`${partName(p[0])} · ×${fmt(p[2])}`}
                     </option>
                   ))}
               </select>
@@ -575,8 +588,9 @@ export const EnemySection = component$<{
                       key={p[0]}
                       value={p[0]}
                       selected={s.weakPart === p[0]}
+                      title={p[0]}
                     >
-                      {`${p[0]} · ×${fmt(p[2])}`}
+                      {`${partName(p[0])} · ×${fmt(p[2])}`}
                     </option>
                   ))}
               </select>

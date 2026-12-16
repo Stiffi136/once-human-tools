@@ -177,9 +177,11 @@ export const GridView = (props: {
         : {
             text: L.shown(c),
             num: c?.num ?? null,
-            title: sourceText(c?.source),
+            // the source of a value, or the identifier behind a readable name (a body part)
+            title: sourceText(c?.source) || L.hint(c),
             data: !!c?.source,
             muted: !c,
+            hint: !c?.source && !!L.hint(c),
           },
     ),
   );

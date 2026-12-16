@@ -337,7 +337,11 @@ export const CradlePanel = component$<CradlePanelProps>(
       const fits = !c || overrideFits(c, id, weaponType);
       const blocked = !isOn && isFull;
       // without the keyword explanations: a tooltip in a tooltip cannot be reached
-      const rich: RichView = { paragraphs: x.rich.paragraphs, tips: {} };
+      const rich: RichView = {
+        paragraphs: x.rich.paragraphs,
+        tips: {},
+        fallback: x.rich.fallback,
+      };
       const styleText = styleName(x.styleLabel || x.styleType);
       const action = isOn
         ? t("cradle.clickUnequip@@Click: unequip")
@@ -448,6 +452,7 @@ export const CradlePanel = component$<CradlePanelProps>(
       const rich: RichView = {
         paragraphs: sv.rich.paragraphs,
         tips: sv.rich.tips,
+        fallback: sv.rich.fallback,
       };
       const letters = c?.byId.get(id)?.initials ?? "";
       const counted = sv.effects.filter((e) => e.inModel && !e.otherWeapon);

@@ -357,6 +357,7 @@
     },
     "notFound": "This page does not exist.",
     "quote": {
+      "key": "text key",
       "label": "Game text",
       "noData": "Game text from your game data (load the game data to read it)."
     },

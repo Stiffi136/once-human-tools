@@ -306,6 +306,8 @@ export async function checkData(
     const lang = f.lang;
     const err = (line: number, message: string) =>
       out.push({ file: f.file, line, level: "error", message });
+    const warn = (line: number, message: string) =>
+      out.push({ file: f.file, line, level: "warning", message });
     const exists = async (s: string, line: number, what: string) => {
       const ref = parseRef(s);
       if (ref && !(await r.record(ref)))
@@ -343,13 +345,21 @@ export async function checkData(
             e.line,
             `${tag} ${a.text ?? [a.table, a.row, a.column].filter(Boolean).join(" ") ?? a.tkey}: ${state(q.state)}`,
           );
-        else if (
-          q &&
-          q.state === "ok" &&
-          lang === "de" &&
-          /[\u4e00-\u9fff]/.test(q.plain)
-        )
-          err(e.line, `${tag}: the game text has no German translation`);
+        else if (q && q.state === "ok" && q.origin === "source")
+          err(
+            e.line,
+            `${tag} ${a.tkey ?? ""}: the key is in no translation table of the game data`,
+          );
+        else if (q && q.state === "ok" && /[\u4e00-\u9fff]/.test(q.plain))
+          err(
+            e.line,
+            `${tag}: the game text has no ${lang === "de" ? "German or English" : "English"} translation`,
+          );
+        else if (q && q.state === "ok" && q.rich.fallback)
+          warn(
+            e.line,
+            `${tag}: the game has no German text, the page shows the English one with a note`,
+          );
       } else if (e.name === "StatTable" && ref) {
         if (!(await r.record(ref)))
           err(e.line, `${tag}: id not in the game data`);

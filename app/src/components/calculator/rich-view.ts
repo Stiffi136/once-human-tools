@@ -2,7 +2,7 @@
  * Game texts for display with their structure: paragraphs, highlighted numbers, keywords
  * with an explanation (see lib/rich-text.ts). No Qwik code here, so the logic can be tested.
  */
-import { gameText, localize, type Translate } from "../../lib/data";
+import { gameText, localize, textOrigin, type Translate } from "../../lib/data";
 import type { GlossaryEntry, KeywordData } from "../../lib/keywords";
 import {
   fillPlaceholders,
@@ -17,6 +17,11 @@ export interface RichView {
   paragraphs: RichParagraph[];
   /** Explanation of each keyword that the text uses, by keyword id (keyword_status_id). */
   tips: Record<number, string>;
+  /**
+   * The game has no text in the language of the page: this is the English text (`GameText` says so
+   * below the text). A copy of a view must keep it.
+   */
+  fallback?: boolean;
 }
 
 export const EMPTY_RICH: RichView = { paragraphs: [], tips: {} };
@@ -120,5 +125,8 @@ export function richView(
           const t = lookup.tip(s.id);
           if (t) tips[s.id] = t;
         }
-  return { paragraphs, tips };
+  // the language has no text for it: the English one (lib/game-texts.ts), with a note
+  return textOrigin(template, tr) === "fallback"
+    ? { paragraphs, tips, fallback: true }
+    : { paragraphs, tips };
 }

@@ -357,6 +357,7 @@
     },
     "notFound": "Diese Seite gibt es nicht.",
     "quote": {
+      "key": "Textschlüssel",
       "label": "Spieltext",
       "noData": "Spieltext aus deinen Spieldaten (lade die Spieldaten, um ihn zu lesen)."
     },

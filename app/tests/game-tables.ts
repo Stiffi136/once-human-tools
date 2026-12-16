@@ -6,6 +6,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { decode, type Value } from "../src/lib/bindict";
+import {
+  FALLBACK_LANG,
+  textLookup,
+  type TextLookup,
+} from "../src/lib/game-texts";
 import { bindictBlob } from "../src/lib/marshal";
 import { buildEnemyCatalog, ENEMY_CATALOG_KEY } from "../src/lib/enemies";
 
@@ -113,8 +118,8 @@ export function englishTranslator(): (v: Value) => string {
   };
 }
 
-/** Game text translator for a language ("en", "de"), like translator() in src/lib/data.ts. */
-export function languageTranslator(lang: string): (text: string) => string {
+/** The merged texts of a language (translate_data_<lang>, then _v1 …). */
+function languageTexts(lang: string): Map<string, string> {
   const map = new Map<string, string>();
   for (const f of ["", "_v1", "_v2", "_v3", "_v4"]) {
     const file = path.join(
@@ -129,12 +134,16 @@ export function languageTranslator(lang: string): (text: string) => string {
     >;
     for (const k in d) map.set(k, d[k]);
   }
-  return (text: string) => {
-    const hit = map.get(text);
-    if (hit !== undefined) return hit;
-    const i = text.indexOf("_$S@");
-    if (i < 0) return text;
-    const s = text.slice(0, i);
-    return map.get(s) ?? s;
-  };
+  return map;
+}
+
+/**
+ * Game text translator for a language ("en", "de"), like translator() in src/lib/data.ts: a text
+ * that the language does not have comes from the English texts.
+ */
+export function languageTranslator(lang: string): TextLookup {
+  return textLookup(
+    languageTexts(lang),
+    lang === FALLBACK_LANG ? null : languageTexts(FALLBACK_LANG),
+  );
 }

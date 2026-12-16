@@ -654,7 +654,19 @@ describe.skipIf(!haveGameData)("kb lists of the game data", () => {
     expect(await ids("hide")).toEqual(["rarity"]);
     expect(await ids("deviation")).toEqual(["role"]);
     expect(await ids("item")).toEqual(["type", "rarity"]);
-    expect(await ids("enemy")).toEqual(["class", "species", "phase", "weak"]);
+    expect(await ids("enemy")).toEqual([
+      "class",
+      "species",
+      "phase",
+      "weak",
+      "skillPhase",
+    ]);
+    expect(await ids("dungeon")).toEqual([
+      "difficulty",
+      "players",
+      "recommendedLevel",
+      "level",
+    ]);
     expect(await ids("attr")).toEqual(["valueKind"]);
     expect(await ids("param")).toEqual(["valueKind"]);
     // no groups: a filter with one value per record is left out (the created units, the formula)
@@ -782,6 +794,68 @@ describe.skipIf(!haveGameData)("kb lists of the game data", () => {
     );
     expect(byClass[0]).toBe("enemy.class.boss");
     expect(byClass[byClass.length - 1]).toBe("enemy.class.normal");
+
+    // The Echo: the shields of its skills are no immunity phase of the start buffs
+    const echo = enemies.rows.find((row) => row.id === "421111")!;
+    const skill = enemies.facets.findIndex((f) => f.id === "skillPhase");
+    expect(echo.facets[skill]).toEqual(["yes"]);
+    expect(rowsWith(enemies, "skillPhase", "yes").length).toBeLessThan(10);
+    const squad = enemies.columns.indexOf("hpSquad");
+    const bySquad = sortRows(
+      enemies,
+      enemies.rows,
+      "hpSquad",
+      "desc",
+      "en",
+    ).map((row) => row.cells[squad]?.num ?? null);
+    expect(bySquad[0]).toBeGreaterThan(
+      bySquad.filter((x) => x !== null).at(-1)!,
+    );
+    expect(bySquad.indexOf(null)).toBe(
+      bySquad.filter((x) => x !== null).length,
+    );
+
+    // dungeons: the difficulties in the game's order, the team size, the levels
+    const dungeons = await r.list("dungeon", "en");
+    expect(dungeons.numeric).toEqual([false, true, true, true]);
+    const difficulty = sortedOptions(dungeons.facets[0], "en").map(
+      (o) => o.label.text,
+    );
+    expect(
+      difficulty.filter((x) =>
+        ["Normal", "Hard", "Pro", "Nightmare"].includes(x),
+      ),
+    ).toEqual(["Normal", "Hard", "Pro", "Nightmare"]);
+    const hard = dungeons.facets[0].options.find(
+      (o) => o.label.text === "Hard",
+    )!;
+    const hard4 = filterRows(dungeons, {
+      q: "",
+      filters: { difficulty: [hard.key], players: ["4"] },
+    });
+    expect(hard4.length).toBeGreaterThan(3);
+    expect(
+      hard4.every(
+        (row) => row.cells[0]?.text === "Hard" && row.cells[2]?.num === 4,
+      ),
+    ).toBe(true);
+    const byDifficulty = sortRows(
+      dungeons,
+      dungeons.rows,
+      "difficulty",
+      "asc",
+      "en",
+    )
+      .map((row) => row.cells[0]?.text)
+      .filter(Boolean);
+    expect(byDifficulty.indexOf("Normal")).toBeLessThan(
+      byDifficulty.indexOf("Hard"),
+    );
+    expect(byDifficulty.lastIndexOf("Hard")).toBeLessThan(
+      byDifficulty.indexOf("Nightmare"),
+    );
+    const echoWar = dungeons.rows.filter((row) => /Echo War/.test(row.name));
+    expect(echoWar.length).toBeGreaterThanOrEqual(2);
 
     const food = await r.list("food", "en");
     expect(keysOf(food, "category").sort()).toEqual([

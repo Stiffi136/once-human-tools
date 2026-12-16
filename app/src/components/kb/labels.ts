@@ -7,6 +7,7 @@ import { inlineTranslate } from "qwik-speak";
 import type { KbDocKind } from "../../content/kb";
 import type { KbShown } from "../../lib/kb/resolve";
 import type { KbKind, KbVariant, KbVariantKey } from "../../lib/kb/types";
+import { bodyPartNames } from "../common/body-parts";
 
 export interface KbLabels {
   /** Plural name of a kind (lists, navigation). */
@@ -21,12 +22,21 @@ export interface KbLabels {
   variant(kind: KbKind, key: KbVariantKey, n: number): string;
   /** "Tier 5 · ★1" */
   variants(kind: KbKind, v: KbVariant): string;
-  /** The text of a shown value (UI labels translated). */
+  /**
+   * The text of a shown value (UI labels translated; "part:<identifier>": the readable name of a
+   * body part, see components/common/body-parts.ts).
+   */
   shown(s: KbShown | null): string;
+  /** What stands behind a shown value, for a tooltip: the identifier of a body part. */
+  hint(s: KbShown | null): string | undefined;
 }
+
+/** The UI label of a body part: "part:" and the identifier of the game data ("part:head_m"). */
+const PART_PREFIX = "part:";
 
 export function kbLabels(): KbLabels {
   const t = inlineTranslate();
+  const partName = bodyPartNames();
   const kinds: Record<KbDocKind, string> = {
     weapon: t("kb.kinds.weapon@@Weapons"),
     mod: t("kb.kinds.mod@@Mods"),
@@ -461,6 +471,16 @@ export function kbLabels(): KbLabels {
         .map((key) => variant(k, key, v[key]!))
         .join(" · "),
     shown: (s) =>
-      !s ? "—" : s.enumKey ? (enums[s.enumKey] ?? s.text) : s.text,
+      !s
+        ? "—"
+        : s.enumKey?.startsWith(PART_PREFIX)
+          ? partName(s.enumKey.slice(PART_PREFIX.length))
+          : s.enumKey
+            ? (enums[s.enumKey] ?? s.text)
+            : s.text,
+    hint: (s) =>
+      s?.enumKey?.startsWith(PART_PREFIX)
+        ? s.enumKey.slice(PART_PREFIX.length)
+        : undefined,
   };
 }

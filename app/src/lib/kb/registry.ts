@@ -1438,7 +1438,8 @@ const enemyKind: KbKindDef<KbEnemy> = {
         partsOf(x.e).map((p) => {
           const source = { table: `unit_triggers/${x.e.trigger ?? ""}`, row: p[0], column: "dam_rate" };
           return [
-            { value: p[0], format: "text" },
+            // the identifier of the game data: the page shows a readable name (lib/enemy-parts.ts)
+            { value: `enum:part:${p[0]}`, format: "text" },
             { value: enemyEnum(`part.${p[1]}`), format: "text" },
             { value: p[2], format: "x", source },
           ];
@@ -1527,10 +1528,12 @@ const enemyKind: KbKindDef<KbEnemy> = {
     },
   },
   main: ["class", "species", "levelMin", "levelMax", "hpSolo", "hpSquad", "gradeMax", "players4", "weakRate", "phases", "floor"],
-  list: ["class", "species", "hpSolo", "levelMin", "levelMax", "weakRate", "phases"],
-  facets: ["class", "species", "phase", "weak"],
+  list: ["class", "species", "hpSolo", "hpSquad", "levelMin", "levelMax", "weakRate", "phases", "skillReduction"],
+  facets: ["class", "species", "phase", "weak", "skillPhase"],
   filters: {
     phase: { get: (x) => yesNo(!!x.e.phases?.length) },
+    // a boss skill changes the boss (shield or vulnerability of a skill phase: the grid `skills`)
+    skillPhase: { get: (x) => yesNo(x.skills.length > 0) },
     weak: { get: (x) => yesNo(partsOf(x.e).some((p) => p[1] === 1)) },
   },
   related: (x) => {
@@ -1573,6 +1576,8 @@ const dungeonKind: KbKindDef<KbDungeon> = {
     difficulty: {
       format: "text",
       get: (d) => game(d.row.difficulty_text as GameText),
+      // the game's order of the difficulties (Normal, Hard, Pro, Nightmare)
+      sort: (d) => num(d.row.difficulty_val) || null,
       source: (d) => ({ table: "dungeon_config_data", row: d.id, column: "difficulty_text" }),
     },
     level: {
@@ -1597,8 +1602,9 @@ const dungeonKind: KbKindDef<KbDungeon> = {
       source: (d) => ({ table: "dungeon_config_data", row: d.id, column: "dungeon_description" }),
     },
   },
+  facets: ["difficulty", "players", "recommendedLevel", "level"],
   main: ["difficulty", "level", "recommendedLevel", "players"],
-  list: ["level", "players"],
+  list: ["difficulty", "recommendedLevel", "players", "level"],
   sources: (d) => [{ table: "dungeon_config_data", row: d.id }],
 };
 

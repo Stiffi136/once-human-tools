@@ -694,9 +694,11 @@ export const TraitInfo = component$<TraitInfoProps>((props) => {
     </ul>
   );
 
-  const paraViews = v.traitText.paragraphs.map((x) => ({
+  // one view per paragraph; the note "English game text" once, below the last one
+  const paraViews = v.traitText.paragraphs.map((x, i, all) => ({
     paragraphs: [x],
     tips: v.traitText.tips,
+    fallback: v.traitText.fallback && i === all.length - 1,
   }));
   const blockedText = (f?.blocked ?? []).join(", ");
   const wKey = `${arm}:${v.traitName}`;

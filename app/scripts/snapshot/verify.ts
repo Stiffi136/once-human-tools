@@ -14,6 +14,7 @@ import path from "node:path";
 import { loadGameContext } from "../../src/components/calculator/calc-engine";
 import { BEHAVIOR_PREFIX } from "../../src/lib/deviations";
 import {
+  FALLBACK_LANG,
   mergeTexts,
   textLookup,
   translationKeys,
@@ -82,7 +83,13 @@ export async function appViews(
   const out = new Map<string, string>();
   const translator = async (lang: string) => {
     const m = src.textMap(lang);
-    return m ? textLookup(m) : null;
+    // like data.ts: the English texts stand in for a text that the language does not have
+    return m
+      ? textLookup(
+          m,
+          lang === FALLBACK_LANG ? null : src.textMap(FALLBACK_LANG),
+        )
+      : null;
   };
   for (const lang of langs) {
     const ctx = await loadGameContext(
