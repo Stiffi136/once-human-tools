@@ -2,8 +2,8 @@
   "format": "once-human-tools/data-snapshot",
   "schema": 5,
   "extractSchema": 4,
-  "id": "7bbd9a8bb5c759ab",
-  "createdAt": "2026-12-15T15:22:21.614Z",
+  "id": "c912bcb7293fbcf8",
+  "createdAt": "2026-12-16T13:00:43.974Z",
   "game": {
     "svn": 2464723,
     "packageType": "steam_global_pub62",
@@ -14,11 +14,11 @@
     "de"
   ],
   "counts": {
-    "tables": 7285,
+    "tables": 7291,
     "modules": 8,
     "texts": {
-      "en": 57463,
-      "de": 63612
+      "en": 57679,
+      "de": 63931
     },
     "icons": 1511,
     "iconsWanted": 1519,
@@ -58,16 +58,16 @@
     }
   },
   "index": {
-    "file": "index-426646d59bd847b4.json.gz",
-    "sha256": "426646d59bd847b4dc5482c6c2f6cbfb61b76ad457f69fef4ee59c8c837a6de6",
-    "bytes": 149930,
-    "rawBytes": 470897
+    "file": "index-5f6785b6281de9bc.json.gz",
+    "sha256": "5f6785b6281de9bc509e6e3550c3c8573faa9bfe332fa5c51d17ca8dc38d20d2",
+    "bytes": 150085,
+    "rawBytes": 471253
   },
   "sources": {
-    "file": "sources-7594ef7f5c653c65.json.gz",
-    "sha256": "7594ef7f5c653c6559b5289b6b74d7081dee0624bde1cc0aada5622332db367b",
-    "bytes": 570654,
-    "rawBytes": 3141113
+    "file": "sources-7270b395decec36a.json.gz",
+    "sha256": "7270b395decec36a700de4573c3beef0de5d2de5094466f419bdfcae776526b9",
+    "bytes": 572028,
+    "rawBytes": 3146638
   },
   "packs": [
     {
@@ -96,11 +96,11 @@
     },
     {
       "name": "data",
-      "keys": 58,
-      "file": "data-1251698cb9ab202f.bin.gz",
-      "sha256": "1251698cb9ab202fcf68334260d85d42b416110e6ebe2ffc77a085805bce1991",
-      "bytes": 7070720,
-      "rawBytes": 21426973
+      "keys": 60,
+      "file": "data-af05c1ebff655031.bin.gz",
+      "sha256": "af05c1ebff6550312bf82655158b65dc6cba30df83186d8d56184d5b52f22914",
+      "bytes": 7099699,
+      "rawBytes": 21565121
     },
     {
       "name": "module",
@@ -113,26 +113,26 @@
     {
       "name": "texts-de",
       "keys": 1,
-      "file": "texts-de-2b960626a5f88e00.bin.gz",
-      "sha256": "2b960626a5f88e000cd58acf11af8e93c61080ff55be053cdc951a4a3e741b57",
-      "bytes": 1887373,
-      "rawBytes": 6999572
+      "file": "texts-de-70a878e73a77047b.bin.gz",
+      "sha256": "70a878e73a77047bee84684c26263c643b460fae516b93fbf61049d1eeea9e42",
+      "bytes": 1908412,
+      "rawBytes": 7111791
     },
     {
       "name": "texts-en",
       "keys": 1,
-      "file": "texts-en-6f5bf31bfbbb8254.bin.gz",
-      "sha256": "6f5bf31bfbbb82547b6cb7eec3cd8d30caf1e406baf24d90b000aceb9bfe2c70",
-      "bytes": 1642785,
-      "rawBytes": 5581025
+      "file": "texts-en-8083618b84eb7f0d.bin.gz",
+      "sha256": "8083618b84eb7f0db773727974bcc0e8ef23d4462d87254f7ed461a5bd0f2964",
+      "bytes": 1658895,
+      "rawBytes": 5634457
     },
     {
       "name": "tree",
-      "keys": 7116,
-      "file": "tree-c5eddadbc13e2366.bin.gz",
-      "sha256": "c5eddadbc13e2366944ed672cbca5971c97384e30acfda891fe61bef306aeffe",
-      "bytes": 6355164,
-      "rawBytes": 15169727
+      "keys": 7120,
+      "file": "tree-6f3535e64e24919d.bin.gz",
+      "sha256": "6f3535e64e24919dd65aa2beac17e610b486bc381fb91a543fd81bbc68e42d06",
+      "bytes": 6358413,
+      "rawBytes": 15176547
     }
   ],
   "icons": {
@@ -148,6 +148,6 @@
     "from": "pack",
     "pack": "oh-icons-2464723.tar"
   },
-  "bytes": 43745135,
-  "rawBytes": 80383097
+  "bytes": 43816041,
+  "rawBytes": 80699597
 }
