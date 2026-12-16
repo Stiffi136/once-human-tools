@@ -65,6 +65,7 @@ builds; it then works with the visitor's own game data only.
 | [docs/data-snapshot.md](docs/data-snapshot.md) | the built-in data snapshot |
 | [docs/sharing.md](docs/sharing.md) | share links: address, payload format, limits |
 | [docs/knowledge-base.md](docs/knowledge-base.md) | writing knowledge base texts |
+| [docs/game-data-sources.md](docs/game-data-sources.md) | where the game files hold which logic |
 | [docs/in-game-checks.md](docs/in-game-checks.md) | numbers that only the game can confirm |
 | [AGENTS.md](AGENTS.md) | rules for AI agents working in this repository |
 

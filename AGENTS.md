@@ -8,6 +8,8 @@ Instructions for AI agents in this repository. Read the linked documents before 
 - Knowledge base texts (`app/src/content/kb`, MDX with placeholders) and KB code: follow
   [docs/knowledge-base.md](docs/knowledge-base.md) (rules, syntax, templates, workflow, `npm run kb:find`,
   `npm run kb:check`).
+- Game mechanics: search the game files before you assume anything; the sources and the rules are in
+  [docs/game-data-sources.md](docs/game-data-sources.md).
 - Game data: research notes in [docs/research.md](docs/research.md), formats in
   [docs/data-format.md](docs/data-format.md). Game data (`gamefiles/`) MUST NOT go into `main` or
   `app/public`. The only game data of the site is the snapshot on the orphan branch `data-snapshot`
