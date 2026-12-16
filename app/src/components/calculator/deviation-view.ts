@@ -36,6 +36,7 @@ import {
   type DeviationOwnDamage,
   type DeviationRole,
   type TargetDelta,
+  type TargetDeltaKey,
 } from "../../lib/deviations";
 import type { KeywordData } from "../../lib/keywords";
 import { sumBuckets, type BucketValue } from "../../lib/mods";
@@ -84,6 +85,8 @@ export interface DeviationTraitItem {
   text: string;
   rich: RichView;
   kind: "auto" | "text";
+  /** Its tree gives or takes Deviant Power (the simulation runs it with an ultimate). */
+  power: boolean;
 }
 
 /** A game scenario for the select of the combat scenario (plain data). */
@@ -192,6 +195,7 @@ export function deviationContext(
       text: richPlain(view.paragraphs).replace(/\s+/g, " "),
       rich: view,
       kind: t.effect.kind,
+      power: !!t.power,
     };
   });
   return {
@@ -315,6 +319,36 @@ export interface DeviationSkillView {
   effects: DeviationEffectView[];
   /** Parts the calculator cannot read (summons, areas, other nodes). */
   partial: boolean;
+  /** How the simulation counts it ("sim", "assumed", "text") and the keys of its assumptions or reasons. */
+  status: "sim" | "assumed" | "text";
+  notes: string[];
+  /** Seconds after the cast at which the weapon is drawn again (the weapon switch state); null: never. */
+  redraw: number | null;
+  /** The groups of hits at the rating (the first one is `hits` / `perPsi` above). */
+  groups: DeviationHitGroupView[];
+}
+
+/** A group of hits of a skill for display (at the build's rating). */
+export interface DeviationHitGroupView {
+  count: number;
+  perPsi: number;
+  attackType: number;
+  /** Seconds between repeats and their number (0: once). */
+  every: number;
+  ticks: number;
+  /** Metres around the player (0: any). */
+  range: number;
+  /** From a summon of the skill. */
+  summon: boolean;
+  /** A field that moves away from the player. */
+  zone: boolean;
+  /** Debuffs on the target: the number of the target, the change (negative: more damage), seconds. */
+  debuffs: {
+    key: TargetDeltaKey;
+    value: number;
+    duration: number;
+    conditional: boolean;
+  }[];
 }
 
 /** A chosen trait for display. */
@@ -327,6 +361,8 @@ export interface DeviationTraitView {
   effects: DeviationEffectView[];
   /** Key of the source ("deviation:trait:300010"): own bonuses. */
   source: string;
+  /** Its tree gives or takes Deviant Power. */
+  power: boolean;
 }
 
 /** The chosen deviation for display (plain data). */
@@ -483,6 +519,36 @@ export function deviationView(
         refill: x.refill,
         effects,
         partial: x.partial,
+        status: x.status ?? "sim",
+        notes: [...(x.notes ?? [])],
+        redraw: x.redraw ?? null,
+        groups: [...(x.hits ? [x.hits] : []), ...(x.moreHits ?? [])].map(
+          (h): DeviationHitGroupView => ({
+            count: h.count,
+            perPsi: h.perPsi[rating - 1] ?? 0,
+            attackType: h.attackType,
+            every: h.every && (h.ticks ?? 1) > 1 ? h.every : 0,
+            ticks: h.every && (h.ticks ?? 1) > 1 ? (h.ticks ?? 1) : 0,
+            range: h.range ?? 0,
+            summon: !!h.summon,
+            zone: !!h.zone,
+            debuffs: (h.debuffs ?? []).flatMap((d) =>
+              (d.effects[rating - 1] ?? []).flatMap((e) => {
+                const key = targetKeyOf(e.attr);
+                return key
+                  ? [
+                      {
+                        key,
+                        value: e.value,
+                        duration: d.duration,
+                        conditional: !!d.ifPlayerBuff,
+                      },
+                    ]
+                  : [];
+              }),
+            ),
+          }),
+        ),
       };
     }),
     powerRegen: d.powerRegen,
@@ -502,6 +568,7 @@ export function deviationView(
         kind: t?.kind ?? "text",
         effects: calc.effects.filter((e) => e.owner === id).map(withName),
         source: traitSourceKey(id),
+        power: !!t?.power,
       };
     }),
     own: calc.own,

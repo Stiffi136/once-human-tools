@@ -53,7 +53,7 @@ import {
 } from "./buff-effects";
 import type { Scenario } from "./scenario";
 import { bucketOf, type BucketValue, type ModelBucket } from "./mods";
-import type { SimSkill, SkillTiming } from "./simulation";
+import type { SimSkill, SimSkillHits, SkillTiming } from "./simulation";
 import type { ResistElement, TargetSpec } from "./target";
 import type { GameText, GetTable } from "./weapons";
 
@@ -186,16 +186,26 @@ export interface DeviationActive {
    * NodeSpellFieldMissile; null: no missile); `range`: metres in which the skill finds a target
    * (NodeViewTargetCheckTask; missing: any). Missing in older data: the assumed timing.
    */
-  hits: {
-    count: number;
-    perPsi: number[];
-    attackType: number;
-    element: number;
-    assumed: string[];
-    start?: number;
-    flight?: { speed: number; acc: number } | null;
-    range?: number;
-  } | null;
+  hits: DeviationHits | null;
+  /** More groups of hits of the same cast: a summon's arrival and its later attacks (see SUMMON_RUNS). */
+  moreHits: DeviationHits[];
+  /**
+   * Seconds after the cast at which the weapon comes back with the take-out behaviour (a hold change,
+   * StateAction 45: the trees see the weapon switch state; see docs/research.md, "The cast and the weapon
+   * switch state"). Missing: the skill does not hide the weapon that way.
+   */
+  redraw?: number;
+  /** Buffs that the skill puts on the player (NodeCastBuffToTarget on the holder). */
+  buffIds: number[];
+  /** Keyword events of the skill's trees and the second of the cast at which they come. */
+  keywordEvents: { id: number; at: number }[];
+  /**
+   * How the simulation counts the skill: "sim" from the trees, "assumed" with assumptions (`notes`), "text"
+   * not at all (`notes` says why).
+   */
+  status: "sim" | "assumed" | "text";
+  /** Keys of the assumptions or of the reasons (see SKILL_NOTES). */
+  notes: string[];
   /** Share of the magazine that the cast adds (NodeAddAmmunition, 1 = a full magazine). */
   refill: number;
   /** Effects of the buffs on the player (and their debuffs on the hit target) by rating (index rating − 1). */
@@ -204,6 +214,44 @@ export interface DeviationActive {
   duration: number;
   /** The game data has parts that the calculator cannot read (other node types, summons, areas). */
   partial: boolean;
+}
+
+/** A debuff that a hit of a skill puts on the target (NodeCastBuffToTarget on the hit unit). */
+export interface DeviationSkillDebuff {
+  buffId: number;
+  /** Its changes by rating (index rating − 1). */
+  effects: AttrEffect[][];
+  /** Seconds (buff life time). */
+  duration: number;
+  /** Only while the player has this buff (a buff check of the summon's owner before the cast). */
+  ifPlayerBuff?: number;
+}
+
+/**
+ * A group of hits on one target: count and attack value per point of Psi Intensity by rating (index rating
+ * − 1). `start`: seconds from the cast to the start of the tree (EffectCreateLogicTree of the behaviour);
+ * `flight`: speed and acceleration of the missiles that carry the hits (NodeMonsterMissile, else
+ * NodeSpellFieldMissile; null: no missile); `range`: metres in which the skill finds a target
+ * (NodeViewTargetCheckTask, the box of a summon at the player; missing: any). Missing in older data: the
+ * assumed timing.
+ */
+export interface DeviationHits {
+  count: number;
+  perPsi: number[];
+  attackType: number;
+  element: number;
+  assumed: string[];
+  start?: number;
+  flight?: { speed: number; acc: number } | null;
+  range?: number;
+  /** The hits come again every `every` s, `ticks` times (a field that checks again, a summon's loop). */
+  every?: number;
+  ticks?: number;
+  /** A field that moves away from the player along the ground (see SimSkillHits.zone). */
+  zone?: { from: number; speed: number; half: number };
+  debuffs?: DeviationSkillDebuff[];
+  /** The hits come from a summon of the skill (its trees by name, see SUMMON_RUNS). */
+  summon?: boolean;
 }
 
 /** A hit of the deviation's own attack. */
@@ -361,6 +409,8 @@ export interface DeviationTrait {
   effect: BuffEffect;
   /** Only for this deviation (a trait with the deviation's name, "Lonewolf's Whisper - Lunar Oracle"), null: any. */
   only: string | null;
+  /** Its tree gives or takes Deviant Power (NodeBuffDeviationContainment): it runs in the simulation. */
+  power?: boolean;
 }
 
 export interface DeviationData {
@@ -718,7 +768,13 @@ const keyName = (vk: string) => vk.replace(/^VK_/, "").replace(/^NUM(\d)$/, "$1"
  * player counts 1, the season coefficient and the PvE rate 1 (assumptions), deviation_degree the rating.
  * `psi` tells whether the value grows with Psi Intensity.
  */
-function skillValue(nodes: Nodes, n: Node | undefined, rating: number, psi: { used: boolean }, guard = 0): number {
+function skillValue(
+  nodes: Nodes,
+  n: Node | undefined,
+  rating: number,
+  psi: { used: boolean; scale?: number; pve?: boolean },
+  guard = 0,
+): number {
   if (!n || guard > 14) return NaN;
   const p = paramsOf(n);
   const pin = (name: string): number => {
@@ -740,17 +796,33 @@ function skillValue(nodes: Nodes, n: Node | undefined, rating: number, psi: { us
     case "NodeGetFloatAttr":
       if (p.attr_name !== "skill_power") return NaN;
       psi.used = true;
-      return 1;
+      // `percent` of the attribute (Voodoo Doll's area: 250 % of Psi Intensity)
+      return (psi.scale ?? 1) * (p.percent === undefined ? 1 : num(p.percent) / 100);
     case "NodeGetDeviationAttr":
       return num(p.attr_type) === 1 ? rating : NaN;
     case "NodeGetDeviationDegree":
       return rating;
     case "NodeGetSeasonCoefficient":
+      return 1;
     case "NodeGetCombat20FloatData":
+      // the rate of the combat system (pve_rate): not in the tables, 1 (assumption)
+      psi.pve = true;
       return 1;
     case "NodeBBLoadFloatData": {
       const key = str(p.bb_key);
-      return key === "deviation_degree" ? rating : key === "factor" || key === "pve_rate" ? 1 : NaN;
+      if (key === "deviation_degree") return rating;
+      if (key === "factor") return 1;
+      if (key === "pve_rate") {
+        psi.pve = true;
+        return 1;
+      }
+      // a key that the same tree saves (NodeBBSaveFloatData): the value it saves ("powerlevel" = the rating)
+      const save = Object.values(nodes).find((x) => typeOf(x) === "NodeBBSaveFloatData" && str(paramsOf(x).bb_key) === key);
+      if (!save) return NaN;
+      const src = pinSource(nodes, save, "data");
+      if (src) return skillValue(nodes, src, rating, psi, guard + 1);
+      const arg = save.in_data_args?.data;
+      return typeof arg === "number" ? arg : NaN;
     }
     case "NodeBBFloatCalculation": {
       const a = pin("data1");
@@ -776,6 +848,245 @@ function skillValue(nodes: Nodes, n: Node | undefined, rating: number, psi: { us
     default:
       return NaN;
   }
+}
+
+/** The node whose event list starts node `id`: its id and the list (the siblings of the node). */
+function triggerOf(nodes: Nodes, id: number): { owner: Node; ownerId: number; list: number[] } | null {
+  for (const [k, n] of Object.entries(nodes))
+    for (const l of Object.values(n.event_action ?? {}))
+      if (Array.isArray(l) && l.some((x) => num(x) === id)) return { owner: n, ownerId: Number(k), list: l.map((x) => num(x)) };
+  return null;
+}
+
+/** The node behind a data pin and its type. */
+const pinType = (nodes: Nodes, n: Node | undefined, pin: string): string => typeOf(pinSource(nodes, n, pin));
+
+/**
+ * Rhythm and place of a NodeAttack: the field or box that starts it (NodeSpellFieldMissile with
+ * multi_hit_target checks every collision_check_interval s for max_fly_time s; a TerrainFollow / linear
+ * field moves away from the player; a NodeAttackBox around the holder has a range; a loop repeats it),
+ * the missile that carries it (NodeMonsterMissile "trigger", after a field that waits: OnMissileFinish).
+ * `life`: seconds the holder lives (a summon), for a loop without an end.
+ */
+function rhythmOf(nodes: Nodes, attackId: number, life: number): Partial<DeviationHits> & { wait?: number } {
+  const out: Partial<DeviationHits> & { wait?: number } = {};
+  const t = triggerOf(nodes, attackId);
+  if (!t) return out;
+  const type = typeOf(t.owner);
+  const p = paramsOf(t.owner);
+  if (type === "NodeSpellFieldMissile") {
+    const info = obj(p.info);
+    const every = num(info.collision_check_interval);
+    const lifeF = num(info.max_fly_time);
+    if (info.multi_hit_target === true && every > 0 && lifeF > every) {
+      out.every = every;
+      out.ticks = Math.round(lifeF / every);
+      const speed = num(info.bullet_speed);
+      const size = obj(info.collision_check_box).size;
+      if (speed >= MIN_MISSILE_SPEED && Array.isArray(size)) {
+        const off = pinSource(nodes, t.owner, "init_pos");
+        out.zone = {
+          from: typeOf(off) === "NodeCalculateOffsetPos" ? num(paramsOf(off).offset_length) : 0,
+          speed,
+          half: num(size[0]) / 2,
+        };
+      }
+    }
+  } else if (type === "NodeAttackBox") {
+    const box = obj(p.box_data);
+    const centre = pinSource(nodes, t.owner, "center_pos");
+    if (typeOf(centre) === "NodeGetTargetPos" && pinType(nodes, centre, "target_id") === "NodeGetHolderUid") {
+      // a box around the holder (a summon at the player): the target must be within its size
+      const scale = Array.isArray(box.scale) ? num(box.scale[0]) : 0;
+      const far = num(obj(obj(box.simple_check).distance_data).max_distance);
+      const r = scale > 0 && far > 0 ? Math.min(scale, far) : scale || far;
+      if (r > 0) out.range = r;
+    } else if (typeOf(centre) === "NodeMonsterMissile") {
+      // the box at the missile's arrival: the missile flies from the holder to the target
+      const info = obj(paramsOf(centre).info);
+      out.flight = { speed: num(info.bullet_speed), acc: Math.max(0, num(info.bullet_acc)) };
+      const field = pinSource(nodes, centre, "init_pos");
+      if (typeOf(field) === "NodeSpellFieldMissile") out.wait = num(obj(paramsOf(field).info).max_fly_time);
+    }
+    // a loop that opens the box again
+    const loop = triggerOf(nodes, t.ownerId);
+    const lt = typeOf(loop?.owner);
+    if (loop && (lt === "NodeBuffLoopTask" || lt === "NodeLoopTask")) {
+      const lp = paramsOf(loop.owner);
+      const every = num(lp.loop_time);
+      const total = num(lp.total_time);
+      const span = total > 0 ? total : life;
+      if (every > 0 && span > 0) {
+        out.every = every;
+        out.ticks = Math.max(1, Math.floor(span / every) + (total > 0 && lp.start_trigger === true ? 1 : 0));
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The debuffs of a NodeAttack on the hit unit: the NodeCastBuffToTarget next to it (same event list) whose
+ * target is the unit of the hit, and those behind a buff check of the player (the summon's owner) next to it.
+ */
+function debuffCastsOf(nodes: Nodes, attackId: number): { buffId: number; ifPlayerBuff?: number }[] {
+  const t = triggerOf(nodes, attackId);
+  if (!t) return [];
+  const out: { buffId: number; ifPlayerBuff?: number }[] = [];
+  const onHit = (n: Node | undefined) =>
+    typeOf(n) === "NodeCastBuffToTarget" && pinType(nodes, n, "target_uid") === "NodeBreakHitInfo" ? num(paramsOf(n).buff_id) : 0;
+  for (const id of t.list) {
+    const n = nodes[String(id)];
+    const b = onHit(n);
+    if (b) out.push({ buffId: b });
+    const type = typeOf(n);
+    if ((type === "NodeBuffCheckerTask" || type === "NodeCheckerTask") && pinType(nodes, n, "target_id") === "NodeGetSummonOwnerID") {
+      const conds = Array.isArray(paramsOf(n).condition) ? (paramsOf(n).condition as Value[]) : [];
+      const check = conds.map(obj).find((c) => c.type === "buff_checker" && obj(c.params).exist !== false);
+      if (!check) continue;
+      for (const x of n.event_action?.True ?? []) {
+        const cb = onHit(nodes[String(num(x))]);
+        if (cb) out.push({ buffId: cb, ifPlayerBuff: num(obj(check.params).buff_id) });
+      }
+    }
+  }
+  return out;
+}
+
+/** The debuffs of the hits with their changes by rating (only the changes of the buff itself). */
+async function skillDebuffs(ev: BuffEvaluator, casts: { buffId: number; ifPlayerBuff?: number }[]): Promise<DeviationSkillDebuff[]> {
+  const out: DeviationSkillDebuff[] = [];
+  for (const c of casts) {
+    const info = await ev.infoOf(c.buffId, 1);
+    const life = num(obj(obj(info).buff_params).life_time, -1);
+    const effects: AttrEffect[][] = [];
+    for (const r of DEVIATION_RATINGS) {
+      const e = await ev.evaluateDeviation(c.buffId, 1, r);
+      effects.push(
+        e.effects
+          .filter((x) => !x.source || x.source.startsWith(`${c.buffId}:`))
+          .map((x) => ({ ...x, target: "enemy" as const, duration: life > 0 ? life : x.duration })),
+      );
+    }
+    out.push({ buffId: c.buffId, effects, duration: life > 0 ? life : 0, ...(c.ifPlayerBuff ? { ifPlayerBuff: c.ifPlayerBuff } : {}) });
+  }
+  return out;
+}
+
+/**
+ * The hits of a tree: the NodeAttacks with the attack value of the first (Psi Intensity × a constant at a
+ * rating), their rhythm (rhythmOf) and their debuffs. null: no hit whose value the calculator can read.
+ */
+async function treeHits(ev: BuffEvaluator, nodes: Nodes, life: number): Promise<{ hits: DeviationHits | null; unread: boolean }> {
+  const ids = Object.keys(nodes).filter((k) => /^Node(Durative)?Attack$/.test(typeOf(nodes[k])));
+  if (!ids.length) return { hits: null, unread: false };
+  const firstId = Number(ids[0]);
+  const first = nodes[ids[0]];
+  const valuePin = (n: Node | undefined) => {
+    const l = n?.in_data_pin?.attack_value;
+    return Array.isArray(l) && l.length ? num(l[0]) : -1;
+  };
+  // several hits of one cast: NodeAttacks with the same value, each carried by its own missile or field
+  // (Butterfly Swarm: 5 missiles, 5 fields, 5 attacks); other NodeAttacks are branches (an element that
+  // cycles, another path): one hit, the rest is not read
+  const carried = (k: string) => /Missile$/.test(typeOf(triggerOf(nodes, Number(k))?.owner));
+  const same = ids.filter((k) => valuePin(nodes[k]) === valuePin(first) && carried(k));
+  const attacks = carried(ids[0]) && same.length > 1 ? same.length : 1;
+  const others = ids.length > attacks;
+  const src = pinSource(nodes, first, "attack_value");
+  // per point of Psi Intensity: the slope (a flat part of a formula, "pvp_rate × pvp_damage", drops out)
+  const psi = { used: false, pve: false, scale: 1 };
+  const perPsi = DEVIATION_RATINGS.map((r) => {
+    psi.scale = 1;
+    const one = skillValue(nodes, src, r, psi);
+    psi.scale = 2;
+    const two = skillValue(nodes, src, r, psi);
+    return Math.round((two - one) * 1e9) / 1e9;
+  });
+  if (!psi.used || !perPsi.every((x) => Number.isFinite(x) && x > 0)) return { hits: null, unread: true };
+  const unread = others;
+  const { wait, ...rhythm } = rhythmOf(nodes, firstId, life);
+  const debuffs = await skillDebuffs(ev, debuffCastsOf(nodes, firstId));
+  return {
+    hits: {
+      count: attacks,
+      perPsi,
+      attackType: num(paramsOf(first).formula_attack_type),
+      element: num(paramsOf(first).element_type),
+      assumed: psi.pve ? ["factor", "pve_rate"] : ["factor"],
+      ...rhythm,
+      ...(wait ? { start: wait } : {}),
+      ...(debuffs.length ? { debuffs } : {}),
+    },
+    unread,
+  };
+}
+
+/**
+ * What the summon of a skill does (NodeTaskSummon, by `summon_data.summon_source`). Its AI (`ai_file`,
+ * bt_sco_*) is only on the server; `ai_behavior_map` names its behaviours (game_common/data/behavior/
+ * sco_meNN/*.pyc: timeline, cd, the tree), whose logic trees carry the hits. `start`: seconds from the
+ * summon to the tree (EffectCreateLogicTreeNPC time_rate × timeline length of the behaviour);
+ * `everyValue`: index of skill_value_desc with the seconds between two casts of the behaviour (the AI
+ * decides the rhythm; the skill text says it). A tree that casts a buff on the summon: the buff's tree hits.
+ * See docs/research.md, "Summons of the skills".
+ */
+export const SUMMON_RUNS: Record<string, { tree: string; start: number; everyValue?: number; partial?: boolean }[]> = {
+  // Voodoo Doll: behaviour sco_me47/born_bigskil_pve (1.4 s) attaches the doll to the player and casts
+  // buff 5500104703 on it: every 1 s an area of 20 m (5 targets), 250 % × (rating + 5) / 10 Psi Intensity
+  me47_bigskill01_pve: [{ tree: "behavior_sco_me47_born_bigskil_pve_attach", start: 0 }],
+  // Snow Sprite: sco_me58/me58_bigskill_attack_ice_pve (1.5 s, tree at 0.327) when it appears; then
+  // sco_me58/me58_bigskill_attack_bigice_pve (2.5 s, tree at 0) every {4} = 5 s: a field that waits 5 s,
+  // then an ice orb (8 m/s) to the target, an area of 8 m
+  me58_bigskill01_pve: [
+    { tree: "behavior_sco_me58_me58_bigskill_attack_ice_pve_born", start: 0.327 * 1.5 },
+    // the Ice Crystals ({6} every 3 s, a summon of their own with Frost Vortex hits; each costs 4.5 Deviant
+    // Power, buff 550005808) are not counted
+    { tree: "behavior_sco_me58_me58_bigskill_attack_bigice_pve_throw", start: 1.5, everyValue: 4, partial: true },
+  ],
+};
+
+/** Longest life of a summon in the simulation (s): a summon of 2222 s lasts the whole fight. */
+const SUMMON_LIFE_CAP = 3600;
+
+
+/** The hits of a summon's tree; a tree that casts a buff on the summon itself: the hits of the buff's tree. */
+async function summonHits(getTable: GetTable, ev: BuffEvaluator, tree: string, life: number): Promise<DeviationHits[]> {
+  const nodes = nodesOf((await getTable(`tree/${tree}`).catch(() => null)) as Value);
+  const own = await treeHits(ev, nodes, life);
+  if (own.hits) return [own.hits];
+  const out: DeviationHits[] = [];
+  for (const n of Object.values(nodes)) {
+    if (typeOf(n) !== "NodeCastBuffToTarget" || pinType(nodes, n, "target_uid") !== "NodeGetHolderUid") continue;
+    const bt = await ev.treeOf(num(paramsOf(n).buff_id), 1);
+    if (!bt) continue;
+    const h = await treeHits(ev, bt.nodes as unknown as Nodes, life);
+    if (h.hits) out.push(h.hits);
+  }
+  return out;
+}
+
+/** Attributes of moving and of defence (not in the damage model). */
+const MOVE_ATTRS = /^(move_speed|walk_speed|run_speed|sprint_speed|jump_height|switch_immune_falling)/;
+const DEFENCE_ATTRS = /^(ignore_dam_rate|max_hp|hp|shield|heal|damage_reduce)/;
+
+/**
+ * Why a skill is only text (keys of SKILL_NOTES): a summon without known trees, only movement or defence,
+ * areas and fields without a hit the calculator reads, or no effect on the damage at all.
+ */
+function textReasons(skill: DeviationActive, nodeTypes: Set<string>): string[] {
+  const attrs = skill.effects[4] ?? [];
+  if (nodeTypes.has("NodeTaskSummon") || nodeTypes.has("NodeSummon")) return ["summon"];
+  if (attrs.length && attrs.every((e) => MOVE_ATTRS.test(e.attr))) return ["movement"];
+  if (
+    nodeTypes.has("NodeAddShield") ||
+    nodeTypes.has("NodeActiveShield") ||
+    nodeTypes.has("NodeHeal") ||
+    (attrs.length > 0 && attrs.every((e) => DEFENCE_ATTRS.test(e.attr) || MOVE_ATTRS.test(e.attr) || e.bucket === "other"))
+  )
+    return ["defence"];
+  if (skill.partial || nodeTypes.has("NodeAttackBox") || nodeTypes.has("NodeDurativeAttackBox")) return ["area"];
+  return ["noEffect"];
 }
 
 /** The battle skill and the ultimate of a deviation. */
@@ -805,6 +1116,13 @@ async function activeSkills(
     // the hands are hidden or shooting is disabled from the start until the last "visible" / "enable"
     let busy = 0;
     let blocked = false;
+    // the weapon comes back with the take-out behaviour (CmdSetHandHoldVisible → show_hand_with_behavior →
+    // take_out_hide_slot_with_behavior: a hold change "take_out", action_type 45) when it was hidden and a
+    // "visible" effect with use_take_out_behavior (default true) shows it again; a hide with it and `reset`
+    // shows it that way at the end of the behaviour (EffectHandHoldVisible._reset)
+    let hidden = false;
+    let hideTakeOut = false;
+    let redraw: number | undefined;
     const marks = Object.values(obj(b.effect_list))
       .map((e) => obj(e))
       .sort((x, y) => num(x.time_rate) - num(y.time_rate));
@@ -815,15 +1133,24 @@ async function activeSkills(
         if (off) blocked = true;
         else if (blocked) busy = Math.max(busy, num(e.time_rate) * length);
       }
+      if (e.type === "EffectHandHoldVisible") {
+        const takeOut = prm.use_take_out_behavior !== false;
+        if (prm.visible === false) {
+          hidden = true;
+          if (takeOut && prm.reset !== false) hideTakeOut = true;
+        } else if (hidden && takeOut && redraw === undefined) redraw = num(e.time_rate) * length;
+      }
     }
+    if (redraw === undefined && hideTakeOut) redraw = length;
     if (blocked && !busy) busy = length;
     const cdType = num(row.skill_cd_type);
+    const values = Array.isArray(row.skill_value_desc) ? (row.skill_value_desc as Value[]).map(str) : [];
     const skill: DeviationActive = {
       kind,
       behavior,
       name: row.skill_name ?? "",
       text: row.skill_desc ?? "",
-      values: Array.isArray(row.skill_value_desc) ? (row.skill_value_desc as Value[]).map(str) : [],
+      values,
       label: input?.attr_detail ?? "",
       defaultKey: input ? keyName(str(input.normal_key)) : "",
       cd: num(info.cd),
@@ -832,53 +1159,87 @@ async function activeSkills(
       length,
       busy,
       hits: null,
+      moreHits: [],
+      ...(redraw !== undefined ? { redraw } : {}),
+      buffIds: [],
+      keywordEvents: [],
       refill: 0,
       effects: DEVIATION_RATINGS.map(() => []),
       duration: 0,
       partial: false,
+      status: "text",
+      notes: [],
     };
-    // the logic trees of the skill: hits on a target, buffs on the player
+    const notes = new Set<string>();
+    const nodeTypes = new Set<string>();
+    // the logic trees of the skill: hits on a target, buffs on the player, a summon
     const trees = Array.isArray(b.logic_tree_data) ? (b.logic_tree_data as Value[]).map(str) : [];
     const buffs = new Set<number>();
     for (const name of trees) {
       const nodes = nodesOf((await getTable(`tree/${name}`).catch(() => null)) as Value);
-      let attacks = 0;
-      let first: Node | null = null;
+      const start = treeStart(marks, behavior, name, length);
       for (const nid in nodes) {
         const n = nodes[nid];
         const t = typeOf(n);
-        if (t === "NodeAttack" || t === "NodeDurativeAttack") {
-          attacks++;
-          first ??= n;
-        } else if (t === "NodeCastBuffToTarget") {
+        nodeTypes.add(t);
+        if (t === "NodeCastBuffToTarget") {
           const target = castTarget(nodes, n);
           if (target === "self" || target === "deviation") buffs.add(num(paramsOf(n).buff_id));
-          else skill.partial = true;
+          // a debuff of a hit: with the hits (treeHits); others are not read
+          else if (pinType(nodes, n, "target_uid") !== "NodeBreakHitInfo") skill.partial = true;
         } else if (t === "NodeAddAmmunition") {
           skill.refill = Math.max(skill.refill, num(paramsOf(n).value_type) === 2 ? num(paramsOf(n).value) / 100 : 0);
-        } else if (/Summon|Trap|Missile|Field|Box/.test(t)) skill.partial ||= !/Missile/.test(t);
+        } else if (t === "NodeTriggerKeywordEvent") {
+          skill.keywordEvents.push({ id: num(paramsOf(n).keyword_event_id), at: start });
+        } else if (t === "NodeTaskSummon") {
+          // a summon: its trees by name (SUMMON_RUNS), its life from summon_data
+          const data = obj(paramsOf(n).summon_data);
+          const runs = SUMMON_RUNS[str(data.summon_source)];
+          const life = Math.min(SUMMON_LIFE_CAP, num(data.duration) > 0 ? num(data.duration) : SUMMON_LIFE_CAP);
+          let found = false;
+          for (const run of runs ?? []) {
+            if (run.partial) skill.partial = true;
+            const every = run.everyValue !== undefined ? Number(values[run.everyValue]) : NaN;
+            const groups = await summonHits(getTable, ev, run.tree, life - run.start);
+            for (const g of groups) {
+              found = true;
+              const h: DeviationHits = { ...g, start: start + run.start + (g.start ?? 0), summon: true };
+              if (h.assumed.includes("pve_rate")) notes.add("pveRate");
+              if (Number.isFinite(every) && every > 0 && !g.every) {
+                h.every = every;
+                h.ticks = Math.max(1, Math.floor((life - run.start) / every));
+                notes.add("aiRhythm");
+              }
+              if (skill.hits) skill.moreHits.push(h);
+              else skill.hits = h;
+            }
+          }
+          if (found) {
+            notes.add("summonTrees");
+            notes.add("summonLife");
+          } else skill.partial = true;
+          if (found && skill.moreHits.concat(skill.hits ? [skill.hits] : []).some((x) => x.range)) notes.add("range");
+        } else if (/Summon|Trap|Field|Box/.test(t) && !/Missile/.test(t)) skill.partial = true;
       }
-      if (first) {
-        const src = pinSource(nodes, first, "attack_value");
-        const psi = { used: false };
-        const perPsi = DEVIATION_RATINGS.map((r) => skillValue(nodes, src, r, psi));
-        if (psi.used && perPsi.every((x) => Number.isFinite(x) && x > 0))
-          skill.hits = {
-            count: attacks,
-            perPsi,
-            attackType: num(paramsOf(first).formula_attack_type),
-            element: num(paramsOf(first).element_type),
-            assumed: ["factor"],
-            start: treeStart(marks, behavior, name, length),
-            flight: missileFlight(nodes),
-            ...targetRange(nodes),
-          };
-        else skill.partial = true;
+      const th = await treeHits(ev, nodes, 0);
+      if (th.unread) skill.partial = true;
+      if (th.hits) {
+        const h: DeviationHits = {
+          ...th.hits,
+          start: start + (th.hits.start ?? 0),
+          flight: th.hits.flight ?? missileFlight(nodes),
+          ...targetRange(nodes),
+        };
+        if (h.zone) notes.add("zone");
+        if (h.assumed.includes("pve_rate")) notes.add("pveRate");
+        if (skill.hits) skill.moreHits.unshift(skill.hits);
+        skill.hits = h;
       }
     }
     // buffs on the player: "owner" of the summon in a player tree is the holder, the player
     for (const buffId of buffs) {
       if (!buffId) continue;
+      skill.buffIds.push(buffId);
       const [infoB, tree] = await Promise.all([ev.infoOf(buffId, 1), ev.treeOf(buffId, 1)]);
       const life = num(obj(obj(infoB).buff_params).life_time, -1);
       if (life > 0) skill.duration = Math.max(skill.duration, life);
@@ -893,6 +1254,15 @@ async function activeSkills(
         skill.effects[i].push(...e.effects);
       }
     }
+    if (skill.redraw !== undefined) notes.add("redraw");
+    const groups = [...(skill.hits ? [skill.hits] : []), ...skill.moreHits];
+    const counts =
+      groups.length > 0 ||
+      skill.refill > 0 ||
+      skill.effects.some((l) => l.some((e) => inModel(e) || e.attr === "non_weak_convert_to_weak_rate"));
+    const assumed = [...notes].filter((x) => x !== "redraw");
+    skill.status = !counts ? "text" : assumed.length ? "assumed" : "sim";
+    skill.notes = counts ? [...notes] : textReasons(skill, nodeTypes);
     out.push(skill);
   }
   return out;
@@ -1067,6 +1437,12 @@ export async function loadDeviations(
       only: owner?.id ?? null,
     };
     traits.push(t);
+    pending.push(
+      ev.treeOf(buffId, 1).then((tree) => {
+        if (Object.values(tree?.nodes ?? {}).some((n) => (n as Node).effect_params?.type === "NodeBuffDeviationContainment"))
+          t.power = true;
+      }),
+    );
     pending.push(
       ev.evaluate(buffId, 1).then((r) => {
         // "the deviation is summoned" holds while it fights at the player's side (the switch of the build)
@@ -1328,6 +1704,41 @@ export const SKILL_HIT_DELAY = 0.5;
 export const OBSERVED_SKILL_PROCS: Record<string, number> = { me01_skill01: 0 };
 export const SKILL_HIT_SPACING = 0.1;
 
+/** A group of hits of a skill as the simulation runs it, at a rating. */
+function simHitsOf(a: DeviationActive, h: DeviationHits, rating: number): SimSkillHits {
+  const r = Math.min(5, Math.max(1, rating)) - 1;
+  const debuffs = (h.debuffs ?? [])
+    .map((d) => {
+      const target: TargetDelta = {};
+      for (const e of d.effects[r] ?? []) {
+        const k = targetKeyOf(e.attr);
+        if (k) target[k] = (target[k] ?? 0) + effectValue(e, defaultSetting(e));
+      }
+      return { target, duration: d.duration, ...(d.ifPlayerBuff ? { ifBuff: d.ifPlayerBuff } : {}) };
+    })
+    .filter((d) => Object.keys(d.target).length > 0 && d.duration > 0);
+  return {
+    count: h.count,
+    attackPerPsi: h.perPsi[r],
+    attackType: h.attackType,
+    element: h.element,
+    ...(OBSERVED_SKILL_PROCS[a.behavior] !== undefined && !h.summon ? { procs: OBSERVED_SKILL_PROCS[a.behavior] } : {}),
+    // the tree's start and the missiles' flight (data): the missiles start together and fly alike, so their
+    // hits come at the same moment (no spread the data do not give); older data: the assumed timing
+    ...(h.start !== undefined
+      ? {
+          delay: h.start,
+          spacing: 0,
+          ...(h.flight ? { flight: h.flight } : {}),
+          ...(h.range ? { range: h.range } : {}),
+        }
+      : { delay: SKILL_HIT_DELAY, spacing: SKILL_HIT_SPACING }),
+    ...(h.every && h.ticks && h.ticks > 1 ? { every: h.every, ticks: h.ticks } : {}),
+    ...(h.zone ? { zone: h.zone } : {}),
+    ...(debuffs.length ? { debuffs } : {}),
+  };
+}
+
 /** A skill as the simulation runs it: cooldown with the Activity Rating, hits, buff window at the rating. */
 export function simSkillOf(
   a: DeviationActive,
@@ -1369,26 +1780,11 @@ export function simSkillOf(
     charges: a.charges,
     energy: a.energy ? { max: 100, start: power.full ? 100 : 0, perSecond: power.perSecond } : null,
     busy: a.busy,
-    hits: a.hits
-      ? {
-          count: a.hits.count,
-          attackPerPsi: a.hits.perPsi[Math.min(5, Math.max(1, rating)) - 1],
-          attackType: a.hits.attackType,
-          element: a.hits.element,
-          ...(OBSERVED_SKILL_PROCS[a.behavior] !== undefined ? { procs: OBSERVED_SKILL_PROCS[a.behavior] } : {}),
-          // the tree's start and the missiles' flight (data): the missiles start together and fly
-          // alike, so their hits come at the same moment (no spread the data do not give); older
-          // data: the assumed timing
-          ...(a.hits.start !== undefined
-            ? {
-                delay: a.hits.start,
-                spacing: 0,
-                ...(a.hits.flight ? { flight: a.hits.flight } : {}),
-                ...(a.hits.range ? { range: a.hits.range } : {}),
-              }
-            : { delay: SKILL_HIT_DELAY, spacing: SKILL_HIT_SPACING }),
-        }
-      : null,
+    ...(a.redraw !== undefined ? { redraw: a.redraw } : {}),
+    ...(a.buffIds?.length ? { buffs: a.buffIds } : {}),
+    ...(a.keywordEvents?.length ? { keywordEvents: a.keywordEvents } : {}),
+    hits: a.hits ? simHitsOf(a, a.hits, rating) : null,
+    ...(a.moreHits?.length ? { more: a.moreHits.map((h) => simHitsOf(a, h, rating)) } : {}),
     refill: a.refill,
     window: hasWindow
       ? { duration, buckets, target, targetDuration, weakspot }

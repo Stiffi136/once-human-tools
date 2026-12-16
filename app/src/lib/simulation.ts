@@ -186,6 +186,11 @@ export interface SimInput {
   /** The skills of the combat deviation that the player casts (missing: none). */
   skills?: SimSkill[];
   /**
+   * Seconds to draw the main weapon (equip_gun_time, without speed bonuses) when no loadout gives it: the
+   * draw after a skill that hides the weapon (SimSkill.redraw). Missing: 0.5.
+   */
+  equipTime?: number;
+  /**
    * Debuffs of the combat deviation's own hits ("marks the weakspot upon hit … for 5 s"): each hit
    * puts the change of the target's numbers on for `duration` s. `key`: the effect (its activity in
    * the result). Missing: none.
@@ -288,27 +293,24 @@ export interface SimSkill {
   /** Seconds after the cast in which the player cannot shoot. */
   busy: number;
   /**
-   * Hits on the target: count, attack value per point of Psi Intensity, attack type, element; first hit
-   * and spacing (s). `flight`: the missiles fly to the target (m/s, m/s²): the first hit comes `delay` +
-   * the flight time over the distance of the combat scenario (SKILL_FLIGHT_DISTANCE without one).
-   * `range`: the skill finds no target beyond these metres (no hits).
+   * Seconds after the cast at which the player draws the weapon again with the take-out behaviour (a hold
+   * change, StateAction.HOLD_CHANGE 45): the trees see the weapon switch state (enter, then leave after the
+   * weapon's draw time), no switch event (the weapon stays the same item); the hands stay busy until the
+   * weapon is drawn. Missing: the skill does not hide the weapon that way. See docs/research.md, "The cast
+   * and the weapon switch state".
    */
-  hits: {
-    count: number;
-    attackPerPsi: number;
-    attackType: number;
-    element: number;
-    /**
-     * Keyword procs that the hits of one cast on the target can cause at most, counted for the hits that are
-     * not weakspot hits (all `count` hits deal damage and are events; the first ones whose trigger succeeds
-     * count). Missing: no limit (observed rule of a behaviour, see OBSERVED_SKILL_PROCS in deviations.ts).
-     */
-    procs?: number;
-    delay: number;
-    spacing: number;
-    flight?: { speed: number; acc: number };
-    range?: number;
-  } | null;
+  redraw?: number;
+  /** Buffs that the skill's window puts on the player (for SimSkillHits.debuffs `ifBuff`). */
+  buffs?: number[];
+  /**
+   * Keyword events of the skill's trees (NodeTriggerKeywordEvent, e.g. 2001010 "me01_skill01"): sent to the
+   * trees at the start of the skill's tree (traits that react to a skill cast).
+   */
+  keywordEvents?: { id: number; at: number }[];
+  /** Hits on the target (see SimSkillHits); null: none. */
+  hits: SimSkillHits | null;
+  /** More groups of hits of the same cast (a summon's arrival and its later attacks). */
+  more?: SimSkillHits[];
   /** Share of the magazine that the cast adds (1 = full). */
   refill: number;
   /**
@@ -324,6 +326,46 @@ export interface SimSkill {
   } | null;
   /** "auto": the simulation tries the timings and keeps the best. */
   timing: SkillTiming | "auto";
+}
+
+/**
+ * A group of hits of a skill cast: count, attack value per point of Psi Intensity, attack type, element; first
+ * hit and spacing (s). `flight`: the missiles fly to the target (m/s, m/s²): the first hit comes `delay` + the
+ * flight time over the distance of the combat scenario (SKILL_FLIGHT_DISTANCE without one). `range`: the skill
+ * finds no target beyond these metres (no hits).
+ */
+export interface SimSkillHits {
+  count: number;
+  attackPerPsi: number;
+  attackType: number;
+  element: number;
+  /**
+   * Keyword procs that the hits of one cast on the target can cause at most, counted for the hits that are
+   * not weakspot hits (all `count` hits deal damage and are events; the first ones whose trigger succeeds
+   * count). Missing: no limit (observed rule of a behaviour, see OBSERVED_SKILL_PROCS in deviations.ts).
+   */
+  procs?: number;
+  delay: number;
+  spacing: number;
+  flight?: { speed: number; acc: number };
+  range?: number;
+  /**
+   * The `count` hits come again: `ticks` times, every `every` s (a field that checks its area again, the
+   * loop of a summon). Missing: once.
+   */
+  every?: number;
+  ticks?: number;
+  /**
+   * The field moves away from the player along the ground: its centre starts `from` m ahead and moves
+   * `speed` m/s; a check hits the target when it is within `half` m of the centre (the target stands at the
+   * distance of the combat scenario).
+   */
+  zone?: { from: number; speed: number; half: number };
+  /**
+   * Debuffs that each hit puts on the target for `duration` s (a hit again renews them); `ifBuff`: only while
+   * the player has this buff (the window of another skill of the deviation).
+   */
+  debuffs?: { target: TargetDelta; duration: number; ifBuff?: number }[];
 }
 
 /** Metres to the target for the flight of a skill's missiles when the combat scenario has no distance. */
@@ -1055,7 +1097,7 @@ interface Arm extends SimArm {
     other: DamageResult;
     critRate: number;
     count: number;
-    skillHits: (DamageResult["deviation"] | null)[];
+    skillHits: (DamageResult["deviation"] | null)[][];
     /** The damage input of the other hits (keyword, skills, own hits of the trees). */
     input: DamageInput;
     /** Own hits of the trees by attack type, element and attack value (see ownHit). */
@@ -1224,7 +1266,7 @@ function runOnce(
     roots: multi ? input.roots.filter((r) => mainRootKeys.has(keyOf(r))) : input.roots,
     weaponType: input.weaponType,
     weaponNo: input.weaponNo,
-    equipTime: lo?.mainEquipTime ?? 0.5,
+    equipTime: lo?.mainEquipTime ?? input.equipTime ?? 0.5,
     unequipTime: lo?.mainUnequipTime ?? 0.2,
     recovery: lo?.mainRecovery ?? 0,
   });
@@ -1306,6 +1348,11 @@ function runOnce(
   };
 
   const handArm = () => held ?? main;
+  /**
+   * The runtime follows the weapon switch state (enter, leave, state_checker): in a fight with switches, and
+   * when a deviation skill draws the weapon again (SimSkill.redraw: a hold change of the same weapon).
+   */
+  const followSwitch = multi || (input.skills ?? []).some((x) => x.redraw !== undefined);
   let rt: TreeRuntime;
   /** A hit event on the target for the trees; none in a FULL invincibility (the hit is not processed). */
   const attackEvent = (ev: Parameters<TreeRuntime["emit"]>[0]) => {
@@ -1373,6 +1420,8 @@ function runOnce(
     // this keyword (the melee weapon's area before the fight: Long Axe); a gun's only when its trait's
     // tree triggers the keyword. Assumption: the player stays in the area for the keyword's duration
     ownHit: (h) => ownHit(h),
+    // Deviant Power from the trees (a trait of the deviation): into the bar of the skills that need it
+    deviationPower: (v) => addPower(v),
     trapKeyword: (kw) => {
       const a = [handArm(), ...arms].find((x) => x.kwp?.id === kw && (x.melee || x.trigger === "tree"));
       if (!a) return;
@@ -1388,7 +1437,7 @@ function runOnce(
     get weaponType() {
       return handArm().weaponType;
     },
-    switching: multi,
+    switching: followSwitch,
   };
   rt = new TreeRuntime(input.program, host, new Set(input.muted ?? []));
   // the activations of the followed effects (statistics only)
@@ -1456,6 +1505,10 @@ function runOnce(
   const skills = input.skills ?? [];
   const skillUntil = skills.map(() => -Infinity);
   const skillTargetUntil = skills.map(() => -Infinity);
+  /** The groups of hits of each skill (SimSkill.hits and .more). */
+  const hitGroups = skills.map((x) => [...(x.hits ? [x.hits] : []), ...(x.more ?? [])]);
+  /** Until when the debuffs of the skill hits last on the target, by "skill/group/debuff". */
+  const hitDebuffUntil = new Map<string, number>();
   // the debuffs of the deviation's own hits: until when each one lasts
   const devDebuffs = input.devDebuffs ?? [];
   const devDebuffUntil = devDebuffs.map(() => -Infinity);
@@ -1475,6 +1528,15 @@ function runOnce(
       if (skillTargetUntil[i] > now)
         for (const k in w.target) tgt[k as keyof TargetDelta] = (tgt[k as keyof TargetDelta] ?? 0) + (w.target[k as keyof TargetDelta] ?? 0);
     });
+    hitGroups.forEach((gs, i) =>
+      gs.forEach((g, j) =>
+        g.debuffs?.forEach((d, k) => {
+          if ((hitDebuffUntil.get(`${i}/${j}/${k}`) ?? -Infinity) <= now) return;
+          for (const key in d.target)
+            tgt[key as keyof TargetDelta] = (tgt[key as keyof TargetDelta] ?? 0) + (d.target[key as keyof TargetDelta] ?? 0);
+        }),
+      ),
+    );
     devDebuffs.forEach((d, i) => {
       if (devDebuffUntil[i] > now)
         for (const k in d.target) tgt[k as keyof TargetDelta] = (tgt[k as keyof TargetDelta] ?? 0) + (d.target[k as keyof TargetDelta] ?? 0);
@@ -1528,20 +1590,21 @@ function runOnce(
     const other = dOther ? computeDamage(oIn) : weapon;
     const count = oIn.keyword ? Math.max(1, Math.round(oIn.keyword.params.count + oIn.keyword.bonuses.count)) : 1;
     // hits of the deviation skills with the values of this moment (the player's bonuses)
-    const skillHits = skills.map((x) =>
-      x.hits
-        ? computeDamage({
+    const skillHits = hitGroups.map((gs) =>
+      gs.map(
+        (g) =>
+          computeDamage({
             ...oIn,
             keyword: null,
             deviation: {
-              attackPerPsi: x.hits.attackPerPsi,
-              attackType: x.hits.attackType,
-              element: x.hits.element,
+              attackPerPsi: g.attackPerPsi,
+              attackType: g.attackType,
+              element: g.element,
               interval: 1,
               weakspot: weakNow,
             },
-          }).deviation
-        : null,
+          }).deviation,
+      ),
     );
     arm.cache = {
       key,
@@ -1862,6 +1925,14 @@ function runOnce(
     powerAt[i] = now;
     return power[i];
   };
+  /** Deviant Power from a tree (NodeBuffDeviationContainment): the bars of the skills that need it, 0 … max. */
+  function addPower(v: number) {
+    skills.forEach((x, i) => {
+      if (!x.energy || !Number.isFinite(v)) return;
+      powerNow(i);
+      power[i] = Math.min(x.energy.max, Math.max(0, power[i] + v));
+    });
+  }
   const skillReady = (i: number) =>
     now >= busyUntil && (skills[i].energy ? powerNow(i) >= skills[i].energy!.max - 1e-9 : charges[i] > 0);
   const recharge = (i: number) => {
@@ -1888,7 +1959,20 @@ function runOnce(
     }
     const arm = handArm();
     busyUntil = now + Math.max(0, sk.busy);
+    if (sk.redraw !== undefined) {
+      // the weapon comes back with the take-out behaviour: the weapon switch state for the trees (Reverb of
+      // SN700 - Finale ends there), no switch event; the hands are busy until it is drawn
+      const at = now + Math.max(0, sk.redraw);
+      const draw = arm.equipTime / (1 + speed(arm, "weapon_draw_speed_add_rate"));
+      busyUntil = Math.max(busyUntil, at + draw);
+      timers.add(at, () => {
+        rt.emit({ kind: "state", state: WEAPON_SWITCH_STATE, unit: "self" });
+        timers.add(now + draw, () => rt.emit({ kind: "state", state: WEAPON_SWITCH_STATE, unit: "self", enter: false }));
+      });
+    }
     nextShot = Math.max(nextShot, busyUntil);
+    for (const e of sk.keywordEvents ?? [])
+      timers.add(now + Math.max(0, e.at), () => rt.emit({ kind: "keyword", id: e.id, unit: "self" }));
     const w = sk.window;
     out.casts.push({ at: now, kind: sk.kind, until: w ? now + w.duration : now });
     if (w) {
@@ -1911,43 +1995,61 @@ function runOnce(
         rt.emit({ kind: "property", name: "cur_clip_left" });
       }
     }
-    const h = sk.hits;
     const dist = input.scenario?.distance ?? SKILL_FLIGHT_DISTANCE;
-    if (h && !(h.range && dist > h.range)) {
+    hitGroups[i].forEach((h, g) => {
+      if (h.range && dist > h.range) return;
       const first = h.delay + flightTime(h.flight, dist);
       // the procs that the hits of this cast can cause (one target)
       const cap = { left: h.procs ?? Infinity };
-      for (let k = 0; k < h.count; k++) {
-        timers.add(now + first + k * h.spacing, () => {
-          const v = values(handArm());
-          const r = v.skillHits[i];
-          if (!r) return;
-          const weak = streams.chance("skillweak", weakNow);
-          const crit = r.hit.critRate > 0 && streams.chance("skillcrit", r.hit.critRate);
-          const dmg = s.mode === "random" ? keywordHit(r.hit, crit, weak) : r.average;
-          deal("skill", dmg, null, crit, weak);
-          // the procs of a hit that is not a weakspot hit count for the cast's limit (observed: Butterfly
-          // Swarm, 0: only its weakspot hits trigger the Finale); a weakspot hit has none
-          skillProcCap = weak ? null : cap;
-          attackEvent({
-            kind: "attack",
-            attacker: "self",
-            victim: "enemy",
-            weak,
-            crit,
-            keyword: 0,
-            formula: h.attackType,
-            source: "deviation",
-            damage: dmg,
-            falloff: 1,
-            // a hit of the skill's behaviour (NodeAttack): not a bullet; its Weapon DMG counts as a hit
-            // of the weapon in hand (observed in the game; the scripts give such hits no item)
-            weaponNo: h.attackType === 2 ? handArm().weaponNo : null,
+      const ticks = Math.max(1, Math.round(h.ticks ?? 1));
+      const every = h.every ?? 0;
+      for (let tick = 0; tick < ticks; tick++) {
+        const at = now + first + tick * every;
+        if (at > duration) break;
+        // a field that moves along the ground: this check finds the target only near its centre
+        if (h.zone && Math.abs(h.zone.from + h.zone.speed * tick * every - dist) > h.zone.half + 1e-9) continue;
+        for (let k = 0; k < h.count; k++) {
+          timers.add(at + k * h.spacing, () => {
+            const v = values(handArm());
+            const r = v.skillHits[i]?.[g];
+            if (!r) return;
+            const weak = streams.chance("skillweak", weakNow);
+            const crit = r.hit.critRate > 0 && streams.chance("skillcrit", r.hit.critRate);
+            const dmg = s.mode === "random" ? keywordHit(r.hit, crit, weak) : r.average;
+            deal("skill", dmg, null, crit, weak);
+            // the debuffs of the hit on the target (a hit again renews them)
+            h.debuffs?.forEach((d, dk) => {
+              if (d.ifBuff !== undefined && !skills.some((x, j) => skillUntil[j] > now && x.buffs?.includes(d.ifBuff!))) return;
+              const key = `${i}/${g}/${dk}`;
+              const until = now + d.duration;
+              if (until <= (hitDebuffUntil.get(key) ?? -Infinity)) return;
+              hitDebuffUntil.set(key, until);
+              skillVersion++;
+              timers.add(until, () => skillVersion++);
+            });
+            // the procs of a hit that is not a weakspot hit count for the cast's limit (observed: Butterfly
+            // Swarm, 0: only its weakspot hits trigger the Finale); a weakspot hit has none
+            skillProcCap = weak ? null : cap;
+            attackEvent({
+              kind: "attack",
+              attacker: "self",
+              victim: "enemy",
+              weak,
+              crit,
+              keyword: 0,
+              formula: h.attackType,
+              source: "deviation",
+              damage: dmg,
+              falloff: 1,
+              // a hit of the skill's behaviour (NodeAttack): not a bullet; its Weapon DMG counts as a hit
+              // of the weapon in hand (observed in the game; the scripts give such hits no item)
+              weaponNo: h.attackType === 2 ? handArm().weaponNo : null,
+            });
+            skillProcCap = null;
           });
-          skillProcCap = null;
-        });
+        }
       }
-    }
+    });
   };
   /**
    * An own hit of a tree on the target (NodeAttack: Outer Space's lightning, the explosion of Boom!
@@ -2445,6 +2547,8 @@ function runOnce(
       if (def) rt.addBuff(def, "self", "self", 1, def.life);
     }
     rt.emit({ kind: "state", state: WEAPON_SWITCH_STATE, unit: "self" });
+    // a skill that draws the weapon again: the runtime follows the state, so the first draw ends too
+    if (followSwitch) rt.emit({ kind: "state", state: WEAPON_SWITCH_STATE, unit: "self", enter: false });
   } else {
     const first = plan!.openShots > 0 && sec ? sec : main;
     if (first === sec) phase = { kind: "open", shots: plan!.openShots, untilStatus: plan!.untilStatus, start: 0 };

@@ -252,8 +252,9 @@ export async function replayOf(
       if (!name) continue;
       const key = buffKey(r.buffId, r.level);
       if (!input.program.buffs[key]) continue;
-      for (const k of analyzeBuff(input.program, key, { switching: !!lo })
-        .buffs) {
+      for (const k of analyzeBuff(input.program, key, {
+        switching: !!lo || !!input.skills?.some((x) => x.redraw !== undefined),
+      }).buffs) {
         const id = input.program.buffs[k]?.id;
         if (id !== undefined && !sourceOf.has(id)) sourceOf.set(id, name);
       }

@@ -16,7 +16,7 @@ import {
   defaultDeviationState,
   type BuildData,
 } from "../src/lib/builds";
-import { type LogHit, type LogProc } from "../src/lib/sim-log";
+import { type LogBuff, type LogHit, type LogProc } from "../src/lib/sim-log";
 import { matchAttack, type AttackInfo } from "../src/lib/sim-tree";
 import {
   flightTime,
@@ -121,6 +121,7 @@ describe.skipIf(!haveGameData)(
       return {
         view,
         input: c.input,
+        settings: c.settings,
         log: simulateLog(c.input, c.settings, view),
       };
     };
@@ -213,6 +214,50 @@ describe.skipIf(!haveGameData)(
       }
     }, 120_000);
 
+    it("SN700 - Finale: the cast draws the weapon again (the weapon switch state): Reverb ends, then the swarm builds it", async () => {
+      // the behaviour me01_skill01 hides the weapon (EffectHandHoldVisible, use_take_out_behavior) and shows it
+      // with the take-out behaviour (a hold change, StateAction 45) at 0.46 s: the Finale's node 92
+      // (state_checker 45) dispels Reverb 354508010/020/030. The ultimate shows it without (no reset)
+      const b = build(FINALE, "20");
+      const { view, input, settings, log } = await logOf(b);
+      expect(input.skills![0].redraw).toBeCloseTo(0.46, 6);
+      const reverb = (l: typeof log) =>
+        l.buffs.filter((x: LogBuff) => x.id === 354508010);
+      const stacksAt = (l: typeof log, t: number) => {
+        let n = 0;
+        for (const x of reverb(l))
+          for (const [at, stacks] of x.steps)
+            if (at <= t + 1e-9 && t < x.to - 1e-9) n = stacks;
+        return reverb(l).some((x) => x.from <= t + 1e-9 && t < x.to - 1e-9)
+          ? n
+          : 0;
+      };
+      const casts = view.casts.filter((c) => c.kind === "battle");
+      expect(casts.length).toBeGreaterThanOrEqual(3);
+      // right after the draw no Reverb, every time
+      for (const c of casts) expect(stacksAt(log, c.at + 0.46 + 0.01)).toBe(0);
+      // without the draw (an older model) the stacks of the shots stay over a cast
+      const kept = simulateLog(
+        {
+          ...input,
+          skills: input.skills!.map((x) => ({ ...x, redraw: undefined })),
+        },
+        settings,
+        view,
+      );
+      expect(casts.some((c) => stacksAt(kept, c.at + 0.46 + 0.01) > 0)).toBe(
+        true,
+      );
+      // the swarm's weakspot hits build Reverb again after the cast (1 proc: 1 stack)
+      for (const sw of swarms(view, log).filter((x) => x.procs.length > 0))
+        expect(stacksAt(log, sw.procs[0].t + 1e-6)).toBeGreaterThanOrEqual(1);
+      // the ultimate does not draw again (use_take_out_behavior false)
+      const u = build(FINALE, "20", false);
+      u.deviation.skills.ultimate = { use: true, timing: "ready" };
+      const ult = await logOf(u);
+      expect(ult.input.skills![0].redraw).toBeUndefined();
+    }, 120_000);
+
     it("SN700 - Finale: from a raised position 4 of 5 butterflies hit the head: 4 Reverb stacks", async () => {
       // observed in the game (2026-12-15): standing a little higher: 4 Reverb stacks
       const b = build(FINALE, "20");
@@ -224,9 +269,14 @@ describe.skipIf(!haveGameData)(
         expect(weakHits(s.hits)).toBe(4);
         // 4 procs, each +1 Reverb stack (the parts of a proc: stacks + 1): 4 stacks more, or the maximum
         expect(s.procs).toHaveLength(4);
+        // every proc adds one stack (parts = stacks + 1); a proc while the magazine holds its last bullet
+        // (3+ stacks) has the parts of the last bullet (5). Reverb starts again at the cast (see above)
         const parts = s.procs.map((p) => p.parts);
         for (let i = 1; i < parts.length; i++)
-          expect(parts[i]).toBe(Math.min(5, parts[i - 1] + 1));
+          expect(parts[i]).toBeGreaterThanOrEqual(
+            Math.min(5, parts[i - 1] + 1),
+          );
+        expect(Math.max(...parts)).toBeLessThanOrEqual(5);
       }
     }, 120_000);
 

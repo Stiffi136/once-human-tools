@@ -6,6 +6,8 @@
     "battleSkill": "Kampffertigkeit",
     "change": "Mutation wechseln",
     "control": "Befehlsfertigkeit: {{name}}",
+    "debuffFor": "{{base}} ({{durShown}} s)",
+    "debuffIf": "{{base}} ({{durShown}} s, solange der Buff der Kampffertigkeit hält)",
     "defaultKey": "Standard: {{keyText}}",
     "defaultKeyHint": "Standardtaste des Spiels (in den Spieleinstellungen änderbar)",
     "dps": "DPS (ein Treffer alle {{s}} s)",
@@ -15,6 +17,9 @@
     "heading": "Kampfmutation",
     "hint2": "Deine Kampfmutation (eine zur Zeit, wie im Spiel). Wie sie kämpft, hängt vom Spielszenario des Kampfszenarios ab. In Dakinis-Berührung (Manibus) und jedem anderen Szenario seit dem Update vom Dezember 2025 setzt du ihre Kampffertigkeit und ihren Signaturzug ein; sie kämpft nicht selbst. Nur in „Abweichung: Überleben, Erfassen, Bewahren“ folgt sie dir: Ihr automatischer Angriff legt einen Debuff auf das Ziel, und manche Mutationen machen eigenen Schaden. Eigenschaften zählen in beiden Fällen.",
     "hitAverage": "SDN pro Treffer",
+    "hitEvery": "alle {{everyText}} s",
+    "hitRange": "im Umkreis von {{rangeText}} m",
+    "hitTicks": "alle {{everyText}} s, bis zu {{ticksCount}}-mal",
     "interval": "Sekunden pro Treffer (Annahme)",
     "level": "Stufe (Angriffstabelle)",
     "levelHint": "Der Angriff der Mutation ist ein Faktor deiner Psi-Intensität; der Faktor wächst mit der Stufe (1 … 60). Die Spieldaten haben keinen Trefferrhythmus (die KI entscheidet ihn): Standard ist ein Treffer alle 2 s.",
@@ -24,6 +29,19 @@
     "modeSummon": "Spielszenario {{gameName}}: Die Mutation folgt dir und greift selbst an (automatischer Angriff, eigener Schaden, Befehlsfertigkeit). Kampffertigkeit und Signaturzug gibt es hier nicht.",
     "noTraits": "Keine Eigenschaft gewählt. Kampfeigenschaften wie Meisterschütze (Waffen-SDN +5 %) zählen, solange die Mutation an deiner Seite kämpft.",
     "none": "Keine Mutation gefunden.",
+    "note": {
+      "aiRhythm": "der Takt ihrer Angriffe ist der aus dem Fähigkeitstext",
+      "area": "Flächen oder Felder ohne Treffer, den der Rechner lesen kann",
+      "defence": "nur Verteidigung, Heilung oder Schilde",
+      "movement": "nur Bewegung",
+      "noEffect": "keine Wirkung auf deinen Schaden",
+      "pveRate": "die PvE-Rate der Kampfformel gilt als 1",
+      "range": "das Ziel steht in der Entfernung des Kampfszenarios",
+      "summon": "eine Beschwörung, deren Angriffe der Rechner nicht kennt",
+      "summonLife": "die Beschwörung bleibt ihre Zeit aus den Daten (ihr Verbrauch an Mutationskraft zählt nicht)",
+      "summonTrees": "die KI der Beschwörung steht nicht in den Spieldateien: ihre Angriffe kommen aus den Bäumen ihrer Behaviours",
+      "zone": "das Feld bewegt sich von dir weg: nur einige Prüfungen erreichen das Ziel"
+    },
     "off": "Die Mutation ist aus: Sie zählt nicht. Schalte sie ein, um sie wieder zu nutzen.",
     "onlyCalculated": "Nur berechnete",
     "ownAssumed": "Werte, die die KI der Mutation setzt, gelten als 1 (Buff-Stapel als 0): {{assumedText}}.",
@@ -40,7 +58,7 @@
     "pickTraits": "Eigenschaften der Mutation",
     "power": "Mutationskraft pro Sekunde (Annahme)",
     "powerFull": "Volle Mutationskraft zu Beginn",
-    "powerHint": "Der Signaturzug braucht einen vollen Balken (100) und verbraucht ihn ganz. Wie schnell er sich im Kampf füllt, steht nicht in den Daten, die der Rechner liest: Standard ist der Erholungswert der Abweichung ({{powerRegenText}} pro s). Eigenschaften, die Mutationskraft geben, zählen nicht.",
+    "powerHint": "Der Signaturzug braucht einen vollen Balken (100) und verbraucht ihn ganz. Wie schnell er sich im Kampf füllt, steht nicht in den Daten, die der Rechner liest: Standard ist der Erholungswert der Abweichung ({{powerRegenText}} pro s). Eigenschaften, die Mutationskraft geben, zählen, wenn die Simulation ihre Bäume ausführt.",
     "raidZoneOther": "In RaidZone hat diese Mutation andere Fertigkeiten (die Spieldaten haben eigene RaidZone-Versionen). Der Rechner zeigt die Fertigkeiten der anderen Szenarien.",
     "rating": "Fertigkeitswertung",
     "ratingTag": "Wertung {{n}}",
@@ -60,10 +78,17 @@
     "skillEnergy": "braucht einen vollen Balken Mutationskraft und verbraucht ihn ganz",
     "skillHits": "{{hitsCount}} Treffer × {{perPsiText}} % Psi-Intensität als {{typeName}}",
     "skillPartial": "Teile dieser Fähigkeit (Beschwörungen, Flächen, andere Effekte) sind nicht in der Simulation: trage sie als eigenen Bonus ein, wenn sie wichtig sind.",
+    "skillRedraw": "zieht die Waffe nach {{redrawText}} s wieder (bis sie gezogen ist, kein Schießen): Für Waffeneffekte ist das ein Waffenwechsel (z. B. endet Reverb von SN700 - Finale)",
     "skillRefill": "lädt {{refillText}} % des Magazins",
     "skillUse": "nutzen",
     "skills": "Kampffähigkeit und Signaturzug",
     "skillsHint": "Die Simulation setzt die eingeschalteten Fähigkeiten ein: Ihre Treffer zählen als deine Treffer (deine Boni; die Bäume deiner Waffe reagieren darauf), die Buffs halten ihre Zeit. Die Abklingzeit hängt vom Aktivität-Score ab (Abklingzeit ÷ (0,5 + Aktivität / 10)). Automatisch: Die Simulation probiert die Zeitpunkte und nimmt den besten.",
+    "status": {
+      "assumed": "Simuliert mit Annahmen",
+      "sim": "Simuliert aus den Spieldaten",
+      "text": "Nur Text"
+    },
+    "summonHits": "Beschwörung: {{groupCount}} Treffer × {{groupPsi}} % Psi-Intensität als {{groupType}}",
     "taken": {
       "all": "Erlittener SDN",
       "blast": "Erlittener Explosions-SDN",
@@ -91,6 +116,7 @@
     },
     "ultimate": "Ultimate",
     "use": "Mutation nutzen",
-    "useHint": "Aus: Die Mutation bleibt gewählt, zählt aber nicht im Ergebnis, in der Simulation und im Vergleich."
+    "useHint": "Aus: Die Mutation bleibt gewählt, zählt aber nicht im Ergebnis, in der Simulation und im Vergleich.",
+    "zoneTicks": "ein wanderndes Feld prüft alle {{everyText}} s ({{ticksCount}}-mal)"
   }
 }

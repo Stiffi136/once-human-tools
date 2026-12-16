@@ -546,7 +546,11 @@ export async function simPlan(
     undefined,
     b.target?.enemyClass,
   );
-  const switching = !!opts.switching;
+  // the trees follow the weapon switch state in a fight with switches, and when a deviation skill draws
+  // the weapon again (SimSkill.redraw, e.g. Butterfly Swarm: Reverb of SN700 - Finale ends there)
+  const switching =
+    !!opts.switching ||
+    !!opts.deviation?.result.skills.some((x) => x.redraw !== undefined);
   // an enemy of the game data: its HP, immunity phases, the kill (lib/enemy-target.ts)
   const foe = simEnemyOf(c.enemies, b.target);
   const kills = opts.kills ?? [];
@@ -767,14 +771,17 @@ export async function simPlan(
   // deviation's own trees: the simulation counts it with the user's uptime)
   const devView = opts.deviation?.view ?? null;
   const devEntries: { source: string; root: SimRoot }[] = [];
+  // a skill that needs Deviant Power: the traits whose trees give it run too (NodeBuffDeviationContainment)
+  const usesPower = !!opts.deviation?.result.skills.some((x) => x.energy);
   if (devView) {
     for (const tv of devView.traits) {
       const buffId = c.deviationTraitBuff?.(tv.id) ?? 0;
       if (
         !buffId ||
-        !tv.effects.some(
+        (!tv.effects.some(
           (x) => x.inModel && !x.targetKey && conditional(x.effect),
-        )
+        ) &&
+          !(usesPower && tv.power))
       )
         continue;
       const root = { buffId, level: 1 };
@@ -783,7 +790,9 @@ export async function simPlan(
         root,
         source: "deviation",
         name: tv.name,
-        skip: () => tv.effects.every((x) => !x.setting.on),
+        // a trait that only gives Deviant Power has no effect to switch off
+        skip: () =>
+          tv.effects.length > 0 && tv.effects.every((x) => !x.setting.on),
       });
     }
   }
@@ -1293,6 +1302,7 @@ export async function simPlan(
     track: track.slice(0, 6),
     weaponType: w.weaponType,
     weaponNo: itemNoOf(w, b.tier),
+    equipTime: w.equipTime,
     target: {
       enemyClass: b.target?.enemyClass ?? "any",
       species: b.target?.species ?? "any",

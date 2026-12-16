@@ -796,20 +796,10 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                   const cdUsedText = fn(x.cdUsed, { maximumFractionDigits: 1 });
                   const busyText = fn(x.busy, { maximumFractionDigits: 2 });
                   const durText = fn(x.duration, { maximumFractionDigits: 1 });
-                  const perPsiText = fn(x.perPsi * 100, {
-                    maximumFractionDigits: 1,
-                  });
-                  const hitsCount = x.hits;
                   const charges = x.charges;
                   const refillText = fn(x.refill * 100, {
                     maximumFractionDigits: 0,
                   });
-                  const typeName =
-                    x.attackType === 4
-                      ? t("deviation.type.dot@@Status DMG")
-                      : x.attackType === 2
-                        ? t("deviation.type.remote@@Weapon DMG")
-                        : t("deviation.type.skill@@skill DMG");
                   const facts: string[] = [];
                   if (x.energy)
                     facts.push(
@@ -839,17 +829,88 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                         busyText: busyText,
                       }),
                     );
-                  if (hitsCount > 0)
+                  const typeOfHit = (at: number) =>
+                    at === 4
+                      ? t("deviation.type.dot@@Status DMG")
+                      : at === 2
+                        ? t("deviation.type.remote@@Weapon DMG")
+                        : t("deviation.type.skill@@skill DMG");
+                  // every group of hits: count, value, rhythm, range, where it comes from
+                  for (const g of x.groups) {
+                    const groupCount = g.count;
+                    const groupPsi = fn(g.perPsi * 100, {
+                      maximumFractionDigits: 1,
+                    });
+                    const groupType = typeOfHit(g.attackType);
+                    const parts = [
+                      g.summon
+                        ? t(
+                            "deviation.summonHits@@summon: {{groupCount}} hits × {{groupPsi}} % Psi Intensity as {{groupType}}",
+                            {
+                              groupCount: groupCount,
+                              groupPsi: groupPsi,
+                              groupType: groupType,
+                            },
+                          )
+                        : t(
+                            "deviation.skillHits@@{{hitsCount}} hits × {{perPsiText}} % Psi Intensity as {{typeName}}",
+                            {
+                              hitsCount: groupCount,
+                              perPsiText: groupPsi,
+                              typeName: groupType,
+                            },
+                          ),
+                    ];
+                    // a summon that stays for minutes: the rhythm only
+                    if (g.ticks > 60) {
+                      const everyText = fn(g.every, {
+                        maximumFractionDigits: 2,
+                      });
+                      parts.push(
+                        t("deviation.hitEvery@@every {{everyText}} s", {
+                          everyText: everyText,
+                        }),
+                      );
+                    } else if (g.ticks > 1) {
+                      const everyText = fn(g.every, {
+                        maximumFractionDigits: 2,
+                      });
+                      const ticksCount = g.ticks;
+                      parts.push(
+                        g.zone
+                          ? t(
+                              "deviation.zoneTicks@@a moving field checks every {{everyText}} s ({{ticksCount}} times)",
+                              { everyText: everyText, ticksCount: ticksCount },
+                            )
+                          : t(
+                              "deviation.hitTicks@@every {{everyText}} s, up to {{ticksCount}} times",
+                              { everyText: everyText, ticksCount: ticksCount },
+                            ),
+                      );
+                    }
+                    if (g.range > 0) {
+                      const rangeText = fn(g.range, {
+                        maximumFractionDigits: 1,
+                      });
+                      parts.push(
+                        t("deviation.hitRange@@within {{rangeText}} m", {
+                          rangeText: rangeText,
+                        }),
+                      );
+                    }
+                    facts.push(parts.join(", "));
+                  }
+                  if (x.redraw !== null) {
+                    const redrawText = fn(x.redraw, {
+                      maximumFractionDigits: 2,
+                    });
                     facts.push(
                       t(
-                        "deviation.skillHits@@{{hitsCount}} hits × {{perPsiText}} % Psi Intensity as {{typeName}}",
-                        {
-                          hitsCount: hitsCount,
-                          perPsiText: perPsiText,
-                          typeName: typeName,
-                        },
+                        "deviation.skillRedraw@@draws the weapon again after {{redrawText}} s (no shooting until it is drawn): for weapon effects this is a weapon switch (e.g. the Reverb of SN700 - Finale ends)",
+                        { redrawText: redrawText },
                       ),
                     );
+                  }
                   if (x.duration > 0 && x.effects.some((e) => e.inModel))
                     facts.push(
                       t("deviation.skillBuff@@buff {{durText}} s", {
@@ -874,6 +935,25 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                           ? `${targetLabel[e.targetKey]} ${p1(-e.value)}`
                           : `${bucketLabel(e.effect.bucket)} ${pv(e.effect.bucket, e.value)}`,
                     );
+                  // the debuffs of the hits on the target (each text once)
+                  for (const g of x.groups)
+                    for (const d of g.debuffs) {
+                      const durShown = fn(d.duration, {
+                        maximumFractionDigits: 1,
+                      });
+                      const base = `${targetLabel[d.key]} ${p1(-d.value)}`;
+                      const debuffText = d.conditional
+                        ? t(
+                            "deviation.debuffIf@@{{base}} ({{durShown}} s, while the battle skill's buff lasts)",
+                            { base: base, durShown: durShown },
+                          )
+                        : t("deviation.debuffFor@@{{base}} ({{durShown}} s)", {
+                            base: base,
+                            durShown: durShown,
+                          });
+                      if (!effectTexts.includes(debuffText))
+                        effectTexts.push(debuffText);
+                    }
                   const outside = [
                     ...new Set(
                       x.effects
@@ -881,7 +961,51 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                         .map((e) => e.attrName),
                     ),
                   ];
-                  const counts = hitsCount > 0 || effectTexts.length > 0;
+                  const counts = x.status !== "text";
+                  const noteText: Record<string, string> = {
+                    summonTrees: t(
+                      "deviation.note.summonTrees@@the summon's AI is not in the game files: its attacks come from the trees of its behaviours",
+                    ),
+                    summonLife: t(
+                      "deviation.note.summonLife@@the summon stays for its time in the data (its Deviant Power use is not counted)",
+                    ),
+                    aiRhythm: t(
+                      "deviation.note.aiRhythm@@the rhythm of its attacks is the one of the skill text",
+                    ),
+                    range: t(
+                      "deviation.note.range@@the target stands at the distance of the combat scenario",
+                    ),
+                    zone: t(
+                      "deviation.note.zone@@the field moves away from you: only some checks reach the target",
+                    ),
+                    pveRate: t(
+                      "deviation.note.pveRate@@the PvE rate of the battle formula is taken as 1",
+                    ),
+                    summon: t(
+                      "deviation.note.summon@@a summon whose attacks the calculator does not know",
+                    ),
+                    movement: t("deviation.note.movement@@only movement"),
+                    defence: t(
+                      "deviation.note.defence@@only defence, healing or shields",
+                    ),
+                    area: t(
+                      "deviation.note.area@@areas or fields without a hit the calculator can read",
+                    ),
+                    noEffect: t(
+                      "deviation.note.noEffect@@no effect on your damage",
+                    ),
+                  };
+                  const notesShown = x.notes
+                    .filter((k) => k !== "redraw")
+                    .map((k) => noteText[k] ?? k);
+                  const statusText =
+                    x.status === "sim"
+                      ? t("deviation.status.sim@@Simulated from the game data")
+                      : x.status === "assumed"
+                        ? t(
+                            "deviation.status.assumed@@Simulated with assumptions",
+                          )
+                        : t("deviation.status.text@@Text only");
                   return (
                     <div
                       key={cardKey}
@@ -931,6 +1055,13 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                         view={skillRich}
                         class="text-muted-foreground text-sm"
                       />
+                      <p
+                        class="text-muted-foreground/80 text-xs"
+                        data-deviation-skill-status={x.status}
+                      >
+                        <span class="font-medium">{statusText}</span>
+                        {notesShown.length > 0 && `: ${notesShown.join("; ")}`}
+                      </p>
                       {facts.length > 0 && (
                         <p
                           class="text-muted-foreground text-xs"
@@ -1041,7 +1172,7 @@ export const DeviationPanel = component$<DeviationPanelProps>(
                     </label>
                     <p class="text-muted-foreground/80 min-w-48 flex-1 text-[11px] text-pretty">
                       {t(
-                        "deviation.powerHint@@The ultimate needs a full bar (100) and uses it all. How fast it refills in a fight is not in the data the calculator reads: the default is the deviation's recovery value ({{powerRegenText}} per s). Traits that give Deviant Power are not counted.",
+                        "deviation.powerHint@@The ultimate needs a full bar (100) and uses it all. How fast it refills in a fight is not in the data the calculator reads: the default is the deviation's recovery value ({{powerRegenText}} per s). Traits that give Deviant Power count when the simulation runs their trees.",
                         { powerRegenText: powerRegenText },
                       )}
                     </p>

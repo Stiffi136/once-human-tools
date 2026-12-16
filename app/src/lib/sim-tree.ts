@@ -153,6 +153,8 @@ const EFFECT = new Set([
   "NodeTriggerCustomEvent",
   "NodeTriggerKeywordEvent",
   "NodeAddAmmunition",
+  // Deviant Power of the player (traits: +x; the upkeep of a summon: −x; an ultimate: −9999)
+  "NodeBuffDeviationContainment",
   "NodeSetAirDistParam",
   "NodeSetBuffMaxStack",
   // a box that selects the units in an area (no damage itself): the target is in it (one target)
@@ -1558,6 +1560,11 @@ export interface RuntimeHost {
   /** cur_clip_left and other properties; undefined if unknown. */
   property(name: string): number | undefined;
   addAmmo(n: number, ignoreLimit: boolean): void;
+  /**
+   * NodeBuffDeviationContainment: Deviant Power for the skills of the combat deviation (a trait's gain, a
+   * summon's upkeep); missing: not followed.
+   */
+  deviationPower?(value: number): void;
   /** A keyword buff was cast: one proc of the keyword. */
   keywordProc(keyword: string, target: Unit, source: string): void;
   schedule(at: number, fn: () => void): void;
@@ -2935,6 +2942,11 @@ export class TreeRuntime {
         case "NodeTriggerKeywordEvent": {
           const to = this.unitOf(this.val(inst, n, "receiver", ctx)) ?? inst.unit;
           this.emit({ kind: "keyword", id: num(p.keyword_event_id), unit: to });
+          return;
+        }
+        case "NodeBuffDeviationContainment": {
+          // the player's Deviant Power (修改玩家异常物收容度): the host adds it to the bar of the ultimate
+          this.host.deviationPower?.(this.numVal(inst, n, "containment_val", ctx) ?? num(p.containment_val));
           return;
         }
         case "NodeAddAmmunition": {

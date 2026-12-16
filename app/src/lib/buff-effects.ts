@@ -883,7 +883,22 @@ export class BuffEvaluator {
           const key = String(p.bb_key ?? "");
           if (key === "deviation_degree") return { fixed: degree, perStack: 0 };
           if (key === "pve_rate" || key === "factor") return { fixed: 1, perStack: 0 };
-          return undefined;
+          // a key that the same tree saves from a value it knows ("5500104704powerlevel" = the Skill Rating of
+          // the caster, Voodoo Doll)
+          const saveId = Object.keys(tree.nodes).find(
+            (k) =>
+              tree.nodes[k]?.effect_params?.type === "NodeBBSaveFloatData" &&
+              String(tree.nodes[k]?.effect_params?.params?.bb_key ?? "") === key,
+          );
+          const save = saveId !== undefined ? tree.nodes[saveId] : undefined;
+          const from = save?.in_data_pin?.data;
+          return Array.isArray(from) && from.length ? expr(num(from[0]), guard + 1) : undefined;
+        }
+        case "NodeMathFloor": {
+          // the floor of a rated value (deviation buffs only)
+          if (degree === null) return undefined;
+          const v = pin("data");
+          return v && !v.perStack ? { fixed: Math.floor(v.fixed + 1e-9), perStack: 0 } : undefined;
         }
         case "NodeCustomCalculate": {
           // a formula of named float parameters ("(deviation_degree+deviation_degree_corr)/10*hurt_deepen_rate")

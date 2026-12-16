@@ -6,6 +6,8 @@
     "battleSkill": "Battle skill",
     "change": "Change deviation",
     "control": "Command skill: {{name}}",
+    "debuffFor": "{{base}} ({{durShown}} s)",
+    "debuffIf": "{{base}} ({{durShown}} s, while the battle skill's buff lasts)",
     "defaultKey": "Default: {{keyText}}",
     "defaultKeyHint": "Default key of the game (you can change it in the game settings)",
     "dps": "DPS (one hit every {{s}} s)",
@@ -15,6 +17,9 @@
     "heading": "Combat deviation",
     "hint2": "Your combat deviation (one at a time, as in the game). How it fights depends on the game scenario of the combat scenario. In Manibus and every other scenario since the update of December 2025 you cast its battle skill and ultimate; it does not fight on its own. Only in “Deviation: Survive, Capture, Preserve” it follows you: its automatic attack puts a debuff on the target and some deviations deal damage of their own. Traits count in both.",
     "hitAverage": "DMG per hit",
+    "hitEvery": "every {{everyText}} s",
+    "hitRange": "within {{rangeText}} m",
+    "hitTicks": "every {{everyText}} s, up to {{ticksCount}} times",
     "interval": "Seconds per hit (assumption)",
     "level": "Level (attack table)",
     "levelHint": "The attack of the deviation is a factor of your Psi Intensity; the factor grows with the level (1 … 60). The game data has no hit rhythm (the AI decides it): the default is one hit every 2 s.",
@@ -24,6 +29,19 @@
     "modeSummon": "Game scenario {{gameName}}: the deviation follows you and attacks on its own (automatic attack, own damage, command skill). There are no battle skill and ultimate here.",
     "noTraits": "No trait chosen. Combat traits such as Crack Shot (Weapon DMG +5 %) count while the deviation fights at your side.",
     "none": "No deviation found.",
+    "note": {
+      "aiRhythm": "the rhythm of its attacks is the one of the skill text",
+      "area": "areas or fields without a hit the calculator can read",
+      "defence": "only defence, healing or shields",
+      "movement": "only movement",
+      "noEffect": "no effect on your damage",
+      "pveRate": "the PvE rate of the battle formula is taken as 1",
+      "range": "the target stands at the distance of the combat scenario",
+      "summon": "a summon whose attacks the calculator does not know",
+      "summonLife": "the summon stays for its time in the data (its Deviant Power use is not counted)",
+      "summonTrees": "the summon's AI is not in the game files: its attacks come from the trees of its behaviours",
+      "zone": "the field moves away from you: only some checks reach the target"
+    },
     "off": "The deviation is off: it does not count. Switch it on to use it again.",
     "onlyCalculated": "Only calculated ones",
     "ownAssumed": "Values set by the deviation's AI are assumed as 1 (buff stacks as 0): {{assumedText}}.",
@@ -40,7 +58,7 @@
     "pickTraits": "Traits of the deviation",
     "power": "Deviant Power per second (assumption)",
     "powerFull": "Full Deviant Power at the start",
-    "powerHint": "The ultimate needs a full bar (100) and uses it all. How fast it refills in a fight is not in the data the calculator reads: the default is the deviation's recovery value ({{powerRegenText}} per s). Traits that give Deviant Power are not counted.",
+    "powerHint": "The ultimate needs a full bar (100) and uses it all. How fast it refills in a fight is not in the data the calculator reads: the default is the deviation's recovery value ({{powerRegenText}} per s). Traits that give Deviant Power count when the simulation runs their trees.",
     "raidZoneOther": "In RaidZone this deviation has other skills (the game data has its own RaidZone versions). The calculator shows the skills of the other scenarios.",
     "rating": "Skill Rating",
     "ratingTag": "Rating {{n}}",
@@ -60,10 +78,17 @@
     "skillEnergy": "needs a full Deviant Power bar and uses it all",
     "skillHits": "{{hitsCount}} hits × {{perPsiText}} % Psi Intensity as {{typeName}}",
     "skillPartial": "Parts of this skill (summons, areas, other effects) are not in the simulation: add them as an own bonus if they matter.",
+    "skillRedraw": "draws the weapon again after {{redrawText}} s (no shooting until it is drawn): for weapon effects this is a weapon switch (e.g. the Reverb of SN700 - Finale ends)",
     "skillRefill": "loads {{refillText}} % of the magazine",
     "skillUse": "use",
     "skills": "Battle skill and ultimate",
     "skillsHint": "The simulation casts the skills that are switched on: the hits count as your hits (your bonuses, and the trees of your weapon react to them), the buffs last their time. The cooldown depends on the Activity Rating (cooldown ÷ (0.5 + Activity / 10)). Automatic: the simulation tries the moments and keeps the best.",
+    "status": {
+      "assumed": "Simulated with assumptions",
+      "sim": "Simulated from the game data",
+      "text": "Text only"
+    },
+    "summonHits": "summon: {{groupCount}} hits × {{groupPsi}} % Psi Intensity as {{groupType}}",
     "taken": {
       "all": "DMG taken",
       "blast": "Blast DMG taken",
@@ -91,6 +116,7 @@
     },
     "ultimate": "Ultimate",
     "use": "Use deviation",
-    "useHint": "Off: the deviation stays chosen, but it does not count in the result, the simulation and the comparison."
+    "useHint": "Off: the deviation stays chosen, but it does not count in the result, the simulation and the comparison.",
+    "zoneTicks": "a moving field checks every {{everyText}} s ({{ticksCount}} times)"
   }
 }
