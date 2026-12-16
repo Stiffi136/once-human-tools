@@ -29,8 +29,10 @@ export const SNAPSHOT_FORMAT = "once-human-tools/data-snapshot";
  * does not have (a new table, a new key prefix), and build the snapshot again.
  * 4: the enemy catalog ("derived/enemies", in the pack "data") and the boss icons of the codex.
  * 5: the tables of the ammunition (lib/ammo.ts AMMO_TABLES) and the bullet icons.
+ * 6: the behaviours of the deviations' summons ("behavior/sco_me…/…") and the AI map
+ *    ("behavior/ai_behavior_map"), in the pack "behavior" (deviations.ts summonRuns).
  */
-export const SNAPSHOT_SCHEMA = 5;
+export const SNAPSHOT_SCHEMA = 6;
 
 export const SNAPSHOT_MANIFEST = "manifest.json";
 

@@ -18,6 +18,10 @@
  *   "behavior/player/<name>"  game_common/data/behavior/player/me*.pyc (the player's skills with a
  *                         deviation: cooldown, charges, animation; compact bindict layout, see
  *                         bindict.ts DecodeOptions.compact)
+ *   "behavior/sco_me<NN>…/<name>"  game_common/data/behavior/sco_me<NN>…/<name>.pyc (the behaviours of the
+ *                         deviations' summons: timeline, cooldown, the trees they start; compact)
+ *   "behavior/ai_behavior_map"  game_common/data/behavior/ai_behavior_map.pyc (AI name -> sub AIs and
+ *                         behaviours; compact)
  *   "translate/<file>"    translate/<file>.pyc (only the chosen languages)
  *   "module/<name>"       game_common/data/<name>.pyc that is plain Python code, not a bindict
  *                         (global_params_data, ...), and game_common/data/formula_data/*.pyc:
@@ -240,6 +244,11 @@ export function wanted(path: string, langs: string[]): string | null {
   if (/^game_common\/data\/unit_triggers\/[^/]+\.pyc$/.test(path) && !path.endsWith("/__init__.pyc"))
     return "data/unit_triggers/" + path.slice(31, -4);
   if (/^game_common\/data\/behavior\/player\/me\d+_[^/]*\.pyc$/.test(path)) return "behavior/player/" + path.slice(33, -4);
+  // the behaviours of the deviations' summons (behavior/sco_me*/: timeline, cd, the trees they start) and
+  // the AI map (AI name -> its behaviours), see deviations.ts summonRuns
+  if (/^game_common\/data\/behavior\/sco_me[^/]*\/[^/]+\.pyc$/.test(path) && !path.endsWith("/__init__.pyc"))
+    return "behavior/" + path.slice(26, -4);
+  if (path === "game_common/data/behavior/ai_behavior_map.pyc") return "behavior/ai_behavior_map";
   const m = /^translate\/(translate_data_([a-z_]+?)(?:_v\d+)?)\.pyc$/.exec(path);
   if (m && langs.includes(m[2])) return "translate/" + m[1];
   return null;
@@ -259,9 +268,10 @@ export function resArchives<T>(files: Record<string, T>): [string, T][] {
  * is read again by a new app, and a snapshot of another extraction is not used for incremental reading.
  * 1: the first app; 2: content fingerprint, texts/<lang> of the incremental reading; 3: the icon
  * sources are stored with the icons (icon pack, icons not decoded again); 4: the enemy catalog
- * ("derived/enemies") and the body part files ("data/unit_triggers/…"). More icon names (new
+ * ("derived/enemies") and the body part files ("data/unit_triggers/…"); 5: the behaviours of the summons
+ * ("behavior/sco_me…/…") and the AI map ("behavior/ai_behavior_map"). More icon names (new
  * folders in icons.ts) need no new version: the stored icons stay valid, a new reading adds the rest. */
-export const EXTRACT_SCHEMA = 4;
+export const EXTRACT_SCHEMA = 5;
 
 /**
  * The oldest EXTRACT_SCHEMA whose icon packs this app takes: the icons and their sources are the same

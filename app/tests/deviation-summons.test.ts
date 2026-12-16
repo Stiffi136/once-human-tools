@@ -15,7 +15,14 @@ import {
   type BuildData,
 } from "../src/lib/builds";
 import { computeDamage, type DamageInput } from "../src/lib/damage";
-import { type CombatDeviation } from "../src/lib/deviations";
+import {
+  aiBehaviors,
+  summonBehavior,
+  summonFolders,
+  summonRuns,
+  type CombatDeviation,
+} from "../src/lib/deviations";
+import { wanted } from "../src/lib/extract";
 import { emptyTotals } from "../src/lib/mods";
 import {
   DEFAULT_SIM_SETTINGS,
@@ -23,7 +30,7 @@ import {
   type SimInput,
   type SimSkill,
 } from "../src/lib/simulation";
-import { getTable, haveGameData } from "./game-tables";
+import { getTable, haveGameData, treeKeys } from "./game-tables";
 
 const BASE: DamageInput = {
   attack: 100,
@@ -179,6 +186,158 @@ describe("groups of hits in the simulation (synthetic)", () => {
     expect(redrawn).toBeLessThan(shots);
   });
 });
+
+describe("the behaviours of a summon (synthetic)", () => {
+  it("the extraction keeps the summons' behaviours and the AI map", () => {
+    expect(
+      wanted(
+        "game_common/data/behavior/sco_me58/me58_bigskill_attack_ice_pve.pyc",
+        [],
+      ),
+    ).toBe("behavior/sco_me58/me58_bigskill_attack_ice_pve");
+    expect(
+      wanted(
+        "game_common/data/behavior/sco_me03_bigskill/me03_bigskill01_change_pve.pyc",
+        [],
+      ),
+    ).toBe("behavior/sco_me03_bigskill/me03_bigskill01_change_pve");
+    expect(wanted("game_common/data/behavior/ai_behavior_map.pyc", [])).toBe(
+      "behavior/ai_behavior_map",
+    );
+    expect(
+      wanted("game_common/data/behavior/sco_me58/__init__.pyc", []),
+    ).toBeNull();
+    expect(
+      wanted("game_common/data/behavior/a_bear/attack.pyc", []),
+    ).toBeNull();
+    expect(
+      wanted("game_common/data/simple_behavior/sco_me58/born.pyc", []),
+    ).toBeNull();
+  });
+
+  it("steps, timelines and the start of the trees", () => {
+    // two steps: "start" (4 s) then "send" (2.5 s); the tree of effect 3 at 0.25 of "send"
+    const b = summonBehavior(
+      {
+        base_info: { start_step: 12, cd: 3 },
+        step_list: {
+          12: { timeline: "a", transition: { 0: { 13: { priority: 1 } } } },
+          13: { timeline: "b", transition: { 0: {} } },
+        },
+        timeline_list: {
+          b: { length: 2.5, effect_keys: [3, "tag_step_finish"] },
+          a: { length: 4, effect_keys: [1, 2] },
+        },
+        effect_list: {
+          1: {
+            type: "EffectCreateLogicTreeNPC",
+            time_rate: 0.5,
+            params: { tree_name: "first" },
+          },
+          2: { type: "EffectFocusTargetNpc", time_rate: 0 },
+          3: {
+            type: "EffectCreateLogicTreeNPC",
+            time_rate: 0.25,
+            params: { tree_name: "second" },
+          },
+        },
+        logic_tree_data: [
+          "behavior_sco_x_attack_second",
+          "behavior_sco_x_attack_first",
+        ],
+      },
+      "attack",
+    );
+    expect(b).toEqual({
+      name: "attack",
+      length: 6.5,
+      cd: 3,
+      trees: [
+        { tree: "behavior_sco_x_attack_first", start: 2 },
+        { tree: "behavior_sco_x_attack_second", start: 4.625 },
+      ],
+    });
+  });
+
+  it("the AI's behaviours with its sub AIs, the folders of a summon", () => {
+    const map = {
+      bt_a: {
+        ai_file_list: ["bt_b", "bt_a"],
+        behavior_list: ["born", "attack"],
+      },
+      bt_b: { ai_file_list: [], behavior_list: ["teleport", "born"] },
+    };
+    expect(aiBehaviors(map, "bt_a")).toEqual(["born", "attack", "teleport"]);
+    expect(
+      summonFolders({
+        anim_graph_path:
+          "character/player/backpack_sco/sco_me03/anim_graph/sco_me03_bigskill.animgraph",
+        model_path: "character/player/backpack_sco/sco_me03/sco_me03.gim",
+      }),
+    ).toEqual(["sco_me03_bigskill", "sco_me03"]);
+  });
+});
+
+describe.skipIf(!haveGameData)(
+  "the trees of a summon from its AI (game data)",
+  () => {
+    const summonData = async (tree: string) => {
+      const t = (await getTable(`tree/${tree}`)) as unknown as {
+        node_list: Record<
+          string,
+          { effect_params: { type: string; params: Record<string, never> } }
+        >;
+      };
+      return Object.values(t.node_list).find(
+        (n) => n.effect_params.type === "NodeTaskSummon",
+      )!.effect_params.params.summon_data as unknown as Record<string, string>;
+    };
+
+    it("Snow Sprite: the arrival at 0.327 × 1.5 s, the orb from the end of the arrival (1.5 s) every {4} s", async () => {
+      const data = await summonData("behavior_player_me58_bigskill01_pve_up");
+      expect(data.ai_file).toBe("bt_sco_me58_snow_bigskill_pve");
+      const { runs, partial } = await summonRuns(getTable, data, [
+        "",
+        "",
+        "",
+        "",
+        "5",
+      ]);
+      expect(partial).toBe(false);
+      expect(runs).toHaveLength(2);
+      expect(runs[0]).toEqual({
+        tree: "behavior_sco_me58_me58_bigskill_attack_ice_pve_born",
+        start: 0.327 * 1.5,
+      });
+      // the throw tree at 0 of the first step ("start", 4 s), not of "send"
+      expect(runs[1]).toEqual({
+        tree: "behavior_sco_me58_me58_bigskill_attack_bigice_pve_throw",
+        start: 1.5,
+        every: 5,
+        partial: true,
+      });
+    });
+
+    it("Voodoo Doll: one behaviour, its tree at once", async () => {
+      const data = await summonData("behavior_player_me47_bigskill01_pve_up");
+      expect(await summonRuns(getTable, data, [])).toEqual({
+        runs: [{ tree: "behavior_sco_me47_born_bigskil_pve_attach", start: 0 }],
+        partial: false,
+      });
+    });
+
+    it("summons without a plan of their AI: no trees, the skill is partial", async () => {
+      const keys = treeKeys("behavior_player_me").filter((k) =>
+        /me03_bigskill01_pve_up|me59_bigskill01_attack/.test(k),
+      );
+      expect(keys).toHaveLength(2);
+      for (const k of keys)
+        expect(
+          await summonRuns(getTable, await summonData(k.slice(5)), []),
+        ).toEqual({ runs: [], partial: true });
+    });
+  },
+);
 
 describe.skipIf(!haveGameData)(
   "Snow Sprite and Voodoo Doll (game data)",

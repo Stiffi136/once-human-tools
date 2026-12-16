@@ -187,7 +187,7 @@ export interface DeviationActive {
    * (NodeViewTargetCheckTask; missing: any). Missing in older data: the assumed timing.
    */
   hits: DeviationHits | null;
-  /** More groups of hits of the same cast: a summon's arrival and its later attacks (see SUMMON_RUNS). */
+  /** More groups of hits of the same cast: a summon's arrival and its later attacks (see summonRuns). */
   moreHits: DeviationHits[];
   /**
    * Seconds after the cast at which the weapon comes back with the take-out behaviour (a hold change,
@@ -250,7 +250,7 @@ export interface DeviationHits {
   /** A field that moves away from the player along the ground (see SimSkillHits.zone). */
   zone?: { from: number; speed: number; half: number };
   debuffs?: DeviationSkillDebuff[];
-  /** The hits come from a summon of the skill (its trees by name, see SUMMON_RUNS). */
+  /** The hits come from a summon of the skill (the trees of its AI's behaviours, see summonRuns). */
   summon?: boolean;
 }
 
@@ -1023,28 +1023,168 @@ async function treeHits(ev: BuffEvaluator, nodes: Nodes, life: number): Promise<
 }
 
 /**
- * What the summon of a skill does (NodeTaskSummon, by `summon_data.summon_source`). Its AI (`ai_file`,
- * bt_sco_*) is only on the server; `ai_behavior_map` names its behaviours (game_common/data/behavior/
- * sco_meNN/*.pyc: timeline, cd, the tree), whose logic trees carry the hits. `start`: seconds from the
- * summon to the tree (EffectCreateLogicTreeNPC time_rate × timeline length of the behaviour);
- * `everyValue`: index of skill_value_desc with the seconds between two casts of the behaviour (the AI
- * decides the rhythm; the skill text says it). A tree that casts a buff on the summon: the buff's tree hits.
- * See docs/research.md, "Summons of the skills".
+ * The server AI's choice of a summon's behaviours (an assumption: the AI trees bt_sco_* are only on the
+ * server). Per AI (`summon_data.ai_file`), the behaviours of its list in `ai_behavior_map` that the
+ * calculator runs, in order: without `after` once when the summon appears; with `after` from the end of
+ * that behaviour on (the length of its steps). `everyValue`: index of skill_value_desc with the seconds
+ * between two casts (the AI decides the rhythm; the skill text says it), else the behaviour's `cd` when
+ * it has one. `partial`: the summon does more than these behaviours show (not counted). The trees, their
+ * starts, the hits, the range and the life come from the game files (summonRuns). See docs/research.md,
+ * "Summons of the skills".
  */
-export const SUMMON_RUNS: Record<string, { tree: string; start: number; everyValue?: number; partial?: boolean }[]> = {
-  // Voodoo Doll: behaviour sco_me47/born_bigskil_pve (1.4 s) attaches the doll to the player and casts
-  // buff 5500104703 on it: every 1 s an area of 20 m (5 targets), 250 % × (rating + 5) / 10 Psi Intensity
-  me47_bigskill01_pve: [{ tree: "behavior_sco_me47_born_bigskil_pve_attach", start: 0 }],
-  // Snow Sprite: sco_me58/me58_bigskill_attack_ice_pve (1.5 s, tree at 0.327) when it appears; then
-  // sco_me58/me58_bigskill_attack_bigice_pve (2.5 s, tree at 0) every {4} = 5 s: a field that waits 5 s,
-  // then an ice orb (8 m/s) to the target, an area of 8 m
-  me58_bigskill01_pve: [
-    { tree: "behavior_sco_me58_me58_bigskill_attack_ice_pve_born", start: 0.327 * 1.5 },
-    // the Ice Crystals ({6} every 3 s, a summon of their own with Frost Vortex hits; each costs 4.5 Deviant
-    // Power, buff 550005808) are not counted
-    { tree: "behavior_sco_me58_me58_bigskill_attack_bigice_pve_throw", start: 1.5, everyValue: 4, partial: true },
+export const SUMMON_AI: Record<string, { behavior: string; after?: string; everyValue?: number; partial?: boolean }[]> = {
+  // Voodoo Doll: born_bigskil_pve attaches the doll to the player and casts buff 5500104703 on it (its loop
+  // of hits: every 1 s an area of 20 m, 5 targets)
+  bt_sco_me47_curse_bigskill_pve: [{ behavior: "born_bigskil_pve" }],
+  // Snow Sprite: me58_bigskill_attack_ice_pve when it appears, then me58_bigskill_attack_bigice_pve every
+  // {4} = 5 s (a field that waits 5 s, then an ice orb to the target). The Ice Crystals ({6} every 3 s,
+  // NodeBuffSummon of buff 5500105806, which no behaviour of the AI casts; each costs 4.5 Deviant Power,
+  // buff 550005808) are not counted
+  bt_sco_me58_snow_bigskill_pve: [
+    { behavior: "me58_bigskill_attack_ice_pve" },
+    { behavior: "me58_bigskill_attack_bigice_pve", after: "me58_bigskill_attack_ice_pve", everyValue: 4, partial: true },
   ],
 };
+
+/** The cache key of the AI map: AI name -> sub AIs (`ai_file_list`) and behaviours (`behavior_list`). */
+export const AI_BEHAVIOR_MAP_KEY = "behavior/ai_behavior_map";
+
+/** A behaviour of a summon (behavior/<folder>/<name>): its length (all steps) and cooldown, its trees. */
+export interface SummonBehavior {
+  name: string;
+  length: number;
+  cd: number;
+  /** The logic trees that the behaviour starts (EffectCreateLogicTreeNPC), with the seconds of their start. */
+  trees: { tree: string; start: number }[];
+}
+
+/**
+ * Read a summon's behaviour. Its steps run from `base_info.start_step` along their transitions, each step
+ * plays its timeline; an effect belongs to the timeline whose `effect_keys` name it and comes at its
+ * `time_rate` × the timeline's length after the start of that step.
+ */
+export function summonBehavior(b: Row, name: string): SummonBehavior {
+  const timelines = obj(b.timeline_list);
+  const steps = obj(b.step_list);
+  const offsets = new Map<string, number>();
+  let at = 0;
+  const seen = new Set<string>();
+  for (let sid = str(obj(b.base_info).start_step); sid && steps[sid] !== undefined && !seen.has(sid); ) {
+    seen.add(sid);
+    const step = obj(steps[sid]);
+    const tl = str(step.timeline);
+    if (!offsets.has(tl)) offsets.set(tl, at);
+    at += num(obj(timelines[tl]).length);
+    sid = Object.keys(obj(Object.values(obj(step.transition))[0]))[0] ?? "";
+  }
+  // a behaviour without steps: its first timeline
+  const first = Object.keys(timelines)[0];
+  if (!offsets.size && first) {
+    offsets.set(first, 0);
+    at = num(obj(timelines[first]).length);
+  }
+  const timelineOf = (key: string) =>
+    Object.keys(timelines).find((t) => {
+      const keys = obj(timelines[t]).effect_keys;
+      return Array.isArray(keys) && keys.some((k) => String(k) === key);
+    }) ?? first;
+  const names = Array.isArray(b.logic_tree_data) ? (b.logic_tree_data as Value[]).map(str) : [];
+  const trees: { tree: string; start: number }[] = [];
+  for (const [key, v] of Object.entries(obj(b.effect_list))) {
+    const e = obj(v);
+    if (e.type !== "EffectCreateLogicTreeNPC" && e.type !== "EffectCreateLogicTree") continue;
+    const tree = names.find((t) => t.endsWith(`_${name}_${str(obj(e.params).tree_name)}`));
+    if (!tree) continue;
+    const tl = timelineOf(key);
+    trees.push({ tree, start: (offsets.get(tl ?? "") ?? 0) + num(e.time_rate) * num(obj(timelines[tl ?? ""]).length) });
+  }
+  trees.sort((x, y) => x.start - y.start || names.indexOf(x.tree) - names.indexOf(y.tree));
+  return { name, length: at, cd: num(obj(b.base_info).cd), trees };
+}
+
+/** The behaviours that an AI can use: its own list and those of its sub AIs (ai_behavior_map). */
+export function aiBehaviors(map: Row, ai: string, seen = new Set<string>()): string[] {
+  if (seen.has(ai)) return [];
+  seen.add(ai);
+  const entry = obj(map[ai]);
+  const own = Array.isArray(entry.behavior_list) ? (entry.behavior_list as Value[]).map(str) : [];
+  const subs = Array.isArray(entry.ai_file_list) ? (entry.ai_file_list as Value[]).map(str) : [];
+  return [...new Set([...own, ...subs.flatMap((s) => aiBehaviors(map, s, seen))])];
+}
+
+/**
+ * The folders of a summon's behaviours (game_common/data/behavior/<folder>/): the name of its animation
+ * graph (`anim_graph_path`, e.g. sco_me03_bigskill), else of its model (`model_path`).
+ */
+export function summonFolders(data: Row): string[] {
+  const base = (p: Value | undefined, ext: RegExp) => str(p).split("/").pop()!.replace(ext, "");
+  return [...new Set([base(data.anim_graph_path, /\.animgraph$/), base(data.model_path, /\.gim$/)].filter(Boolean))];
+}
+
+/** One tree of a summon that the calculator runs: the start from the summon (s) and the rhythm. */
+export interface SummonRun {
+  tree: string;
+  start: number;
+  every?: number;
+  partial?: boolean;
+}
+
+/**
+ * The trees that a skill's summon runs (NodeTaskSummon's `summon_data`): its AI's behaviours
+ * (ai_behavior_map, behavior/<folder>/<name>) in the order of SUMMON_AI. `partial`: the AI is not in
+ * SUMMON_AI, a behaviour is missing, or another behaviour of the AI has hits (NodeAttack) that are not run.
+ */
+export async function summonRuns(
+  getTable: GetTable,
+  data: Row,
+  values: string[],
+): Promise<{ runs: SummonRun[]; partial: boolean }> {
+  const ai = str(data.ai_file);
+  const plan = SUMMON_AI[ai];
+  const map = obj((await getTable(AI_BEHAVIOR_MAP_KEY).catch(() => null)) as Value);
+  if (!plan || map[ai] === undefined) return { runs: [], partial: true };
+  const list = aiBehaviors(map, ai);
+  const folders = summonFolders(data);
+  const read = async (name: string): Promise<SummonBehavior | null> => {
+    for (const f of folders) {
+      const b = (await getTable(`behavior/${f}/${name}`).catch(() => null)) as Value;
+      if (b) return summonBehavior(obj(b), name);
+    }
+    return null;
+  };
+  let partial = false;
+  const behaviors = new Map<string, SummonBehavior>();
+  for (const name of list) {
+    const b = await read(name);
+    if (b) behaviors.set(name, b);
+  }
+  // when each planned behaviour starts (s from the summon)
+  const begin = new Map<string, number>();
+  const runs: SummonRun[] = [];
+  for (const step of plan) {
+    const b = behaviors.get(step.behavior);
+    const after = step.after === undefined ? 0 : begin.has(step.after) ? begin.get(step.after)! + behaviors.get(step.after)!.length : NaN;
+    if (!b || !Number.isFinite(after)) {
+      partial = true;
+      continue;
+    }
+    begin.set(b.name, after);
+    const text = step.everyValue !== undefined ? Number(values[step.everyValue]) : NaN;
+    const every = Number.isFinite(text) && text > 0 ? text : b.cd > 0 ? b.cd : undefined;
+    for (const t of b.trees)
+      runs.push({ tree: t.tree, start: after + t.start, ...(every ? { every } : {}), ...(step.partial ? { partial: true } : {}) });
+  }
+  // a behaviour of the AI with hits that the plan does not run
+  const planned = new Set(plan.map((p) => p.behavior));
+  for (const [name, b] of behaviors) {
+    if (planned.has(name)) continue;
+    for (const t of b.trees) {
+      const nodes = nodesOf((await getTable(`tree/${t.tree}`).catch(() => null)) as Value);
+      if (Object.values(nodes).some((n) => typeOf(n) === "NodeAttack" || typeOf(n) === "NodeDurativeAttack")) partial = true;
+    }
+  }
+  return { runs, partial };
+}
 
 /** Longest life of a summon in the simulation (s): a summon of 2222 s lasts the whole fight. */
 const SUMMON_LIFE_CAP = 3600;
@@ -1192,14 +1332,15 @@ async function activeSkills(
         } else if (t === "NodeTriggerKeywordEvent") {
           skill.keywordEvents.push({ id: num(paramsOf(n).keyword_event_id), at: start });
         } else if (t === "NodeTaskSummon") {
-          // a summon: its trees by name (SUMMON_RUNS), its life from summon_data
+          // a summon: the trees of its AI's behaviours (summonRuns), its life from summon_data
           const data = obj(paramsOf(n).summon_data);
-          const runs = SUMMON_RUNS[str(data.summon_source)];
+          const { runs, partial } = await summonRuns(getTable, data, values);
+          if (partial) skill.partial = true;
           const life = Math.min(SUMMON_LIFE_CAP, num(data.duration) > 0 ? num(data.duration) : SUMMON_LIFE_CAP);
           let found = false;
-          for (const run of runs ?? []) {
+          for (const run of runs) {
             if (run.partial) skill.partial = true;
-            const every = run.everyValue !== undefined ? Number(values[run.everyValue]) : NaN;
+            const every = run.every ?? NaN;
             const groups = await summonHits(getTable, ev, run.tree, life - run.start);
             for (const g of groups) {
               found = true;
