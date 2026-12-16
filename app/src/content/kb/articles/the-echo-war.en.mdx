@@ -1,0 +1,129 @@
+---
+title: The Echo War
+summary: "The Echo War dungeon of the Vision season Dissonant Resonance and its boss The Echo: levels, HP by team size, body parts, shield phases and the damage window."
+tags: [dungeon, boss, vision, mechanics]
+related:
+  [
+    dungeon:716001,
+    dungeon:716002,
+    enemy:421111,
+    enemy:421110,
+    enemy:450115,
+    attr:ignore_dam_rate,
+    attr:hurt_deepen_rate,
+  ]
+---
+
+The Echo War is the boss dungeon of the Vision season <Quote table="dungeon_entrance_data" row="scene_s5" column="entrance_name" inline />. The game introduces it like this:
+
+<Quote of="dungeon:716002" text="description" />
+
+How the portal opens:
+
+<Quote tkey="1、#[k=b219]每个小时的后30分钟#l，大世界上的声鸣乐章区域中央会生成一座传送门；与之交互，即可进入#[k=b219]重鸣之战#l，挑战回响者。超越者们可自行组队或单人作战。
+2、成功挑战回响者的超越者们，将有机会获得#[k=b219]失谐音尘、高级模组宝箱、高等级异常物、共鸣音匣和完美模组自选箱#l等珍贵奖励。" />
+
+## Overview
+
+The dungeon has two versions. Each one has its own boss prototype, and both bosses use the same body parts.
+
+| | Normal | Hard |
+|---|---|---|
+| Dungeon | <EntityLink of="dungeon:716001">The Echo War</EntityLink> | <EntityLink of="dungeon:716002">The Echo War</EntityLink> |
+| Difficulty | <V of="dungeon:716001" field="difficulty" /> | <V of="dungeon:716002" field="difficulty" /> |
+| Enemy level | <V of="dungeon:716001" field="level" /> | <V of="dungeon:716002" field="level" /> |
+| Team size | up to <V of="dungeon:716001" field="players" /> | up to <V of="dungeon:716002" field="players" /> |
+| Boss | <EntityLink of="enemy:421110">The Echo</EntityLink> | <EntityLink of="enemy:421111">The Echo</EntityLink> |
+
+You can enter alone or in a team. The time limit is part of the task text of the fight: <Quote tkey="20分钟内击败回响者" inline />
+
+The boss is a <V of="enemy:421111" field="class" /> of the <V of="enemy:421111" field="species" />. The Hard version has no dungeon grade and no dungeon affix. Its fight is the subject of the rest of this article.
+
+## HP by team size
+
+The level file of the dungeon spawns the boss in the squad mode, also when you play alone. A solo player does not get the small solo HP of the open world: at the level of the Hard dungeon the solo mode has <V of="enemy:421111" field="hpSolo" level={60} /> HP, the squad mode <V of="enemy:421111" field="hpSquad" level={60} />. The team size then raises the HP with the factor of the boss class:
+
+<StatTable of="enemy:421111" table="players" />
+
+| Players | HP, Normal | HP, Hard |
+|---|---|---|
+| 1 | <V of="enemy:421110" field="hpSquad" level={50} /> | <V of="enemy:421111" field="hpSquad" level={60} /> |
+| 2 | <V of="enemy:421110" field="hpTeam2" level={50} /> | <V of="enemy:421111" field="hpTeam2" level={60} /> |
+| 3 | <V of="enemy:421110" field="hpTeam3" level={50} /> | <V of="enemy:421111" field="hpTeam3" level={60} /> |
+| 4 | <V of="enemy:421110" field="hpTeam4" level={50} /> | <V of="enemy:421111" field="hpTeam4" level={60} /> |
+
+<Callout kind="assumption">
+  The table shows the base HP of the level times the factor of the team size.
+  The game also has a scenario difficulty (see the article on enemy mechanics)
+  and a server table with an HP factor for each scenario and dungeon. The
+  client does not hold that table, and the developers changed the HP of this
+  boss on the server (see the community section). Real HP can be lower than the
+  table. It is also not proven which team size counts: probably the size of the
+  team when it enters.
+</Callout>
+
+## Body parts: where to aim
+
+<StatTable of="enemy:421111" table="parts" />
+
+The three heads are weak spots with the highest factor (<V of="enemy:421111" field="weakRate" />). The chest is a weak spot too, with a lower factor. The body takes <V of="enemy:421111" field="bodyRate" />. The wings are hard parts: they take less damage than the body, so do not shoot them.
+
+A weakspot hit gets this factor on top of your Weakspot DMG, so aim at a head, and at the chest if no head is in sight. The start buffs of the boss give no resistance and no DMG reduction. All defense comes from the skill phases below.
+
+## Shield phases
+
+The boss has no HP lock and no timed immunity in its start buffs. Instead its skills give it a strong <EntityLink of="attr:ignore_dam_rate" icon={false}>DMG Reduction</EntityLink> of <V of="enemy:421111" field="skillReduction" /> while a mechanic runs:
+
+<StatTable of="enemy:421111" table="skills" />
+
+<Quote tkey="共振期间上位者获得大幅减伤" />
+
+**Tuning forks.** The fight puts tuning forks into the arena. You must strike them with a melee attack, so keep a melee weapon at hand. In one form one fork matches the symbol of the boss:
+
+<Quote tkey="近战击打与上位者同符号的音叉以阻止共振" />
+
+In the other form you strike four forks in order:
+
+<Quote tkey="近战击打，依次关闭4座音叉的共振" />
+
+A mistake or a timeout has a price: the boss heals, or it calls a cyclone.
+
+<Quote tkey="击打错误音叉，上位者获得回复" />
+
+<Quote tkey="处理超时，上位者召唤旋风" />
+
+**Wing volley.** The boss shields itself for a short time while it fires its wing volley.
+
+**Large resonance tube.** In the Hard fight the boss also uses a shield that you break from outside:
+
+<Quote tkey="集火击毁大谐振声管" />
+
+<Quote tkey="创建并进入安全区" />
+
+The shield ends and the boss is open for a window. For <V of="enemy:421111" field="skillVulnerabilitySeconds" /> at most it takes extra damage: <EntityLink of="attr:hurt_deepen_rate" icon={false}>Vulnerability</EntityLink> of <V of="enemy:421111" field="skillVulnerability" />. Keep your strongest cooldowns and your best ammo for this window. During a shield phase your damage is mostly wasted, so use that time to reload, heal and move.
+
+<Callout kind="assumption">
+  When the boss starts a skill, how often it does, and at which HP, is decided by
+  its AI on the server; the client has no thresholds. The game texts also hold a
+  third fork task (two forks within a short time, a slow answer raises the
+  attack of the boss), but the skill list of the boss in the client does not
+  contain it, which fits the community reports. The Normal version uses a
+  simpler AI whose skill list has no large-tube shield; whether it uses the
+  tuning forks is not shown in the data. The length of the wing volley and of the
+  shields comes from animation timelines of the client and is not listed here.
+</Callout>
+
+## Rewards
+
+The preview of the Hard dungeon lists <EntityLink of="item:30311205">Dissonant Dust</EntityLink>, <EntityLink of="item:37180558">Rhythm Mod Crates</EntityLink> and <EntityLink of="item:37145874">Resonance Boxes</EntityLink>.
+
+## Community observations
+
+- [Developer blog on Steam, 2026-11-27](https://steampeaks.com/patchnotes/note/2049307): from 2 December the maximum HP of the boss is lowered, separately for solo and team challenges, and further in some scenarios. The fork task that makes the boss stronger when you strike two forks too slowly is removed from the pool of random mechanics.
+- [Doomeris, YouTube, 2026-12-02](https://youtube.com/watch?v=E9vy5eDjv3w): "the boss currently has 36 million HP" before the patch, and "the boss's max HP will be lowered after the batch and separately for solo and team challenges".
+
+These are observations of players and developers, not game data. The HP table above is a calculation from the client data and is not checked in the game.
+
+<Sources of="dungeon:716001 dungeon:716002 enemy:421110 enemy:421111 enemy:450115">
+  Level files of the dungeons (spawn mode, task texts, time limit). Boss skills: the behaviour files of the boss and the logic trees of the buffs they cast. Skill list: the AI map of the client.
+</Sources>

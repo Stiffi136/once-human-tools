@@ -1,0 +1,31 @@
+---
+title: The Echo
+summary: "The boss of The Echo War dungeon (Hard): its HP by team size, its weak heads and the shield phases of its skills."
+entity: enemy:421111
+tags: [boss, dungeon, shield phase]
+related: [enemy:421110, enemy:450115, enemy:420110, enemy:911730]
+---
+
+## The boss of The Echo War
+
+The Echo is the boss of the Hard version of <EntityLink of="dungeon:716002">The Echo War</EntityLink>, a boss dungeon for up to <V of="dungeon:716002" field="players" /> players at enemy level <V of="dungeon:716002" field="level" />. The Normal version has its own prototype, <EntityLink of="enemy:421110">The Echo</EntityLink>, at level <V of="dungeon:716001" field="level" />.
+
+The dungeon spawns the boss in the squad mode, also for a solo player. At level <V of="dungeon:716002" field="level" /> that is <V of="enemy:421111" field="hpSquad" level={60} /> HP. A team of four raises it to <V of="enemy:421111" field="hpTeam4" level={60} /> HP.
+
+<Callout kind="assumption">
+  These are the values of the client data. The developers lowered the HP of this
+  boss on the server, and the server table with the factor of each scenario is
+  not in the client.
+</Callout>
+
+## Where to hit
+
+The three heads are weak spots with the factor <V of="enemy:421111" field="weakRate" />. The body takes <V of="enemy:421111" field="bodyRate" />. The table of the body parts is above.
+
+## Shields
+
+The start buffs of the boss have no HP lock. Its skills give it a DMG Reduction of <V of="enemy:421111" field="skillReduction" /> for the length of a mechanic (tuning forks, wing volley, a large resonance tube). After the shield of the large tube, the boss is open for <V of="enemy:421111" field="skillVulnerabilitySeconds" /> at most with a Vulnerability of <V of="enemy:421111" field="skillVulnerability" />. The table of these effects is above.
+
+The whole fight, the quotes of the game and the community notes are in [The Echo War](/kb/articles/the-echo-war/). How HP factors, body parts and phases work in general: [Enemy mechanics](/kb/articles/enemy-mechanics/).
+
+<Sources of="enemy:421111 enemy:421110 dungeon:716002" />

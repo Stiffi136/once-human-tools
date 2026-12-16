@@ -1,0 +1,116 @@
+---
+title: Der Krieg des Echos
+summary: "Der Dungeon Der Krieg des Echos der Vision-Saison Dissonante Resonanz und sein Boss Das Echo: Stufen, LP je Teamgröße, Körperteile, Schildphasen und das Schadensfenster."
+tags: [Dungeon, Boss, Vision, Mechanik]
+related:
+  [
+    dungeon:716001,
+    dungeon:716002,
+    enemy:421111,
+    enemy:421110,
+    enemy:450115,
+    attr:ignore_dam_rate,
+    attr:hurt_deepen_rate,
+  ]
+---
+
+Der Krieg des Echos ist der Boss-Dungeon der Vision-Saison <Quote table="dungeon_entrance_data" row="scene_s5" column="entrance_name" inline />. So stellt das Spiel ihn vor:
+
+<Quote of="dungeon:716002" text="description" />
+
+So öffnet sich das Portal:
+
+<Quote tkey="1、#[k=b219]每个小时的后30分钟#l，大世界上的声鸣乐章区域中央会生成一座传送门；与之交互，即可进入#[k=b219]重鸣之战#l，挑战回响者。超越者们可自行组队或单人作战。
+2、成功挑战回响者的超越者们，将有机会获得#[k=b219]失谐音尘、高级模组宝箱、高等级异常物、共鸣音匣和完美模组自选箱#l等珍贵奖励。" />
+
+## Überblick
+
+Der Dungeon hat zwei Versionen. Jede hat ihren eigenen Boss-Prototyp, beide Bosse haben dieselben Körperteile.
+
+| | Normal | Hart |
+|---|---|---|
+| Dungeon | <EntityLink of="dungeon:716001">Der Krieg des Echos</EntityLink> | <EntityLink of="dungeon:716002">Der Krieg des Echos</EntityLink> |
+| Schwierigkeit | <V of="dungeon:716001" field="difficulty" /> | <V of="dungeon:716002" field="difficulty" /> |
+| Gegnerstufe | <V of="dungeon:716001" field="level" /> | <V of="dungeon:716002" field="level" /> |
+| Teamgröße | bis zu <V of="dungeon:716001" field="players" /> | bis zu <V of="dungeon:716002" field="players" /> |
+| Boss | <EntityLink of="enemy:421110">Das Echo</EntityLink> | <EntityLink of="enemy:421111">Das Echo</EntityLink> |
+
+Du kannst allein oder im Team hineingehen. Das Zeitlimit steht im Aufgabentext des Kampfes: <Quote tkey="20分钟内击败回响者" inline />
+
+Der Boss ist ein <V of="enemy:421111" field="class" /> der <V of="enemy:421111" field="species" />. Die harte Version hat keinen Dungeon-Grad und keine Dungeon-Affixe. Um ihren Kampf geht es im Rest dieses Artikels.
+
+## LP nach Teamgröße
+
+Die Level-Datei des Dungeons erzeugt den Boss im Squad-Modus, auch wenn du allein spielst. Ein Solospieler bekommt also nicht die kleinen Solo-LP der offenen Welt: Auf der Stufe des harten Dungeons hat der Solo-Modus <V of="enemy:421111" field="hpSolo" level={60} /> LP, der Squad-Modus <V of="enemy:421111" field="hpSquad" level={60} />. Die Teamgröße hebt die LP dann mit dem Faktor der Boss-Klasse:
+
+<StatTable of="enemy:421111" table="players" />
+
+| Spieler | LP, Normal | LP, Hart |
+|---|---|---|
+| 1 | <V of="enemy:421110" field="hpSquad" level={50} /> | <V of="enemy:421111" field="hpSquad" level={60} /> |
+| 2 | <V of="enemy:421110" field="hpTeam2" level={50} /> | <V of="enemy:421111" field="hpTeam2" level={60} /> |
+| 3 | <V of="enemy:421110" field="hpTeam3" level={50} /> | <V of="enemy:421111" field="hpTeam3" level={60} /> |
+| 4 | <V of="enemy:421110" field="hpTeam4" level={50} /> | <V of="enemy:421111" field="hpTeam4" level={60} /> |
+
+<Callout kind="assumption">
+  Die Tabelle zeigt die Basis-LP der Stufe mal den Faktor der Teamgröße. Das Spiel kennt außerdem eine Szenario-Schwierigkeit (siehe den Artikel zu Gegner-Mechaniken) und eine Server-Tabelle mit einem LP-Faktor je Szenario und Dungeon. Diese Tabelle liegt nicht im Client, und die Entwickler haben die LP dieses Bosses auf dem Server geändert (siehe den Abschnitt der Community). Die echten LP können unter der Tabelle liegen. Nicht belegt ist auch, welche Teamgröße zählt: wahrscheinlich die Größe des Teams beim Betreten.
+</Callout>
+
+## Körperteile: wohin du zielst
+
+<StatTable of="enemy:421111" table="parts" />
+
+Die drei Köpfe sind Schwachstellen mit dem höchsten Faktor (<V of="enemy:421111" field="weakRate" />). Die Brust ist ebenfalls eine Schwachstelle, mit niedrigerem Faktor. Der Körper nimmt <V of="enemy:421111" field="bodyRate" />. Die Flügel sind harte Teile: Sie nehmen weniger Schaden als der Körper, schieße also nicht auf sie.
+
+Ein Schwachstellentreffer bekommt diesen Faktor zusätzlich zu deinem Schwachstellen-SDN. Ziele deshalb auf einen Kopf und auf die Brust, wenn kein Kopf in Sicht ist. Die Start-Buffs des Bosses geben keine Resistenz und keine SDN-Verringerung. Die gesamte Abwehr kommt aus den Skillphasen weiter unten.
+
+## Schildphasen
+
+Der Boss hat in seinen Start-Buffs keine LP-Sperre und keine zeitlich begrenzte Immunität. Stattdessen geben ihm seine Skills eine starke <EntityLink of="attr:ignore_dam_rate" icon={false}>SDN-Verringerung</EntityLink> von <V of="enemy:421111" field="skillReduction" />, solange eine Mechanik läuft:
+
+<StatTable of="enemy:421111" table="skills" />
+
+<Quote tkey="共振期间上位者获得大幅减伤" />
+
+**Stimmgabeln.** Der Kampf stellt Stimmgabeln in die Arena. Du musst sie mit einem Nahkampfangriff anschlagen, halte also eine Nahkampfwaffe bereit. In der einen Form passt eine Gabel zum Symbol des Bosses:
+
+<Quote tkey="近战击打与上位者同符号的音叉以阻止共振" />
+
+In der anderen Form schlägst du vier Gabeln der Reihe nach an:
+
+<Quote tkey="近战击打，依次关闭4座音叉的共振" />
+
+Ein Fehler oder eine Zeitüberschreitung kostet etwas: Der Boss heilt sich oder ruft einen Zyklon.
+
+<Quote tkey="击打错误音叉，上位者获得回复" />
+
+<Quote tkey="处理超时，上位者召唤旋风" />
+
+**Flügelsalve.** Der Boss schützt sich kurz, während er seine Flügelsalve abfeuert.
+
+**Große Resonanzröhre.** Im harten Kampf nutzt der Boss außerdem ein Schild, das du von außen brichst:
+
+<Quote tkey="集火击毁大谐振声管" />
+
+<Quote tkey="创建并进入安全区" />
+
+Danach endet das Schild, und der Boss ist für ein Fenster offen. Höchstens <V of="enemy:421111" field="skillVulnerabilitySeconds" /> lang nimmt er zusätzlichen Schaden: <EntityLink of="attr:hurt_deepen_rate" icon={false}>Verwundbarkeit</EntityLink> von <V of="enemy:421111" field="skillVulnerability" />. Spare deine stärksten Abklingzeiten und deine beste Munition für dieses Fenster auf. In einer Schildphase verpufft dein Schaden größtenteils, nutze die Zeit also zum Nachladen, Heilen und Bewegen.
+
+<Callout kind="assumption">
+  Wann der Boss einen Skill startet, wie oft und bei welchen LP, entscheidet seine KI auf dem Server; der Client kennt keine Schwellen. Die Spieltexte enthalten außerdem eine dritte Gabel-Aufgabe (zwei Gabeln in kurzer Zeit, eine zu späte Antwort erhöht den Angriff des Bosses), aber die Skillliste des Bosses im Client enthält sie nicht, was zu den Berichten der Community passt. Die normale Version nutzt eine einfachere KI, deren Skillliste kein Schild der großen Röhre hat; ob sie die Stimmgabeln nutzt, zeigen die Daten nicht. Die Länge der Flügelsalve und der Schilde stammt aus Animationsabläufen des Clients und steht hier nicht.
+</Callout>
+
+## Belohnungen
+
+Die Vorschau des harten Dungeons nennt <EntityLink of="item:30311205">Dissonanter Staub</EntityLink>, <EntityLink of="item:37180558">Rhythmus-Mod-Kisten</EntityLink> und <EntityLink of="item:37145874">Resonanzboxen</EntityLink>.
+
+## Community-Beobachtungen
+
+- [Entwickler-Blog auf Steam, 2026-11-27](https://steampeaks.com/patchnotes/note/2049307): Ab dem 2. Dezember sinken die maximalen LP des Bosses, getrennt für Solo- und Team-Herausforderungen, in einigen Szenarien noch weiter. Die Gabel-Aufgabe, die den Boss stärker macht, wenn du zwei Gabeln zu langsam anschlägst, fällt aus dem Pool der zufälligen Mechaniken.
+- [Doomeris, YouTube, 2026-12-02](https://youtube.com/watch?v=E9vy5eDjv3w): Vor dem Patch habe der Boss "36 million HP" ("the boss currently has 36 million HP"); die maximalen LP würden "separately for solo and team challenges" gesenkt.
+
+Das sind Beobachtungen von Spielern und Entwicklern, keine Spieldaten. Die LP-Tabelle oben ist eine Rechnung aus den Client-Daten und im Spiel nicht geprüft.
+
+<Sources of="dungeon:716001 dungeon:716002 enemy:421110 enemy:421111 enemy:450115">
+  Level-Dateien der Dungeons (Spawn-Modus, Aufgabentexte, Zeitlimit). Boss-Skills: die Behaviour-Dateien des Bosses und die Logikbäume der Buffs, die sie wirken. Skillliste: die KI-Karte des Clients.
+</Sources>
