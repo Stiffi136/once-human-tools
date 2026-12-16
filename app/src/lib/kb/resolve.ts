@@ -179,6 +179,7 @@ const shiftPlaceholders = (s: string): string => s.replace(/\{(\d+)\}/g, (_, i: 
 export class KbResolver {
   private readonly ctx: KbLoadContext;
   private readonly records = new Map<KbKind, Promise<Map<string, unknown>>>();
+  private readonly details = new Map<string, Promise<unknown>>();
   private readonly translators = new Map<string, Promise<Translate | null>>();
   private readonly lookups = new Map<string, Promise<RichLookup>>();
   private keywords: ReturnType<typeof loadKeywords> | null = null;
@@ -213,8 +214,24 @@ export class KbResolver {
     return p;
   }
 
-  async record(ref: KbRef): Promise<unknown | null> {
-    return (await this.recordsOf(ref.kind)).get(ref.id) ?? null;
+  /**
+   * One record. `full`: with the detail of its kind (KbKindDef.detail: extra tables that only the page of
+   * this entity needs); links and lists use the plain record.
+   */
+  async record(ref: KbRef, full = false): Promise<unknown | null> {
+    const r = (await this.recordsOf(ref.kind)).get(ref.id) ?? null;
+    const def = KB_REGISTRY[ref.kind];
+    if (!r || !full || !def.detail) return r;
+    const key = `${ref.kind}:${ref.id}`;
+    let p = this.details.get(key);
+    if (!p) {
+      p = def.detail(r, this.ctx).catch((e: unknown) => {
+        console.warn(`[kb] ${key}: ${String((e as Error)?.message ?? e)}`);
+        return r;
+      });
+      this.details.set(key, p);
+    }
+    return p;
   }
 
   translator(lang: string): Promise<Translate | null> {
@@ -289,7 +306,7 @@ export class KbResolver {
     const def = KB_REGISTRY[ref.kind];
     const f = def.fields[field];
     if (!f) return { state: "unknown-field", field };
-    const [r, tr] = await Promise.all([this.record(ref), this.translator(lang)]);
+    const [r, tr] = await Promise.all([this.record(ref, true), this.translator(lang)]);
     if (!r) return { state: "missing-entity" };
     const v = this.variantOf(def, r, given);
     const s = this.shown(f.get(r, v), format ?? f.formatOf?.(r) ?? f.format, lang, tr);
@@ -381,7 +398,7 @@ export class KbResolver {
   /** Everything the automatic page of an entity shows; null if it is not in the data. */
   async entity(ref: KbRef, lang: string): Promise<KbEntityView | null> {
     const def = KB_REGISTRY[ref.kind];
-    const [r, tr] = await Promise.all([this.record(ref), this.translator(lang)]);
+    const [r, tr] = await Promise.all([this.record(ref, true), this.translator(lang)]);
     if (!r) return null;
     const v = this.variantOf(def, r, {});
     const field = (id: string, at: Required<KbVariant>): KbShown | null => {

@@ -292,8 +292,22 @@ scenario (research.md, "Combat deviations", "Game scenarios").
 | `weight` | number | — | weight |
 | `stack` | number | — | stack size |
 | `durability` | number | — | durability |
+| `crateTierLow` | number | — | dish with a random crate: the counter of the weapon and armor crates it gave lately has to be below this value for the first row of chances (the first limit; `—` for other items) |
+| `crateTierHigh` | number | — | the second limit of that counter |
+| `crateStackMax` | number | — | most stacks of that counter |
+| `crateDecay` | s | — | time until the counter loses one stack |
+| `crateLists` | number | — | lists of one reward crate in the game data (one per scenario; the grids show the base list) |
 
 Texts: `desc`, `source`.
+
+The data of the recipes, shops and rewards is read only for the page of one item (`KbKindDef.detail`,
+`lib/kb/item-extra.ts`), not for the list. An item without it has none of these lists.
+Lists (`<StatTable table>`): `recipe` (slot, ingredient, amount: the choices of the formula that makes the item),
+`crateOdds` (crate, the chance of each of the three rows of the counter: a dish whose recipe has an ingredient with a random
+crate; read from the logic tree of its buff), `lootWeapon`, `lootArmor`, `lootFood`, `lootMedicine`, `lootAmmo` (item, amount:
+the base list of that crate; no chances, the client lists have none), `shops` (a recipe item: waystone of the shop,
+currency, price, purchase limit; one row per shop and offer) and `found` (a recipe item: the random finds, from the drop pools
+that hold it: place, tier, chance per roll of the pool; the place and the tier come from the plain developer note of the gift).
 
 #### `unit`
 
@@ -678,6 +692,12 @@ data once more to get it; until then the kind is empty. The loader MUST cope wit
 A new field: add it to `fields` of the kind (with a label in `labels.ts` if the name is new) and to
 section 4.2. A field returns a number (formatted by `format`), a text, `{ game: <game text> }`, or
 `"enum:<key>"` (a UI label of `labels.ts`); `null` when the entity has no value.
+
+Data that only the page of one entity needs (tables the list does not read) goes into `detail` of the kind
+(`KbKindDef.detail`, an async function that returns the record with the extra data; `KbResolver.record(ref, true)` runs
+it once per entity, for the page and for `<V>`; links and lists use the plain record). Example: the recipes, shops and
+rewards of an item (`lib/kb/item-extra.ts`). The tables it reads are part of the snapshot only after the next
+`snapshot:update` (the trace of the KB pages reads them).
 
 A new filter of a list: add its id to `facets` of the kind. A field needs nothing more. A value that is
 no field goes into `filters` (`get`, or `load` for other tables; an option is `{ key, label, order }`

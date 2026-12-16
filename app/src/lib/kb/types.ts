@@ -184,6 +184,11 @@ export interface KbKindDef<R> {
   fields: Record<string, KbFieldDef<R>>;
   texts?: Record<string, KbTextDef<R>>;
   tables?: Record<string, KbTableDef<R>>;
+  /**
+   * Reads more data for the page of one entity (tables that the list does not need) and returns the
+   * record with it. Used for the entity page and its values, not for lists and links.
+   */
+  detail?(r: R, ctx: KbLoadContext): Promise<R>;
   /** Lists of the page that are no variant table (`<StatTable table>` shows them too). */
   grids?: Record<string, KbGridDef<R>>;
   /**

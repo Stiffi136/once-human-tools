@@ -41,12 +41,14 @@ import {
 } from "../enemies";
 import { loadEnemies } from "../enemy-target";
 import { facetOptionOf } from "./format";
+import { CRATE_KINDS, loadItemExtra, type CrateKind, type ItemExtra } from "./item-extra";
 import type {
   AnyKindDef,
   KbFacetGet,
   KbFacetOption,
   KbFieldDef,
   KbGridCell,
+  KbGridDef,
   KbKind,
   KbKindDef,
   KbLoadContext,
@@ -1085,7 +1087,27 @@ const deviationKind: KbKindDef<CombatDeviation> = {
 export interface KbItem {
   id: string;
   row: Row;
+  /** Recipe, shops and rewards of this item (only with the detail of its page). */
+  x?: ItemExtra | null;
 }
+
+const CRATE_ENUM = (k: CrateKind | null) => (k ? `enum:crate.${k}` : null);
+
+/** Rows of a grid of the possible items of one crate kind (the base list of the reward gift). */
+const lootGrid = (kind: CrateKind): KbGridDef<KbItem> => ({
+  columns: ["item", "amount"],
+  rows: (i) => {
+    const r = i.x?.reward;
+    const gift = r?.gifts.find((g) => g.kind === kind);
+    return (r && gift ? (r.loot[gift.id] ?? []) : []).map((l) => [
+      { value: l.item, ref: { kind: "item" as const, id: l.item } },
+      { value: l.amount, format: "number" as const, source: { table: "client/gift_input_data_client", row: `(${gift?.id}, 2000)`, column: "common_items" } },
+    ]);
+  },
+});
+
+const rewardSource = (i: KbItem): KbSource => ({ table: `tree/buff_${i.x?.reward?.buff ?? ""}_1` });
+const tierBelow = (i: KbItem, n: number): number | null => i.x?.reward?.tiers[n]?.below ?? null;
 
 const itemKind: KbKindDef<KbItem> = {
   kind: "item",
@@ -1111,6 +1133,77 @@ const itemKind: KbKindDef<KbItem> = {
     weight: { format: "number", get: (i) => (typeof i.row.weight === "number" ? i.row.weight : null) },
     stack: { format: "number", get: (i) => (typeof i.row.stack_num === "number" ? i.row.stack_num : null) },
     durability: { format: "number", get: (i) => (typeof i.row.durability === "number" ? i.row.durability : null) },
+    // a dish whose recipe adds a random reward (the counter of the crates it gave lately)
+    crateTierLow: { format: "number", get: (i) => tierBelow(i, 0), source: rewardSource },
+    crateTierHigh: { format: "number", get: (i) => tierBelow(i, 1), source: rewardSource },
+    crateStackMax: {
+      format: "number",
+      get: (i) => i.x?.reward?.counterMax ?? null,
+      source: (i) => ({ table: "buff/buff_data", row: `(${i.x?.reward?.counterBuff ?? ""}, 1)`, column: "buff_params" }),
+    },
+    crateDecay: {
+      format: "s",
+      get: (i) => i.x?.reward?.counterDecay ?? null,
+      source: (i) => ({ table: `tree/buff_${i.x?.reward?.counterBuff ?? ""}_1`, column: "NodeBuffLoopTask.loop_time" }),
+    },
+    crateLists: {
+      format: "number",
+      get: (i) => i.x?.reward?.lists ?? null,
+      source: () => ({ table: "client/gift_input_data_client" }),
+    },
+  },
+  detail: async (i, ctx) => ({ ...i, x: await loadItemExtra(ctx.getTable, i.id) }),
+  grids: {
+    recipe: {
+      columns: ["slot", "ingredient", "amount"],
+      rows: (i) =>
+        (i.x?.recipe ?? []).map((c) => [
+          { value: c.slot, format: "number" },
+          { value: c.item, ref: { kind: "item", id: c.item } },
+          { value: c.amount, format: "number", source: { table: "forge_choice_material_data", column: "item_num" } },
+        ]),
+    },
+    crateOdds: {
+      columns: ["crate", "chanceTier1", "chanceTier2", "chanceTier3"],
+      rows: (i) => {
+        const r = i.x?.reward;
+        return (r?.gifts ?? []).map((g) => [
+          { value: CRATE_ENUM(g.kind) ?? g.id, format: "text" },
+          ...[0, 1, 2].map((n) => ({
+            value: r?.tiers[n]?.chances.get(g.id) ?? 0,
+            format: "pct" as const,
+            source: { table: `tree/buff_${r?.buff ?? ""}_1`, column: "NodeBuffRandomTask.probability_dict" },
+          })),
+        ]);
+      },
+    },
+    shops: {
+      columns: ["place", "currency", "price", "limit"],
+      rows: (i) =>
+        (i.x?.shops ?? []).map((o) => [
+          o.place ? { value: { game: o.place } } : { value: null },
+          { value: o.currency, ref: { kind: "item", id: o.currency } },
+          { value: o.price, format: "number", source: { table: "npc_store_data", row: o.offer, column: "coin_num" } },
+          { value: o.limit, format: "number", source: { table: "npc_store_data", row: o.offer, column: "limit_buy_num" } },
+        ]),
+    },
+    found: {
+      columns: ["foundIn", "tier", "chance"],
+      rows: (i) =>
+        (i.x?.found ?? []).map((f) => [
+          { value: `enum:found.${f.kind}`, format: "text" },
+          { value: f.tier, format: "number" },
+          { value: f.chance, format: "pct", source: { table: "client/gift_drop_normal_data_client", row: f.pool, column: "weight_lst" } },
+        ]),
+    },
+    ...Object.fromEntries(CRATE_KINDS.map((k) => [`loot${k[0].toUpperCase()}${k.slice(1)}`, lootGrid(k)])),
+  },
+  related: (i) => {
+    const x = i.x;
+    const out: KbRef[] = [];
+    for (const id of [x?.recipeItem, x?.dish, ...(x?.shops ?? []).map((o) => o.currency)])
+      if (id && !out.some((r) => r.id === id)) out.push({ kind: "item", id });
+    return out;
   },
   texts: {
     desc: {

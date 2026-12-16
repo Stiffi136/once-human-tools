@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { formatNumber, parseRef } from "../src/lib/kb/format";
+import { crateKindOf, foundOf, rewardTree } from "../src/lib/kb/item-extra";
 import { KbResolver } from "../src/lib/kb/resolve";
 import { KB_REGISTRY, fireCycleTime } from "../src/lib/kb/registry";
 import { KB_KINDS } from "../src/lib/kb/types";
@@ -272,6 +273,85 @@ describe("fire cycle", () => {
   });
 });
 
+describe("item extras (reward trees, notes of gifts)", () => {
+  const node = (
+    type: string,
+    params: Record<string, unknown>,
+    event_action = {},
+    in_data_pin = {},
+  ) => ({
+    effect_params: { type, params },
+    event_action,
+    in_data_pin,
+  });
+  // none -> if (stack < 10) random A else random B; process 1 gives gift 1 and adds a counter stack
+  const tree = {
+    node_list: {
+      "0": node("NodeBuffNone", {}, { none_task_out: [1] }),
+      "1": node(
+        "NodeBuffIfTask",
+        {},
+        { True: [2], False: [3] },
+        { Condition: [4, "utility", "result"] },
+      ),
+      "2": node(
+        "NodeBuffRandomTask",
+        { probability_dict: { "1": 30, "2": 10 } },
+        { process_1: [5, 7], process_2: [6] },
+      ),
+      "3": node(
+        "NodeBuffRandomTask",
+        { probability_dict: { "1": 5, "2": 5 } },
+        { process_1: [5], process_2: [6] },
+      ),
+      "4": node(
+        "NodeCompareInt",
+        { operation: 3 },
+        {},
+        { data1: [8, "utility", "buff_stack"], data2: [9, "utility", "data"] },
+      ),
+      "5": node("NodeEndowReward", { gid_list: [111] }),
+      "6": node("NodeEndowReward", { gid_list: [222] }),
+      "7": node("NodeCastBuffToTarget", { buff_id: 77 }),
+      "8": node("NodeGetTargetBuffStack", { buff_id: 77 }),
+      "9": node("NodeConstInt", { value: 10 }),
+    },
+  };
+
+  it("reads the chances of a counter-dependent random reward", () => {
+    const r = rewardTree(tree)!;
+    expect(r.tiers.map((t) => t.below)).toEqual([10, null]);
+    expect(r.tiers[0].chances.get("111")).toBeCloseTo(0.75);
+    expect(r.tiers[0].chances.get("222")).toBeCloseTo(0.25);
+    expect(r.tiers[1].chances.get("111")).toBeCloseTo(0.5);
+    expect(r.counterGifts).toEqual(["111"]);
+    expect(r.counterBuff).toBe("77");
+    expect(
+      rewardTree({ node_list: { "0": node("NodeBuffNone", {}) } }),
+    ).toBeNull();
+    expect(rewardTree(null)).toBeNull();
+  });
+
+  it("names crates and places from the notes of the gifts", () => {
+    expect(crateKindOf("食品箱-据点-T5")).toBe("food");
+    expect(crateKindOf("武器箱-据点-T5")).toBe("weapon");
+    expect(crateKindOf("其他")).toBeNull();
+    expect(foundOf("食品箱-据点-T5")).toEqual({
+      kind: "foodStronghold",
+      tier: 5,
+    });
+    expect(foundOf("海岛-食品箱-T3内陆")).toEqual({
+      kind: "foodIsland",
+      tier: 3,
+    });
+    expect(foundOf("兽王-野外挖掘-半成品-金-120%")).toEqual({
+      kind: "beastKing",
+      tier: null,
+    });
+    expect(foundOf("食品箱-据点-T5-长梦")).toBeNull();
+  });
+});
+
 describe.skipIf(!haveGameData)("kb with the game data", () => {
   const r = new KbResolver(nodeSource);
 
@@ -410,5 +490,44 @@ describe.skipIf(!haveGameData)("kb with the game data", () => {
     expect(l.columns).toEqual(KB_REGISTRY.weapon.list);
     const names = l.rows.map((x) => x.name);
     expect([...names].sort((a, b) => a.localeCompare(b, "en"))).toEqual(names);
+  });
+  it("a dish with a random reward: recipe, crate chances, shops of its recipe item", async () => {
+    const egg = await r.entity({ kind: "item", id: "30119998" }, "en");
+    const grid = (e: typeof egg, id: string) =>
+      e!.grids.find((g) => g.id === id);
+    const odds = grid(egg, "crateOdds")!;
+    expect(odds.rows.length).toBe(5);
+    // each tier of the counter: the chances of the five crates add up to 1
+    for (const col of [1, 2, 3]) {
+      const sum = odds.rows.reduce((a, row) => a + (row[col]?.num ?? 0), 0);
+      expect(sum).toBeCloseTo(1, 6);
+    }
+    expect(grid(egg, "recipe")!.rows.length).toBeGreaterThan(10);
+    for (const id of [
+      "lootWeapon",
+      "lootArmor",
+      "lootFood",
+      "lootMedicine",
+      "lootAmmo",
+    ])
+      expect(grid(egg, id)!.rows.length).toBeGreaterThan(0);
+    const v = async (field: string) =>
+      (await r.value({ kind: "item", id: "30119998" }, field, {}, "en")).state;
+    for (const f of [
+      "crateTierLow",
+      "crateTierHigh",
+      "crateStackMax",
+      "crateDecay",
+      "crateLists",
+    ])
+      expect(await v(f)).toBe("ok");
+    // the recipe item: where it is sold and where it drops
+    const recipe = await r.entity({ kind: "item", id: "31110375" }, "en");
+    expect(grid(recipe, "shops")!.rows.length).toBeGreaterThan(0);
+    expect(grid(recipe, "found")!.rows.length).toBeGreaterThan(0);
+    expect(recipe!.related.map((x) => x.id)).toContain("30119998");
+    // another item has none of it
+    const other = await r.entity({ kind: "item", id: "30102030" }, "en");
+    expect(grid(other, "crateOdds")).toBeUndefined();
   });
 });
