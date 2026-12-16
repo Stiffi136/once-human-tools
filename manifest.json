@@ -1,41 +1,41 @@
 {
   "format": "once-human-tools/data-snapshot",
-  "schema": 5,
-  "extractSchema": 4,
-  "id": "c912bcb7293fbcf8",
-  "createdAt": "2026-12-16T13:00:43.974Z",
+  "schema": 6,
+  "extractSchema": 5,
+  "id": "049eca4f19fbc8c2",
+  "createdAt": "2026-12-16T14:24:04.805Z",
   "game": {
     "svn": 2464723,
     "packageType": "steam_global_pub62",
-    "fingerprint": "c4:16948:bbb41989c0e87c6e|icons:1511:01e0f67fd490a738"
+    "fingerprint": "c5:18195:d1c942f9efd2e3c8|icons:1511:01e0f67fd490a738"
   },
   "langs": [
     "en",
     "de"
   ],
   "counts": {
-    "tables": 7291,
+    "tables": 8569,
     "modules": 8,
     "texts": {
-      "en": 57679,
-      "de": 63931
+      "en": 57683,
+      "de": 63935
     },
     "icons": 1511,
     "iconsWanted": 1519,
     "resArchives": 57
   },
   "extracted": {
-    "tables": 16904,
+    "tables": 18151,
     "translations": 10,
     "modules": 8,
-    "bytes": 164852526
+    "bytes": 169490652
   },
   "validation": {
     "warnings": [],
     "counts": {
       "knownUndecodable": 8,
-      "tables": 16914,
-      "decoded": 16906,
+      "tables": 18161,
+      "decoded": 18153,
       "modules": 8,
       "weapons": 99,
       "mods": 871,
@@ -58,25 +58,25 @@
     }
   },
   "index": {
-    "file": "index-5f6785b6281de9bc.json.gz",
-    "sha256": "5f6785b6281de9bc509e6e3550c3c8573faa9bfe332fa5c51d17ca8dc38d20d2",
-    "bytes": 150085,
-    "rawBytes": 471253
+    "file": "index-f3a3ce981f76a3a9.json.gz",
+    "sha256": "f3a3ce981f76a3a9bcaddf3fbe4b376eea72f449a0b31a5cd18ec3c3d46fe994",
+    "bytes": 178276,
+    "rawBytes": 558979
   },
   "sources": {
-    "file": "sources-7270b395decec36a.json.gz",
-    "sha256": "7270b395decec36a700de4573c3beef0de5d2de5094466f419bdfcae776526b9",
-    "bytes": 572028,
-    "rawBytes": 3146638
+    "file": "sources-5bd75645ba55feb3.json.gz",
+    "sha256": "5bd75645ba55feb36938231ed2060c3a149b438c0d0b49f34c14c4b71e2077d5",
+    "bytes": 599836,
+    "rawBytes": 3303318
   },
   "packs": [
     {
       "name": "behavior",
-      "keys": 103,
-      "file": "behavior-e286eaf2c00f19c4.bin.gz",
-      "sha256": "e286eaf2c00f19c4347c29c6227943dbca5ac9e41fe77a614f2672074a81ace2",
-      "bytes": 190475,
-      "rawBytes": 484607
+      "keys": 1350,
+      "file": "behavior-859a0001bc2ab7a1.bin.gz",
+      "sha256": "859a0001bc2ab7a12b3547b150557df19da69bf5a6ada24b327aa995eae81b2a",
+      "bytes": 1977185,
+      "rawBytes": 5122733
     },
     {
       "name": "buff",
@@ -113,26 +113,26 @@
     {
       "name": "texts-de",
       "keys": 1,
-      "file": "texts-de-70a878e73a77047b.bin.gz",
-      "sha256": "70a878e73a77047bee84684c26263c643b460fae516b93fbf61049d1eeea9e42",
-      "bytes": 1908412,
-      "rawBytes": 7111791
+      "file": "texts-de-999e4a4d8df785df.bin.gz",
+      "sha256": "999e4a4d8df785dff49820c05d8fb087663cdfbad1e9db50ec7d77dc15d39953",
+      "bytes": 1908449,
+      "rawBytes": 7111875
     },
     {
       "name": "texts-en",
       "keys": 1,
-      "file": "texts-en-8083618b84eb7f0d.bin.gz",
-      "sha256": "8083618b84eb7f0db773727974bcc0e8ef23d4462d87254f7ed461a5bd0f2964",
-      "bytes": 1658895,
-      "rawBytes": 5634457
+      "file": "texts-en-dcffcb2e91bb2d6a.bin.gz",
+      "sha256": "dcffcb2e91bb2d6a1eedc1c4b8252db89ea1003de26ef0c6939d5329f7cca2e9",
+      "bytes": 1658940,
+      "rawBytes": 5634535
     },
     {
       "name": "tree",
-      "keys": 7120,
-      "file": "tree-6f3535e64e24919d.bin.gz",
-      "sha256": "6f3535e64e24919dd65aa2beac17e610b486bc381fb91a543fd81bbc68e42d06",
-      "bytes": 6358413,
-      "rawBytes": 15176547
+      "keys": 7151,
+      "file": "tree-a3948ccd2c0ccb00.bin.gz",
+      "sha256": "a3948ccd2c0ccb001c95766d419333ef6964e8c37d95b73d97f90287f9bbbe88",
+      "bytes": 6391981,
+      "rawBytes": 15250157
     }
   ],
   "icons": {
@@ -148,6 +148,6 @@
     "from": "pack",
     "pack": "oh-icons-2464723.tar"
   },
-  "bytes": 43816041,
-  "rawBytes": 80699597
+  "bytes": 45692400,
+  "rawBytes": 85655901
 }
