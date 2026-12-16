@@ -69,6 +69,9 @@ const OPTION_SEARCH = 12;
 const columnClass = (i: number): string =>
   i >= 5 ? "max-2xl:hidden" : i >= 3 ? "max-xl:hidden" : "";
 
+/** A filter that is read after the list (KbFacetDef.deferred) starts this long after the rows are there. */
+const LATE_FILTER_MS = 300;
+
 const fieldClass =
   "border-input bg-background h-8 rounded-md border px-2.5 text-sm focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden";
 
@@ -122,6 +125,18 @@ export const KbList = component$<{ kind: string }>((props) => {
       // (what the visitor did in between stays)
       if (view.pending?.length) {
         const late = view.pending;
+        // the loaders of the filter must not hold back the rows and their icons: wait until the
+        // table is on the page, then a moment (the icons load), then for an idle moment
+        for (let i = 0; i < 40; i++) {
+          if (document.querySelector("[data-kb-list-table]")) break;
+          await new Promise((next) => setTimeout(next, 25));
+        }
+        await new Promise((next) => setTimeout(next, LATE_FILTER_MS));
+        await new Promise<void>((done) =>
+          typeof requestIdleCallback === "function"
+            ? requestIdleCallback(() => done(), { timeout: 1000 })
+            : setTimeout(done, 50),
+        );
         view = await r.listPending(view, lang);
         if (data.value?.kind !== kind) return;
         const filters = { ...st.value.filters };

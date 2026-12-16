@@ -105,6 +105,7 @@ export interface KbEntityView extends KbEntitySummary {
   sources: KbSource[];
 }
 
+/** A row of a list. It has no `type` line (null): the columns of the list show the type. */
 export interface KbListRow extends KbEntitySummary {
   cells: (KbShown | null)[];
   /** Per filter of the view (KbListView.facets): the keys of the options the row has. */
@@ -149,6 +150,11 @@ interface FacetReader {
   read: FacetRead;
   stable?: boolean;
 }
+
+/** Private parts of a list row: its record, and its icons and cells once they were read. */
+const ROW_RECORD = Symbol("record");
+const ROW_ICONS = Symbol("icons");
+const ROW_CELLS = Symbol("cells");
 
 /** Records that decide whether a list column holds numbers. */
 const NUMERIC_SAMPLE = 2000;
@@ -340,15 +346,14 @@ export class KbResolver {
 
   // ---- entities
 
-  /** `type`: with the second line of the entity (a list row has none: its columns show it). */
-  private summaryOf(def: AnyKindDef, r: unknown, lang: string, tr: Translate | null, type = true): KbEntitySummary {
+  private summaryOf(def: AnyKindDef, r: unknown, lang: string, tr: Translate | null): KbEntitySummary {
     const id = def.id(r);
     return {
       kind: def.kind,
       id,
       // names are unique: not kept in the cache of the game texts
       name: this.gameText(def.name(r) as Value, tr, false) || id,
-      type: type && def.type ? this.shown(def.type(r), "text", lang, tr) : null,
+      type: def.type ? this.shown(def.type(r), "text", lang, tr) : null,
       icons: def.icons?.(r) ?? [],
       iconStyle: def.iconStyle ?? "plain",
       quality: def.quality?.(r) ?? 0,
@@ -588,6 +593,44 @@ export class KbResolver {
     const texts = columns.map(() => 0);
     const fields = columns.map((c: string) => def.fields[c] as AnyKindDef["fields"][string] | undefined);
     const kept = read.filter((_, i) => keep[i]);
+    // A list page shows 100 of up to 34,000 rows: a row holds its name, its rarity and its filter keys;
+    // what the kind gives to every row is on the prototype, and the icons and the cells are made when
+    // they are read (a row that is shown or sorted by a column). As JSON a row is plain data.
+    const resolver = this;
+    class Row implements KbListRow {
+      declare readonly kind: KbKind;
+      declare readonly type: null;
+      declare readonly iconStyle: KbEntitySummary["iconStyle"];
+      declare readonly qualityScale: KbEntitySummary["qualityScale"];
+      private [ROW_ICONS]?: string[];
+      private [ROW_CELLS]?: (KbShown | null)[];
+      private readonly [ROW_RECORD]: unknown;
+      constructor(
+        readonly id: string,
+        readonly name: string,
+        readonly quality: number,
+        public facets: string[][],
+        record: unknown,
+      ) {
+        this[ROW_RECORD] = record;
+      }
+      get icons(): string[] {
+        return (this[ROW_ICONS] ??= def.icons?.(this[ROW_RECORD]) ?? []);
+      }
+      get cells(): (KbShown | null)[] {
+        const r = this[ROW_RECORD];
+        return (this[ROW_CELLS] ??= fields.map((f) => {
+          if (!f) return null;
+          const v = resolver.variantOf(def, r, NO_GIVEN);
+          return resolver.withSource(resolver.shown(f.get(r, v), f.formatOf?.(r) ?? f.format, lang, tr), def, f, r, v);
+        }));
+      }
+      toJSON(): KbListRow {
+        const { kind, id, name, type, icons, iconStyle, quality, qualityScale, cells, facets } = this;
+        return { kind, id, name, type, icons, iconStyle, quality, qualityScale, cells, facets };
+      }
+    }
+    Object.assign(Row.prototype, { kind: def.kind, type: null, iconStyle: def.iconStyle ?? "plain", qualityScale: def.qualityScale ?? null });
     const rows: KbListRow[] = records.map((r, n) => {
       const v = this.variantOf(def, r, NO_GIVEN);
       // what a column holds: the first records decide (a list has up to 34,000)
@@ -597,17 +640,10 @@ export class KbResolver {
           if (typeof raw === "number") numbers[i]++;
           else if (raw !== null && !(typeof raw === "string" && raw.startsWith("enum:"))) texts[i]++;
         });
-      const row = { ...this.summaryOf(def, r, lang, tr, false), facets: kept.map((x) => x.keys[n]) } as KbListRow;
-      // the cells are made when a row is shown or sorted by a column: a list page shows 100 of up to 34,000 rows
-      let cells: (KbShown | null)[] | null = null;
-      Object.defineProperty(row, "cells", {
-        enumerable: true,
-        get: () =>
-          (cells ??= fields.map((f) =>
-            f ? this.withSource(this.shown(f.get(r, v), f.formatOf?.(r) ?? f.format, lang, tr), def, f, r, v) : null,
-          )),
-      });
-      return row;
+      const id = def.id(r);
+      // names are unique: not kept in the cache of the game texts
+      const name = this.gameText(def.name(r) as Value, tr, false) || id;
+      return new Row(id, name, def.quality?.(r) ?? 0, kept.length === 1 ? [kept[0].keys[n]] : kept.map((x) => x.keys[n]), r);
     });
     const collator = new Intl.Collator(lang);
     rows.sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id));

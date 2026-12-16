@@ -491,9 +491,13 @@ async function kbCheck() {
     const { frame: f, done: ok } = await open(
       `${base}/kb/buff/?type=tcqhg9y&source=weapon&sort=duration&dir=desc`,
     );
+    // the filter comes after the list; then the address has the query in the order of the filters
     const got = ok
-      ? await settle(f, (w, d) =>
-          d.querySelector('[data-kb-chip="source:weapon"]'),
+      ? await settle(
+          f,
+          (w, d) =>
+            d.querySelector('[data-kb-chip="source:weapon"]') &&
+            query(w).startsWith("?type="),
         )
       : false;
     const b = ok ? read(f.contentDocument) : null;

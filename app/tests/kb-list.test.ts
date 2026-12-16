@@ -866,7 +866,8 @@ describe.skipIf(!haveGameData)("kb lists of the game data", () => {
     // the cells are part of the row as plain data (JSON), each made once
     const row = l.rows[1234];
     expect(row.cells).toBe(row.cells);
-    expect(Object.keys(row)).toContain("cells");
+    expect(row.type).toBeNull();
+    expect(row.icons).toBe(row.icons);
     expect(JSON.parse(JSON.stringify(row)).cells).toHaveLength(
       l.columns.length,
     );

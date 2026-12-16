@@ -732,13 +732,17 @@ async function buffSources(ctx: KbLoadContext): Promise<KbFacetGet<KbBuff>> {
     if (!set) by.set(key, (set = new Set()));
     set.add(source);
   };
-  const [weapons, mods, armor, ammo, food] = await Promise.all([
-    loadKbWeapons(ctx).catch(() => [] as KbWeapon[]),
-    loadKbMods(ctx).catch(() => [] as KbMod[]),
-    loadArmorData(ctx).catch(() => null),
-    loadAmmo(ctx.getTable, ctx.ev).catch(() => null),
-    loadFood(ctx.getTable, ctx.ev).catch(() => null),
-  ]);
+  // one loader after the other, with a pause between them: the page stays responsive while they run
+  const pause = () => new Promise<void>((next) => setTimeout(next, 0));
+  const weapons = await loadKbWeapons(ctx).catch(() => [] as KbWeapon[]);
+  await pause();
+  const mods = await loadKbMods(ctx).catch(() => [] as KbMod[]);
+  await pause();
+  const armor = await loadArmorData(ctx).catch(() => null);
+  await pause();
+  const ammo = await loadAmmo(ctx.getTable, ctx.ev).catch(() => null);
+  await pause();
+  const food = await loadFood(ctx.getTable, ctx.ev).catch(() => null);
   for (const w of weapons) add((w.gun ?? w.melee)!.trait?.buffId, "weapon");
   for (const m of mods) {
     add(m.data.entry(m.mod.mainEntry, 1)?.buffId, "mod");
