@@ -1638,12 +1638,34 @@ The AI trees (`bt_sco_*`) are only on the server; `game_common/data/behavior/ai_
 behaviours of each AI (`behavior/sco_meNN/*.pyc`: timeline, `cd`, `EffectCreateLogicTreeNPC`), whose logic trees
 (`behavior_sco_meNN_*`, in the snapshot) carry the hits. The attacker snapshot of these hits is the owner's
 (`NodeGetTargetInfo` of `NodeGetSummonOwnerID`): the player's values; the units' own attack is "0"
-(`combat_inherit_property_data` 940581…). `SUMMON_RUNS` (`deviations.ts`) lists the trees per summon (by
-`summon_source`) with the start of their tree and, where the AI decides the rhythm, the index of the text value
-with the seconds. The summon's life: `summon_data.duration` (at most 3,600 s). Its Deviant Power use
-(`deviation_consume_containment_once` 20 and a cost per second behind the server switch
+(`combat_inherit_property_data` 940581…). The summon's life: `summon_data.duration` (at most 3,600 s). Its Deviant
+Power use (`deviation_consume_containment_once` 20 and a cost per second behind the server switch
 `EnABLE_DEVIATION_COMBAT_CONTAINMENT_CONSUME`, `CompSummonDeviationServer._start_containment_cost_cb`) is not
-counted (note `summonLife`).
+counted (note `summonLife`), nor is `max_summon` (10 for both counted summons).
+
+**From the game files (`summonRuns`, `deviations.ts`).** The chain:
+
+```
+NodeTaskSummon.summon_data   ai_file ("bt_sco_me58_snow_bigskill_pve"), duration,
+                             anim_graph_path / model_path -> the behaviour folder ("sco_me58";
+                             the animation graph first: me03's ultimate uses "sco_me03_bigskill")
+  -> behavior/ai_behavior_map[ai_file]   behavior_list (+ those of the sub AIs in ai_file_list)
+  -> behavior/<folder>/<behaviour>       steps from base_info.start_step along their transitions, each with its
+                                         timeline (length); effect EffectCreateLogicTreeNPC (tree_name) at the
+                                         start of its step + time_rate × the timeline's length; cd
+  -> tree/behavior_<folder>_<behaviour>_<tree_name>   the hits (treeHits, summonHits)
+```
+
+Only the choice of the server AI is an assumption: `SUMMON_AI` (`deviations.ts`) names per AI the behaviours that
+run, in order: once when the summon appears, or from the end of another behaviour (the length of all its steps)
+on, every `everyValue` s (the text value with the seconds; else the behaviour's `cd`). An AI without an entry,
+a planned behaviour that the AI map or the folder lacks, or another behaviour of the AI with a `NodeAttack`:
+the skill is partial. Before (`SUMMON_RUNS`, until this version) the tree names, starts and rhythms were
+constants; the derived values are the same (the same skill data and DPS for all 34 deviations with skills, 5 m and
+20 m, rating 1 and 5, `app/tests/deviation-summons.test.ts`). One comment of the old constant was wrong but not its
+value: `me58_bigskill_attack_bigice_pve` has two steps, "start" (4.0 s, the tree "throw" at 0) and "send"
+(2.5 s); the constant named 2.5 s. The other summons of the 35 `NodeTaskSummon` trees have no `SUMMON_AI` entry
+(AIs with behaviours that hit: me11, me38, me49, me59, me64, me66, me67, me69); they stay "text (summon)".
 
 **Voodoo Doll (99000047)**
 
@@ -1738,16 +1760,14 @@ Before this version only Butterfly's Emissary, Polar Jelly, Invincible Sun, Mr. 
 skill, Mini Feaster's ultimate (debuff), ZapCam's ultimate and Snowsprite's battle skill (one hit) counted; the hits
 with a battle formula (Lonewolf's Whisper, ZapCam, Pyro Dino, Grumpy Bulb, Soul Summoner, Behemoth, Blackblade,
 Silent Statue, Chaosaurus) were "not readable". Code: `deviations.ts` (`treeHits`, `rhythmOf`, `debuffCastsOf`,
-`summonHits`, `SUMMON_RUNS`, `simHitsOf`, `textReasons`), `simulation.ts` (`SimSkillHits`, `cast`, `addPower`),
+`summonHits`, `summonRuns`, `SUMMON_AI`, `summonBehavior`, `simHitsOf`, `textReasons`), `simulation.ts` (`SimSkillHits`, `cast`, `addPower`),
 `sim-tree.ts` (`NodeBuffDeviationContainment`), `buff-effects.ts` (saved blackboard keys, `NodeMathFloor`),
 `deviation-panel.tsx` (status line, groups of hits, debuffs); tests `app/tests/deviation-summons.test.ts`.
 
-**Data pipeline (not done in this version).** The summons' behaviours (`game_common/data/behavior/sco_me*/*.pyc`,
-1,328 files, 6.8 MB) and `behavior/ai_behavior_map.pyc` are not extracted (`wanted` in `extract.ts` keeps
-`behavior/player/me*` only); `SUMMON_RUNS` holds their tree names, starts and rhythms as constants. To read them:
-`wanted` for these paths, `EXTRACT_SCHEMA` 5, `SNAPSHOT_SCHEMA` 6 (the snapshot keeps `behavior/` in full: about
-+1–2 MB packed), `npm run snapshot:update`, the snapshot tests; then `SUMMON_RUNS` can come from
-`ai_behavior_map` and the behaviour files.
+**Data pipeline.** The extraction keeps the summons' behaviours (`game_common/data/behavior/sco_me*/*.pyc`,
+1,246 files in 82 folders) and `behavior/ai_behavior_map.pyc` (`wanted` in `extract.ts`, `EXTRACT_SCHEMA` 5,
+`SNAPSHOT_SCHEMA` 6: the snapshot keeps `behavior/` in full, +1.8 MB packed); see data-snapshot.md, "Schema 6".
+`simple_behavior/sco_me*` is not needed (the behaviours of the counted AIs are all in `behavior/`).
 
 ## Keywords and status damage
 

@@ -43,6 +43,19 @@ slot (`AMMO_TABLES` of `lib/ammo.ts`); an app of schema 5 does not read a snapsh
 the tables already). The bullet icons are new wanted icons: they need a new icon pack export
 (section 10); until then the ammunition panel shows its glyph.
 
+**Schema 6 (`SNAPSHOT_SCHEMA` 6, `EXTRACT_SCHEMA` 5: the behaviours of the summons).** The extraction keeps
+`game_common/data/behavior/sco_me*/*.pyc` (`behavior/<folder>/<name>`, 1,246 files) and
+`behavior/ai_behavior_map`; the calculator reads the trees, starts and rhythms of the summons of the deviation
+skills from them (`summonRuns` in `deviations.ts`, research.md "Summons of the skills"). The snapshot keeps
+`behavior/` completely: the pack `behavior` grows from 103 keys (0.19 MB packed, 0.48 MB unpacked) to 1,350 keys (5.12 MB unpacked,
+1.98 MB packed), the closure keeps 31 trees more (7,151). An app of schema 6 does not read a snapshot of schema 5
+(it lacks the behaviours, and the summons of Voodoo Doll and Snow Sprite would not count) until `npm run
+snapshot:update`. Own data of `EXTRACT_SCHEMA` 4 has another content fingerprint (new wanted keys): the app
+reads the game folder again at the next visit (Chrome/Edge) or when the visitor chooses it (Firefox); until then
+these two summons are text only. No step like `unpackIconTables` is needed: the snapshot holds every behaviour,
+so an incremental reading takes them from it or unpacks the changed and new ones. Icon packs of
+`EXTRACT_SCHEMA` 3 and 4 stay valid.
+
 ## 2. Overview
 
 | Part | Path | What it does |

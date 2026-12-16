@@ -147,7 +147,15 @@ check flagged all tables), so the reader takes the layout from the path:
 | Struct `0xc6` | not used | mask by reference (like `0xd6`) |
 
 All 148 `me*.pyc` files of the deviation skills decode. The extraction stores them under
-`behavior/player/<name>`.
+`behavior/player/<name>`. The behaviours of the deviations' summons (`behavior/sco_me*/*.pyc`, 1,246 files in
+82 folders) and `behavior/ai_behavior_map.pyc` use the same layout (all 1,247 decode); the extraction stores them
+under `behavior/<folder>/<name>` and `behavior/ai_behavior_map` (`EXTRACT_SCHEMA` 5).
+
+A behaviour: `base_info` (`cd`, `start_step`, `max_reuse_times`, `can_reuse`), `step_list` (per step its
+`timeline` and `transition` to the next step), `timeline_list` (per timeline `length` and the `effect_keys` of
+its effects), `effect_list` (per effect `type`, `time_rate` = share of its timeline's length, `params`) and
+`logic_tree_data` (the full names of its trees: `behavior_<folder>_<behaviour>_<tree_name>`). An effect comes at
+the start of its step plus `time_rate` × the length of its timeline (`summonBehavior` in `deviations.ts`).
 
 ### Status
 
