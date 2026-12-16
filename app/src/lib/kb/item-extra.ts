@@ -223,20 +223,58 @@ export function rewardTree(tree: Tree | null): { tiers: CrateTier[]; counterGift
 
 // ---------------------------------------------------------------- loader
 
+/** Looks up a value of a table built once per data source (a GetTable function, one per data state). */
+function once<T>(cache: WeakMap<GetTable, Promise<T>>, get: GetTable, make: () => Promise<T>): Promise<T> {
+  let p = cache.get(get);
+  if (!p) cache.set(get, (p = make()));
+  return p;
+}
+
+interface ShopIndex {
+  /** The offers of an item: [offer id, offer]. */
+  offers: Map<string, [string, Obj][]>;
+  /** The shops that show a tab: tab id -> [shop id, shop]. */
+  shopsOfTab: Map<number, [string, Obj][]>;
+  names: Table;
+  stones: Table;
+}
+const shopIndexes = new WeakMap<GetTable, Promise<ShopIndex>>();
+
+/** The shop tables indexed once per data source: a list of thousands of items asks for each item. */
+const shopIndex = (get: GetTable): Promise<ShopIndex> =>
+  once(shopIndexes, get, async () => {
+    const [offers, tabs, names, stones] = await Promise.all([
+      table(get, "data/npc_store_data"),
+      table(get, "data/npc_store_tab_data"),
+      table(get, "data/world_stone_global_name_data"),
+      table(get, "data/world_stone_data"),
+    ]);
+    const byItem = new Map<string, [string, Obj][]>();
+    for (const [offer, o] of Object.entries(offers)) {
+      const k = String(o.item_no);
+      const a = byItem.get(k);
+      if (a) a.push([offer, o]);
+      else byItem.set(k, [[offer, o]]);
+    }
+    const shopsOfTab = new Map<number, [string, Obj][]>();
+    for (const [shop, s] of Object.entries(tabs))
+      for (const t of new Set(list(s.tab_keys).map(Number))) {
+        const a = shopsOfTab.get(t);
+        if (a) a.push([shop, s]);
+        else shopsOfTab.set(t, [[shop, s]]);
+      }
+    return { offers: byItem, shopsOfTab, names, stones };
+  });
+
 async function shopsOf(get: GetTable, id: string): Promise<ShopOffer[]> {
-  const offers = await table(get, "data/npc_store_data");
-  const mine = Object.entries(offers).filter(([, o]) => String(o.item_no) === id);
-  if (!mine.length) return [];
-  const [tabs, names, stones] = await Promise.all([
-    table(get, "data/npc_store_tab_data"),
-    table(get, "data/world_stone_global_name_data"),
-    table(get, "data/world_stone_data"),
-  ]);
+  const ix = await shopIndex(get);
+  const mine = ix.offers.get(id);
+  if (!mine) return [];
   const out: ShopOffer[] = [];
   for (const [offer, o] of mine) {
-    const shops = Object.entries(tabs).filter(([, s]) => list(s.tab_keys).map(Number).includes(num(o.tab_id)));
+    const shops = ix.shopsOfTab.get(num(o.tab_id)) ?? [];
     for (const [shop, s] of shops.length ? shops : [["", {} as Obj] as [string, Obj]]) {
-      const stone = stones[String(names[String(s.transport_id ?? "")]?.id ?? "")];
+      const stone = ix.stones[String(ix.names[String(s.transport_id ?? "")]?.id ?? "")];
       out.push({
         offer,
         place: stone?.name ?? null,
@@ -251,22 +289,51 @@ async function shopsOf(get: GetTable, id: string): Promise<ShopOffer[]> {
 }
 
 /** Gift ids and notes: gift id -> the notes of its lists (one per scenario). */
-async function giftNotes(get: GetTable): Promise<Map<string, string[]>> {
-  const inp = await table(get, "client/gift_input_data_client");
-  const out = new Map<string, string[]>();
-  for (const [k, v] of Object.entries(inp)) {
-    const g = k.replace(/[()\s]/g, "").split(",")[0];
-    const a = out.get(g) ?? [];
-    const note = String(v.gift_desc ?? "");
-    if (!a.includes(note)) a.push(note);
-    out.set(g, a);
-  }
-  return out;
+interface GiftIndex {
+  notes: Map<string, string[]>;
+  /** gift id -> the keys of its lists in gift_input_data_client, in table order. */
+  keys: Map<string, string[]>;
 }
+const giftIndexes = new WeakMap<GetTable, Promise<GiftIndex>>();
+
+/** The gifts indexed once per data source. */
+const giftIndex = (get: GetTable): Promise<GiftIndex> =>
+  once(giftIndexes, get, async () => {
+    const inp = await table(get, "client/gift_input_data_client");
+    const notes = new Map<string, string[]>();
+    const keys = new Map<string, string[]>();
+    for (const [k, v] of Object.entries(inp)) {
+      const g = k.replace(/[()\s]/g, "").split(",")[0];
+      const a = notes.get(g) ?? [];
+      const note = String(v.gift_desc ?? "");
+      if (!a.includes(note)) a.push(note);
+      notes.set(g, a);
+      const ks = keys.get(g);
+      if (ks) ks.push(k);
+      else keys.set(g, [k]);
+    }
+    return { notes, keys };
+  });
+
+const giftNotes = async (get: GetTable): Promise<Map<string, string[]>> => (await giftIndex(get)).notes;
+
+const poolIndexes = new WeakMap<GetTable, Promise<Map<string, [string, Obj][]>>>();
+
+/** The drop pools of each item: item id -> [pool id, pool], in table order. */
+const poolsOfItem = (get: GetTable): Promise<Map<string, [string, Obj][]>> =>
+  once(poolIndexes, get, async () => {
+    const out = new Map<string, [string, Obj][]>();
+    for (const [pool, p] of Object.entries(await table(get, "client/gift_drop_normal_data_client")))
+      for (const item of new Set(list(p.item_no_lst).map(String))) {
+        const a = out.get(item);
+        if (a) a.push([pool, p]);
+        else out.set(item, [[pool, p]]);
+      }
+    return out;
+  });
 
 async function foundOfItem(get: GetTable, id: string): Promise<FoundIn[]> {
-  const pools = await table(get, "client/gift_drop_normal_data_client");
-  const hits = Object.entries(pools).filter(([, p]) => list(p.item_no_lst).map(String).includes(id));
+  const hits = (await poolsOfItem(get)).get(id) ?? [];
   if (!hits.length) return [];
   const notes = await giftNotes(get);
   const out: FoundIn[] = [];
@@ -295,7 +362,7 @@ async function rewardOf(get: GetTable, buffs: string[]): Promise<CrateReward | n
     const tree = (await get(`tree/buff_${buff}_1`).catch(() => null)) as Tree | null;
     const r = rewardTree(tree);
     if (!r) continue;
-    const notes = await giftNotes(get);
+    const { notes, keys: giftKeys } = await giftIndex(get);
     const inp = await table(get, "client/gift_input_data_client");
     const gifts: { id: string; kind: CrateKind | null }[] = [];
     const loot: Record<string, { item: string; amount: number }[]> = {};
@@ -303,7 +370,7 @@ async function rewardOf(get: GetTable, buffs: string[]): Promise<CrateReward | n
       for (const g of t.chances.keys()) {
         if (gifts.some((x) => x.id === g)) continue;
         gifts.push({ id: g, kind: crateKindOf((notes.get(g) ?? [])[0] ?? "") });
-        const keys = Object.keys(inp).filter((k) => k.replace(/[()\s]/g, "").split(",")[0] === g);
+        const keys = giftKeys.get(g) ?? [];
         const base = keys.find((k) => k.endsWith(", 2000)")) ?? keys.find((k) => k.endsWith(", 0)")) ?? keys[0];
         const seen = new Set<string>();
         loot[g] = [];
@@ -320,7 +387,7 @@ async function rewardOf(get: GetTable, buffs: string[]): Promise<CrateReward | n
     const counterTree = counter ? ((await get(`tree/buff_${counter}_1`).catch(() => null)) as Tree | null) : null;
     const loop = Object.values(counterTree?.node_list ?? {}).find((n) => n.effect_params?.type === "NodeBuffLoopTask");
     const decay = num(loop?.effect_params?.params?.loop_time, 0);
-    const lists = Object.keys(inp).filter((k) => k.replace(/[()\s]/g, "").split(",")[0] === gifts[0]?.id).length;
+    const lists = (giftKeys.get(gifts[0]?.id ?? "") ?? []).length;
     return {
       buff,
       tiers: r.tiers,
@@ -336,18 +403,44 @@ async function rewardOf(get: GetTable, buffs: string[]): Promise<CrateReward | n
   return null;
 }
 
+interface RecipeIndex {
+  build: Table;
+  formulaMap: Table;
+  forge: Table;
+  /** The first formula that a recipe item teaches: item id -> formula. */
+  taught: Map<string, string>;
+  /** The choices of each ingredient slot (identity): identity -> rows with an item. */
+  choicesOf: Map<number, Obj[]>;
+}
+const recipeIndexes = new WeakMap<GetTable, Promise<RecipeIndex>>();
+
+const recipeIndex = (get: GetTable): Promise<RecipeIndex> =>
+  once(recipeIndexes, get, async () => {
+    const [build, formulaMap, forge, choices] = await Promise.all([
+      table(get, "data/build_forge_to_item_no_data"),
+      table(get, "client/forge_formula_map_data"),
+      table(get, "data/forge_data"),
+      table(get, "data/forge_choice_material_data"),
+    ]);
+    const taught = new Map<string, string>();
+    for (const f of Object.keys(build)) if (!taught.has(String(build[f]))) taught.set(String(build[f]), f);
+    const choicesOf = new Map<number, Obj[]>();
+    for (const o of Object.values(choices)) {
+      if (o.item_id === undefined) continue;
+      const k = num(o.identity);
+      const a = choicesOf.get(k);
+      if (a) a.push(o);
+      else choicesOf.set(k, [o]);
+    }
+    return { build, formulaMap, forge, taught, choicesOf };
+  });
+
 /** All extra data of an item; null when it has none of it. */
 export async function loadItemExtra(get: GetTable, id: string): Promise<ItemExtra | null> {
-  const [shops, build, formulaMap, forge, choices] = await Promise.all([
-    shopsOf(get, id),
-    table(get, "data/build_forge_to_item_no_data"),
-    table(get, "client/forge_formula_map_data"),
-    table(get, "data/forge_data"),
-    table(get, "data/forge_choice_material_data"),
-  ]);
+  const [shops, { build, formulaMap, forge, taught: taughtOf, choicesOf }] = await Promise.all([shopsOf(get, id), recipeIndex(get)]);
   const map = (formulaMap.ITEM_NO_TO_FORGE_NO_MAP ?? {}) as unknown as Record<string, Value>;
   // the formula that this item teaches (a recipe item), or the formula that makes it
-  const taught = Object.keys(build).find((f) => String(build[f]) === id) ?? null;
+  const taught = taughtOf.get(id) ?? null;
   const made = map[id];
   const formula = taught ?? (Array.isArray(made) ? String(made[0]) : made !== undefined ? String(made) : null);
   const row = formula
@@ -363,7 +456,7 @@ export async function loadItemExtra(get: GetTable, id: string): Promise<ItemExtr
   if (row && !taught) {
     const cost = list(row.cost_item_list).map(Number);
     cost.forEach((c, i) => {
-      const options = Object.values(choices).filter((o) => num(o.identity) === c && o.item_id !== undefined);
+      const options = choicesOf.get(c) ?? [];
       if (!options.length) {
         recipe.push({ slot: i + 1, item: String(c), amount: num(list(row.cost_num_list)[i], 1), effect: null });
         return;
