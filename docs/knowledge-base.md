@@ -497,6 +497,11 @@ functions with tests) and `app/src/components/kb/kb-list.tsx`.
   entry) and reads it when the list opens: a reload, a link, "back" and the language switch show the
   same list. What a list does not have (an old filter, an unknown option) is left out. A filter id MUST
   NOT be `id`, `q`, `sort`, `dir` or `page`.
+- **Large lists.** The items have 34,582 rows. A row of `KbResolver.list` holds only its id, name,
+  rarity and filter keys; its icons and cells are made when the row is shown or sorted by a column
+  (as JSON a row is plain data with all of them). Game texts of types are translated once per source
+  text. A `deferred` filter starts after the rows and their icons are on the page, its loaders one
+  after the other. Keep it this way: do not read a field of every record when the list opens.
 - **Tables of an entity page** (`<StatTable table>`, tiers, stars, HP by level, body parts, phases …)
   sort by a click on a column head too (three rows or more): first click, second click the other way,
   third click the order of the game data again. This sorting is not in the address.
