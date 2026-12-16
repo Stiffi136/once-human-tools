@@ -1,0 +1,108 @@
+---
+title: Nalcott-Osterei
+summary: Was das Gericht Nalcott-Osterei gibt (eine zufällige Kiste, mit der Chance jeder Kiste), wie man es kocht und wo man das Rezept bekommt.
+tags: [food, cooking, loot, recipes]
+related: [item:30119998, item:31110375, item:30343046, item:30350001]
+---
+
+Das <EntityLink of="item:30119998">Nalcott-Osterei</EntityLink> ist ein Gericht. Seine Beschreibung ist ein Scherz über die Überraschung, die es birgt:
+
+<Quote of="item:30119998" text="desc" />
+
+Das Gericht gibt keinen dauerhaften Nahrungs-Buff. Sein Rezept hat eine besondere Zutat, und das Spiel beschreibt ihre Wirkung so:
+
+<Quote table="forge_choice_material_data" row="1060" column="describe" />
+
+Das Ei ist also eine Lotterie. Diese Seite listet, was es geben kann, mit der Chance jeder Kiste, und dann, wie du es kochst und wo du das Rezept bekommst.
+
+<Callout kind="assumption">
+Die Daten verknüpfen die besondere Zutat mit einem Belohnungs-Buff. Sie zeigen nicht den Schritt „Das Essen des Gerichts wirkt diesen Buff“. Wir nehmen es an, weil der Text oben „… zufällig erhalten“ sagt. Der Belohnungsbaum setzt außerdem die Option, die Belohnung per Post zu schicken, wenn dein Rucksack voll ist. Ob der Server das so umsetzt, steht nicht in den Client-Daten.
+</Callout>
+
+## Welche Kiste du bekommst
+
+Der Belohnungs-Buff wählt zufällig eine Kiste: Waffe, Rüstung, Nahrung, Medizin oder Munition. Die Chancen hängen von einem Zähler-Buff ab:
+
+- Jedes Mal, wenn das Ei eine Waffenkiste oder eine Rüstungskiste gibt, bekommt der Zähler einen Stapel. Er hält höchstens <V of="item:30119998" field="crateStackMax" /> Stapel.
+- Der Zähler verliert alle <V of="item:30119998" field="crateDecay" /> einen Stapel.
+- Bei weniger als <V of="item:30119998" field="crateTierLow" /> Stapeln gilt die erste Spalte. Bei weniger als <V of="item:30119998" field="crateTierHigh" /> Stapeln gilt die zweite Spalte. Bei mehr Stapeln gilt die dritte Spalte.
+
+Je mehr Waffen- und Rüstungskisten du zuletzt bekommen hast, desto unwahrscheinlicher wird die nächste.
+
+<StatTable of="item:30119998" table="crateOdds" />
+
+<Callout kind="assumption">
+Die Gewichte der ersten Spalte ergeben keine runde Summe. Wir lesen jedes Gewicht als Anteil an der Summe der Gewichte dieser Spalte, wie bei den anderen Zufallsbäumen des Spiels. Die Pseudozufallszahl der Ziehung selbst läuft auf dem Server.
+</Callout>
+
+## Was in den Kisten steckt
+
+Die Vorschauliste jeder Kiste enthält die folgenden Gegenstände mit ihren Mengen. Die Client-Listen haben keine Chance pro Gegenstand, daher zeigen die Tabellen nur, was möglich ist. Die Nahrungskiste kann auch das Rezept des Eis selbst enthalten (siehe die Zufallsfunde unten).
+
+### Waffenkiste
+
+<StatTable of="item:30119998" table="lootWeapon" />
+
+### Rüstungskiste
+
+<StatTable of="item:30119998" table="lootArmor" />
+
+### Nahrungskiste
+
+<StatTable of="item:30119998" table="lootFood" />
+
+### Medizinkiste
+
+<StatTable of="item:30119998" table="lootMedicine" />
+
+### Munitionskiste
+
+<StatTable of="item:30119998" table="lootAmmo" />
+
+<Callout kind="assumption">
+Das Spiel führt <V of="item:30119998" field="crateLists" /> Listen für eine Kiste, eine pro Szenario (zum Beispiel eigene Listen für die Szenarien Schnee, Insel und Anomalie). Die Tabellen zeigen die Basisliste. Welche Liste für dich gilt und wie oft eine Kiste jeden ihrer Drop-Pools würfelt, ist Server-Logik und steht nicht in den Client-Daten.
+</Callout>
+
+## So kochst du es
+
+<Quote of="item:30119998" text="source" />
+
+Jeder Platz braucht eine der Wahlmöglichkeiten, die die Tabelle dafür auflistet. Der erste Platz ist die besondere Zutat <EntityLink of="item:30350001">Sternenstaub-Quelle</EntityLink>.
+
+<StatTable of="item:30119998" table="recipe" />
+
+## Wo du das Rezept bekommst
+
+Das Rezept ist der Gegenstand <EntityLink of="item:31110375">Rezept: Nalcott-Osterei</EntityLink>. Das Spiel sagt, wo du es bekommst:
+
+<Quote of="item:31110375" text="source" />
+
+### Läden
+
+Mehrere Läden verkaufen es für <EntityLink of="item:30343046">Altes Geld</EntityLink>. Das Spiel sagt, wie du diese Währung bekommst:
+
+<Quote of="item:30343046" text="source" />
+
+<StatTable of="item:31110375" table="shops" />
+
+<Callout kind="assumption">
+Die Tabelle zeigt eine Kaufgrenze, aber nicht, wann sie zurückgesetzt wird. Wahrscheinlich gilt die Grenze pro Charakter, du kannst das Rezept also vermutlich nur ein einziges Mal kaufen.
+</Callout>
+
+### Zufallsfunde
+
+Das Rezept steckt auch in den Drop-Pools einiger Kisten. Die Chance gilt pro Wurf dieses Pools, nicht pro Kiste. Die goldene Grabung des Beast King hat eine zusätzliche Server-Regel, ihre echte Chance kann also abweichen.
+
+<StatTable of="item:31110375" table="found" />
+
+### Älterer Weg
+
+Die Daten enthalten noch den Gegenstand <EntityLink of="item:39340301">Nalcott-Osterei: Gezielte Spezialisierung</EntityLink>, der das Rezept im älteren System der Memetik-Spezialisierung freischaltete.
+
+<Callout kind="assumption">
+Dieses System ist laut unserem Tester nicht mehr im Spiel, dieser Weg ist also vermutlich geschlossen. Die Spieldaten allein belegen das nicht.
+</Callout>
+
+<Sources of="item:30119998 item:31110375 item:30343046 item:30350001 item:39340301">
+Rezept: `forge_data`, `forge_choice_material_data`. Belohnung: die Logikbäume des Belohnungs-Buffs und seines Zähler-Buffs, `client/gift_input_data_client`. Läden: `npc_store_data`, `npc_store_tab_data`. Zufallsfunde: `client/gift_drop_normal_data_client`.
+</Sources>

@@ -1,0 +1,108 @@
+---
+title: Nalcott Easter Egg
+summary: What the Nalcott Easter Egg dish gives (a random crate, with the chance of each crate), how to cook it, and where to get its recipe.
+tags: [food, cooking, loot, recipes]
+related: [item:30119998, item:31110375, item:30343046, item:30350001]
+---
+
+The <EntityLink of="item:30119998">Nalcott Easter Egg</EntityLink> is a dish. Its description is a joke about the surprise it holds:
+
+<Quote of="item:30119998" text="desc" />
+
+The dish gives no lasting food buff. Its recipe has one special ingredient, and the game describes the effect of that ingredient like this:
+
+<Quote table="forge_choice_material_data" row="1060" column="describe" />
+
+So the egg is a lottery. This page lists what it can give, with the chance of each crate, and then how to cook it and where to get the recipe.
+
+<Callout kind="assumption">
+The data links the special ingredient to a reward buff. It does not show the step "eating the dish casts that buff". We assume it does, because the text above says "Use to randomly receive …". The reward tree also sets the option to send the reward by mail when your bag is full. Whether the server follows this is not in the client data.
+</Callout>
+
+## Which crate you get
+
+The reward buff picks one crate at random: weapon, armor, food, medicine or ammo. The chances depend on a counter buff:
+
+- Each time the egg gives a weapon crate or an armor crate, the counter gains a stack. It holds at most <V of="item:30119998" field="crateStackMax" /> stacks.
+- The counter loses a stack every <V of="item:30119998" field="crateDecay" />.
+- With fewer than <V of="item:30119998" field="crateTierLow" /> stacks the first column applies. With fewer than <V of="item:30119998" field="crateTierHigh" /> stacks the second column applies. With more stacks the third column applies.
+
+So the more weapon and armor crates you got lately, the less likely you get another one.
+
+<StatTable of="item:30119998" table="crateOdds" />
+
+<Callout kind="assumption">
+The weights of the first column do not add up to a round total. We read each weight as a share of the sum of the weights in that column, as the other random trees of the game do. The pseudo random number of the draw itself runs on the server.
+</Callout>
+
+## What is in the crates
+
+The preview list of each crate holds the items below, with their amounts. The client lists have no chance per item, so the tables show only what is possible. The food crate can also hold the recipe of the egg itself (see the random finds below).
+
+### Weapon crate
+
+<StatTable of="item:30119998" table="lootWeapon" />
+
+### Armor crate
+
+<StatTable of="item:30119998" table="lootArmor" />
+
+### Food crate
+
+<StatTable of="item:30119998" table="lootFood" />
+
+### Medicine crate
+
+<StatTable of="item:30119998" table="lootMedicine" />
+
+### Ammo crate
+
+<StatTable of="item:30119998" table="lootAmmo" />
+
+<Callout kind="assumption">
+The game keeps <V of="item:30119998" field="crateLists" /> lists for one crate, one per scenario (for example other lists for the snow, island and anomaly scenarios). The tables show the base list. Which list applies to you, and how often a crate rolls each of its drop pools, is server logic and not in the client data.
+</Callout>
+
+## How to cook it
+
+<Quote of="item:30119998" text="source" />
+
+Each slot needs one of the choices that the table lists for it. The first slot is the special ingredient <EntityLink of="item:30350001">Stardust Source</EntityLink>.
+
+<StatTable of="item:30119998" table="recipe" />
+
+## Where to get the recipe
+
+The recipe is the item <EntityLink of="item:31110375">Recipe: Nalcott Easter Egg</EntityLink>. The game says where to get it:
+
+<Quote of="item:31110375" text="source" />
+
+### Shops
+
+Several shops sell it for <EntityLink of="item:30343046">Old Currency</EntityLink>. The game says how to get that currency:
+
+<Quote of="item:30343046" text="source" />
+
+<StatTable of="item:31110375" table="shops" />
+
+<Callout kind="assumption">
+The table shows a purchase limit but not when it resets. The likely reading is a limit per character, so you can probably buy the recipe only one time.
+</Callout>
+
+### Random finds
+
+The recipe is also in the drop pools of some crates. The chance is per roll of that pool, not per crate. The gold dig of the Beast King has an extra server rule, so its real chance can differ.
+
+<StatTable of="item:31110375" table="found" />
+
+### Older route
+
+The data still holds the item <EntityLink of="item:39340301">Nalcott Easter Egg Targeted Specialization</EntityLink>, which unlocked the recipe in the older memetic specialization system.
+
+<Callout kind="assumption">
+That system is no longer in the game according to our tester, so this route is probably closed. The game data alone does not prove it.
+</Callout>
+
+<Sources of="item:30119998 item:31110375 item:30343046 item:30350001 item:39340301">
+Recipe: `forge_data`, `forge_choice_material_data`. Reward: the logic trees of the reward buff and of its counter buff, `client/gift_input_data_client`. Shops: `npc_store_data`, `npc_store_tab_data`. Random finds: `client/gift_drop_normal_data_client`.
+</Sources>

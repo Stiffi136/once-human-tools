@@ -122,3 +122,13 @@ Status of all rows below: `open` (game version 2464723), unless a row says other
 | The Echo: which team size counts for the HP factor (the size at the entry, or the members alive) | the size of the team at the entry | `dungeon_team_member_num` (not shown on the client) |
 | The Echo: DMG reduction in the fork, wing volley and large-tube phases, and the window after the large tube | 90 % DMG reduction in each phase; then +200 % Vulnerability for at most 10 s (the animation timeline gives about 9.4 s); the shield of the large tube lasts about 9–14 s, the wing volley about 3.3 s | buffs 970110306, 970110338, 970110262; behaviours of the boss |
 | The Echo: heal and cyclone as the price for a wrong or late fork (green: heal after up to 30 s, blue: cyclone after up to 20 s); the red fork task (two forks within 5 s) must no longer appear | as described; the developers removed the red task on 2 December 2026 | level file 716002; dev blog 2026-11-27 |
+
+## Food and recipes
+
+| Check | Expected | Source |
+|---|---|---|
+| Buy "Recipe: Nalcott Easter Egg" from an NPC shop for Old Currency | confirmed 2026-12-16 (game version 2464723, a tester bought it at a shop): the shops of the table sell it for 1 Old Currency each, with a purchase limit of 1 | KB article "Nalcott Easter Egg" (`npc_store_data`) |
+| Is the purchase limit of that recipe once per character, or does it reset? | open: the table shows the limit but not its period (`limit_buy_circle_type`) | KB article "Nalcott Easter Egg" |
+| Eat the cooked Nalcott Easter Egg | open: it gives the contents of a weapon, armor, food, medicine or ammo crate (bag full: by mail); chances by the counter of the recent weapon and armor crates, read as weight / sum of weights | logic tree of the reward buff, KB article "Nalcott Easter Egg" |
+| Which scenario list of a crate applies when the egg is eaten, and how often a crate rolls each pool | open: the article shows the base list of each crate without chances per item | `client/gift_input_data_client` |
+| Is the memetic specialization route to the recipe gone | the tester sees no such system in the game; the data still holds the item | KB article "Nalcott Easter Egg" |
