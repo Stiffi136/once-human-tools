@@ -6,12 +6,18 @@
  * A snapshot is a folder:
  *
  *   manifest.json             SnapshotManifest (small; the app reads it first)
- *   index-<hash>.json.gz      SnapshotIndex: the keys of every pack with offset, length, content hash
- *   sources-<hash>.json.gz    SnapshotSources: the source entries of the game files (NPK checksums)
+ *   index-<hash>.json.zst     SnapshotIndex: the keys of every pack with offset, length, content hash
+ *   sources-<hash>.json.zst   SnapshotSources: the source entries of the game files (NPK checksums)
  *                             and the keys made from them (for incremental reading and a diff later)
- *   <pack>-<hash>.bin.gz      the blobs of a pack, one after the other (gzip)
- *   icons-<hash>.json.gz      SnapshotIconIndex: per icon key the content hash and size
- *   icons/<hash>.png          one file per icon (PNG, not gzipped), loaded only when it is shown
+ *   <pack>-<hash>.bin.zst     the blobs of a pack, one after the other (zstd, level 19)
+ *   icons-<hash>.json.zst     SnapshotIconIndex: per icon key the content hashes and size
+ *   icons/<hash>.webp         one file per icon and size (WebP): what the page shows, loaded only
+ *                             when it is shown (a small one for lists, the full size for details)
+ *   icons/<hash>.png          the original PNG of an icon (the incremental reading reuses it)
+ *
+ * The packs are cut by what reads them (scripts/snapshot/packs.ts): a page loads only packs whose
+ * keys it reads. The files are zstd frames without a dictionary; the browser unpacks them with
+ * zstd.wasm (the decoder of the extraction).
  *
  * The blobs are the same bytes as in IndexedDB (bindict blobs, .pyc bytes of the Python modules,
  * PNG icons), so the loaders read them with the same code. Only the game texts differ: a pack
@@ -31,8 +37,18 @@ export const SNAPSHOT_FORMAT = "once-human-tools/data-snapshot";
  * 5: the tables of the ammunition (lib/ammo.ts AMMO_TABLES) and the bullet icons.
  * 6: the behaviours of the deviations' summons ("behavior/sco_me…/…") and the AI map
  *    ("behavior/ai_behavior_map"), in the pack "behavior" (deviations.ts summonRuns).
+ * 7: zstd instead of gzip; packs cut by the pages that read them (not by key prefix); the icons as
+ *    WebP in two sizes (the PNG stays for the incremental reading).
  */
-export const SNAPSHOT_SCHEMA = 6;
+export const SNAPSHOT_SCHEMA = 7;
+
+/** Compression of the snapshot files (manifest `compression`). */
+export const SNAPSHOT_COMPRESSION = "zstd";
+
+/** The longest side of the small icons (lists, tiles); larger icons get a small copy. */
+export const ICON_THUMB_PX = 96;
+/** WebP quality of the icons that the page shows. */
+export const ICON_WEBP_QUALITY = 85;
 
 export const SNAPSHOT_MANIFEST = "manifest.json";
 
@@ -44,12 +60,12 @@ export interface SnapshotFile {
   sha256: string;
   /** Size of the file (compressed). */
   bytes: number;
-  /** Size after gunzip. */
+  /** Size after unpacking. */
   rawBytes: number;
 }
 
 export interface SnapshotPack extends SnapshotFile {
-  /** Pack name (see packOf). */
+  /** Pack name (scripts/snapshot/packs.ts: by the readers of its keys, e.g. "calc", "texts-en"). */
   name: string;
   /** Number of blobs in the pack. */
   keys: number;
@@ -58,6 +74,8 @@ export interface SnapshotPack extends SnapshotFile {
 export interface SnapshotManifest {
   format: typeof SNAPSHOT_FORMAT;
   schema: number;
+  /** How the files are packed: "zstd" (one zstd frame, no dictionary). */
+  compression: typeof SNAPSHOT_COMPRESSION;
   /**
    * EXTRACT_SCHEMA of the extraction that made the blobs (extract.ts). The incremental reading uses
    * a snapshot only when the app extracts the same way; absent in snapshots of older generators.
@@ -103,12 +121,14 @@ export interface SnapshotManifest {
 }
 
 export interface SnapshotIcons {
-  /** The icon index (icons-<hash>.json.gz). */
+  /** The icon index (icons-<hash>.json.zst). */
   index: SnapshotFile;
-  /** Number of icons, number of files (equal icons share one), bytes of the files. */
+  /** Number of icons, number of PNG files (equal icons share one), bytes of the PNG files. */
   count: number;
   files: number;
   bytes: number;
+  /** The WebP files that the page shows: full size and the small copies (ICON_THUMB_PX). */
+  webp: { files: number; bytes: number; thumbs: number; thumbBytes: number };
   /** Made from the resource archives or taken from an icon pack of the browser (icon-pack.ts). */
   from: "archives" | "pack";
   /** File name of the icon pack. */
@@ -116,19 +136,30 @@ export interface SnapshotIcons {
 }
 
 /**
- * Content of the icon index: per icon key the content hash (the file icons/<hash>.png, the first
- * 16 hex digits of the SHA-256 of the PNG) and its size, sorted by key.
+ * Content of the icon index, sorted by key: per icon key the content hash of the PNG (the file
+ * icons/<hash>.png, the first 16 hex digits of its SHA-256), its size, the content hash of the WebP
+ * of the full size and the one of the small copy (icons/<hash>.webp; the same as the full one when
+ * the icon is not larger than ICON_THUMB_PX). "" for a WebP that the snapshot does not have.
  */
 export interface SnapshotIconIndex {
-  icons: [string, string, number][];
+  icons: [key: string, png: string, bytes: number, webp: string, thumb: string][];
 }
 
-/** The file of an icon in the snapshot folder. */
+/** The PNG of an icon in the snapshot folder. */
 export const iconFile = (hash: string): string => `icons/${hash}.png`;
+/** A WebP of an icon in the snapshot folder. */
+export const iconWebpFile = (hash: string): string => `icons/${hash}.webp`;
+
+/**
+ * Which file of an icon a page wants: the small copy (lists, tiles), the full size (details), or
+ * the original PNG. A missing one falls back to the next: thumb, full, png.
+ */
+export type IconVariant = "thumb" | "full" | "png";
+export const ICON_VARIANTS: readonly IconVariant[] = ["thumb", "full", "png"];
 
 /**
  * Content of the index file: per pack the blobs as [key, offset, length, hash] (offsets after
- * gunzip). `hash`: the first 16 hex digits of the SHA-256 of the blob (contentHash), the same
+ * unpacking). `hash`: the first 16 hex digits of the SHA-256 of the blob (contentHash), the same
  * bytes as in IndexedDB, so own data can be compared with the snapshot key by key.
  */
 export interface SnapshotIndex {
@@ -171,7 +202,11 @@ export interface SnapshotSources {
 /** Key of the game texts of a language in pack "texts-<lang>". */
 export const textsKey = (lang: string): string => `texts/${lang}`;
 
-/** The pack of a cache key: by its prefix; small prefixes share the pack "module". Icons are no pack (iconFile). */
+/**
+ * The group of a cache key by its prefix; small prefixes share the group "module". The generator
+ * names the packs of keys that no page reads by it ("rest-<group>"), and the texts of a language
+ * are always the pack "texts-<lang>". Icons are no pack (iconFile).
+ */
 export function packOf(key: string): string {
   const prefix = key.slice(0, key.indexOf("/"));
   switch (prefix) {
@@ -208,7 +243,7 @@ export function checkManifest(x: unknown): ManifestCheck {
   const schema = typeof m.schema === "number" ? m.schema : null;
   const svn = typeof m.game?.svn === "number" ? m.game.svn : null;
   if (schema !== SNAPSHOT_SCHEMA) return { ok: false, reason: "schema", schema, svn };
-  if (!m.index || !Array.isArray(m.packs) || typeof m.id !== "string") {
+  if (!m.index || !Array.isArray(m.packs) || typeof m.id !== "string" || m.compression !== SNAPSHOT_COMPRESSION) {
     return { ok: false, reason: "format", schema, svn };
   }
   return { ok: true, manifest: m as SnapshotManifest };

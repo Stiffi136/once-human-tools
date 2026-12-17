@@ -62,7 +62,13 @@ function dataSnapshot(): Plugin {
         const url = (req.url ?? "").split("?")[0];
         const file = url.startsWith(base) ? url.slice(base.length) : "";
         if (!file || !current().has(file)) return next();
-        const type = file.endsWith(".json") ? "application/json" : file.endsWith(".png") ? "image/png" : "application/octet-stream";
+        const type = file.endsWith(".json")
+          ? "application/json"
+          : file.endsWith(".png")
+            ? "image/png"
+            : file.endsWith(".webp")
+              ? "image/webp"
+              : "application/octet-stream";
         res.setHeader("Content-Type", type);
         res.end(fs.readFileSync(path.join(dir, file)));
       });

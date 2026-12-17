@@ -1,6 +1,14 @@
-import { component$, Slot, useSignal, useVisibleTask$ } from "@builder.io/qwik";
+import {
+  $,
+  component$,
+  Slot,
+  useSignal,
+  useVisibleTask$,
+} from "@builder.io/qwik";
 import { cn } from "@qwik-ui/utils";
 import { iconUrl } from "../../lib/data";
+import { iconVariantFor } from "../../lib/icons";
+import { ICON_VARIANTS, type IconVariant } from "../../lib/snapshot-format";
 
 /**
  * Mod icons are square pictures (300 px) whose glyph fills only the middle third; zoom the
@@ -39,11 +47,15 @@ export interface GameIconProps {
  * A weapon or mod icon read from the player's game folder (see lib/icons.ts). Shows a
  * placeholder until the icon is loaded (it loads when it scrolls into view). If the game
  * folder has no such icon, the placeholder stays and shows the children (a small glyph).
+ * The size of the file follows the box (iconVariantFor): lists load the small copies of the
+ * snapshot, details the full size; a file that does not load falls back to the next size.
  */
 export const GameIcon = component$<GameIconProps>(
   ({ name, class: cls, tint, alt = "", frame, plain }) => {
     const url = useSignal<string | null>(null);
     const loaded = useSignal(false); // looked up (url may still be null)
+    const box = useSignal<HTMLElement>();
+    const shown = useSignal(""); // the icon name and variant of `url` (for the fallback)
 
     // eslint-disable-next-line qwik/no-use-visible-task -- IndexedDB and object URLs: browser only; also lazy loading
     useVisibleTask$(async ({ track }) => {
@@ -51,17 +63,41 @@ export const GameIcon = component$<GameIconProps>(
         Array.isArray(name) ? name.join("|") : (name ?? ""),
       ).split("|");
       loaded.value = false;
+      const r = box.value?.getBoundingClientRect();
+      const variant = iconVariantFor(
+        r?.width ?? 0,
+        r?.height ?? 0,
+        globalThis.devicePixelRatio || 1,
+        tint ? TINT_ZOOM / 100 : 1,
+      );
       let found: string | null = null;
       for (const n of names) {
-        if (n && (found = await iconUrl(n))) break;
+        if (n && (found = await iconUrl(n, variant))) {
+          shown.value = `${variant}|${n}`;
+          break;
+        }
       }
       url.value = found;
       loaded.value = true;
     });
 
+    // a file that does not load (an older snapshot, a network error): the next size
+    const fallback = $(async () => {
+      const [variant, n] = shown.value.split("|");
+      const next =
+        ICON_VARIANTS[ICON_VARIANTS.indexOf(variant as IconVariant) + 1];
+      if (!next || !n) {
+        url.value = null;
+        return;
+      }
+      shown.value = `${next}|${n}`;
+      url.value = await iconUrl(n, next);
+    });
+
     const src = url.value;
     return (
       <span
+        ref={box}
         class={cn(
           "relative inline-block shrink-0 align-middle",
           cls,
@@ -78,6 +114,7 @@ export const GameIcon = component$<GameIconProps>(
             alt=""
             draggable={false}
             class="block size-full object-contain"
+            onError$={fallback}
           />
         )}
         {src && tint && (

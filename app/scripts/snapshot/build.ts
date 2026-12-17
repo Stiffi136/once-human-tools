@@ -11,6 +11,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import sharp from "sharp";
 import {
   EXTRACT_SCHEMA,
   extract,
@@ -29,8 +30,11 @@ import { validateExtract } from "../../src/lib/validate";
 import type { ValidationReport } from "../../src/lib/versions";
 import {
   HASH_DIGITS,
+  ICON_THUMB_PX,
+  ICON_WEBP_QUALITY,
   iconFile,
-  packOf,
+  iconWebpFile,
+  SNAPSHOT_COMPRESSION,
   SNAPSHOT_FORMAT,
   SNAPSHOT_MANIFEST,
   SNAPSHOT_SCHEMA,
@@ -46,6 +50,7 @@ import {
 } from "../../src/lib/snapshot-format";
 import { gameFolder, readBytes } from "./files";
 import { findIconPacks, IconPackMismatch, takeIconPack } from "./icon-pack";
+import { packReaders, planPacks } from "./packs";
 import { selectKeys } from "./select";
 import { decodeCatalog, ENEMY_CATALOG_KEY } from "../../src/lib/enemies";
 
@@ -68,12 +73,12 @@ export const DEFAULT_GAME_DIR = path.resolve(APP_DIR, "../gamefiles");
 export const DEFAULT_SNAPSHOT_DIR = path.resolve(APP_DIR, "../snapshot");
 const WASM = path.join(APP_DIR, "public/zstd.wasm");
 
-/** Files that the generator writes (all others in the folder, such as .git, stay). */
+/** Files that the generator writes (all others in the folder, such as .git, stay); .gz: schema 6 and older. */
 const GENERATED =
-  /^(manifest\.json|README\.md|[a-z]+(?:-[a-z]+)?-[0-9a-f]{16}\.(?:bin|json)\.gz)$/;
+  /^(manifest\.json|README\.md|[a-z0-9-]+-[0-9a-f]{16}\.(?:bin|json)\.(?:gz|zst))$/;
 /** The icon files in the folder icons/. */
 const ICONS_DIR = "icons";
-const GENERATED_ICON = /^[0-9a-f]{16}\.png$/;
+const GENERATED_ICON = /^[0-9a-f]{16}\.(?:png|webp)$/;
 
 export class SnapshotBuildError extends Error {}
 
@@ -98,20 +103,26 @@ export interface BuildResult {
 const sha256 = (b: Uint8Array) =>
   crypto.createHash("sha256").update(b).digest("hex");
 export const contentHash = (b: Uint8Array) => sha256(b).slice(0, HASH_DIGITS);
-const gzip = (b: Uint8Array) => new Uint8Array(zlib.gzipSync(b, { level: 9 }));
+/** zstd level 19 without a dictionary (one frame with the content size; the browser: zstd.wasm). */
+export const zstd = (b: Uint8Array) =>
+  new Uint8Array(
+    zlib.zstdCompressSync(b, {
+      params: { [zlib.constants.ZSTD_c_compressionLevel]: 19 },
+    }),
+  );
 const utf8 = (s: string) => new TextEncoder().encode(s);
 
-/** A file of the snapshot: gzip, hash in the name. */
+/** A file of the snapshot: zstd, hash in the name. */
 function packFile(
   stem: string,
   raw: Uint8Array,
   ext: "bin" | "json",
 ): { info: SnapshotFile; bytes: Uint8Array } {
-  const bytes = gzip(raw);
+  const bytes = zstd(raw);
   const hash = sha256(bytes);
   return {
     info: {
-      file: `${stem}-${hash.slice(0, 16)}.${ext}.gz`,
+      file: `${stem}-${hash.slice(0, 16)}.${ext}.zst`,
       sha256: hash,
       bytes: bytes.length,
       rawBytes: raw.length,
@@ -228,16 +239,22 @@ export async function buildSnapshot({
     `selected ${sel.keys.size} of ${items.length} keys (${sel.traced} read by the trace)`,
   );
 
-  // 4. packs
+  // 4. packs: cut by the pages that read the keys (packs.ts)
   const blobs = new Map(items);
-  const groups = new Map<string, [string, Uint8Array][]>();
-  const put = (key: string, b: Uint8Array) => {
-    const p = packOf(key);
-    groups.set(p, [...(groups.get(p) ?? []), [key, b]]);
-  };
-  for (const k of sel.keys) put(k, blobs.get(k)!);
+  const kept = new Map<string, Uint8Array>();
+  for (const k of sel.keys) kept.set(k, blobs.get(k)!);
   for (const lang of Object.keys(sel.texts))
-    put(textsKey(lang), utf8(JSON.stringify(sel.texts[lang])));
+    kept.set(textsKey(lang), utf8(JSON.stringify(sel.texts[lang])));
+  const plan = planPacks(
+    new Map([...kept].map(([k, b]) => [k, b.length])),
+    sel.readers,
+  );
+  const groups = new Map<string, [string, Uint8Array][]>();
+  for (const [k, b] of kept) {
+    const p = plan.get(k)!;
+    groups.set(p, [...(groups.get(p) ?? []), [k, b]]);
+  }
+  const readersOf = packReaders(plan, sel.readers);
 
   const written = new Map<string, Uint8Array>();
   const index: SnapshotIndex = { packs: {} };
@@ -260,24 +277,50 @@ export async function buildSnapshot({
     written.set(f.info.file, f.bytes);
     index.packs[name] = entries;
     packs.push({ name, keys: list.length, ...f.info });
+    const who = name.startsWith("texts-")
+      ? ["the translator of its language"]
+      : [...(readersOf.get(name) ?? [])].sort();
+    log(
+      `pack ${name}: ${list.length} keys, ${(f.info.bytes / 1e6).toFixed(2)} MB (${(off / 1e6).toFixed(2)} MB unpacked), read by ${who.length ? who.join(" ") : "no page at once"}`,
+    );
   }
   const indexFile = packFile("index", utf8(JSON.stringify(index)), "json");
   written.set(indexFile.info.file, indexFile.bytes);
+  lap("pack");
 
-  // 4b. icons: one file per icon (PNG, no gzip), named by the content hash; the icon index
+  // 4b. icons: one file per icon (PNG, not packed), named by the content hash, and its WebP files
+  // (full size and a small copy) that the page shows; the icon index
   let iconsInfo: SnapshotIcons | undefined;
   if (icons?.length) {
-    const iconIndex: SnapshotIconIndex = { icons: [] };
     const files = new Map<string, Uint8Array>();
+    const rows: [string, string, number][] = [];
     for (const [k, b] of [...icons].sort(byKey)) {
       const hash = contentHash(b);
       const old = files.get(hash);
       if (old && Buffer.compare(Buffer.from(old), Buffer.from(b)) !== 0)
         throw new SnapshotBuildError(`two icons with the content hash ${hash}`);
       files.set(hash, b);
-      iconIndex.icons.push([k, hash, b.length]);
+      rows.push([k, hash, b.length]);
     }
+    const webp = await iconWebps(files);
+    const iconIndex: SnapshotIconIndex = {
+      icons: rows.map(([k, hash, bytes]) => {
+        const w = webp.get(hash)!;
+        return [k, hash, bytes, w.full, w.thumb];
+      }),
+    };
     for (const [hash, b] of files) written.set(iconFile(hash), b);
+    const webpFiles = new Map<string, Uint8Array>();
+    const fulls = new Set<string>();
+    const thumbs = new Set<string>();
+    for (const w of webp.values()) {
+      for (const [h, b] of w.files) webpFiles.set(h, b);
+      if (w.full) fulls.add(w.full);
+      if (w.thumb && w.thumb !== w.full) thumbs.add(w.thumb);
+    }
+    for (const [h, b] of webpFiles) written.set(iconWebpFile(h), b);
+    const sum = (hashes: Set<string>) =>
+      [...hashes].reduce((s, h) => s + webpFiles.get(h)!.length, 0);
     const f = packFile("icons", utf8(JSON.stringify(iconIndex)), "json");
     written.set(f.info.file, f.bytes);
     iconsInfo = {
@@ -285,9 +328,19 @@ export async function buildSnapshot({
       count: iconIndex.icons.length,
       files: files.size,
       bytes: [...files.values()].reduce((s, b) => s + b.length, 0),
+      webp: {
+        files: fulls.size,
+        bytes: sum(fulls),
+        thumbs: thumbs.size,
+        thumbBytes: sum(thumbs),
+      },
       from: iconFrom,
       ...(packName ? { pack: packName } : {}),
     };
+    lap("webp");
+    log(
+      `icons: ${files.size} PNG files ${(iconsInfo.bytes / 1e6).toFixed(2)} MB, WebP ${fulls.size} files ${(iconsInfo.webp.bytes / 1e6).toFixed(2)} MB, small copies ${thumbs.size} files ${(iconsInfo.webp.thumbBytes / 1e6).toFixed(2)} MB (${seconds.webp} s)`,
+    );
   }
 
   // 5. sources: NPK checksums and the keys made from each entry (phase 2: incremental reading, diff)
@@ -347,7 +400,7 @@ export async function buildSnapshot({
     "json",
   );
   written.set(sourcesFile.info.file, sourcesFile.bytes);
-  lap("pack");
+  lap("sources");
 
   // 6. manifest: the id is the hash of the content; the date stays when the content is the same
   const id = sha256(
@@ -370,6 +423,7 @@ export async function buildSnapshot({
   const manifest: SnapshotManifest = {
     format: SNAPSHOT_FORMAT,
     schema: SNAPSHOT_SCHEMA,
+    compression: SNAPSHOT_COMPRESSION,
     extractSchema: EXTRACT_SCHEMA,
     id,
     createdAt: unchanged && old ? old.createdAt : new Date().toISOString(),
@@ -410,7 +464,12 @@ export async function buildSnapshot({
       packs.reduce((s, p) => s + p.rawBytes, 0) +
       indexFile.info.rawBytes +
       sourcesFile.info.rawBytes +
-      (iconsInfo ? iconsInfo.index.rawBytes + iconsInfo.bytes : 0),
+      (iconsInfo
+        ? iconsInfo.index.rawBytes +
+          iconsInfo.bytes +
+          iconsInfo.webp.bytes +
+          iconsInfo.webp.thumbBytes
+        : 0),
   };
 
   // 7. write: the old generated files go, other files (.git) stay
@@ -451,6 +510,57 @@ export async function buildSnapshot({
       `verified: the snapshot gives the same data as the extraction (${seconds.verify} s)`,
     );
   return { manifest, meta, report, unchanged, seconds };
+}
+
+/**
+ * The WebP files of the icons (per PNG content hash): the full size and a copy that fits into
+ * ICON_THUMB_PX (only for larger icons; else the full one). A WebP that is not smaller than the
+ * file it replaces is left out (""): the page takes the next one (snapshot.ts iconVariantFile).
+ * The files are named by their own content hash.
+ */
+export async function iconWebps(
+  pngs: Map<string, Uint8Array>,
+): Promise<
+  Map<string, { full: string; thumb: string; files: [string, Uint8Array][] }>
+> {
+  const out = new Map<
+    string,
+    { full: string; thumb: string; files: [string, Uint8Array][] }
+  >();
+  const opts = { quality: ICON_WEBP_QUALITY, alphaQuality: 90, effort: 6 };
+  const list = [...pngs];
+  let next = 0;
+  const work = async () => {
+    for (let i = next++; i < list.length; i = next++) {
+      const [hash, png] = list[i];
+      const img = sharp(png);
+      const { width = 0, height = 0 } = await img.metadata();
+      const files: [string, Uint8Array][] = [];
+      const full = new Uint8Array(await img.clone().webp(opts).toBuffer());
+      let fullHash = "";
+      if (full.length < png.length) {
+        fullHash = contentHash(full);
+        files.push([fullHash, full]);
+      }
+      let thumbHash = fullHash;
+      if (Math.max(width, height) > ICON_THUMB_PX) {
+        const thumb = new Uint8Array(
+          await img
+            .clone()
+            .resize(ICON_THUMB_PX, ICON_THUMB_PX, { fit: "inside" })
+            .webp(opts)
+            .toBuffer(),
+        );
+        if (thumb.length < (fullHash ? full.length : png.length)) {
+          thumbHash = contentHash(thumb);
+          files.push([thumbHash, thumb]);
+        }
+      }
+      out.set(hash, { full: fullHash, thumb: thumbHash, files });
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, work));
+  return out;
 }
 
 /** The resource archives that the icons come from (sorted). */
@@ -501,7 +611,8 @@ export function sizeReport(m: SnapshotManifest): string {
     `${"sources".padEnd(10)} ${"".padStart(11)} ${mb(m.sources.bytes)} (${mb(m.sources.rawBytes)} unpacked)`,
     ...(m.icons
       ? [
-          `${"icons".padEnd(10)} ${String(m.icons.count).padStart(6)} keys ${mb(m.icons.bytes + m.icons.index.bytes)} (${m.icons.files} files, from ${m.icons.pack ?? "the resource archives"})`,
+          `${"icons".padEnd(10)} ${String(m.icons.count).padStart(6)} keys ${mb(m.icons.bytes + m.icons.index.bytes)} (${m.icons.files} PNG files, from ${m.icons.pack ?? "the resource archives"})`,
+          `${"icons webp".padEnd(10)} ${String(m.icons.webp.files).padStart(6)} files ${mb(m.icons.webp.bytes)}, small copies ${m.icons.webp.thumbs} files ${mb(m.icons.webp.thumbBytes)}`,
         ]
       : []),
     `${"total".padEnd(10)} ${"".padStart(11)} ${mb(m.bytes)} (${mb(m.rawBytes)} unpacked)`,

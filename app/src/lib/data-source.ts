@@ -6,6 +6,7 @@
  */
 import { getBlobs as idbBlobs, getIcons as idbIcons, getKV, loadVersions, setKV, type StoredMeta, type Versions } from "./store";
 import { loadSnapshotState, siteSnapshot, snapshotMeta, type SnapshotState } from "./snapshot";
+import type { IconVariant } from "./snapshot-format";
 import {
   chooseSource,
   choiceFor,
@@ -20,8 +21,11 @@ export interface DataBackend {
   meta(): Promise<StoredMeta | undefined>;
   getBlobs(keys: string[]): Promise<(Uint8Array | undefined)[]>;
   getIcons(keys: string[]): Promise<(Uint8Array | undefined)[]>;
-  /** URLs of icon files (the snapshot: the browser loads and caches each one); absent: use getIcons. */
-  iconUrls?(keys: string[]): Promise<(string | undefined)[] | null>;
+  /**
+   * URLs of icon files of a size (the snapshot: the browser loads and caches each one; "thumb" for
+   * lists, "full" for details); absent: use getIcons.
+   */
+  iconUrls?(keys: string[], variant: IconVariant): Promise<(string | undefined)[] | null>;
   /** The game texts of a language as one map (the snapshot); absent: read the translation tables. */
   texts?(lang: string): Promise<Map<string, string> | null>;
 }
@@ -99,7 +103,7 @@ async function decide(): Promise<ActiveData> {
         meta: async () => snapMeta,
         getBlobs: (k) => snap.getBlobs(k),
         getIcons: (k) => snap.getIcons(k),
-        iconUrls: (k) => snap.iconUrls(k),
+        iconUrls: (k, v) => snap.iconUrls(k, v),
         texts: (lang) => snap.texts(lang),
       },
     };

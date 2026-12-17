@@ -36,14 +36,14 @@ import {
   type IconLocation,
 } from "../src/lib/icons";
 import { iconFile, type SnapshotManifest } from "../src/lib/snapshot-format";
-import { SnapshotData } from "../src/lib/snapshot";
+import { iconVariantFile, SnapshotData } from "../src/lib/snapshot";
 import { chooseSource } from "../src/lib/source-choice";
 import { tar, untar } from "../src/lib/tar";
 import { buildSnapshot, SnapshotBuildError } from "../scripts/snapshot/build";
 import { takeIconPack } from "../scripts/snapshot/icon-pack";
 import { gameFolder } from "../scripts/snapshot/files";
 import { snapshotFiles } from "../scripts/snapshot/site-files";
-import { openSnapshot } from "../scripts/snapshot/verify";
+import { nodeUnpack, openSnapshot } from "../scripts/snapshot/verify";
 import { GF, WASM } from "./game-fixtures";
 import { iconArchive } from "./npk-fixtures";
 
@@ -510,6 +510,7 @@ describe.skipIf(!haveIcons)("icon pack with the game files", () => {
         return new Uint8Array(fs.readFileSync(path.join(snapPack, f)));
       },
       (f) => `https://example.org/snapshot/${f}`,
+      nodeUnpack,
     );
     await snap.meta(); // the data page: the index, no icons
     expect(reads.some((f) => f.startsWith("icons"))).toBe(false);
@@ -518,8 +519,28 @@ describe.skipIf(!haveIcons)("icon pack with the game files", () => {
     expect(reads.filter((f) => f.startsWith("icons/"))).toEqual([]); // URLs only: the browser loads them
     expect(reads.filter((f) => f.startsWith("icons-"))).toHaveLength(1);
     const index = await snap.iconIndex();
-    expect(urls![0]).toBe(
-      `https://example.org/snapshot/${iconFile(index.get(keys[0])!.hash)}`,
+    // the page shows the WebP files: the full size by default, the small copy for lists
+    const e0 = index.get(keys[0])!;
+    expect(e0.webp).toMatch(/^[0-9a-f]{16}$/);
+    expect(urls![0]).toBe(`https://example.org/snapshot/icons/${e0.webp}.webp`);
+    const thumbs = await snap.iconUrls(keys, "thumb");
+    const pngs = await snap.iconUrls(keys, "png");
+    keys.forEach((k, i) => {
+      const e = index.get(k)!;
+      expect(thumbs![i]).toBe(
+        `https://example.org/snapshot/${iconVariantFile(e, "thumb")}`,
+      );
+      expect(pngs![i]).toBe(`https://example.org/snapshot/${iconFile(e.hash)}`);
+    });
+    // larger icons have a small copy of their own
+    expect(keys.some((k) => index.get(k)!.thumb !== index.get(k)!.webp)).toBe(
+      true,
+    );
+    // a missing variant falls back: thumb -> full -> png
+    const bare = { ...e0, webp: "", thumb: "" };
+    expect(iconVariantFile(bare, "thumb")).toBe(iconFile(e0.hash));
+    expect(iconVariantFile({ ...e0, thumb: "" }, "thumb")).toBe(
+      `icons/${e0.webp}.webp`,
     );
     expect(await snap.iconUrls(["icon/not_there"])).toEqual([undefined]);
     const got = await snap.getIcons(keys.slice(0, 3));

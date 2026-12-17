@@ -8,18 +8,23 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { extract, NEEDED_FILES } from "../src/lib/extract";
-import { decode } from "../src/lib/bindict";
+import { decode, isCompactKey, type Value } from "../src/lib/bindict";
 import { mergeTexts, textLookup, translationKeys } from "../src/lib/game-texts";
 import {
   checkManifest,
   packOf,
+  SNAPSHOT_COMPRESSION,
   SNAPSHOT_FORMAT,
   SNAPSHOT_SCHEMA,
   type SnapshotSources,
 } from "../src/lib/snapshot-format";
-import { gunzip, snapshotMeta } from "../src/lib/snapshot";
+import { SnapshotData, snapshotMeta } from "../src/lib/snapshot";
+import { readModule, resolveOpcodes } from "../src/lib/pymodule";
+import { KbResolver } from "../src/lib/kb/resolve";
+import type { KbDataSource } from "../src/lib/kb/source";
 import { chooseSource, choiceFor, newerOf } from "../src/lib/source-choice";
 import {
   loadGameContext,
@@ -28,10 +33,15 @@ import {
 import { restoreBuild } from "../src/lib/builds";
 import { BEHAVIOR_PREFIX } from "../src/lib/deviations";
 import { buildSnapshot } from "../scripts/snapshot/build";
+import { BIG_KEY, planPacks, SMALL_PACK } from "../scripts/snapshot/packs";
 import { blobSource } from "../scripts/snapshot/select";
 import { gameFolder } from "../scripts/snapshot/files";
 import { snapshotFiles } from "../scripts/snapshot/site-files";
-import { openSnapshot, snapshotBlobs } from "../scripts/snapshot/verify";
+import {
+  nodeUnpack,
+  openSnapshot,
+  snapshotBlobs,
+} from "../scripts/snapshot/verify";
 import { iconArchive } from "./npk-fixtures";
 
 const GF = path.resolve(__dirname, "../../gamefiles");
@@ -137,6 +147,7 @@ describe("manifest schema and packs", () => {
   const base = {
     format: SNAPSHOT_FORMAT,
     schema: SNAPSHOT_SCHEMA,
+    compression: SNAPSHOT_COMPRESSION,
     id: "x",
     game: { svn: 1 },
     index: {},
@@ -163,6 +174,54 @@ describe("manifest schema and packs", () => {
       ok: false,
       reason: "format",
     });
+    // gzip files of an older generator cannot be read
+    expect(checkManifest({ ...base, compression: "gzip" })).toMatchObject({
+      ok: false,
+      reason: "format",
+    });
+  });
+
+  it("cuts the packs by their readers", () => {
+    const sizes = new Map([
+      ["data/item_data", BIG_KEY],
+      ["data/gun_base_params_data", 100_000],
+      ["data/equip_data", 200_000],
+      ["data/forge_data", 90_000],
+      ["data/tiny_data", 1_000],
+      ["tree/buff_1_1", 70_000],
+      ["tree/buff_2_1", 70_000],
+      ["behavior/player/x", 10_000],
+      ["texts/en", 500],
+    ]);
+    const readers = new Map(
+      Object.entries({
+        "data/item_data": ["calc", "list:item"],
+        "data/gun_base_params_data": ["calc"],
+        "data/equip_data": ["calc", "list:weapon"],
+        "data/forge_data": ["list:weapon", "calc"],
+        "data/tiny_data": ["list:item"],
+        "tree/buff_1_1": ["calc"],
+      }).map(([k, v]) => [k, new Set(v)]),
+    );
+    const plan = planPacks(sizes, readers);
+    expect(Object.fromEntries(plan)).toEqual({
+      // a large key: a pack of its own
+      "data/item_data": "item-data",
+      // one reader: its name; the same readers (in any order): one pack
+      "data/gun_base_params_data": "calc",
+      "tree/buff_1_1": "calc",
+      "data/equip_data": expect.stringMatching(/^shared-[0-9a-f]{8}$/),
+      "data/forge_data": plan.get("data/equip_data"),
+      // no reader: by prefix; small packs (below SMALL_PACK) together
+      "tree/buff_2_1": "rest-tree",
+      "data/tiny_data": "small",
+      "behavior/player/x": "small",
+      // the texts of a language: always their pack
+      "texts/en": "texts-en",
+    });
+    expect(1_000 + 10_000).toBeLessThan(SMALL_PACK);
+    // the same input gives the same packs
+    expect([...planPacks(sizes, readers)]).toEqual([...plan]);
   });
 
   it("groups keys by prefix", () => {
@@ -251,25 +310,32 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
         f.sha256,
       );
       expect(f.file).toContain(f.sha256.slice(0, 16));
-      expect((await gunzip(new Uint8Array(bytes))).length).toBe(f.rawBytes);
+      expect(f.file).toMatch(/\.zst$/);
+      expect(zlib.zstdDecompressSync(bytes).length).toBe(f.rawBytes);
+      expect((await nodeUnpack(new Uint8Array(bytes), f.rawBytes)).length).toBe(
+        f.rawBytes,
+      );
       total += f.bytes;
     }
-    total += m.icons?.bytes ?? 0; // the icon files (PNG) are counted by the manifest
+    // the icon files (PNG and WebP) are counted by the manifest
+    const iconBytes = m.icons
+      ? m.icons.bytes + m.icons.webp.bytes + m.icons.webp.thumbBytes
+      : 0;
+    total += iconBytes;
     expect(m.bytes).toBe(total);
     // far smaller than the extraction (about 160 MB): only what the app reads
-    expect(m.bytes - (m.icons?.bytes ?? 0)).toBeLessThan(25e6);
-    expect(m.packs.map((p: { name: string }) => p.name)).toEqual(
-      expect.arrayContaining([
-        "data",
-        "buff",
-        "tree",
-        "module",
-        "texts-en",
-        "texts-de",
-      ]),
+    expect(m.bytes - iconBytes).toBeLessThan(20e6);
+    const names = m.packs.map((p: { name: string }) => p.name);
+    expect(names).toEqual(
+      expect.arrayContaining(["calc", "item-data", "texts-en", "texts-de"]),
     );
+    for (const n of names) expect(n).toMatch(/^[a-z0-9-]+$/);
     expect(snapshotFiles(out)?.files).toHaveLength(
-      m.packs.length + 3 + (m.icons ? m.icons.files + 1 : 0),
+      m.packs.length +
+        3 +
+        (m.icons
+          ? m.icons.files + m.icons.webp.files + m.icons.webp.thumbs + 1
+          : 0),
     );
   });
 
@@ -329,10 +395,8 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
 
   it("keeps the sources for an incremental reading (NPK checksums, keys, content hashes)", async () => {
     const snap = openSnapshot(out);
-    const raw = await gunzip(
-      new Uint8Array(
-        fs.readFileSync(path.join(out, snap.manifest.sources.file)),
-      ),
+    const raw = zlib.zstdDecompressSync(
+      fs.readFileSync(path.join(out, snap.manifest.sources.file)),
     );
     const src = JSON.parse(new TextDecoder().decode(raw)) as SnapshotSources;
     expect(src.archives).toEqual(expect.arrayContaining(["script.npk"]));
@@ -429,6 +493,104 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
     ).toEqual(builds.map(() => "same"));
   });
 
+  it("a page loads only the packs whose keys it reads", async () => {
+    const m = openSnapshot(out).manifest;
+    const fileOf = new Map(m.packs.map((p) => [p.file, p.name]));
+    /** A page on a new reader: the packs it loads, the keys it reads, the unpacked bytes it did not need. */
+    const page = async (
+      run: (src: KbDataSource, snap: SnapshotData) => Promise<unknown>,
+    ) => {
+      const loaded = new Set<string>();
+      const snap = new SnapshotData(
+        m,
+        async (f) => {
+          if (fileOf.has(f)) loaded.add(fileOf.get(f)!);
+          return new Uint8Array(fs.readFileSync(path.join(out, f)));
+        },
+        undefined,
+        nodeUnpack,
+      );
+      const read = new Set<string>();
+      let names: Promise<ReadonlyMap<number, string>> | null = null;
+      const opcodes = () =>
+        (names ??= (async () => {
+          const keys = (await snap.keys()).filter((k) =>
+            k.startsWith("pyref/"),
+          );
+          keys.forEach((k) => read.add(k));
+          const blobs = await snap.getBlobs(keys);
+          return resolveOpcodes(
+            new Map(keys.map((k, i) => [k.slice(6), blobs[i]!])),
+          ).names;
+        })());
+      const getTable = async (key: string): Promise<Value> => {
+        read.add(key);
+        const [b] = await snap.getBlobs([key]);
+        if (!b) throw new Error(`table ${key} is not in the cache`);
+        if (key.startsWith("module/"))
+          return readModule(b, await opcodes()) as Value;
+        if (key.startsWith("derived/"))
+          return JSON.parse(new TextDecoder().decode(b)) as Value;
+        return decode(b, { compact: isCompactKey(key) });
+      };
+      const src: KbDataSource = {
+        info: async () => ({
+          id: "t",
+          svn: null,
+          date: "",
+          origin: "snapshot",
+        }),
+        getTable,
+        keys: async (prefix) =>
+          (await snap.keys()).filter((k) => k.startsWith(prefix)),
+        translator: async (lang) => {
+          read.add(`texts/${lang}`);
+          const t = await snap.texts(lang);
+          return t ? textLookup(t) : null;
+        },
+      };
+      await run(src, snap);
+      const index = await snap.index();
+      // keys of the loaded packs that the page did not read, outside the pack "small"
+      const unused: string[] = [];
+      for (const [k, e] of index)
+        if (loaded.has(e.pack) && !read.has(k) && e.pack !== "small")
+          unused.push(k);
+      return { loaded: [...loaded].sort(), unused };
+    };
+    const calc = await page(async (src) =>
+      loadGameContext(src.getTable, await src.translator("en"), () =>
+        src.keys(BEHAVIOR_PREFIX),
+      ),
+    );
+    const weapons = await page((src) =>
+      new KbResolver(src).list("weapon", "en", { defer: true }),
+    );
+    const items = await page((src) =>
+      new KbResolver(src).list("item", "en", { defer: true }),
+    );
+    const mods = await page((src) =>
+      new KbResolver(src).list("mod", "en", { defer: true }),
+    );
+    const data = await page((_src, snap) => snap.meta());
+    // the data page: only the index
+    expect(data.loaded).toEqual([]);
+    // no texts of another language, nothing that only the simulation or another page reads; only
+    // the small pack holds keys that a page does not need
+    for (const p of [calc, weapons, items, mods]) {
+      expect(p.loaded).not.toContain("texts-de");
+      expect(p.loaded.some((n) => n.startsWith("rest-"))).toBe(false);
+      expect(p.unused).toEqual([]);
+    }
+    const small = m.packs.find((p) => p.name === "small");
+    expect(small?.rawBytes ?? 0).toBeLessThan(5 * SMALL_PACK);
+    expect(calc.loaded).not.toContain("gift-input-data-client");
+    expect(items.loaded).toContain("item-data");
+    expect(mods.loaded).not.toContain("item-data");
+    expect(weapons.loaded).not.toContain("calc");
+    expect(items.loaded).not.toContain("calc");
+  });
+
   it("makes the same files again from the same game files", async () => {
     const before = fs.readFileSync(path.join(out, "manifest.json"), "utf8");
     const again = await buildSnapshot({
@@ -466,13 +628,11 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
       expect(meta.iconBytes).toBeGreaterThan(0);
       // icon sources: the .pvr entries of the resource archive
       const src = JSON.parse(
-        new TextDecoder().decode(
-          await gunzip(
-            new Uint8Array(
-              fs.readFileSync(path.join(dir, snap.manifest.sources.file)),
-            ),
-          ),
-        ),
+        zlib
+          .zstdDecompressSync(
+            fs.readFileSync(path.join(dir, snap.manifest.sources.file)),
+          )
+          .toString("utf8"),
       ) as SnapshotSources;
       expect(
         src.entries.some(

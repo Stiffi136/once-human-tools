@@ -35,7 +35,12 @@ export class Zstd {
   private mark: number | null = null;
   private mallocs = 0;
 
-  static async create(wasm: BufferSource): Promise<Zstd> {
+  /** A decoder from the bytes of zstd.wasm, or from the compiled module (a new instance, its own memory). */
+  static async create(wasm: BufferSource | WebAssembly.Module): Promise<Zstd> {
+    if (wasm instanceof WebAssembly.Module) {
+      const instance = await WebAssembly.instantiate(wasm, {});
+      return new Zstd(instance.exports as unknown as ZstdExports);
+    }
     const { instance } = await WebAssembly.instantiate(wasm, {});
     return new Zstd(instance.exports as unknown as ZstdExports);
   }

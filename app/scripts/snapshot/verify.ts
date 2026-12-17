@@ -2,7 +2,8 @@
  * Reads a written snapshot back with the browser's reader (src/lib/snapshot.ts SnapshotData) and
  * compares it with the extraction it was made from:
  *
- *  - every blob and icon has the same bytes,
+ *  - every blob and icon has the same bytes, every icon has its WebP files (the same size, the
+ *    small copy within ICON_THUMB_PX),
  *  - every kept game text is the same,
  *  - the calculator's game context (loadGameContext) and every list and entity page of the
  *    knowledge base (English and German) are the same with both.
@@ -11,6 +12,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
 import { loadGameContext } from "../../src/components/calculator/calc-engine";
 import { BEHAVIOR_PREFIX } from "../../src/lib/deviations";
 import {
@@ -25,10 +27,20 @@ import type { KbDataSource } from "../../src/lib/kb/source";
 import { KB_KINDS } from "../../src/lib/kb/types";
 import {
   checkManifest,
+  ICON_THUMB_PX,
   SNAPSHOT_MANIFEST,
 } from "../../src/lib/snapshot-format";
-import { SnapshotData } from "../../src/lib/snapshot";
+import {
+  iconVariantFile,
+  SnapshotData,
+  zstdUnpack,
+} from "../../src/lib/snapshot";
 import { blobSource } from "./select";
+
+/** zstd.wasm of the site, as the browser unpacks the snapshot (Node: from public/). */
+export const nodeUnpack = zstdUnpack(async () =>
+  fs.readFileSync(path.resolve(__dirname, "../../public/zstd.wasm")),
+);
 
 /** The snapshot of a folder, read with the browser's code (files from the disk instead of fetch). */
 export function openSnapshot(dir: string): SnapshotData {
@@ -40,7 +52,52 @@ export function openSnapshot(dir: string): SnapshotData {
   return new SnapshotData(
     c.manifest,
     async (file) => new Uint8Array(fs.readFileSync(path.join(dir, file))),
+    undefined,
+    nodeUnpack,
   );
+}
+
+/**
+ * The WebP files of the icons: present, decodable, the full size as large as the PNG, the small
+ * copy within ICON_THUMB_PX (and as the PNG when that is not larger). Returns the problems.
+ */
+export async function verifyIconWebps(
+  dir: string,
+  snap: SnapshotData,
+): Promise<string[]> {
+  const problems: string[] = [];
+  const index = await snap.iconIndex();
+  const size = new Map<string, Promise<{ w: number; h: number } | null>>();
+  const dims = (file: string) => {
+    let p = size.get(file);
+    if (!p) {
+      p = sharp(fs.readFileSync(path.join(dir, file)))
+        .metadata()
+        .then((m) => ({ w: m.width ?? 0, h: m.height ?? 0 }))
+        .catch(() => null);
+      size.set(file, p);
+    }
+    return p;
+  };
+  for (const [key, e] of index) {
+    const png = await dims(iconVariantFile(e, "png"));
+    const full = await dims(iconVariantFile(e, "full"));
+    const thumb = await dims(iconVariantFile(e, "thumb"));
+    if (!png || !full || !thumb) {
+      problems.push(`${key}: an icon file is missing or broken`);
+      continue;
+    }
+    if (full.w !== png.w || full.h !== png.h)
+      problems.push(`${key}: the WebP has another size`);
+    // the small copy: its own file only for a larger icon (else the full size stands in)
+    const own = iconVariantFile(e, "thumb") !== iconVariantFile(e, "full");
+    const want = Math.min(ICON_THUMB_PX, Math.max(png.w, png.h));
+    if (own && Math.max(thumb.w, thumb.h) !== want)
+      problems.push(
+        `${key}: the small copy is ${thumb.w}x${thumb.h}, longest side ${want} expected`,
+      );
+  }
+  return problems;
 }
 
 /** All blobs and the text maps of a snapshot, for blobSource. */
@@ -148,6 +205,7 @@ export async function verifySnapshot(
     )
       problems.push(`${k}: icon missing or other bytes`);
   });
+  problems.push(...(await verifyIconWebps(dir, snap)));
 
   // the texts
   const fullBlobs = new Map(items);

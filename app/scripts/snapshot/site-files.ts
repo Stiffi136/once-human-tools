@@ -1,7 +1,7 @@
 /**
  * The files of a data snapshot folder that go into the site (vite.config.ts copies them to
  * <base>snapshot/). Only the manifest and the files it lists (with the icon files of its icon
- * index); nothing else of the folder (.git, README.md). Node only.
+ * index: the PNG and the WebP files); nothing else of the folder (.git, README.md). Node only.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -59,14 +59,19 @@ export function snapshotFiles(dir: string): {
   if (m.icons) {
     files.push(m.icons.index.file);
     try {
+      const raw = fs.readFileSync(path.join(dir, m.icons.index.file));
       const index = JSON.parse(
-        zlib
-          .gunzipSync(fs.readFileSync(path.join(dir, m.icons.index.file)))
-          .toString("utf8"),
-      ) as { icons: [string, string, number][] };
-      // the same as iconFile() of snapshot-format.ts (no import: vite.config.ts loads this file)
+        (m.icons.index.file.endsWith(".zst")
+          ? zlib.zstdDecompressSync(raw)
+          : zlib.gunzipSync(raw)
+        ).toString("utf8"),
+      ) as { icons: [string, string, number, string?, string?][] };
+      // the same as iconFile() and iconWebpFile() of snapshot-format.ts (no import: vite.config.ts
+      // loads this file)
       for (const hash of new Set(index.icons.map((e) => e[1])))
         files.push(`icons/${hash}.png`);
+      const webp = new Set(index.icons.flatMap((e) => [e[3], e[4]]));
+      for (const hash of webp) if (hash) files.push(`icons/${hash}.webp`);
     } catch {
       console.warn(
         `[snapshot] ${dir}: the icon index cannot be read: the site has no snapshot`,

@@ -31,7 +31,7 @@ import { validateExtract } from "../src/lib/validate";
 import { buildSnapshot } from "../scripts/snapshot/build";
 import { gameFolder } from "../scripts/snapshot/files";
 import { blobSource } from "../scripts/snapshot/select";
-import { appViews, openSnapshot, snapshotBlobs } from "../scripts/snapshot/verify";
+import { appViews, nodeUnpack, openSnapshot, snapshotBlobs } from "../scripts/snapshot/verify";
 import { baseGame, changedGame, GF, KUKRI, WASM, type ChangedGame } from "./game-fixtures";
 
 const haveGame = fs.existsSync(path.join(GF, "script.npk"));
@@ -185,18 +185,23 @@ describe.skipIf(!haveGame)("incremental reading and diff", () => {
   it("falls back to the full extraction when something does not fit", async () => {
     const snap = openSnapshot(snapFull);
     const read = async (f: string) => new Uint8Array(fs.readFileSync(path.join(snapFull, f)));
-    const other = new SnapshotData({ ...snap.manifest, extractSchema: EXTRACT_SCHEMA - 1 }, read);
+    const other = new SnapshotData({ ...snap.manifest, extractSchema: EXTRACT_SCHEMA - 1 }, read, undefined, nodeUnpack);
     expect(await incremental(GF, other)).toMatchObject({ ok: false, reason: "extract-schema" });
-    const exe = new SnapshotData(snap.manifest, read);
+    const exe = new SnapshotData(snap.manifest, read, undefined, nodeUnpack);
     const src = await exe.sources();
     exe.sources = async () => ({ ...src, dicts: src.dicts.map((d) => ({ ...d, sha256: "0".repeat(64) })) });
     expect(await incremental(GF, exe)).toMatchObject({ ok: false, reason: "exe" });
-    const old = new SnapshotData(snap.manifest, read);
+    const old = new SnapshotData(snap.manifest, read, undefined, nodeUnpack);
     old.sources = async () => ({ ...src, reachedBuffs: undefined });
     expect(await incremental(GF, old)).toMatchObject({ ok: false, reason: "no-sources" });
-    const broken = new SnapshotData(snap.manifest, async () => {
-      throw new Error("offline");
-    });
+    const broken = new SnapshotData(
+      snap.manifest,
+      async () => {
+        throw new Error("offline");
+      },
+      undefined,
+      nodeUnpack,
+    );
     expect(await incremental(GF, broken)).toMatchObject({ ok: false, reason: "snapshot-error" });
   });
 

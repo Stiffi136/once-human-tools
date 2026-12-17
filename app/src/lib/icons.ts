@@ -12,6 +12,7 @@ import type { Element } from "./keywords";
 import { readIndex, type NpkEntry } from "./npk";
 import type { Zstd } from "./zstd";
 import { ammoSlotOf, caliberItems, type AmmoChainTables } from "./ammo-chain";
+import { ICON_THUMB_PX, type IconVariant } from "./snapshot-format";
 
 /** The part of File/Blob that is needed (same as `InputFile` in extract.ts). */
 export interface ArchiveFile {
@@ -89,6 +90,16 @@ export const ELEMENT_ICONS: Record<Element, string> = {
 
 type Row = Record<string, Value>;
 type Table = Record<string, Row>;
+
+/**
+ * The size of icon file that a box needs: the small copy (ICON_THUMB_PX on the longest side) when
+ * the box shows at most that many device pixels, else the full size. `zoom`: the picture is shown
+ * larger than the box (the tinted mod icons). An empty box (not laid out yet) gets the full size.
+ */
+export function iconVariantFor(width: number, height: number, ratio: number, zoom = 1): IconVariant {
+  const need = Math.max(width, height) * ratio * zoom;
+  return need > 0 && need <= ICON_THUMB_PX ? "thumb" : "full";
+}
 
 /** Cache key of an icon name: "icon_source_sniper_m82.png" -> "icon/icon_source_sniper_m82". */
 export function iconKey(name: string): string {

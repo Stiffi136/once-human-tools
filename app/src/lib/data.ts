@@ -11,7 +11,7 @@ export function decodeItem(key: string, blob: Uint8Array): Value {
   return decode(blob, { compact: isCompactKey(key) });
 }
 import { FALLBACK_LANG, mergeTexts, textLookup, translationKeys, type TextOrigin } from "./game-texts";
-import { textsKey } from "./snapshot-format";
+import { textsKey, type IconVariant } from "./snapshot-format";
 import { cleanText } from "./text";
 import { iconKey, modIconNames, weaponIconNames, type WeaponIconNames } from "./icons";
 import { PyModuleError, REFERENCE_MODULES, readModule, resolveOpcodes, type OpcodeMap } from "./pymodule";
@@ -28,7 +28,7 @@ const modules = new Map<string, Promise<Record<string, unknown>>>();
 let opcodes: Promise<OpcodeMap> | null = null;
 const translators = new Map<string, Promise<Translate | null>>();
 const iconUrls = new Map<string, Promise<string | null>>();
-let iconQueue: { key: string; resolve: (url: string | null) => void }[] = [];
+let iconQueue: { key: string; variant: IconVariant; resolve: (url: string | null) => void }[] = [];
 
 const backend = async () => (await activeData()).backend;
 const getBlobs = async (keys: string[]) => (await backend()).getBlobs(keys);
@@ -209,10 +209,18 @@ async function flushIcons(): Promise<void> {
   let blobs: (Uint8Array | undefined)[] = [];
   try {
     const b = await backend();
-    const urls = b.iconUrls ? await b.iconUrls(queue.map((q) => q.key)) : null;
-    if (urls) {
-      queue.forEach((q, i) => q.resolve(urls[i] ?? null));
-      return;
+    if (b.iconUrls) {
+      const variants = [...new Set(queue.map((q) => q.variant))];
+      const lists = await Promise.all(
+        variants.map(async (v) => {
+          const part = queue.filter((q) => q.variant === v);
+          return { part, urls: await b.iconUrls!(part.map((q) => q.key), v) };
+        }),
+      );
+      if (lists.every((l) => l.urls)) {
+        for (const { part, urls } of lists) part.forEach((q, i) => q.resolve(urls![i] ?? null));
+        return;
+      }
     }
     blobs = await b.getIcons(queue.map((q) => q.key));
   } catch {
@@ -226,21 +234,23 @@ async function flushIcons(): Promise<void> {
 
 /**
  * URL of a game icon of the data in use (an object URL of the PNG in IndexedDB, or the URL of the
- * snapshot's icon file), or null if it is not stored
+ * snapshot's icon file of the asked size: "thumb" for lists and tiles, "full" for details, "png"
+ * the original), or null if it is not stored
  * (no resource archives were read, or the game has no such icon). Browser only.
  * `name` is the icon name from the tables, e.g. "icon_source_sniper_m82.png"
  * (directory and extension do not matter). Results are cached; calls in the same tick
  * share one read.
  */
-export function iconUrl(name: string): Promise<string | null> {
+export function iconUrl(name: string, variant: IconVariant = "full"): Promise<string | null> {
   const key = iconKey(name);
-  let p = iconUrls.get(key);
+  const id = `${variant}|${key}`;
+  let p = iconUrls.get(id);
   if (!p) {
     p = new Promise((resolve) => {
-      iconQueue.push({ key, resolve });
+      iconQueue.push({ key, variant, resolve });
       if (iconQueue.length === 1) setTimeout(() => void flushIcons(), 0);
     });
-    iconUrls.set(key, p);
+    iconUrls.set(id, p);
   }
   return p;
 }

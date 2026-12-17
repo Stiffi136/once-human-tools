@@ -3,19 +3,24 @@
  * Works in the page and in workers; the tests use SnapshotData with files from the disk.
  *
  * Loading is lazy: the manifest first (small), the index when a key is needed, and a pack only
- * when one of its blobs is read. The files carry a hash in their name and never change, so the
- * HTTP cache of the browser keeps them; the decoded packs stay in memory for the page's life.
- * Icons: the icon index on the first icon, then one file per icon; the page shows them by URL
- * (`iconUrls`), so only the icons on the screen are loaded.
+ * when one of its blobs is read. The files carry a hash in their name and never change (the
+ * service worker keeps them; GitHub Pages lets the HTTP cache keep them only 10 minutes); the
+ * unpacked packs stay in memory for the page's life. The files are zstd frames: zstd.wasm (the
+ * decoder of the extraction) unpacks them, one instance per file, so its memory goes with it.
+ * Icons: the icon index on the first icon, then one file per icon and size; the page shows them by
+ * URL (`iconUrls`), so only the icons on the screen are loaded.
  */
 import { sha256Hex } from "./sha256";
 import type { StoredMeta } from "./store";
+import { Zstd } from "./zstd";
 import {
   checkManifest,
   HASH_DIGITS,
   iconFile,
+  iconWebpFile,
   SNAPSHOT_MANIFEST,
   textsKey,
+  type IconVariant,
   type SnapshotFile,
   type SnapshotIconIndex,
   type SnapshotIndex,
@@ -35,22 +40,57 @@ export type SnapshotState =
 /** Bytes of a file of the snapshot folder, as stored (compressed). */
 export type ReadFile = (file: string) => Promise<Uint8Array>;
 
-export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
-  const ds = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return new Uint8Array(await new Response(ds).arrayBuffer());
+/** Unpack a snapshot file (a zstd frame) of a known unpacked size. */
+export type Unpack = (bytes: Uint8Array, rawBytes: number) => Promise<Uint8Array>;
+
+/**
+ * Unpack with zstd.wasm: the module is compiled once, each file gets a new instance (the decoder's
+ * memory grows to the size of the file and cannot shrink; a new instance lets it go with the file).
+ */
+export function zstdUnpack(wasm: () => Promise<BufferSource>): Unpack {
+  let mod: Promise<WebAssembly.Module> | null = null;
+  return async (bytes, rawBytes) => {
+    const m = retrying(
+      () => mod,
+      (p) => (mod = p),
+      async () => WebAssembly.compile(await wasm()),
+    );
+    return (await Zstd.create(await m)).decompress(bytes, rawBytes);
+  };
 }
+
+/** zstd.wasm of the site (the same file as the extraction's). */
+async function siteWasm(): Promise<ArrayBuffer> {
+  const base = (typeof import.meta.env === "object" && import.meta.env.BASE_URL) || "/";
+  const res = await fetch(new URL(`${base}zstd.wasm`, globalThis.location?.href ?? "http://localhost/").href);
+  if (!res.ok) throw new Error(`zstd.wasm: HTTP ${res.status}`);
+  return res.arrayBuffer();
+}
+
+const siteUnpack = zstdUnpack(siteWasm);
 
 const ICON_READS = 8; // icon files read at the same time
 
 const sha256 = sha256Hex;
 
+/** A user timing of the browser (DevTools, the performance checks); nothing where there is none. */
+function measure(name: string, start: number): void {
+  try {
+    performance.measure(name, { start, end: performance.now() });
+  } catch {
+    // no user timing (an old engine): not needed
+  }
+}
+
 /** Read, check and unpack a file; a damaged file throws. */
-async function readChecked(read: ReadFile, f: SnapshotFile): Promise<Uint8Array> {
+async function readChecked(read: ReadFile, unpack: Unpack, f: SnapshotFile): Promise<Uint8Array> {
   const raw = await read(f.file);
   if (raw.length !== f.bytes) throw new Error(`snapshot file ${f.file}: ${raw.length} bytes, ${f.bytes} expected`);
   const hash = await sha256(raw);
   if (hash && hash !== f.sha256) throw new Error(`snapshot file ${f.file}: wrong checksum`);
-  const out = await gunzip(raw);
+  const t = performance.now();
+  const out = await unpack(raw, f.rawBytes);
+  measure(`snapshot unpack ${f.file}`, t);
   if (out.length !== f.rawBytes) throw new Error(`snapshot file ${f.file}: ${out.length} bytes unpacked, ${f.rawBytes} expected`);
   return out;
 }
@@ -61,6 +101,21 @@ interface Entry {
   len: number;
   /** Content hash (snapshot-format.ts SnapshotIndex). */
   hash: string;
+}
+
+/** An icon of the icon index: the PNG's hash and size, the hashes of its WebP files ("": none). */
+export interface IconEntry {
+  hash: string;
+  bytes: number;
+  webp: string;
+  thumb: string;
+}
+
+/** The file of an icon for a variant; a missing variant falls back (thumb, full, png). */
+export function iconVariantFile(e: IconEntry, variant: IconVariant): string {
+  if (variant === "thumb" && e.thumb) return iconWebpFile(e.thumb);
+  if (variant !== "png" && e.webp) return iconWebpFile(e.webp);
+  return iconFile(e.hash);
 }
 
 /** A promise that is dropped from its slot when it fails, so the next access tries again. */
@@ -81,13 +136,15 @@ export class SnapshotData {
   private packs = new Map<string, Promise<Uint8Array>>();
   private texts_ = new Map<string, Promise<Map<string, string> | null>>();
   private sourcesP: Promise<SnapshotSources> | null = null;
-  private iconIndexP: Promise<Map<string, { hash: string; bytes: number }>> | null = null;
+  private iconIndexP: Promise<Map<string, IconEntry>> | null = null;
 
   constructor(
     readonly manifest: SnapshotManifest,
     private readonly read: ReadFile,
     /** The URL of a file of the snapshot (the site); absent: icons only as bytes (Node). */
     private readonly urlOf?: (file: string) => string,
+    /** Unpacks a file; default: zstd.wasm of the site (Node: scripts/snapshot/verify.ts nodeUnpack). */
+    private readonly unpack: Unpack = siteUnpack,
   ) {}
 
   index(): Promise<Map<string, Entry>> {
@@ -95,7 +152,7 @@ export class SnapshotData {
       () => this.indexP,
       (p) => (this.indexP = p),
       async () => {
-        const data = JSON.parse(new TextDecoder().decode(await readChecked(this.read, this.manifest.index))) as SnapshotIndex;
+        const data = JSON.parse(new TextDecoder().decode(await readChecked(this.read, this.unpack, this.manifest.index))) as SnapshotIndex;
         const map = new Map<string, Entry>();
         for (const [pack, list] of Object.entries(data.packs)) {
           for (const [key, off, len, hash] of list) map.set(key, { pack, off, len, hash });
@@ -113,7 +170,7 @@ export class SnapshotData {
       async () => {
         const f = this.manifest.packs.find((p) => p.name === name);
         if (!f) throw new Error(`the snapshot has no pack ${name}`);
-        return readChecked(this.read, f);
+        return readChecked(this.read, this.unpack, f);
       },
     );
   }
@@ -133,16 +190,16 @@ export class SnapshotData {
     return entries.map((e) => (e ? packs.get(e.pack)!.subarray(e.off, e.off + e.len) : undefined));
   }
 
-  /** The icon index: content hash and size per icon key (empty without icons). */
-  iconIndex(): Promise<Map<string, { hash: string; bytes: number }>> {
+  /** The icon index: content hashes and size per icon key (empty without icons). */
+  iconIndex(): Promise<Map<string, IconEntry>> {
     return retrying(
       () => this.iconIndexP,
       (p) => (this.iconIndexP = p),
       async () => {
         const f = this.manifest.icons;
         if (!f) return new Map();
-        const data = JSON.parse(new TextDecoder().decode(await readChecked(this.read, f.index))) as SnapshotIconIndex;
-        return new Map(data.icons.map(([key, hash, bytes]) => [key, { hash, bytes }]));
+        const data = JSON.parse(new TextDecoder().decode(await readChecked(this.read, this.unpack, f.index))) as SnapshotIconIndex;
+        return new Map(data.icons.map(([key, hash, bytes, webp, thumb]) => [key, { hash, bytes, webp: webp ?? "", thumb: thumb ?? "" }]));
       },
     );
   }
@@ -167,14 +224,17 @@ export class SnapshotData {
     return out;
   }
 
-  /** URLs of the icon files (the browser loads and caches them); null when the snapshot has no URLs. */
-  async iconUrls(keys: string[]): Promise<(string | undefined)[] | null> {
+  /**
+   * URLs of the icon files of a variant (the browser loads and caches them; a missing variant falls
+   * back, see iconVariantFile); null when the snapshot has no URLs.
+   */
+  async iconUrls(keys: string[], variant: IconVariant = "full"): Promise<(string | undefined)[] | null> {
     const urlOf = this.urlOf;
     if (!urlOf) return null;
     const index = await this.iconIndex();
     return keys.map((k) => {
       const e = index.get(k);
-      return e ? urlOf(iconFile(e.hash)) : undefined;
+      return e ? urlOf(iconVariantFile(e, variant)) : undefined;
     });
   }
 
@@ -200,7 +260,7 @@ export class SnapshotData {
       async () => {
         const f = this.manifest.sources;
         if (!f) throw new Error("the snapshot has no sources file");
-        return JSON.parse(new TextDecoder().decode(await readChecked(this.read, f))) as SnapshotSources;
+        return JSON.parse(new TextDecoder().decode(await readChecked(this.read, this.unpack, f))) as SnapshotSources;
       },
     );
   }

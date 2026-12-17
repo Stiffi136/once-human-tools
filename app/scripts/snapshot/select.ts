@@ -51,6 +51,8 @@ export interface Selection {
   texts: Record<string, Record<string, string>>;
   /** Keys that the trace read, before the closure (for the report). */
   traced: number;
+  /** Who reads a kept key (traceReads); absent: no page reads it at once (the simulation may). */
+  readers: Map<string, Set<Reader>>;
   /** Texts per language before the selection. */
   allTexts: Record<string, number>;
   /** Buff ids that the closure reached (the incremental reading continues from them). */
@@ -110,17 +112,43 @@ export function blobSource(
   return { getTable, keys, textMap };
 }
 
-/** Run what the app reads; returns the keys read and the texts looked up per language. */
+/**
+ * The readers of the trace: the calculator ("calc", its loaders, the same in its worker), per kind
+ * of the knowledge base its list ("list:<kind>", without the filters that read other kinds), those
+ * filters ("pending:<kind>"), its entity pages ("entity:<kind>"), the start page ("counts"), the
+ * search ("search") and the placeholders of the KB texts ("articles"). The packs are cut by them
+ * (packs.ts).
+ */
+export type Reader = string;
+
+/**
+ * Run what the app reads; returns the keys read, the readers of each key (Reader) and the texts
+ * looked up per language. Each reader gets a new resolver, so that it reads every key it needs.
+ * A reader of a Python module ("module/…") reads the reference modules ("pyref/…") too (data.ts
+ * opcodeMap).
+ */
 export async function traceReads(
   blobs: Map<string, Uint8Array>,
   langs: string[],
   texts?: Record<string, Map<string, string>>,
-): Promise<{ read: Set<string>; looked: Map<string, Set<string>> }> {
+): Promise<{
+  read: Set<string>;
+  readers: Map<string, Set<Reader>>;
+  looked: Map<string, Set<string>>;
+}> {
   const base = blobSource(blobs, texts);
-  const read = new Set<string>();
+  const readers = new Map<string, Set<Reader>>();
+  const pyrefs = [...blobs.keys()].filter((k) => k.startsWith("pyref/"));
+  let reader: Reader = "";
+  const mark = (key: string) => {
+    let s = readers.get(key);
+    if (!s) readers.set(key, (s = new Set()));
+    s.add(reader);
+  };
   const looked = new Map<string, Set<string>>();
   const getTable: GetTable = (key) => {
-    read.add(key);
+    mark(key);
+    if (key.startsWith("module/")) pyrefs.forEach(mark);
     return base.getTable(key);
   };
   const translator = async (lang: string) => {
@@ -147,6 +175,7 @@ export async function traceReads(
     translate.origin = t.origin;
     return translate;
   };
+  reader = "calc";
   for (const lang of langs) {
     await loadGameContext(getTable, await translator(lang), () =>
       base.keys(BEHAVIOR_PREFIX),
@@ -163,16 +192,28 @@ export async function traceReads(
     keys: base.keys,
     translator,
   };
-  const r = new KbResolver(source);
-  for (const lang of langs) {
-    for (const kind of KB_KINDS) {
-      const list = await r.list(kind, lang);
-      for (const row of list.rows) await r.entity({ kind, id: row.id }, lang);
+  for (const kind of KB_KINDS) {
+    // the list page: the list, then (the same resolver) the filters that read other kinds
+    const lists = new KbResolver(source);
+    const entities = new KbResolver(source);
+    for (const lang of langs) {
+      reader = `list:${kind}`;
+      const view = await lists.list(kind, lang, { defer: true });
+      reader = `pending:${kind}`;
+      await lists.listPending(view, lang);
+      reader = `entity:${kind}`;
+      for (const row of view.rows)
+        await entities.entity({ kind, id: row.id }, lang);
     }
-    await r.names(KB_KINDS, lang);
   }
+  reader = "counts";
+  await new KbResolver(source).counts(KB_KINDS);
+  reader = "search";
+  const search = new KbResolver(source);
+  for (const lang of langs) await search.names(KB_KINDS, lang);
+  reader = "articles";
   await checkData(scanContent(), source);
-  return { read, looked };
+  return { read: new Set(readers.keys()), readers, looked };
 }
 
 /**
@@ -209,7 +250,7 @@ export async function selectKeys(
   langs: string[],
 ): Promise<Selection> {
   const blobs = new Map(items);
-  const { read, looked } = await traceReads(blobs, langs);
+  const { read, readers, looked } = await traceReads(blobs, langs);
   const keys = new Set<string>();
   const keep = (k: string) => {
     if (blobs.has(k) && !k.startsWith("translate/")) keys.add(k);
@@ -274,6 +315,7 @@ export async function selectKeys(
     keys,
     texts,
     traced: read.size,
+    readers,
     allTexts,
     reachedBuffs: [...closure.buffs].sort((x, y) => x - y),
   };
