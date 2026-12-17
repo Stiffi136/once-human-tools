@@ -22,10 +22,15 @@ describe("service worker: routes", () => {
       "snapshot/index-2efea0ce85e6a2f6.json.gz",
       "snapshot/icons-1b35b77d7cbfc08b.json.gz",
       "snapshot/icons/0123456789abcdef.png",
-      // other formats of a later snapshot: the hash in the name is what counts
-      "snapshot/data-f7611067cbb1bb39.bin.zst",
+      // schema 7: zstd, packs cut by page (a hash in the pack name too), WebP icons
+      "snapshot/calc-0eff906f41361c23.bin.zst",
+      "snapshot/shared-0b0138b2-7647999446b618ef.bin.zst",
+      "snapshot/gift-input-data-client-d568c3f4a602e911.bin.zst",
+      "snapshot/index-c6b73594fab521cb.json.zst",
+      "snapshot/icons-43295c219c8ac99f.json.zst",
+      "snapshot/icons/00052cd8bc7c174d.webp",
+      // other formats: the hash in the name is what counts
       "snapshot/data-2-f7611067cbb1bb39.zst",
-      "snapshot/icons/0123456789abcdef.webp",
       "snapshot/icons/ab/0123456789abcdef0123.avif",
     ])
       expect(swRoute(B + f, B), f).toBe("immutable");
