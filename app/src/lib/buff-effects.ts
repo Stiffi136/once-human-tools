@@ -411,6 +411,19 @@ const MISSING = /is not in the (cache|new data)/;
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
+/**
+ * What an evaluator derives from whole tables and many trees (the buffs of each sub tag, the traits
+ * that put a status on the player, the buffs a build can have, the trait buffs): the precomputed game
+ * context of the calculator keeps them (components/calculator/calc-pack.ts), so that an evaluator on a
+ * slice of buff_data and with lazily loaded trees gives the same answers.
+ */
+export interface EvaluatorPresets {
+  traitBuffs: TraitBuffs;
+  subTags: Map<number, number[]>;
+  selfStatus: Map<number, number[]>;
+  sources: (BuffSources & { complete: boolean }) | null;
+}
+
 /** Evaluates buffs with one table source; caches trees and results. */
 export class BuffEvaluator {
   private buffData: Promise<Record<string, Obj>> | null = null;
@@ -476,6 +489,26 @@ export class BuffEvaluator {
   private sourceTrees: (() => Promise<string[]>) | null = null;
 
   constructor(private getTable: GetTable) {}
+
+  /** The derived data of this evaluator (see EvaluatorPresets); reads the whole tables and many trees. */
+  async presets(): Promise<EvaluatorPresets> {
+    const [traitBuffs, subTags, selfStatus, sources] = await Promise.all([
+      this.traitBuffs(),
+      this.subTags(),
+      this.selfStatusTraits(),
+      this.sources(),
+    ]);
+    return { traitBuffs, subTags, selfStatus, sources };
+  }
+
+  /** Use derived data of another evaluator on the same game data (see EvaluatorPresets). */
+  usePresets(p: EvaluatorPresets): void {
+    this.traitData = Promise.resolve(p.traitBuffs);
+    this.subTagData = Promise.resolve(p.subTags);
+    this.selfStatusData = Promise.resolve(p.selfStatus);
+    this.sourceData = Promise.resolve(p.sources);
+    this.sourceTrees = null;
+  }
 
   /**
    * The buffs of the weapon traits and the weapons that have them: fixed_skill_code of

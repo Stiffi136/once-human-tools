@@ -5,24 +5,26 @@
  * plan of the switches) and builds of the comparison with their numbers and simulation.
  * No Qwik code and no worker code here, so the logic can be tested.
  */
-import { loadArmor } from "../../lib/armor";
+import { loadArmor, type ArmorData } from "../../lib/armor";
 import { BuffEvaluator } from "../../lib/buff-effects";
 import type { BuildData } from "../../lib/builds";
 import type { JobControl } from "../../lib/calc-jobs";
-import { loadCradle } from "../../lib/cradle";
-import { loadCalibrations } from "../../lib/calibration";
-import { loadFood } from "../../lib/food";
-import { loadAmmo } from "../../lib/ammo";
-import { loadDeviations } from "../../lib/deviations";
+import { loadCradle, type CradleData } from "../../lib/cradle";
+import { loadCalibrations, type CalibrationData } from "../../lib/calibration";
+import { loadFood, type FoodData } from "../../lib/food";
+import { loadAmmo, type AmmoData } from "../../lib/ammo";
+import { loadDeviations, type DeviationData } from "../../lib/deviations";
 import { gameText, type Translate } from "../../lib/data";
-import { loadKeywords } from "../../lib/keywords";
-import { loadMods } from "../../lib/mods";
+import { loadKeywords, type KeywordData } from "../../lib/keywords";
+import { loadMods, type ModData } from "../../lib/mods";
 import { simulateSteps } from "../../lib/simulation";
 import { replayOfBuild, type ReplayData } from "../replay/replay-calc";
 import {
   loadMeleeWeapons,
   loadWeapons,
   type GetTable,
+  type MeleeWeapon,
+  type Weapon,
 } from "../../lib/weapons";
 import { armorContext } from "./armor-view";
 import { evaluateBuild, type GameContext } from "./build-calc";
@@ -30,7 +32,7 @@ import { cradleContext } from "./cradle-view";
 import { calibContext } from "./calibration-view";
 import { foodContext } from "./food-view";
 import { enemyContext } from "./enemy-view";
-import { loadEnemies } from "../../lib/enemy-target";
+import { loadEnemies, type EnemyData } from "../../lib/enemy-target";
 import { ammoContext } from "./ammo-view";
 import { deviationContext } from "./deviation-view";
 import { modContext } from "./mod-view";
@@ -69,17 +71,32 @@ export interface CalcResult {
 export const CALC_CHANNELS = ["main", "replay", "b", "a"] as const;
 export type CalcChannel = (typeof CALC_CHANNELS)[number];
 
-/** The game data of the calculator; parts that could not be read are null. */
-export async function loadGameContext(
+/**
+ * The game data of the calculator as the loaders read it from the tables (no texts of a language):
+ * the base of GameContext, and what the precomputed game context keeps (calc-pack.ts). Parts that
+ * could not be read are null.
+ */
+export interface CalcData {
+  weapons: Weapon[];
+  melee: MeleeWeapon[] | null;
+  keywords: KeywordData | null;
+  mods: ModData | null;
+  armor: ArmorData | null;
+  cradle: CradleData | null;
+  deviations: DeviationData | null;
+  calib: CalibrationData | null;
+  food: FoodData | null;
+  enemies: EnemyData | null;
+  ammo: AmmoData | null;
+}
+
+/** Read the game data of the calculator with the loaders (`ev` reads the trees on `getTable`). */
+export async function loadCalcData(
   getTable: GetTable,
-  tr: Translate | null,
+  ev: BuffEvaluator,
   /** Cache keys of the deviations' behaviour trees (see deviations.ts). */
   deviationTrees: () => Promise<string[]> = async () => [],
-): Promise<GameContext> {
-  const ev = new BuffEvaluator(getTable);
-  // the deviations' behaviour trees give buffs too: with them a check of a buff that nothing gives
-  // turns its effect off (see lib/buff-sources.ts)
-  ev.useSourceTrees(deviationTrees);
+): Promise<CalcData> {
   const weapons = await loadWeapons(getTable);
   if (weapons.length === 0) throw new Error("the game data has no weapons");
   const optional = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
@@ -108,6 +125,30 @@ export async function loadGameContext(
     optional(loadEnemies(getTable)),
     optional(loadAmmo(getTable, ev)),
   ]);
+  return {
+    weapons,
+    melee,
+    keywords,
+    mods,
+    armor,
+    cradle,
+    deviations,
+    calib,
+    food,
+    enemies,
+    ammo,
+  };
+}
+
+/** The game context of the calculator from its data, with the texts of a language. */
+export function gameContextOf(
+  d: CalcData,
+  ev: BuffEvaluator,
+  tr: Translate | null,
+  getTable: GetTable,
+): GameContext {
+  const { weapons, melee, keywords, mods, armor, cradle, deviations } = d;
+  const { calib, food, enemies, ammo } = d;
   const name = (v: Parameters<typeof gameText>[0]) => gameText(v, tr);
   const traitNames = new Map<string, string>();
   for (const w of weapons)
@@ -131,6 +172,21 @@ export async function loadGameContext(
     meleeNames: new Map((melee ?? []).map((m) => [m.id, name(m.name)])),
     getTable,
   };
+}
+
+/** The game data of the calculator from the tables; parts that could not be read are null. */
+export async function loadGameContext(
+  getTable: GetTable,
+  tr: Translate | null,
+  /** Cache keys of the deviations' behaviour trees (see deviations.ts). */
+  deviationTrees: () => Promise<string[]> = async () => [],
+): Promise<GameContext> {
+  const ev = new BuffEvaluator(getTable);
+  // the deviations' behaviour trees give buffs too: with them a check of a buff that nothing gives
+  // turns its effect off (see lib/buff-sources.ts)
+  ev.useSourceTrees(deviationTrees);
+  const d = await loadCalcData(getTable, ev, deviationTrees);
+  return gameContextOf(d, ev, tr, getTable);
 }
 
 /** A runner of the simulation that reports its progress and pauses between plans and runs. */

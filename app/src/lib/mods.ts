@@ -430,12 +430,6 @@ export async function loadMods(getTable: GetTable): Promise<ModData> {
     ].map((n) => getTable(n).catch(() => ({}))),
   )) as Table[];
 
-  const attrById = new Map<string, string>();
-  for (const k in charProps) {
-    const id = str(charProps[k]?.attr_id);
-    if (id) attrById.set(id, k);
-  }
-
   const levels: ModLevel[] = Object.keys(levelRows)
     .map((k) => {
       const r = levelRows[k];
@@ -492,6 +486,39 @@ export async function loadMods(getTable: GetTable): Promise<ModData> {
   }
   mods.sort((a, b) => Number(a.code) - Number(b.code));
 
+  return {
+    mods,
+    levels,
+    maxLevel: levels.length ? levels[levels.length - 1].level : 1,
+    frames,
+    ...modLookups({ entries, buffLevels, affixes, charProps }),
+  };
+}
+
+/** The tables behind the lookups of ModData (attrName, entry, buff). */
+export interface ModLookupTables {
+  /** mod_entry_data */
+  entries: Table;
+  /** buff_level_data (the rows of the mods' buffs are enough) */
+  buffLevels: Table;
+  /** affix_prototype_data */
+  affixes: Table;
+  /** char_property_data */
+  charProps: Table;
+}
+
+/**
+ * The lookups of ModData on their tables. The precomputed game context of the calculator keeps the
+ * tables (buff_level_data cut to the buffs it reaches) and makes them again with this function.
+ */
+export function modLookups(t: ModLookupTables): Pick<ModData, "attrName" | "entry" | "buff"> {
+  const { entries, buffLevels, affixes, charProps } = t;
+  const attrById = new Map<string, string>();
+  for (const k in charProps) {
+    const id = str(charProps[k]?.attr_id);
+    if (id) attrById.set(id, k);
+  }
+
   const entry = (entryNo: number, level: number): EntryLevel | null => {
     const r = entries[`(${entryNo}, ${level})`];
     if (!r) return null;
@@ -537,10 +564,6 @@ export async function loadMods(getTable: GetTable): Promise<ModData> {
   };
 
   return {
-    mods,
-    levels,
-    maxLevel: levels.length ? levels[levels.length - 1].level : 1,
-    frames,
     attrName: (attr: string) => charProps[attr]?.attr_chs_name ?? attr,
     entry,
     buff: buffRow,
