@@ -56,10 +56,8 @@ import {
   MAX_BURST_TAIL,
   OPT_BUDGETS,
   OPT_CATEGORIES,
-  findWildcards,
-  rankCheck,
+  optimize,
   restoreOptSettings,
-  searchBuilds,
   WILDCARD_TOLERANCE,
   type Genome,
   type OptAxis,
@@ -69,7 +67,6 @@ import {
   type RankCheck,
   type SearchProgress,
   type SearchResult,
-  type WildcardResult,
 } from "../../lib/optimizer";
 import type { SourceSplit } from "../../lib/simulation";
 import { Dialog } from "../common/dialog";
@@ -407,44 +404,19 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         best: 0,
         elapsedMs: 0,
       };
-      const rank = await rankCheck(space, p, {
+      // the rank check, the search and the wildcard check of its results: all within the time limit
+      const {
+        rank,
+        search: r,
+        wilds,
+      } = await optimize(space, p, {
         mode: s.mode,
         setMin: s.setMin,
-      });
-      const deadline = started.value + s.budget * 1000;
-      const r = await searchBuilds(space, p, {
-        coarse: rank.chosen,
-        setMin: s.setMin,
-        deadline,
+        budget: s.budget,
+        start: started.value,
         stop: () => stop.value,
-        onProgress: (x) =>
-          (progress.value = {
-            ...x,
-            evaluated: x.evaluated + rank.samples * 2,
-          }),
+        onProgress: (x) => (progress.value = x),
       });
-      // the wildcards: the places of each result where the choice makes no difference, the best result
-      // first (each check rates its lists at once: the workers share them); a time limit of its own,
-      // half the search's (at least 5 s): a result whose check is cut shows none
-      const wildDeadline = performance.now() + Math.max(5000, s.budget * 500);
-      const wilds: WildcardResult[] = [];
-      for (const [k, x] of r.ranked.entries()) {
-        progress.value = {
-          phase: "wildcards",
-          evaluated: progress.value?.evaluated ?? 0,
-          restart: k,
-          restarts: r.ranked.length,
-          best: r.ranked[0]?.final ?? 0,
-          elapsedMs: performance.now() - started.value,
-        };
-        wilds.push(
-          await findWildcards(space, p, x.genome, x.final, {
-            setMin: s.setMin,
-            stop: () => stop.value,
-            deadline: wildDeadline,
-          }),
-        );
-      }
       // the details: the current build and the results (with their wildcards); the share of every changed slot
       const cur = space.genes.map(() => -1);
       const [cd, ...ds0] = await Promise.all(

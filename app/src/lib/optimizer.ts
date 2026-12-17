@@ -1145,6 +1145,31 @@ export interface WildcardResult {
 
 /** Builds per call of the scorer in the wildcard check (the time limit is checked between them). */
 const WILDCARD_CHUNK = 96;
+/** Builds of the first call, before the time per build is known (WildcardPace). */
+const WILDCARD_FIRST_CHUNK = 24;
+/** The fewest builds per call near the time limit (about one per worker). */
+const WILDCARD_MIN_CHUNK = 6;
+
+/** Share of the time limit for the wildcard check of the results; the search gets the rest. */
+export const WILDCARD_SHARE = 0.25;
+
+/**
+ * The time limits (ms of `now`) of a run that starts at `start` with a limit of `budget` seconds:
+ * the search ends at `search`, the wildcard check of its results at `total`, the limit itself.
+ */
+export function optimizerDeadlines(start: number, budget: number): { search: number; total: number } {
+  const ms = budget * 1000;
+  return { search: start + ms * (1 - WILDCARD_SHARE), total: start + ms };
+}
+
+/**
+ * The time per build of the wildcard check so far (shared by the checks of one run): a call of the
+ * scorer that would end after the time limit is made smaller, or not started.
+ */
+export interface WildcardPace {
+  ms: number;
+  builds: number;
+}
 
 /**
  * The wildcards of a result (see docs/research.md, "Build optimizer: wildcards"): per gene (not the
@@ -1174,6 +1199,8 @@ export async function findWildcards(
     stop?: () => boolean;
     deadline?: number;
     now?: () => number;
+    /** The time per build of the checks before (one object per run); default: this check's own. */
+    pace?: WildcardPace;
   } = {},
 ): Promise<WildcardResult> {
   const rule = opts.setMin ?? null;
@@ -1182,6 +1209,7 @@ export async function findWildcards(
   const keyOf = ratingKey(space);
   const memo = new Map<string, number>([[keyOf(genome), score]]);
   let rated = 0;
+  const pace = opts.pace ?? { ms: 0, builds: 0 };
   const cut = () => !!opts.stop?.() || (opts.deadline !== undefined && now() > opts.deadline);
   const none = (): WildcardResult => ({ wildcards: [], genome: [...genome], score, rated, cut: true });
   class Cut extends Error {}
@@ -1196,11 +1224,22 @@ export async function findWildcards(
         todo.push(g);
       }
     }
-    for (let k = 0; k < todo.length; k += WILDCARD_CHUNK) {
+    for (let k = 0; k < todo.length; ) {
       if (cut()) throw new Cut();
-      const part = todo.slice(k, k + WILDCARD_CHUNK);
+      let size = pace.builds ? WILDCARD_CHUNK : WILDCARD_FIRST_CHUNK;
+      if (opts.deadline !== undefined && pace.builds > 0) {
+        // only what ends before the time limit
+        const fit = Math.floor((opts.deadline - now()) / (pace.ms / pace.builds));
+        if (fit < Math.min(WILDCARD_MIN_CHUNK, todo.length - k)) throw new Cut();
+        size = Math.min(size, Math.max(fit, WILDCARD_MIN_CHUNK));
+      }
+      const part = todo.slice(k, k + size);
+      const t = now();
       const v = await scorer.score(part, "final");
+      pace.ms += Math.max(0, now() - t);
+      pace.builds += part.length;
       rated += part.length;
+      k += part.length;
       part.forEach((g, i) => memo.set(keyOf(g), v[i]));
     }
   };
@@ -1310,4 +1349,72 @@ export async function findWildcards(
     if (e instanceof Cut) return none();
     throw e;
   }
+}
+
+// ---------------------------------------------------------------- a run
+
+export interface OptimizeRun {
+  rank: RankCheck;
+  search: SearchResult;
+  /** The wildcard check of each result of the search (same order). */
+  wilds: WildcardResult[];
+}
+
+/**
+ * A run of the optimizer within its time limit (`budget` seconds from `start`, ms of `now`): the
+ * rank check, the search until the share of the search (optimizerDeadlines), then the wildcard
+ * check of the results, the best one first, until the limit; a result whose check is cut has no
+ * wildcards (WildcardResult.cut).
+ */
+export async function optimize(
+  space: OptSpace,
+  scorer: OptScorer,
+  opts: {
+    mode: OptMode;
+    setMin?: OptSettings["setMin"];
+    budget: number;
+    start: number;
+    now?: () => number;
+    stop?: () => boolean;
+    onProgress?: (p: SearchProgress) => void;
+  },
+): Promise<OptimizeRun> {
+  const now = opts.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
+  const rank = await rankCheck(space, scorer, { mode: opts.mode, setMin: opts.setMin, now });
+  const limits = optimizerDeadlines(opts.start, opts.budget);
+  let evaluated = 0;
+  const search = await searchBuilds(space, scorer, {
+    coarse: rank.chosen,
+    setMin: opts.setMin,
+    deadline: limits.search,
+    now,
+    stop: opts.stop,
+    onProgress: (x) => {
+      evaluated = x.evaluated + rank.samples * 2;
+      opts.onProgress?.({ ...x, evaluated });
+    },
+  });
+  // each check rates its lists at once (the workers share them); the pace carries over
+  const pace: WildcardPace = { ms: 0, builds: 0 };
+  const wilds: WildcardResult[] = [];
+  for (const [k, x] of search.ranked.entries()) {
+    opts.onProgress?.({
+      phase: "wildcards",
+      evaluated,
+      restart: k,
+      restarts: search.ranked.length,
+      best: search.ranked[0]?.final ?? 0,
+      elapsedMs: now() - opts.start,
+    });
+    wilds.push(
+      await findWildcards(space, scorer, x.genome, x.final, {
+        setMin: opts.setMin,
+        stop: opts.stop,
+        deadline: limits.total,
+        now,
+        pace,
+      }),
+    );
+  }
+  return { rank, search, wilds };
 }
