@@ -14,6 +14,7 @@ import { qwikSpeakInline } from "qwik-speak/inline";
 import tsconfigPaths from "vite-tsconfig-paths";
 import tailwindcss from "@tailwindcss/vite";
 import { snapshotFiles } from "./scripts/snapshot/site-files";
+import { kbLists } from "./scripts/kb/site-lists-plugin";
 function basePath(): string {
   let b = process.env.BASE_PATH ?? "/";
   if (!b.startsWith("/")) b = "/" + b;
@@ -137,6 +138,8 @@ export default defineConfig((): UserConfig => {
       tsconfigPaths({ root: "." }),
       tailwindcss(),
       dataSnapshot(),
+      // build only: the lists of the knowledge base for the build's snapshot (lib/kb/site-lists.ts)
+      kbLists(path.resolve(process.env.SNAPSHOT_DIR ?? path.join(__dirname, "../snapshot"))),
       devOnly(),
     ],
     build: {

@@ -205,6 +205,10 @@ the snapshot files without the icons, then the icons):
 | KB weapon page (Kukri) | 17.3 → 8.6 MB | 10 → 5 kB |
 | data page | 177 → 156 kB (manifest, index) | – |
 
+The list pages of the knowledge base load no pack with the build's own snapshot: the build makes their
+lists from it (docs/knowledge-base.md, "Precomputed lists"). Schema 7 without → with them: weapons 7.8 →
+0.77 MB in all (ready 0.90 → 0.25 s), items 4.2 → 1.0 MB (0.70 → 0.29 s).
+
 The full extraction is 163 MB in IndexedDB.
 
 ## 4. Workflow: a new game version

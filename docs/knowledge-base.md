@@ -532,6 +532,22 @@ functions with tests) and `app/src/components/kb/kb-list.tsx`.
   (as JSON a row is plain data with all of them). Game texts of types are translated once per source
   text. A `deferred` filter starts after the rows and their icons are on the page, its loaders one
   after the other. Keep it this way: do not read a field of every record when the list opens.
+- **Precomputed lists** (`lib/kb/list-cache.ts`). `KbResolver.fullList` makes the complete list of a kind
+  (all filters, as the page has it after the `deferred` ones), `encodeListView` stores it compactly (texts
+  and sources once, cells per column), `decodeListView` gives the same view back (rows with lazy cells;
+  `lib/kb/list.ts` filters and sorts it). The site build makes every kind in both languages from its
+  snapshot with the app's own code (`scripts/kb/site-lists.ts`, plugin `kbLists` in `vite.config.ts`,
+  about 5 s; `KB_LISTS=off` leaves them out): a list page with that snapshot loads one file
+  (`snapshot/kb-list-<kind>-<lang>-<hash>.json.zst`, `lib/kb/site-lists.ts`) instead of the tables and the
+  game texts, for example the weapons 9 kB instead of 7.3 MB, the items 417 kB instead of 3.8 MB. With other
+  data (the visitor's own data, the dev server's snapshot) `KbResolver.list` makes the list from the
+  tables as before, and the browser keeps the complete list in IndexedDB (`lib/kb/list-store.ts`, kv
+  `kb-list:<kind>:<lang>`, with the id of the data version and of the app build; not in the dev server)
+  for the next visit. The lists are made by the build, not stored on the branch `data-snapshot`: they
+  depend on the code of the registry, which changes more often than the game data. A list may only hold
+  plain data: `encodeListView` refuses a cell with fields other than `text`, `enumKey`, `source` and
+  `num`. `tests/kb-list-cache.test.ts` checks every kind in both languages against the list of the page
+  (rows, cells, filters, sorting, filtering).
 - **Tables of an entity page** (`<StatTable table>`, tiers, stars, HP by level, body parts, phases …)
   sort by a click on a column head too (three rows or more): first click, second click the other way,
   third click the order of the game data again. This sorting is not in the address.
