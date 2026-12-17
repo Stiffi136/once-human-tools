@@ -4,6 +4,7 @@
  */
 import { cacheKeys, tableByKey, translator } from "../data";
 import { activeData } from "../data-source";
+import { keepListView, storedListView } from "./list-store";
 import type { KbDataSource } from "./source";
 
 export const appDataSource: KbDataSource = {
@@ -15,4 +16,6 @@ export const appDataSource: KbDataSource = {
   getTable: (key) => tableByKey(key),
   keys: (prefix) => cacheKeys(prefix),
   translator: (lang) => translator(lang),
+  listView: (kind, lang, dataId) => storedListView(kind, lang, dataId),
+  keepListView: (view, lang, dataId) => keepListView(view, lang, dataId),
 };

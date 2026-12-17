@@ -10,6 +10,7 @@ import { loadKeywords } from "../keywords";
 import { richLookup, richView, type RichLookup, type RichView } from "../../components/calculator/rich-view";
 import type { Value } from "../bindict";
 import { facetOptionOf, formatNumber, refKey } from "./format";
+import { decodeListView, type EncodedListView } from "./list-cache";
 import { KB_REGISTRY } from "./registry";
 import type { KbDataSource, KbSourceInfo } from "./source";
 import {
@@ -185,6 +186,8 @@ export class KbResolver {
   private keywords: ReturnType<typeof loadKeywords> | null = null;
   /** Shown game texts by translator and source text: a list has few distinct types but many rows. */
   private readonly shownTexts = new WeakMap<Translate, Map<string, string>>();
+  /** The precomputed lists of the source by kind and language (KbDataSource.listView). */
+  private readonly lists = new Map<string, Promise<EncodedListView | null>>();
 
   constructor(
     readonly source: KbDataSource,
@@ -606,6 +609,35 @@ export class KbResolver {
    * and named in `pending`; `listPending` adds them. The page shows the list first.
    */
   async list(kind: KbKind, lang: string, opt: { defer?: boolean } = {}): Promise<KbListView> {
+    // a precomputed list of the source: complete at once (no tables, no game texts)
+    const pre = await this.precomputed(kind, lang);
+    if (pre) return decodeListView(pre);
+    const view = await this.makeList(kind, lang, opt);
+    if (!view.pending) this.source.keepListView?.(view, lang, this.info?.id);
+    return view;
+  }
+
+  /**
+   * The complete list of a kind (all filters), the same as the list page shows after `listPending`:
+   * what the site build and the cache of own data keep (lib/kb/list-cache.ts). Always made from the
+   * tables.
+   */
+  async fullList(kind: KbKind, lang: string): Promise<KbListView> {
+    const view = await this.makeList(kind, lang, { defer: true });
+    return view.pending?.length ? this.readPending(view, lang) : view;
+  }
+
+  private precomputed(kind: KbKind, lang: string): Promise<EncodedListView | null> {
+    const key = `${kind}|${lang}`;
+    let p = this.lists.get(key);
+    if (!p) {
+      p = this.source.listView ? this.source.listView(kind, lang, this.info?.id).catch(() => null) : Promise.resolve(null);
+      this.lists.set(key, p);
+    }
+    return p;
+  }
+
+  private async makeList(kind: KbKind, lang: string, opt: { defer?: boolean }): Promise<KbListView> {
     const def = KB_REGISTRY[kind];
     const [byId, tr] = await Promise.all([this.recordsOf(kind), this.translator(lang)]);
     const records = [...byId.values()];
@@ -694,6 +726,12 @@ export class KbResolver {
    */
   async listPending(view: KbListView, lang: string): Promise<KbListView> {
     if (!view.pending?.length) return view;
+    const full = await this.readPending(view, lang);
+    this.source.keepListView?.(full, lang, this.info?.id);
+    return full;
+  }
+
+  private async readPending(view: KbListView, lang: string): Promise<KbListView> {
     const def = KB_REGISTRY[view.kind];
     const [byId, tr] = await Promise.all([this.recordsOf(view.kind), this.translator(lang)]);
     const records = view.rows.map((row) => byId.get(row.id));
@@ -701,7 +739,7 @@ export class KbResolver {
     // per filter id: the options and the keys per row (old filters: from the rows)
     const got = new Map<string, { keys: string[][]; options: KbFacetView["options"] }>();
     view.facets.forEach((f, i) => got.set(f.id, { options: f.options, keys: view.rows.map((row) => row.facets[i]) }));
-    for (const id of view.pending) {
+    for (const id of view.pending ?? []) {
       const x = this.readFacet(await this.facetReader(def, id), def, records, lang, tr);
       if (keepFacet(x.options.length, records.length)) got.set(id, x);
     }

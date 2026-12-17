@@ -175,6 +175,14 @@ export class SnapshotData {
     );
   }
 
+  /**
+   * A file of the snapshot folder that the manifest does not list (the build's precomputed lists of
+   * the knowledge base, lib/kb/site-lists.ts): read, checked and unpacked; not kept.
+   */
+  file(f: SnapshotFile): Promise<Uint8Array> {
+    return readChecked(this.read, this.unpack, f);
+  }
+
   /** The cache keys of the snapshot (without the icons and texts), sorted. */
   async keys(): Promise<string[]> {
     const index = await this.index();

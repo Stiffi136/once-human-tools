@@ -5,6 +5,9 @@
  */
 import type { Translate } from "../data";
 import type { GetTable } from "../weapons";
+import type { EncodedListView } from "./list-cache";
+import type { KbListView } from "./resolve";
+import type { KbKind } from "./types";
 
 /** The data version in use. */
 export interface KbSourceInfo {
@@ -26,4 +29,14 @@ export interface KbDataSource {
   keys(prefix: string): Promise<string[]>;
   /** Translator of the game texts of a language ("en", "de"); null: not in the data. */
   translator(lang: string): Promise<Translate | null>;
+  /**
+   * The precomputed list of a kind in a language (lib/kb/list-cache.ts): the site build's list of its
+   * snapshot, or the one kept for this data version; null: the resolver makes it from the tables.
+   */
+  listView?(kind: KbKind, lang: string, dataId?: string): Promise<EncodedListView | null>;
+  /**
+   * Keep a complete list that the resolver made from the data version `dataId` (KbSourceInfo.id) for
+   * the next visit (source-app.ts: IndexedDB).
+   */
+  keepListView?(view: KbListView, lang: string, dataId?: string): void;
 }
