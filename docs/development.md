@@ -118,7 +118,14 @@ the page are in the query of the address (`/kb/weapon/?rarity=4&sort=attack&dir=
 reload and the language switch show the same list. The tables of an entity page sort by a click on a
 column head too. Its texts are MDX files in `app/src/content/kb` (English and German) with
 placeholders for values and quotes of the game texts; without game data the text and structure stay
-readable. Writing texts and adding kinds: [knowledge base guide](knowledge-base.md) (written for
+readable. The start page shows the number of entities per kind without game data from the network: a
+build counts them in the built-in snapshot (`scripts/kb/site-counts.ts`, about 3 s, in a child process of
+`vite.config.ts` via `scripts/site-plugins.ts`) and puts them into the page as a constant
+(`lib/kb/site-counts.ts`, like the game version in `snapshot-info.ts`). The page keeps them while the
+data in use is that snapshot or own data of the same game files (fingerprint); with own data of another
+game version it counts that data in idle moments (from IndexedDB, no download), with another snapshot
+(an old page after a new deploy) it shows no numbers. The dev server has no constant and counts in the
+page. Before: the start page loaded 17.8 MB of snapshot packs for the numbers. Writing texts and adding kinds: [knowledge base guide](knowledge-base.md) (written for
 AI agents).
 
 ### Calculator
@@ -205,7 +212,7 @@ and the secondary weapon's mod: burst (the first magazine with the damage over t
 without the cradle, only simulated effects or also the assumptions, for armor and for mods each: the best items (with limits) or
 only the inventory, pins and a set rule, in a combat scenario of its own (at first the build's, changed in the dialog
 without changing the build; a result keeps it and takes it along) and with at most one piece of Key Gear (as the game); it rates thousands of builds with the simulation in up to six
-workers and shows the best five with the difference to the build, the changes per slot and why they
+workers (the time limit holds for the whole run, the wildcard check included) and shows the best five with the difference to the build, the changes per slot and why they
 win (take over, compare as B, save; see [research notes](research.md#build-optimizer)). A place
 where the choice makes no damage difference (within 0.1 % in the full simulation: a hide whose bonus does
 not count, an empty cradle slot; for armor also "any part of set X") is a wildcard, "Any": taking the
@@ -258,11 +265,13 @@ The data code in `app/src/lib/` has no framework dependency:
 | `text.ts` | `cleanText`: removes the game's text markup (plain texts) |
 | `rich-text.ts` | `parseRichText`: the markup as paragraphs and segments (numbers, keywords, terms) for the trait, mod and armor texts |
 | `kb/` | knowledge base: registry of the kinds (loaders, fields, texts, list columns and filters), resolver, lists (`list.ts`: sorting, filters, pages, the state in the address), data source (see [guide](knowledge-base.md)) |
-| `optimizer.ts` | build optimizer: settings, the deterministic search over mods, armor and the axes of phase 2 (starts from set combinations, hide families and a greedy cradle, local search with candidate passes, finalists), exclusions, rank check of the rating levels, the wildcard check of the results (the workers and the game data: `components/calculator/optimizer-engine.ts`, `opt-client.ts`) |
+| `optimizer.ts` | build optimizer: settings, the deterministic search over mods, armor and the axes of phase 2 (starts from set combinations, hide families and a greedy cradle, local search with candidate passes, finalists), exclusions, rank check of the rating levels, the wildcard check of the results, a run within its time limit (`optimize`: the search 75 %, the wildcard check the rest) (the workers and the game data: `components/calculator/optimizer-engine.ts`, `opt-client.ts`) |
 | `mod-collection.ts` | the mod collection of the game (tabs, groups per core effect, tiles per mod: the order tables, or derived from the mods), the mods of the inventory for the quick add view (best copy, one entry per mod), the game's tile order |
 | `share.ts` | share links: a build as the hash of the calculator's address (`#b=1.<payload>`), reading with limits and migration (see [sharing](sharing.md)) |
 | `builds.ts` | builds (with secondary and melee weapon, the plan of the switches and the combat deviation), saved builds and inventory (also melee weapons and deviations): data, `localStorage` (with migration), export / import |
 | `wildcards.ts` | the wildcards of a build ("Any", set by the optimizer): the marks, which hold while their place keeps its item |
+| `kb/site-counts.ts` | the counts of the knowledge base start page for the build's snapshot, a constant of the build, and when they hold |
+| `sw-routes.ts` | the rules of the service worker (`src/sw/sw.ts`): cache first, network first or not its business; the files a new build drops |
 
 ### Main thread and worker
 
@@ -281,6 +290,37 @@ header and dims the last result; an error of the worker is a message in the pane
 `app/tests/browser/calc-perf.js` measures the response times in the browser (served like the slot
 check below; `calcPerf('setup')` sets up a build with a secondary and a melee weapon, then
 `calcPerf()` returns the times per input).
+
+### Service worker and caching
+
+A build has a service worker: `src/sw/sw.ts`, bundled by `scripts/site-plugins.ts` (esbuild) to
+`<base>sw.js` after the client build, with `<base>sw-keep.json` (the build id and the hashed files of the
+build). Every page registers it with a short inline script in the head (`components/router-head`, scope
+`BASE_PATH`); the dev server registers none and removes one that a build on the same address left. The
+rules are pure functions in `lib/sw-routes.ts` (`swRoute`, tests in `tests/sw-routes.test.ts`):
+
+| Request | Rule |
+|---|---|
+| a file with a content hash in the name: `build/**`, `assets/**`, `snapshot/<name>-<hash>.<ext>`, `snapshot/icons/<hash>.<ext>` (any compression or image format: 12–64 hex digits) | cache first (Cache API `oh-immutable-v1`): from the cache, else from the network and stored |
+| everything else of the site: the pages, `q-data.json`, `snapshot/manifest.json`, `zstd.wasm`, the favicon | network first (the HTTP cache still applies), stored in `oh-pages-v1`; the stored copy when the network fails |
+| `sw.js`, `sw-keep.json`, other origins, outside the base path, not GET | not touched |
+
+The cache key is the URL without query (`/kb/weapon/?rarity=4` is the page `/kb/weapon/`).
+
+- **After a new deploy** the pages and the manifest come from the network, every chunk, pack and
+  icon whose name did not change from the cache: GitHub Pages gives new ETags to all files on each
+  deploy, so without the worker the browser loaded the 21 MB of the calculator again.
+- **Offline**: a page that was loaded once and the snapshot packs it read work without network (also
+  the calculator's worker, whose requests go through the service worker of its page). Code that a page
+  never loaded (a dialog never opened) is not there.
+- **Updates**: each build has a new `sw.js` (its build id). The new worker waits until no tab uses the
+  old one (no `skipWaiting`: a page that is open keeps the chunks it may still load), then deletes the
+  cached hashed files that are not in its `sw-keep.json` and the caches of older rule versions
+  (another `oh-` name), and takes the pages that have no worker (`clients.claim`; the first visit).
+  The rules of an older worker are the same for a newer build, so a waiting update changes nothing
+  that a page sees. A new version of the rules gets new cache names.
+- Checking a build: open a page twice, then the cache in DevTools (Application, Cache storage);
+  "Offline" in the Network tab; "Update on reload" or "Unregister" under Service workers resets it.
 
 ### Deployment
 

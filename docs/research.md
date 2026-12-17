@@ -4908,8 +4908,9 @@ inventory item).
 7. Wildcards: per result and place, does the choice make a difference (see "Wildcards")?
 
 A space of at most 256 builds (pins, a small inventory) is rated completely at `final`: the exact
-optimum. The time limit (default 30 s) and "Stop" cut the search; the coarse search ends at 80 % of the
-time limit, the rest is for the finalists at `final` (30; a stop: at least 8; the polish only after a
+optimum. The time limit (default 30 s) holds for the whole run: the search gets 75 % of it, the wildcard check
+of its results the rest (`optimizerDeadlines`, `WILDCARD_SHARE`). The time limit and "Stop" cut the
+search; the coarse search ends at 80 % of the search's share, the rest is for the finalists at `final` (30; a stop: at least 8; the polish only after a
 search that ended by itself). The search then depends on the speed of the computer: only a search that
 ends by itself is reproducible.
 
@@ -5047,8 +5048,10 @@ section header. A marked calibration is shown in the result only (open point: th
 
 **Cost.** The results one after the other, the best first; each step rates the builds of all genes of a
 result as one list (the workers share it); a permutation of the cradle slots is one rating (`ratingKey`, as
-in the search). Time limit of its own: half the search's, at least 5 s; a result whose check is cut shows no
-wildcards (the dialog says so). Measured: SN700 - Finale, sustained, best items, hides, cradle and food
+in the search). Time limit: the end of the run's time limit (a quarter of it after the search, plus what the search did
+not use); the check measures the time per build and starts no call of the scorer that would end after the
+limit (a smaller call near the end), so the run ends at its limit (before: a 30 s run took about 51 s,
+the check ran 21 s over). A result whose check is cut shows no wildcards (the dialog says so). Measured: SN700 - Finale, sustained, best items, hides, cradle and food
 (mods pinned), Node with one thread: about 100 builds in less than 1 s; the browser (6 workers, a build with a main weapon,
 a search of 20 s): 600 to 2,100 builds. A heavy build (secondary and melee weapon, the automatic plan, which
 every final rating searches, the rating "Time to kill") can need more than its limit: then it shows none.

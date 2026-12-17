@@ -266,9 +266,10 @@ The full extraction is 163 MB in IndexedDB.
   wasm). Each unpacking is a user timing `snapshot unpack <file>` (DevTools, Performance). The page and
   the calculation worker both load and unpack the packs they read. The packs stay in memory for the
   life of the page or worker. There is no copy in IndexedDB: the files never change (hash in the name).
-  GitHub Pages sends them with `max-age=600` (an ETag after that), so the HTTP cache alone keeps them only
-  10 minutes; the service worker of the site keeps the files with a hash in the name for good (it comes
-  with the work on the service worker; without it only the HTTP cache). Typical loads: the table above;
+  GitHub Pages sends them with `max-age=600` (an ETag after that, and new ETags after each deploy), so the
+  HTTP cache alone keeps them only 10 minutes; the service worker of the site keeps the files with a hash
+  in the name (packs, indexes, icons) in the Cache API (cache first, also offline and after a new deploy;
+  see [development guide, "Service worker and caching"](development.md#service-worker-and-caching)). Typical loads: the table above;
   the data page only the manifest and the index; not `texts-de` on an English page, and no icon until an
   icon is shown.
 - Icons: the first icon loads the icon index (about 50 kB); `iconUrl(name, variant)` (data.ts) then gives
