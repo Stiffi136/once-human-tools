@@ -6,7 +6,9 @@ import { KbKindIcon } from "./kb-kind-icon";
 import { inlineTranslate, useSpeakLocale } from "qwik-speak";
 import { docsOf, type KbDocKind } from "../../content/kb";
 import type { KbKind } from "../../lib/kb/types";
-import { kbResolver } from "./kb-client";
+import { SITE_KB_COUNTS, siteCountsHold } from "../../lib/kb/site-counts";
+import type { KbSourceInfo } from "../../lib/kb/source";
+import { KB_SOURCE, kbResolver } from "./kb-client";
 import { kbLabels } from "./labels";
 import { kbDocPath, kbHome, kbListPath } from "./paths";
 
@@ -33,30 +35,48 @@ function groupNames() {
   } as Record<string, string>;
 }
 
-/** The start page: the kinds by group (with counts from the game data) and the articles. */
+/**
+ * The start page: the kinds by group (with counts from the game data) and the articles. The counts
+ * of the build's snapshot are a constant of the build (lib/kb/site-counts.ts): with that data in use
+ * the page loads no pack of the snapshot.
+ */
 export const KbHome = component$(() => {
   const t = inlineTranslate();
   const L = kbLabels();
   const groups = groupNames();
   const locale = useSpeakLocale();
-  const counts = useSignal<Partial<Record<KbKind, number>> | null>(null);
+  // the counts of the build's snapshot are in the page (no request); other data counts itself
+  const counts = useSignal<Partial<Record<KbKind, number>> | null>(
+    SITE_KB_COUNTS ? { ...SITE_KB_COUNTS.counts } : null,
+  );
 
   // eslint-disable-next-line qwik/no-use-visible-task -- the game data is in IndexedDB: browser only
   useVisibleTask$(
     async () => {
+      let info: KbSourceInfo | null = null;
+      try {
+        info = await KB_SOURCE.info();
+      } catch {
+        info = null;
+      }
+      if (siteCountsHold(SITE_KB_COUNTS, info)) return;
+      counts.value = null;
+      // another snapshot than the build's (an old page after a new deploy): no numbers rather than
+      // megabytes of downloads for them; own data is in IndexedDB (no download)
+      if (!info || (info.origin === "snapshot" && SITE_KB_COUNTS)) return;
       const r = await kbResolver();
       if (!r) return;
       // one kind after the other, each in an idle moment: the page stays responsive while the
       // loaders of all kinds run (the lists open faster afterwards)
       const got: Partial<Record<KbKind, number>> = {};
       for (const k of KB_GROUPS.flatMap((g) => g.kinds)) {
-        Object.assign(got, await r.counts([k]));
-        counts.value = { ...got };
         await new Promise<void>((done) =>
           typeof requestIdleCallback === "function"
             ? requestIdleCallback(() => done(), { timeout: 500 })
             : setTimeout(done, 0),
         );
+        Object.assign(got, await r.counts([k]));
+        counts.value = { ...got };
       }
     },
     { strategy: "document-ready" },

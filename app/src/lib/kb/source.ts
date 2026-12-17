@@ -18,6 +18,10 @@ export interface KbSourceInfo {
   date: string;
   /** "own": the visitor's game data; "snapshot": a fixed data version of the site. */
   origin: "own" | "snapshot";
+  /** Content fingerprint of the game files the data was read from, if known. */
+  fingerprint?: string;
+  /** The manifest id when the data is a snapshot of the site. */
+  snapshot?: string;
 }
 
 export interface KbDataSource {
