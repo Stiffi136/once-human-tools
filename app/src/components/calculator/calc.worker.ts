@@ -10,23 +10,17 @@ import {
   type FromWorker,
   type ToWorker,
 } from "../../lib/calc-jobs";
-import {
-  cacheKeys,
-  resetDataCache,
-  tableByKey,
-  translator,
-} from "../../lib/data";
+import { resetDataCache } from "../../lib/data";
 import { pinStamp } from "../../lib/data-source";
-import { BEHAVIOR_PREFIX } from "../../lib/deviations";
 import {
   CALC_CHANNELS,
-  loadGameContext,
   runCalc,
   SimCache,
   type CalcPayload,
   type CalcResult,
 } from "./calc-engine";
 import type { GameContext } from "./build-calc";
+import { loadCalcGame } from "./calc-source";
 
 const post = (m: FromWorker<CalcResult>) =>
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
@@ -69,11 +63,8 @@ self.onmessage = (ev: MessageEvent<ToWorker<CalcPayload>>) => {
       stamp = m.stamp;
       lang = m.lang;
       cache.clear();
-      game = translator(lang)
-        .catch(() => null)
-        .then((tr) =>
-          loadGameContext(tableByKey, tr, () => cacheKeys(BEHAVIOR_PREFIX)),
-        );
+      // the precomputed game context of the data in use (calc-source.ts, calc-pack.ts)
+      game = loadCalcGame(lang).then((x) => x.context);
       game.catch(() => {}); // the jobs report it
     }
   } else if (m.type === "job") scheduler.submit(m.channel, m.seq, m.payload);

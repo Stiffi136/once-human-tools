@@ -23,7 +23,6 @@ import {
   LuX,
 } from "@qwikest/icons/lucide";
 import { inlineTranslate, useFormatNumber, useSpeakLocale } from "qwik-speak";
-import { BuffEvaluator } from "../../lib/buff-effects";
 import {
   COMPARE_SNAPSHOT,
   DEFAULT_BONUSES,
@@ -64,40 +63,23 @@ import {
   modWildcards,
   wildcardCount,
 } from "../../lib/wildcards";
-import {
-  cacheKeys,
-  gameText,
-  localize,
-  tableByKey,
-  translator,
-  weaponIcons,
-} from "../../lib/data";
-import { loadKeywords } from "../../lib/keywords";
+import { gameText, localize, tableByKey } from "../../lib/data";
 import { activeData } from "../../lib/data-source";
 import { noticeOf } from "../../lib/versions";
 import type { WeaponIconNames } from "../../lib/icons";
-import { coreLevelOf, loadMods } from "../../lib/mods";
-import {
-  loadMeleeWeapons,
-  loadWeapons,
-  type MeleeWeapon,
-  type Weapon,
-} from "../../lib/weapons";
-import { loadArmor } from "../../lib/armor";
-import { loadCradle } from "../../lib/cradle";
+import { coreLevelOf } from "../../lib/mods";
+import { type MeleeWeapon, type Weapon } from "../../lib/weapons";
 import {
   calibratedWeapon,
   cardAmmoAttack,
   cardBaseOf,
   defaultCalibState,
-  loadCalibrations,
   restoreCalibState,
   type CalibState,
 } from "../../lib/calibration";
-import { loadFood } from "../../lib/food";
-import { ammoOf, ammoWeapon, loadAmmo } from "../../lib/ammo";
-import { BEHAVIOR_PREFIX, loadDeviations } from "../../lib/deviations";
+import { ammoOf, ammoWeapon } from "../../lib/ammo";
 import { gameLang, routePath } from "../../speak-config";
+import { loadCalcGame } from "./calc-source";
 import { DataNotice, type DataNoticeInfo } from "../common/data-notice";
 import { EmptyState } from "../common/empty-state";
 import { Hint } from "../common/hint";
@@ -108,7 +90,6 @@ import { Alert, Badge, Button, Skeleton, buttonVariants } from "../ui";
 import { GameIcon } from "../game-icon/game-icon";
 import { ArmorPanel } from "./armor-panel";
 import {
-  armorContext,
   emptyArmorResult,
   type ArmorContext,
   type ArmorResult,
@@ -116,7 +97,6 @@ import {
 import { bucketLabeler, bucketLabels } from "./bucket-labels";
 import { CradlePanel } from "./cradle-panel";
 import {
-  cradleContext,
   emptyCradleResult,
   type CradleContext,
   type CradleResult,
@@ -124,17 +104,15 @@ import {
 import { DeviationPanel } from "./deviation-panel";
 import { CalibrationPanel } from "./calibration-panel";
 import { AmmoPanel } from "./ammo-panel";
-import { ammoContext, type AmmoContext } from "./ammo-view";
-import { calibContext, calibName, type CalibContext } from "./calibration-view";
+import { type AmmoContext } from "./ammo-view";
+import { calibName, type CalibContext } from "./calibration-view";
 import { FoodPanel } from "./food-panel";
 import {
   emptyFoodResult,
-  foodContext,
   type FoodContext,
   type FoodResult,
 } from "./food-view";
 import {
-  deviationContext,
   emptyDeviationResult,
   type DeviationContext,
   type DeviationResult,
@@ -175,7 +153,6 @@ import { ModQuickAddDialog } from "./mod-quickadd-dialog";
 import { OptimizerDialog } from "./optimizer-dialog";
 import { ModPanel } from "./mod-panel";
 import {
-  modContext,
   slotBonuses,
   slotCaps,
   type ModContext,
@@ -188,8 +165,7 @@ import {
 } from "../../lib/scenario";
 import { ResultPanel } from "./result-panel";
 import { TargetPanel } from "./target-panel";
-import { enemyContext, type EnemyContext } from "./enemy-view";
-import { loadEnemies } from "../../lib/enemy-target";
+import { type EnemyContext } from "./enemy-view";
 import { ScenarioPanel } from "./scenario-panel";
 import { STATUS_OF_KEYWORD } from "../../lib/target";
 import type { BuildEvalSim, SimView } from "./sim-calc";
@@ -524,10 +500,12 @@ export const Calculator = component$(() => {
         throw e;
       });
     try {
-      const [list, tr] = await Promise.all([
-        loadWeapons(getTable),
-        translator(gameLang(locale.lang)),
-      ]);
+      // the precomputed game context (calc-source.ts): the build's files for its snapshot, else
+      // the pack kept in IndexedDB or made from the tables; the same as the worker's
+      const game = await loadCalcGame(gameLang(locale.lang), getTable);
+      const g = game.context;
+      const tr = game.tr;
+      const list = [...g.weapons.values()];
       const names = new Map<string, string>();
       const kinds = new Map<string, string>();
       const traits = new Map<string, string>();
@@ -547,150 +525,58 @@ export const Calculator = component$(() => {
       });
       state.value = "ready";
       // melee weapons: optional (secondary feature of the weapon section)
-      void loadMeleeWeapons(getTable)
-        .then((ml) => {
-          const d: MeleeData = {
-            list: ml,
-            byId: new Map(ml.map((m) => [m.id, m])),
-            names: new Map(),
-            kinds: new Map(),
-            traits: new Map(),
-            speed: new Map(),
-            reach: new Map(),
-          };
-          for (const m of ml) {
-            d.names.set(m.id, gameText(m.name, tr));
-            d.kinds.set(m.id, String(localize(m.kind, tr)));
-            if (m.trait) d.traits.set(m.id, gameText(m.trait.name, tr));
-            d.speed.set(m.id, String(localize(m.speed, tr)));
-            d.reach.set(m.id, String(localize(m.reach, tr)));
-          }
-          ml.sort((a, b) =>
-            d.names.get(a.id)!.localeCompare(d.names.get(b.id)!),
-          );
-          melees.value = noSerialize(d);
-        })
-        .catch(() => void markUnreadable("melee"));
+      const ml = [...(g.melee?.values() ?? [])];
+      if (ml.length) {
+        const d: MeleeData = {
+          list: ml,
+          byId: new Map(ml.map((m) => [m.id, m])),
+          names: new Map(),
+          kinds: new Map(),
+          traits: new Map(),
+          speed: new Map(),
+          reach: new Map(),
+        };
+        for (const m of ml) {
+          d.names.set(m.id, gameText(m.name, tr));
+          d.kinds.set(m.id, String(localize(m.kind, tr)));
+          if (m.trait) d.traits.set(m.id, gameText(m.trait.name, tr));
+          d.speed.set(m.id, String(localize(m.speed, tr)));
+          d.reach.set(m.id, String(localize(m.reach, tr)));
+        }
+        ml.sort((a, b) => d.names.get(a.id)!.localeCompare(d.names.get(b.id)!));
+        melees.value = noSerialize(d);
+      } else void markUnreadable("melee");
       // icons are optional: without them the placeholders stay
-      void weaponIcons()
+      void game
+        .weaponIcons()
         .then((x) => (icons.value = x))
         .catch(() => {});
-      // keywords, mods and armor load in the background: the weapon part works without them
-      const ev = new BuffEvaluator(getTable);
-      // the deviations' behaviour trees give buffs too (checks of other buffs, lib/buff-sources.ts)
-      ev.useSourceTrees(() => cacheKeys(BEHAVIOR_PREFIX));
-      const keywordsLoaded = (async () => {
-        try {
-          const keywords = await loadKeywords(getTable);
-          kwCtx.value = noSerialize({ data: keywords, ev, tr });
-          return keywords;
-        } catch {
-          void markUnreadable("keywords");
-          return null; // without keywords the weapon traits are not calculated
-        }
-      })();
-      // the mods need the keywords (weapon mod effects), the armor is independent
-      void (async () => {
-        try {
-          const [data, keywords] = await Promise.all([
-            loadMods(getTable),
-            keywordsLoaded,
-          ]);
-          modCtx.value = noSerialize(modContext(data, ev, tr, keywords));
-          modStatus.value = "ready";
-        } catch {
-          modStatus.value = "error";
-          void markUnreadable("mods");
-        }
-      })();
-      void (async () => {
-        try {
-          const [data, keywords] = await Promise.all([
-            loadArmor(getTable, ev),
-            keywordsLoaded,
-          ]);
-          armorCtx.value = noSerialize(armorContext(data, tr, keywords));
-          armorStatus.value = "ready";
-        } catch {
-          armorStatus.value = "error";
-          void markUnreadable("armor");
-        }
-      })();
-      void (async () => {
-        try {
-          const [data, keywords] = await Promise.all([
-            loadCradle(getTable, ev),
-            keywordsLoaded,
-          ]);
-          cradleCtx.value = noSerialize(cradleContext(data, tr, keywords));
-          cradleStatus.value = "ready";
-        } catch {
-          cradleStatus.value = "error";
-          void markUnreadable("cradle");
-        }
-      })();
-      // calibrations and food: optional parts, like the cradle
-      void (async () => {
-        try {
-          const [data, keywords] = await Promise.all([
-            loadCalibrations(getTable, ev),
-            keywordsLoaded,
-          ]);
-          calibCtx.value = noSerialize(calibContext(data, tr, keywords));
-          calibStatus.value = "ready";
-        } catch {
-          calibStatus.value = "error";
-          void markUnreadable("calibrations");
-        }
-      })();
-      void (async () => {
-        try {
-          const [data, keywords] = await Promise.all([
-            loadAmmo(getTable, ev),
-            keywordsLoaded,
-          ]);
-          ammoCtx.value = noSerialize(ammoContext(data, tr, keywords));
-          ammoStatus.value = "ready";
-        } catch {
-          ammoStatus.value = "error";
-          void markUnreadable("ammunition");
-        }
-      })();
-      void (async () => {
-        try {
-          const [data, keywords] = await Promise.all([
-            loadFood(getTable, ev),
-            keywordsLoaded,
-          ]);
-          foodCtx.value = noSerialize(foodContext(data, tr, keywords));
-          foodStatus.value = "ready";
-        } catch {
-          foodStatus.value = "error";
-          void markUnreadable("food");
-        }
-      })();
-      void loadEnemies(getTable)
-        .then((d) => {
-          if (d) enemyCtx.value = noSerialize(enemyContext(d, tr));
-        })
-        .catch(() => {});
-      void (async () => {
-        try {
-          const [data, keywords] = await Promise.all([
-            cacheKeys(BEHAVIOR_PREFIX).then((keys) =>
-              loadDeviations(getTable, ev, keys),
-            ),
-            keywordsLoaded,
-          ]);
-          deviationCtx.value = noSerialize(
-            deviationContext(data, tr, keywords),
-          );
-          deviationStatus.value = "ready";
-        } catch {
-          deviationStatus.value = "error";
-          void markUnreadable("deviations");
-        }
-      })();
+      // the parts of the game data; a part that could not be read is reported
+      if (g.keywords) kwCtx.value = noSerialize(g.keywords);
+      else void markUnreadable("keywords"); // without keywords the weapon traits are not calculated
+      const status = (
+        ok: boolean,
+        sig: { value: "loading" | "ready" | "error" },
+        name: string,
+      ) => {
+        sig.value = ok ? "ready" : "error";
+        if (!ok) void markUnreadable(name);
+      };
+      if (g.mods) modCtx.value = noSerialize(g.mods);
+      status(!!g.mods, modStatus, "mods");
+      if (g.armor) armorCtx.value = noSerialize(g.armor);
+      status(!!g.armor, armorStatus, "armor");
+      if (g.cradle) cradleCtx.value = noSerialize(g.cradle);
+      status(!!g.cradle, cradleStatus, "cradle");
+      if (g.calibration) calibCtx.value = noSerialize(g.calibration);
+      status(!!g.calibration, calibStatus, "calibrations");
+      if (g.ammo) ammoCtx.value = noSerialize(g.ammo);
+      status(!!g.ammo, ammoStatus, "ammunition");
+      if (g.food) foodCtx.value = noSerialize(g.food);
+      status(!!g.food, foodStatus, "food");
+      if (g.enemies) enemyCtx.value = noSerialize(g.enemies);
+      if (g.deviation) deviationCtx.value = noSerialize(g.deviation);
+      status(!!g.deviation, deviationStatus, "deviations");
     } catch (e) {
       error.value = String((e as Error).message);
       state.value = "error";

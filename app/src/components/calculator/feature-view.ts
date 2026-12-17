@@ -333,15 +333,19 @@ export async function loadFeatureView(
   if (!buff) return null;
   const [own, support] = await Promise.all([
     c.ev.evaluate(buff, 1),
-    traitSupportOf({ keywords: c, getTable: opts.getTable }, buff, {
-      switching: opts.switching,
-      kills: opts.kills,
-      // a gun's plan procs its keyword (its branches behind checks of the trait run then)
-      procs:
-        arm !== "melee" && w.trait?.keywordBuffId
-          ? [w.trait.keywordBuffId]
-          : [],
-    }),
+    traitSupportOf(
+      { keywords: c, getTable: opts.getTable ?? c.getTable },
+      buff,
+      {
+        switching: opts.switching,
+        kills: opts.kills,
+        // a gun's plan procs its keyword (its branches behind checks of the trait run then)
+        procs:
+          arm !== "melee" && w.trait?.keywordBuffId
+            ? [w.trait.keywordBuffId]
+            : [],
+      },
+    ),
   ]);
   const k = tv.keyword ? c.data.byId.get(tv.keyword) : undefined;
   return featureViewOf({

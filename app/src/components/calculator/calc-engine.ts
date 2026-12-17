@@ -159,7 +159,7 @@ export function gameContextOf(
     weapons: new Map(weapons.map((w) => [w.id, w])),
     weaponNames: new Map(weapons.map((w) => [w.id, name(w.name)])),
     traitNames,
-    keywords: keywords ? { data: keywords, ev, tr } : null,
+    keywords: keywords ? { data: keywords, ev, tr, getTable } : null,
     mods: mods ? modContext(mods, ev, tr, keywords) : null,
     armor: armor ? armorContext(armor, tr, keywords) : null,
     cradle: cradle ? cradleContext(cradle, tr, keywords) : null,

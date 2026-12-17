@@ -111,6 +111,8 @@ export interface KeywordContext {
   data: KeywordData;
   ev: BuffEvaluator;
   tr: Translate | null;
+  /** Table access of the game context (default: the tables in the browser). */
+  getTable?: GetTable;
 }
 
 /** Trait of a weapon: text, keyword values, trigger, own bonuses (null without a trait). */
@@ -118,7 +120,7 @@ export async function traitViewOf(
   w: Pick<Weapon, "trait">,
   c: KeywordContext,
   traitName: string,
-  getTable: GetTable = tableByKey,
+  getTable: GetTable = c.getTable ?? tableByKey,
 ): Promise<TraitView | null> {
   if (!w.trait) return null;
   const trait = w.trait;

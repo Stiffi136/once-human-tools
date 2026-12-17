@@ -468,6 +468,8 @@ export function packTranslator(t: CalcTexts): Translate {
 export interface OpenCalcPack {
   context: GameContext;
   getTable: GetTable;
+  /** The translator of the texts (null without texts). */
+  tr: Translate | null;
   weaponIcons: Record<string, WeaponIconNames>;
 }
 
@@ -520,6 +522,7 @@ export function openCalcPack(
   return {
     context: gameContextOf(data, ev, tr, getTable),
     getTable,
+    tr,
     weaponIcons: body.weaponIcons,
   };
 }

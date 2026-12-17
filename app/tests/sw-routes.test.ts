@@ -32,6 +32,10 @@ describe("service worker: routes", () => {
       // the precomputed lists of the knowledge base (scripts/kb/site-lists-plugin.ts)
       "snapshot/kb-list-weapon-en-0123456789abcdef.json.zst",
       "snapshot/kb-list-item-de-fedcba9876543210.json.zst",
+      // the precomputed game context of the calculator (scripts/calc/site-calc-plugin.ts)
+      "snapshot/calc-context-fb2747aea1c38da1.json.zst",
+      "snapshot/calc-context-texts-de-7ccf5cf2fb50dfa1.json.zst",
+      "snapshot/calc-context-trees-b248417c8c76a330.json.zst",
       // other formats: the hash in the name is what counts
       "snapshot/data-2-f7611067cbb1bb39.zst",
       "snapshot/icons/ab/0123456789abcdef0123.avif",

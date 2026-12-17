@@ -1,19 +1,13 @@
 /// <reference lib="webworker" />
 /**
  * A worker of the build optimizer (see opt-client.ts, the pool, and optimizer-engine.ts): it keeps
- * its own copy of the game data and rates builds of a search. Messages are handled one after the
+ * its own copy of the game context (the precomputed one, calc-source.ts) and rates builds of a search. Messages are handled one after the
  * other; the page splits each list of builds over the workers of the pool.
  */
-import {
-  cacheKeys,
-  resetDataCache,
-  tableByKey,
-  translator,
-} from "../../lib/data";
+import { resetDataCache } from "../../lib/data";
 import { pinStamp } from "../../lib/data-source";
-import { BEHAVIOR_PREFIX } from "../../lib/deviations";
 import type { GameContext } from "./build-calc";
-import { loadGameContext } from "./calc-engine";
+import { loadCalcGame } from "./calc-source";
 import { OptEngine } from "./optimizer-engine";
 import type { FromOptWorker, ToOptWorker } from "./opt-client";
 
@@ -38,11 +32,8 @@ async function handle(m: ToOptWorker): Promise<void> {
       stamp = m.stamp;
       lang = m.lang;
       engine = null;
-      game = translator(lang)
-        .catch(() => null)
-        .then((tr) =>
-          loadGameContext(tableByKey, tr, () => cacheKeys(BEHAVIOR_PREFIX)),
-        );
+      // the precomputed game context (calc-source.ts), like the calculation worker
+      game = loadCalcGame(lang).then((x) => x.context);
       game.catch(() => {});
     }
     return;
