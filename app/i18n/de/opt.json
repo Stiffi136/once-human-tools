@@ -164,7 +164,7 @@
       "setHint": "Hier zählt nur das Set: Jedes Teil des Sets „{{set}}“ gibt denselben Schaden. Behalte deins oder setze ein anderes Teil des Sets ein."
     },
     "wildCount": "{{n}} × beliebig",
-    "wildCut": "Sie wurde an ihrem Zeitlimit (die Hälfte der Suche) abgebrochen: {{n}} Ergebnisse zeigen keine Wildcards.",
+    "wildCut": "Sie wurde am Zeitlimit abgebrochen (die Prüfung und die Anteile der Slots bekommen die letzten 30 %): {{n}} Ergebnisse zeigen keine Wildcards.",
     "wildKeep": "bleibt: macht keinen Unterschied",
     "wildKeepSet": "bleibt: beliebiges Teil des Sets „{{set}}“",
     "wildPlaceholder": "Platzhalter: setze ein beliebiges Item ein",

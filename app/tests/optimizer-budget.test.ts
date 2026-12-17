@@ -116,6 +116,29 @@ describe("optimizer: time limit of a run", () => {
     });
   }
 
+  it("keeps time for the ratings after the run (the shares of the changed slots)", async () => {
+    const budget = 30;
+    const slow = budget / 10;
+    const { clock, scorer, now } = clockScorer(slow);
+    const changedOf = (g: Genome) => g.filter((v) => v !== -1).length;
+    const run = await optimize(SPACE, scorer, {
+      mode: "sustained",
+      budget,
+      start: 0,
+      now,
+      followUp: (r) => r.ranked.reduce((n, x) => n + changedOf(x.genome), 0),
+    });
+    // the caller rates one build per changed gene of each result, as the dialog does
+    const loo = run.search.ranked.flatMap((x) =>
+      x.genome.flatMap((v, i) =>
+        v === -1 ? [] : [x.genome.map((w, j) => (j === i ? -1 : w))],
+      ),
+    );
+    expect(loo.length).toBeGreaterThan(20);
+    await scorer.score(loo, "final");
+    expect(clock.t).toBeLessThanOrEqual(budget * 1000 + COST.final * slow * 6);
+  });
+
   it("a check that does not fit is cut, not run over the limit", async () => {
     const { clock, scorer, now } = clockScorer();
     const genome = SPACE.genes.map(() => 0);

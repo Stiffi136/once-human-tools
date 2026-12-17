@@ -1150,8 +1150,11 @@ const WILDCARD_FIRST_CHUNK = 24;
 /** The fewest builds per call near the time limit (about one per worker). */
 const WILDCARD_MIN_CHUNK = 6;
 
-/** Share of the time limit for the wildcard check of the results; the search gets the rest. */
-export const WILDCARD_SHARE = 0.25;
+/**
+ * Share of the time limit after the search: the wildcard check of the results and the ratings that
+ * follow it (the share of each changed slot); the search gets the rest.
+ */
+export const WILDCARD_SHARE = 0.3;
 
 /**
  * The time limits (ms of `now`) of a run that starts at `start` with a limit of `budget` seconds:
@@ -1363,8 +1366,8 @@ export interface OptimizeRun {
 /**
  * A run of the optimizer within its time limit (`budget` seconds from `start`, ms of `now`): the
  * rank check, the search until the share of the search (optimizerDeadlines), then the wildcard
- * check of the results, the best one first, until the limit; a result whose check is cut has no
- * wildcards (WildcardResult.cut).
+ * check of the results, the best one first, until the limit less the time of the caller's ratings
+ * after the run (`followUp`); a result whose check is cut has no wildcards (WildcardResult.cut).
  */
 export async function optimize(
   space: OptSpace,
@@ -1377,13 +1380,31 @@ export async function optimize(
     now?: () => number;
     stop?: () => boolean;
     onProgress?: (p: SearchProgress) => void;
+    /**
+     * Builds that the caller rates at the final level after the run (the share of each changed
+     * slot of the results): the wildcard check ends early enough for them.
+     */
+    followUp?: (search: SearchResult) => number;
   },
 ): Promise<OptimizeRun> {
   const now = opts.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
+  // the time per build at the final level: measured from the search's finalists on, so that the
+  // first call of the wildcard check already fits the time that is left
+  const pace: WildcardPace = { ms: 0, builds: 0 };
+  const timed: OptScorer = {
+    score: async (list, level) => {
+      if (level !== "final") return scorer.score(list, level);
+      const t = now();
+      const v = await scorer.score(list, level);
+      pace.ms += Math.max(0, now() - t);
+      pace.builds += list.length;
+      return v;
+    },
+  };
   const rank = await rankCheck(space, scorer, { mode: opts.mode, setMin: opts.setMin, now });
   const limits = optimizerDeadlines(opts.start, opts.budget);
   let evaluated = 0;
-  const search = await searchBuilds(space, scorer, {
+  const search = await searchBuilds(space, timed, {
     coarse: rank.chosen,
     setMin: opts.setMin,
     deadline: limits.search,
@@ -1394,8 +1415,11 @@ export async function optimize(
       opts.onProgress?.({ ...x, evaluated });
     },
   });
+  // the ratings after the run, at the pace of the final level so far
+  const later = opts.followUp?.(search) ?? 0;
+  const perBuild = pace.builds ? pace.ms / pace.builds : 0;
+  const wildEnd = limits.total - later * perBuild;
   // each check rates its lists at once (the workers share them); the pace carries over
-  const pace: WildcardPace = { ms: 0, builds: 0 };
   const wilds: WildcardResult[] = [];
   for (const [k, x] of search.ranked.entries()) {
     opts.onProgress?.({
@@ -1410,7 +1434,7 @@ export async function optimize(
       await findWildcards(space, scorer, x.genome, x.final, {
         setMin: opts.setMin,
         stop: opts.stop,
-        deadline: limits.total,
+        deadline: wildEnd,
         now,
         pace,
       }),

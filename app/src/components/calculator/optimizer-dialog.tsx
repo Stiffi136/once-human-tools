@@ -416,6 +416,17 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
         start: started.value,
         stop: () => stop.value,
         onProgress: (x) => (progress.value = x),
+        // the share of each changed slot (below): at most one rating per changed gene, the cradle as one
+        followUp: (sr) =>
+          sr.ranked.reduce((n, x) => {
+            const genes = space.genes.filter(
+              (g, i) => g.kind !== "cradle" && x.genome[i] !== -1,
+            ).length;
+            const cradle = space.genes.some(
+              (g, i) => g.kind === "cradle" && x.genome[i] !== -1,
+            );
+            return n + genes + (cradle ? 1 : 0);
+          }, 0),
       });
       // the details: the current build and the results (with their wildcards); the share of every changed slot
       const cur = space.genes.map(() => -1);
@@ -1803,7 +1814,7 @@ export const OptimizerDialog = component$<OptimizerDialogProps>((props) => {
                     ` ${t("opt.endedStop@@Stopped: the best builds so far.")}`}
                   {` ${t("opt.wildStats@@Wildcard check: {{n}} builds with the full simulation.", { n: wildRatedText })}`}
                   {inf.wildCut > 0 &&
-                    ` ${t("opt.wildCut@@It was cut at its time limit (half the search's): {{n}} results show no wildcards.", { n: wildCutN })}`}
+                    ` ${t("opt.wildCut@@It was cut at the time limit (the check and the shares of the slots get the last 30 %): {{n}} results show no wildcards.", { n: wildCutN })}`}
                 </p>
                 {rankN > 0 ? (
                   <p data-opt-rank>

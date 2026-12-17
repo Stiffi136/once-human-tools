@@ -164,7 +164,7 @@
       "setHint": "Only the set counts here: any part of the set “{{set}}” gives the same damage. Keep yours or put another part of the set there."
     },
     "wildCount": "{{n}} × any",
-    "wildCut": "It was cut at its time limit (half the search's): {{n}} results show no wildcards.",
+    "wildCut": "It was cut at the time limit (the check and the shares of the slots get the last 30 %): {{n}} results show no wildcards.",
     "wildKeep": "stays: it makes no difference",
     "wildKeepSet": "stays: any part of the set “{{set}}”",
     "wildPlaceholder": "placeholder: put any item there",
