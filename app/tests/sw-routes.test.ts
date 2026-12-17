@@ -29,6 +29,9 @@ describe("service worker: routes", () => {
       "snapshot/index-c6b73594fab521cb.json.zst",
       "snapshot/icons-43295c219c8ac99f.json.zst",
       "snapshot/icons/00052cd8bc7c174d.webp",
+      // the precomputed lists of the knowledge base (scripts/kb/site-lists-plugin.ts)
+      "snapshot/kb-list-weapon-en-0123456789abcdef.json.zst",
+      "snapshot/kb-list-item-de-fedcba9876543210.json.zst",
       // other formats: the hash in the name is what counts
       "snapshot/data-2-f7611067cbb1bb39.zst",
       "snapshot/icons/ab/0123456789abcdef0123.avif",
