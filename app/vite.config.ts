@@ -15,6 +15,7 @@ import tsconfigPaths from "vite-tsconfig-paths";
 import tailwindcss from "@tailwindcss/vite";
 import { snapshotFiles } from "./scripts/snapshot/site-files";
 import { kbLists } from "./scripts/kb/site-lists-plugin";
+import { kbCounts, serviceWorker } from "./scripts/site-plugins";
 function basePath(): string {
   let b = process.env.BASE_PATH ?? "/";
   if (!b.startsWith("/")) b = "/" + b;
@@ -140,6 +141,10 @@ export default defineConfig((): UserConfig => {
       dataSnapshot(),
       // build only: the lists of the knowledge base for the build's snapshot (lib/kb/site-lists.ts)
       kbLists(path.resolve(process.env.SNAPSHOT_DIR ?? path.join(__dirname, "../snapshot"))),
+      // build only: the counts of the knowledge base start page; the service worker (after the
+      // plugins that write files: it lists the hashed files of the output folder)
+      kbCounts(path.resolve(process.env.SNAPSHOT_DIR ?? path.join(__dirname, "../snapshot"))),
+      serviceWorker(),
       devOnly(),
     ],
     build: {
