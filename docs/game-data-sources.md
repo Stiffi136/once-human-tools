@@ -2,7 +2,14 @@
 
 Before a mechanic becomes an assumption, search the game files for it. Most of the game's combat
 logic is on the client, in `script.npk`; only the AI trees and a few native nodes are not. This page
-lists the sources and what they hold (game version svn 2464723). Formats: [data-format.md](data-format.md).
+lists the sources and what they hold (game version svn 2464723; the paths are the same in 2491297).
+Formats: [data-format.md](data-format.md).
+
+From game version 2491297 most code modules are **LPY6 files** (data-format.md, "Python modules"): the
+tools cannot read them. That concerns `dcs_*/cpp_original_module` (206 of 244) and the editor docs
+under `sunshine2/` (329 of 440; `LogicEffectArgs` is still plain). Their readable originals of game
+version 2464723 are in `work/gamefiles-2464723/scripts_out` (agent host). The tables, trees, behaviours,
+`unit_triggers`, `col_data` and the 7 Python data modules are plain as before.
 
 Rules for agents:
 

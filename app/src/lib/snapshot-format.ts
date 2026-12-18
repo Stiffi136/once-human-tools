@@ -133,6 +133,11 @@ export interface SnapshotIcons {
   from: "archives" | "pack";
   /** File name of the icon pack. */
   pack?: string;
+  /**
+   * Game version of the icons when it is older than the game's: an icon pack of an older version
+   * stood in (`--older-icons`, docs/data-snapshot.md section 10). Absent: the same version.
+   */
+  svn?: number;
 }
 
 /**

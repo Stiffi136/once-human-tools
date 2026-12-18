@@ -6,6 +6,9 @@
  * that the tables want but the pack lacks are reported, not an error (the game lacks some). The PNGs
  * are encoded again by Node: the browser's deflate gives other bytes for the same pixels, and the
  * snapshot must be the same as one made from the resource archives.
+ * With `older` (`--older-icons`), a pack of an older game version stands in when no pack of this
+ * version exists: after a game update, until the person exports a new pack (the icons of the new
+ * items are then missing, and an icon that the update changed keeps its old picture).
  * See docs/data-snapshot.md, "Icons from the browser".
  */
 import fs from "node:fs";
@@ -46,19 +49,24 @@ export interface PackIcons {
   /** Wanted icons the pack does not have; icons of the pack nobody wants (left out). */
   missing: string[];
   unused: number;
+  /** The game version of the pack (older than the game files with `older`). */
+  svn: number | null;
 }
 
 /**
  * Read the icon pack for the game version `svn` (several packs: the one of this version) and keep
- * the wanted icons. Throws IconPackMismatch when no pack fits, IconPackError when it is damaged.
+ * the wanted icons. With `older`, the newest pack of an older game version when no pack of `svn`
+ * exists. Throws IconPackMismatch when no pack fits, IconPackError when it is damaged.
  */
 export async function takeIconPack(
   files: string[],
   svn: number | null,
   wanted: Set<string>,
   log: (line: string) => void = () => {},
+  older = false,
 ): Promise<PackIcons> {
   const read: { file: string; pack: IconPack }[] = [];
+  const olders: { file: string; pack: IconPack }[] = [];
   const others: string[] = [];
   for (const file of files) {
     let pack: IconPack;
@@ -69,23 +77,38 @@ export async function takeIconPack(
         throw new IconPackError(`${path.basename(file)}: ${e.message}`);
       throw e;
     }
-    if (svn !== null && pack.manifest.game.svn === svn)
-      read.push({ file, pack });
-    else
-      others.push(
-        `${path.basename(file)} (game version ${pack.manifest.game.svn ?? "unknown"})`,
-      );
+    const ps = pack.manifest.game.svn;
+    if (svn !== null && ps === svn) read.push({ file, pack });
+    else {
+      if (svn !== null && ps !== null && ps < svn) olders.push({ file, pack });
+      others.push(`${path.basename(file)} (game version ${ps ?? "unknown"})`);
+    }
   }
   if (svn === null)
     throw new IconPackMismatch(
       "the game version of the game files is unknown (package__npk__version__bin): an icon pack cannot be checked",
     );
+  let stand = false;
+  if (!read.length && older && olders.length) {
+    // the newest older game version stands in (all its packs; the newest export below)
+    const best = Math.max(...olders.map((o) => o.pack.manifest.game.svn!));
+    read.push(...olders.filter((o) => o.pack.manifest.game.svn === best));
+    stand = true;
+    log(
+      `no icon pack of game version ${svn}: the icons of game version ${best} stand in (--older-icons). Icons of new items are missing, and an icon that the update changed keeps its old picture, until a new icon pack is exported.`,
+    );
+  }
   if (!read.length)
     throw new IconPackMismatch(
-      `no icon pack of game version ${svn}: ${others.join(", ")}. Read the game folder of version ${svn} on the data page of the dev server, export the icon pack again and put it into the game folder.`,
+      `no icon pack of game version ${svn}: ${others.join(", ")}. Read the game folder of version ${svn} on the data page of the dev server, export the icon pack again and put it into the game folder${older ? "" : " (or pass --older-icons to take the icons of an older pack until then)"}.`,
     );
-  if (others.length)
-    log(`icon packs of other game versions are left out: ${others.join(", ")}`);
+  const left = stand
+    ? others.filter(
+        (o) => !read.some((r) => o.startsWith(path.basename(r.file) + " ")),
+      )
+    : others;
+  if (left.length)
+    log(`icon packs of other game versions are left out: ${left.join(", ")}`);
   // several packs of this version: the newest export
   read.sort((a, b) =>
     a.pack.manifest.createdAt < b.pack.manifest.createdAt ? 1 : -1,
@@ -112,5 +135,6 @@ export async function takeIconPack(
     sources,
     missing,
     unused: pack.icons.length - icons.length,
+    svn: pack.manifest.game.svn,
   };
 }

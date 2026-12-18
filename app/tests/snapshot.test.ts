@@ -281,7 +281,12 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
   it(
     "builds, validates and checks itself",
     async () => {
-      built = await buildSnapshot({ gameDir: GF, outDir: out });
+      // olderIcons: right after a game update gamefiles/ holds the icon pack of the previous version
+      built = await buildSnapshot({
+        gameDir: GF,
+        outDir: out,
+        olderIcons: true,
+      });
       expect(built.report.critical).toEqual([]);
       expect(built.unchanged).toBe(false);
     },
@@ -361,7 +366,8 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
       "data/gun_base_params_data",
       "data/item_data",
       "buff/buff_data",
-      "module/global_params_data",
+      "data/global_params_data",
+      "module/formula_data/damage_formula",
       "pyref/" + [...full.keys()].find((k) => k.startsWith("pyref/"))!.slice(6),
       [...full.keys()].find((k) => k.startsWith("tree/behavior_sco_me"))!,
       [...full.keys()].find((k) => k.startsWith("behavior/player/"))!,
@@ -609,6 +615,7 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
         gameDir: GF,
         outDir: out,
         verify: false,
+        olderIcons: true,
       });
       expect(again.unchanged).toBe(true);
       expect(fs.readFileSync(path.join(out, "manifest.json"), "utf8")).toBe(

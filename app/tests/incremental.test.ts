@@ -52,7 +52,8 @@ describe.skipIf(!haveGame)("incremental reading and diff", () => {
 
   beforeAll(async () => {
     baseGame(baseDir);
-    await buildSnapshot({ gameDir: GF, outDir: snapFull, verify: false });
+    // olderIcons: right after a game update gamefiles/ holds the icon pack of the previous version
+    await buildSnapshot({ gameDir: GF, outDir: snapFull, verify: false, olderIcons: true });
     await buildSnapshot({ gameDir: baseDir, outDir: snapBase, verify: false });
     changed = await changedGame(path.join(tmp, "changed"), new Set(await openSnapshot(snapFull).keys()));
   }, 600_000); // two snapshot builds: 90-170 s under load, the default of 10 s for a hook is far too short

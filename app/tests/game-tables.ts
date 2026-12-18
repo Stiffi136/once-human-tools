@@ -121,14 +121,18 @@ export function englishTranslator(): (v: Value) => string {
 /** The merged texts of a language (translate_data_<lang>, then _v1 …). */
 function languageTexts(lang: string): Map<string, string> {
   const map = new Map<string, string>();
-  for (const f of ["", "_v1", "_v2", "_v3", "_v4"]) {
-    const file = path.join(
-      JSON_DIR,
-      "translate",
-      `translate_data_${lang}${f}.json`,
-    );
-    if (!fs.existsSync(file)) continue;
-    const d = JSON.parse(fs.readFileSync(file, "utf8")) as Record<
+  // the base file, then translate_data_<lang>_vN by N (as translationKeys of game-texts.ts)
+  const dir = path.join(JSON_DIR, "translate");
+  const re = new RegExp(`^translate_data_${lang}(?:_v(\\d+))?\\.json$`);
+  const version = (f: string) => Number(re.exec(f)?.[1] ?? 0);
+  const files = fs.existsSync(dir)
+    ? fs
+        .readdirSync(dir)
+        .filter((f) => re.test(f))
+        .sort((a, b) => version(a) - version(b))
+    : [];
+  for (const f of files) {
+    const d = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as Record<
       string,
       string
     >;

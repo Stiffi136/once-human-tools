@@ -77,7 +77,6 @@ describe.skipIf(!haveGame)("extraction from the game files", () => {
     // Python data modules (not bindict) and the reference modules of the opcode mapping
     const keys = new Set(items.map(([k]) => k));
     for (const k of [
-      "module/global_params_data",
       "module/formula_data/damage_formula",
       "module/formula_data/cure_formula",
       "module/formula_data/building_damage_formula",
@@ -85,7 +84,10 @@ describe.skipIf(!haveGame)("extraction from the game files", () => {
     ]) {
       expect(keys.has(k), k).toBe(true);
     }
-    expect(meta.modules).toBe(8);
+    // global_params_data is a bindict table from game version 2491297 (a module before)
+    expect(keys.has("module/global_params_data")).toBe(false);
+    expect(keys.has("data/global_params_data")).toBe(true);
+    expect(meta.modules).toBe(7);
     for (const r of REFERENCE_MODULES)
       expect(keys.has("pyref/" + r.key), r.key).toBe(true);
     const refs = new Map(
@@ -95,11 +97,15 @@ describe.skipIf(!haveGame)("extraction from the game files", () => {
     );
     const map = resolveOpcodes(refs);
     expect(map.status.problem).toBe("");
-    const gp = readModule(
-      items.find(([k]) => k === "module/global_params_data")![1],
+    const df = readModule(
+      items.find(([k]) => k === "module/formula_data/damage_formula")![1],
       map.names,
-    ) as { data: Record<string, { value: number }> };
-    expect(gp.data.craft_make_basic_attribute_hp_bonus_4.value).toBe(0.4);
+    );
+    expect((df.Leaves as unknown[]).length).toBeGreaterThan(100);
+    const gp = decode(
+      items.find(([k]) => k === "data/global_params_data")![1],
+    ) as Record<string, { value: number }>;
+    expect(gp.craft_make_basic_attribute_hp_bonus_4.value).toBe(0.4);
     expect(meta.svn).toBeTypeOf("number");
 
     const diffs: string[] = [];

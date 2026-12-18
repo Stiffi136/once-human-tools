@@ -1,5 +1,5 @@
 /**
- * npm run snapshot:update [-- --game <folder>] [-- --push]
+ * npm run snapshot:update [-- --game <folder>] [-- --push] [-- --older-icons]
  *
  * Makes the snapshot again and commits it on the branch data-snapshot (an orphan branch: no game
  * data on main), one commit per game version:
@@ -87,6 +87,7 @@ try {
     gameDir,
     outDir: dir,
     log: (l) => console.log(l),
+    olderIcons: process.argv.includes("--older-icons"),
   });
   const m = r.manifest;
   console.log(sizeReport(m));
@@ -103,7 +104,7 @@ try {
       (again ? ` (rebuilt for app ${appCommit})` : "");
     const body = [
       `Snapshot ${m.id}, schema ${m.schema}, made by app commit ${appCommit}.`,
-      `${(m.bytes / 1e6).toFixed(1)} MB in ${m.packs.length} packs, ${m.counts.tables} tables, icons: ${m.counts.icons}.`,
+      `${(m.bytes / 1e6).toFixed(1)} MB in ${m.packs.length} packs, ${m.counts.tables} tables, icons: ${m.counts.icons}${m.icons?.svn ? ` (of game version ${m.icons.svn}, --older-icons)` : ""}.`,
     ].join("\n");
     git(dir, "commit", "--quiet", "-m", title, "-m", body);
     console.log(

@@ -93,7 +93,7 @@ byte is given once for all elements).
 | Type | Value |
 |---|---|
 | `0x01` | int, unsigned LEB128 varint |
-| `0x11` | negative int, varint (value = -v) |
+| `0x11` | signed int, zigzag varint: value = −(v + 1) / 2 for odd v (only odd v occur: negative ints), v / 2 for even v. Until the snapshot of game version 2491297 the app and `tools/bindict.py` read −v (−25 became −49, −500 became −999); the evidence: `global_params_data` was a Python module up to game version 2464723 and is a bindict table from 2491297, and all 13 negative parameters match only with zigzag |
 | `0x03` | bool, 1 byte |
 | `0x04` | None, no payload |
 | `0x05` | string, varint index into the string pool |
@@ -283,17 +283,31 @@ the resource archives (not every archive one by one).
 ## 7. Python modules
 
 A few data modules are not bindict tables but normal Python code that builds dicts and lists
-from constants. The important ones: `game_common/data/global_params_data.pyc` (1,218 global
-parameters, e.g. the hide bonus per quality) and `game_common/data/formula_data/{damage,cure,
+from constants. The important ones: `game_common/data/formula_data/{damage,cure,
 building_damage,vehicle_damage}_formula.pyc` (the formula graph: `Targets`, `Leaves`, `Exprs`,
 `AttackerLeaves` ...). Other modules directly in `game_common/data/` that are not bindict:
 `build_livestock_attrs_data`, `private_server_popup_setting_data`,
-`deviation_fusion_additive_priority_data` (8 modules in total with the 4 formula modules;
+`deviation_fusion_additive_priority_data` (7 modules in total with the 4 formula modules;
 the `__init__` files are empty and skipped). The many small modules in sub folders (weather chunks,
 `indicator/preset`, `col_data`, ...) are not data of this kind and are not read.
 
+`game_common/data/global_params_data.pyc` (the global parameters, e.g. the hide bonus per quality)
+was such a module up to game version 2464723 (1,218 parameters, 8 modules in total). From game
+version 2491297 it is a bindict table (1,224 rows `{<param>: {value}}`, cache key
+`data/global_params_data`); the app reads the table and else the module
+(`lib/global-params.ts`).
+
+**LPY6 files** (from game version 2491297): about 14,700 `.pyc` files of `script.npk` are no
+CPython `.pyc` any more but start with the magic `LPY6`: most code modules, the standard library,
+most of `dcs_*/cpp_original_module` and of the editor docs under `sunshine2/`. Header: `LPY6`, u32 2,
+u32 72, u32 `0x0d09b18f` (the id of `lpyc_zstd.dict`), then sections that unpack with zstd and that
+dictionary (format not known yet). The data tables (bindict), the trees, the behaviours and the 7
+Python data modules stay plain `.pyc`. The tools and the app do not read LPY6 files; for the code
+the readable originals of game version 2464723 are kept in `work/gamefiles-2464723/scripts_out`
+(on the agent host).
+
 ```python
-# global_params_data (decompiled by hand)
+# global_params_data up to game version 2464723 (decompiled by hand)
 from translate.translate_utility import lan_translate
 from DataDictType import OUTER_DICT, INNER_DICT, SLIM_TUPLE, UNIQ_DICT, UNIQ_TUPLE, fix_gmt8
 data = {
@@ -398,20 +412,29 @@ integers above 2^53 lose precision; `bytes` become `{"__bytes__": hex}`, complex
 
 Extraction (`extract.ts`) stores the `.pyc` bytes: `module/<name>` for the modules in
 `game_common/data/*.pyc` that are not bindict, and for `game_common/data/formula_data/*.pyc`
-(`module/global_params_data`, `module/formula_data/damage_formula`, ...), `pyref/<name>` for the
-reference modules. It reads each module once while extracting; problems go to `meta.failed`.
+(`module/formula_data/damage_formula`, ...; `module/global_params_data` up to game version
+2464723), `pyref/<name>` for the reference modules (standard library modules that are still plain
+`.pyc`: `tools/opcode_map.py`, see below). It reads each module once while extracting; problems go to `meta.failed`.
 
 ```ts
-const gp = await moduleByKey("global_params_data"); // data.ts: Record<string, unknown>
-gp.data["craft_make_basic_attribute_hp_bonus_4"].value; // 0.4
+const m = await moduleByKey("formula_data/damage_formula"); // data.ts: Record<string, unknown>
+(m.Leaves as unknown[]).length; // 118
 await tableByKey("module/formula_data/damage_formula"); // the same through the table API
 ```
 
 `tools/dump_json.py` writes the same values to `gamefiles/json/modules/<name>.json` (e.g.
-`modules/global_params_data.json`, `modules/formula_data/damage_formula.json`);
+`modules/formula_data/damage_formula.json`);
 `python tools/pymodule.py <file.pyc> [name ...]` prints one module as JSON. The tests compare
-the TypeScript reader with this JSON for all 8 modules (`tests/pymodule.test.ts`), and check
-the hide bonus: 0.16 / 0.25 / 0.33 / 0.40 for quality 1 to 4 (HP and Psi Intensity).
+the TypeScript reader with this JSON for all 7 modules (`tests/pymodule.test.ts`); the hide bonus
+(0.16 / 0.25 / 0.33 / 0.40 for quality 1 to 4, HP and Psi Intensity) is checked in `tests/hides.test.ts`.
+
+**Opcode references from game version 2491297.** The standard library modules are LPY6 files now:
+only about 30 of them are plain `.pyc` and can be compared with CPython 3.11, and some opcodes of the
+data modules (`BUILD_SET`, `SET_UPDATE`) occur in none of them. `tools/opcode_map.py --base
+app/src/lib/opcode-map.json --write` keeps the names of the table for the opcodes that the
+comparable modules do not show (only when every opcode that they show agrees) and chooses new
+reference modules among the plain ones. The mapping itself did not change in 2491297 (all 76
+derived opcodes agree).
 
 ## 8. Updates and fallback
 

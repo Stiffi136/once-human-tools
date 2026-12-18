@@ -16,10 +16,10 @@
  *   buff/buff_data, buff_level_data     -> the effect tree (BuffEvaluator)
  *
  * Base stat bonus (HP and Psi Intensity of the part): a hide raises both by a factor that depends
- * on the quality of the hide. The numbers are in the Python module game_common/data/global_params_data
- * (not a bindict table; read with pymodule.ts, cache key "module/global_params_data"):
+ * on the quality of the hide. The numbers are in the global parameters game_common/data/global_params_data
+ * (global-params.ts: a bindict table from game version 2491297, a plain Python module before):
  * craft_make_basic_attribute_hp_bonus_<q> and craft_make_basic_attribute_chaogan_bonus_<q>
- * (q = item_data.quality 1..4; value 0.16 / 0.25 / 0.33 / 0.40). Without the module (an old
+ * (q = item_data.quality 1..4; value 0.16 / 0.25 / 0.33 / 0.40). Without the parameters (an old
  * cache, or the module could not be read) HIDE_QUALITY_BONUS_FALLBACK is used and shown as an
  * assumption (`HideData.bonusAssumed`). See docs/research.md, "Hides".
  *
@@ -33,6 +33,7 @@ import type { ArmorSlot } from "./armor";
 import { ARMOR_SLOT } from "./mods";
 import { HIDE_SET_MASTER_BUFF } from "./buff-sources";
 import type { GameText, GetTable } from "./weapons";
+import { loadGlobalParams, type GlobalParamRows } from "./global-params";
 
 type Row = Record<string, Value>;
 type Table = Record<string, Row>;
@@ -165,15 +166,14 @@ const PARAM_HP = /^craft_make_basic_attribute_hp_bonus_(\d+)$/;
 const PARAM_PSI = /^craft_make_basic_attribute_chaogan_bonus_(\d+)$/;
 
 /**
- * Bonus per quality from the module `global_params_data` (`{data: {<param>: {value}}}`), or null
+ * Bonus per quality from the global parameters (`{<param>: {value}}`, loadGlobalParams), or null
  * if the parameters are not there. HP and Psi Intensity have separate parameters; the app uses
  * one factor for both, so a quality where they differ takes the HP value and is listed in
  * `split` (they are equal in the game data; a test checks it).
  */
 export function hideBonusFromParams(
-  module: unknown,
+  data: GlobalParamRows | null | undefined,
 ): { bonus: Record<number, number>; split: number[] } | null {
-  const data = (module as { data?: Record<string, { value?: unknown } | undefined> } | null | undefined)?.data;
   if (!data || typeof data !== "object") return null;
   const hp: Record<number, number> = {};
   const psi: Record<number, number> = {};
@@ -229,23 +229,25 @@ function groupSlots(forge: Table, equip: Table, blueprints: Table, groups: Set<n
 
 /** All hides with their effect per slot. Empty if the tables are missing. */
 export async function loadHides(getTable: GetTable, ev: BuffEvaluator = new BuffEvaluator(getTable)): Promise<HideData> {
-  const [choices, forge, equip, blueprints, items, params, masterTree, buffLevels, subTags] = (await Promise.all(
-    [
+  const [[choices, forge, equip, blueprints, items, masterTree, buffLevels, subTags], params] = await Promise.all([
+    Promise.all(
+      [
       "data/forge_choice_material_data",
       "data/forge_data",
       "data/equip_data",
       "data/equip_blueprint_data",
       "data/item_data",
-      "module/global_params_data",
       `tree/buff_${HIDE_SET_MASTER_BUFF}_1`,
       "data/buff_level_data",
       "data/buff_sub_tag_data",
-    ].map((n) => getTable(n).catch(() => ({}))),
-  )) as Table[];
+      ].map((n) => getTable(n).catch(() => ({}))),
+    ) as Promise<Table[]>,
+    loadGlobalParams(getTable),
+  ]);
   const rules = hideSetRules(masterTree);
   const ruleTags = new Set(rules.map((r) => r.tag));
   // the hide bonus from the game data; the fallback (assumption) only if the module is missing
-  const fromGame = hideBonusFromParams(params);
+  const fromGame = hideBonusFromParams(params?.rows);
   const bonus = fromGame?.bonus ?? HIDE_QUALITY_BONUS_FALLBACK;
 
   // choice groups that have effects (identity -> rows)

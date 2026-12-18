@@ -804,9 +804,10 @@ The item texts say that a hide raises the HP and the Psi Intensity of the crafte
 quality ("Basic … fundamental boost", "Lore-quality … Epic-level HP"). The numbers are not in a
 bindict table (searched: `forge_choice_material_data`, `forge_data`, `equip_data`,
 `equip_origin_data`, `equip_blueprint_attr_data`, `affix_rand_*`, `armor_star_param`,
-`equip_global_params_data`), but in the global parameters, which are a plain Python module:
-`game_common/data/global_params_data.pyc` (read by `pymodule.ts`, see `data-format.md`,
-"Python modules"; cache key `module/global_params_data`). The game reads them in
+`equip_global_params_data`), but in the global parameters `game_common/data/global_params_data.pyc`:
+a plain Python module up to game version 2464723 (read by `pymodule.ts`, see `data-format.md`,
+"Python modules"; cache key `module/global_params_data`), a bindict table from 2491297 (cache key
+`data/global_params_data`; `lib/global-params.ts` reads both; the values did not change). The game reads them in
 `ui/data_model/UIEquipCraftPCDataModel._craft_make_get_equip_affix_val_by_quality` (also
 `UICarryWithProduceDataModel`; caller `EquipMakeRightPartPC.refresh_base_info`, affixes A02 and
 D41), per `item_data.quality` of the hide:
@@ -1749,7 +1750,7 @@ readable hit), `defence`, `movement`, `noEffect`. "[redraw]": the cast draws the
 | Behemoth | assumption: 1× 3000 % Psi Status (pveRate) [redraw] | text (summon) [redraw] |
 | Watcher | – (no row in `deviation_combat_skill_data`) | – |
 | Strange Goose: Mr. Wish | simulated: buff remote | simulated: buff attack, remote, skill_power [redraw] |
-| Blackblade | assumption: 2× 1500 % Psi Status (pveRate) | text (summon) [redraw] |
+| Blackblade | assumption: 2× 1500 % Psi Status (pveRate); from 2491297 Melee DMG (attack type 1, counted like skill DMG: no melee bonus) | text (summon) [redraw]; from 2491297: uses Deviant Power, no redraw |
 | Silent Statue | assumption: 1× 1500 % Psi Status (pveRate) | text (summon) |
 | Chaosaurus | assumption: 1× 500 % Psi Status (pveRate) [redraw] | text (summon) [redraw] |
 | Chaos Mr. Wish | text (noEffect) | text (summon) [redraw] |

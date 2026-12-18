@@ -269,9 +269,11 @@ export function resArchives<T>(files: Record<string, T>): [string, T][] {
  * 1: the first app; 2: content fingerprint, texts/<lang> of the incremental reading; 3: the icon
  * sources are stored with the icons (icon pack, icons not decoded again); 4: the enemy catalog
  * ("derived/enemies") and the body part files ("data/unit_triggers/…"); 5: the behaviours of the summons
- * ("behavior/sco_me…/…") and the AI map ("behavior/ai_behavior_map"). More icon names (new
+ * ("behavior/sco_me…/…") and the AI map ("behavior/ai_behavior_map"); 6: other reference modules
+ * ("pyref/…", opcode-map.json: most standard library modules are "LPY6" files from game version 2491297)
+ * and the enemy catalog with the zigzag ints of bindict (0x11). More icon names (new
  * folders in icons.ts) need no new version: the stored icons stay valid, a new reading adds the rest. */
-export const EXTRACT_SCHEMA = 5;
+export const EXTRACT_SCHEMA = 6;
 
 /**
  * The oldest EXTRACT_SCHEMA whose icon packs this app takes: the icons and their sources are the same

@@ -250,6 +250,55 @@ describe("icon pack: make and read", () => {
       IconPackError,
     );
   });
+
+  it("--older-icons: the newest pack of an older game version stands in, never a newer one", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oh-olderpack-"));
+    const write = async (svn: number, only?: string[]) => {
+      const made = await makeIconPack({
+        meta: { ...meta, svn },
+        icons: icons.filter(([k]) => !only || only.includes(k)),
+        sources,
+        appBuild: "test",
+        extractSchema: EXTRACT_SCHEMA,
+      });
+      const file = path.join(tmp, made.name);
+      fs.writeFileSync(file, join(made.parts));
+      return file;
+    };
+    const oldest = await write(2464000, ["icon/a_one"]);
+    const older = await write(2464723);
+    const newer = await write(2491298);
+    const wanted = new Set(["icon/a_one", "icon/b_two", "icon/new_item"]);
+    const files = [oldest, older, newer];
+    // default: no pack of this version stops the generator, with a hint to the option
+    await expect(takeIconPack(files, 2491297, wanted)).rejects.toThrow(
+      /no icon pack of game version 2491297.*--older-icons/s,
+    );
+    const lines: string[] = [];
+    const p = await takeIconPack(
+      files,
+      2491297,
+      wanted,
+      (l) => lines.push(l),
+      true,
+    );
+    expect(path.basename(p.file)).toBe("oh-icons-2464723.tar");
+    expect(p.svn).toBe(2464723);
+    expect(p.icons.map(([k]) => k)).toEqual(["icon/a_one", "icon/b_two"]);
+    expect(p.missing).toEqual(["icon/new_item"]);
+    expect(lines.join("\n")).toMatch(/icons of game version 2464723 stand in/);
+    expect(lines.join("\n")).toMatch(
+      /left out: oh-icons-2464000\.tar .*oh-icons-2491298\.tar/,
+    );
+    // a pack of the same version wins; only a newer one: no stand-in
+    expect(
+      (await takeIconPack(files, 2464723, wanted, () => {}, true)).svn,
+    ).toBe(2464723);
+    await expect(
+      takeIconPack([newer], 2491297, wanted, () => {}, true),
+    ).rejects.toThrow(/no icon pack of game version 2491297/);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
 });
 
 describe("icon pack with buff, keyword and element icons", () => {

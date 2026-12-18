@@ -118,7 +118,7 @@ export interface ValidateInput {
 export interface Loaders {
   weapons(getTable: GetTable): Promise<{ id: string; name: Value; tiers: unknown[]; stars: unknown[]; rpm: number; magazine: number }[]>;
   mods(getTable: GetTable): Promise<{ mods: unknown[]; levels: unknown[] }>;
-  armor(getTable: GetTable, ev: BuffEvaluator): Promise<{ parts: unknown[]; sets: unknown[]; hides?: { hides: unknown[] } }>;
+  armor(getTable: GetTable, ev: BuffEvaluator): Promise<{ parts: unknown[]; sets: unknown[]; hides?: { hides: unknown[]; bonusAssumed?: boolean } }>;
   cradle(getTable: GetTable, ev: BuffEvaluator): Promise<{ overrides: unknown[] }>;
   /** `treeKeys`: cache keys of the deviations' behaviour trees in the new data. */
   deviations(
@@ -306,6 +306,12 @@ export async function validateExtract(input: ValidateInput): Promise<ValidationR
       warnings.push({ code: "armor-sets", target: "armor", message: "no armor sets found" });
     }
     if (counts.hides === 0) warnings.push({ code: "hides-none", target: "hides", message: "no hides found" });
+    else if (armor.hides?.bonusAssumed)
+      warnings.push({
+        code: "hides-bonus-assumed",
+        target: "global_params_data",
+        message: "the global parameters (hide bonus per quality) were not found: the assumed bonus is used",
+      });
   }
   const cradle = await run("cradle", "warning", () => loaders.cradle(getTable, ev));
   if (cradle) {

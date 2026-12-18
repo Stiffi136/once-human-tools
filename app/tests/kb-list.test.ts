@@ -776,7 +776,9 @@ describe.skipIf(!haveGameData)("kb lists of the game data", () => {
       "leader",
       "boss",
     ]);
-    const owl = enemies.rows.find((row) => row.name === "Calamity Owl")!;
+    // 911730: the Calamity Owl with the phase (game version 2491297 added another one, 911729)
+    const owl = enemies.rows.find((row) => row.id === "911730")!;
+    expect(owl.name).toBe("Calamity Owl");
     const phase = enemies.facets.findIndex((f) => f.id === "phase");
     expect(owl.facets[phase]).toEqual(["yes"]);
     expect(rowsWith(enemies, "phase", "yes").length).toBeLessThan(60);

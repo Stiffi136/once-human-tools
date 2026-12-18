@@ -75,6 +75,15 @@ An app of schema 7 does not read a snapshot of schema 6 until `npm run snapshot:
 stays PNG: the generator makes the WebP files (`sharp`, a dev dependency; it was in the tree already through
 `vite-imagetools` of Qwik City). No new icon export is needed.
 
+**Game version 2491297 (`EXTRACT_SCHEMA` 6).** Three changes of the game files, found with this update:
+`global_params_data` is a bindict table now (`data/global_params_data`; the app reads it and else the old
+module, `lib/global-params.ts`); most standard library modules are LPY6 files, so the reference modules of
+the opcode check are others (`pyref/…`, `opcode-map.json`); and the bindict type `0x11` is a zigzag int
+(the app read −49 for −25 before; data-format.md). The extraction makes other items (other `pyref/` keys,
+the enemy catalog with the right negative numbers): own data of `EXTRACT_SCHEMA` 5 is read again, and the
+incremental reading does not use a snapshot of 5. Icon packs of 3 to 5 stay valid. The snapshot of 2491297
+has the icons of game version 2464723 (`--older-icons`, section 10) until a new icon pack is exported.
+
 ## 2. Overview
 
 | Part | Path | What it does |
@@ -223,7 +232,7 @@ The full extraction is 163 MB in IndexedDB.
 
 1. Copy the game files to `gamefiles/` (docs/development.md, "Python tools"): `script.npk`, `Documents/script.npk`,
    `Documents/patch.npk`, `ONCE_HUMAN.exe`, `package__npk__version__bin`, and for the icons an icon
-   pack `oh-icons-<svn>.tar` of the same game version (section 10) or the resource archives
+   pack `oh-icons-<svn>.tar` of the same game version (section 10; until it exists: `--older-icons`) or the resource archives
    `res_normal_pack_N.npk` / `res_global-normal_pack_N.npk` (15.8 GB for the 48 archives with icons;
    they win over a pack). Without both the snapshot has no icons; that is no error. Or pass the
    game folder: `--game <folder>`.
@@ -471,6 +480,18 @@ Workflow for an agent (the steps in the browser are the person's):
    (the game lacks 8 of them: a report, no error), and the size row `icons`. An older pack (without
    the buff, keyword and element icons) still works: the generator lists the 219 icons it lacks, and
    the app shows its glyphs for them.
+
+**After a game update, before a new export** (`--older-icons`): without an icon pack of the game version,
+the generator stops. `npm run snapshot:update -- --older-icons` (also `snapshot:build`, option
+`olderIcons` of `buildSnapshot`) takes the newest pack of an older game version instead, never a newer
+one. The log says which version stands in; the manifest has `icons.svn` (the game version of the icons),
+the commit body and `README.md` say it too. What it costs: the icons of new items are missing (the log
+lists them), and an icon that the update changed keeps its old picture until the person exports a new
+pack. The `.pvr` entries of the old pack go into the sources, so an incremental reading of a visitor's
+own game folder decodes every icon whose entry changed again (section 8). Game version 2491297: the
+pack `oh-icons-2464723.tar` stood in (1,511 icons; the file was rebuilt from the PNG files and sources of
+the snapshot of 2464723, commit `38d7f70` of `data-snapshot`, after it had been overwritten by an older
+export of 1,175 icons).
 
 **After a change of the wanted icons** (new names or folders in `icons.ts`, e.g. the buff, keyword
 and element icons): the snapshot's icons come only from a new export.

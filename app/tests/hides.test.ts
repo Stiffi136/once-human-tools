@@ -20,6 +20,12 @@ import {
   type HideData,
 } from "../src/lib/hides";
 import { englishTranslator, getTable, haveGameData } from "./game-tables";
+import type { Value } from "../src/lib/bindict";
+import {
+  GLOBAL_PARAMS_MODULE,
+  GLOBAL_PARAMS_TABLE,
+  loadGlobalParams,
+} from "../src/lib/global-params";
 
 type Rows = Record<string, Record<string, unknown>>;
 
@@ -83,12 +89,11 @@ describe.skipIf(!haveGameData)("hides from the game data", () => {
   it("reads the stat bonus per quality from the game's global parameters", async () => {
     expect(data.bonusAssumed).toBe(false);
     // craft_make_basic_attribute_{hp,chaogan}_bonus_<quality> of game_common/data/global_params_data
-    const gp = (await getTable("module/global_params_data")) as {
-      data: Record<string, { value: number }>;
-    };
+    const gp = (await loadGlobalParams(getTable))!;
+    expect(gp.key).toBe(GLOBAL_PARAMS_TABLE);
     for (const q of [1, 2, 3, 4]) {
-      expect(gp.data[`craft_make_basic_attribute_hp_bonus_${q}`].value).toBe(
-        gp.data[`craft_make_basic_attribute_chaogan_bonus_${q}`].value,
+      expect(gp.rows[`craft_make_basic_attribute_hp_bonus_${q}`]!.value).toBe(
+        gp.rows[`craft_make_basic_attribute_chaogan_bonus_${q}`]!.value,
       );
     }
     const bonus = [1, 2, 3, 4].map(
@@ -102,9 +107,9 @@ describe.skipIf(!haveGameData)("hides from the game data", () => {
     expect(other.every((h) => h.statBonus === 0)).toBe(true);
   });
 
-  it("falls back to the reported values and says so if the module is missing", async () => {
+  it("falls back to the reported values and says so if the global parameters are missing", async () => {
     const noModule = (name: string) =>
-      name.startsWith("module/")
+      name.endsWith("/global_params_data")
         ? Promise.reject(new Error("not in the cache"))
         : getTable(name);
     const d = await loadHides(noModule, new BuffEvaluator(getTable));
@@ -136,21 +141,19 @@ describe.skipIf(!haveGameData)("hides from the game data", () => {
 
 describe("hide bonus from the global parameters", () => {
   const params = (hp: number[], psi: number[]) => ({
-    data: {
-      ...Object.fromEntries(
-        hp.map((v, i) => [
-          `craft_make_basic_attribute_hp_bonus_${i + 1}`,
-          { value: v },
-        ]),
-      ),
-      ...Object.fromEntries(
-        psi.map((v, i) => [
-          `craft_make_basic_attribute_chaogan_bonus_${i + 1}`,
-          { value: v },
-        ]),
-      ),
-      other_param: { value: 5 },
-    },
+    ...Object.fromEntries(
+      hp.map((v, i) => [
+        `craft_make_basic_attribute_hp_bonus_${i + 1}`,
+        { value: v },
+      ]),
+    ),
+    ...Object.fromEntries(
+      psi.map((v, i) => [
+        `craft_make_basic_attribute_chaogan_bonus_${i + 1}`,
+        { value: v },
+      ]),
+    ),
+    other_param: { value: 5 },
   });
 
   it("reads the factor per quality", () => {
@@ -170,7 +173,33 @@ describe("hide bonus from the global parameters", () => {
   it("gives null without the parameters", () => {
     expect(hideBonusFromParams({})).toBeNull();
     expect(hideBonusFromParams(undefined)).toBeNull();
-    expect(hideBonusFromParams({ data: { x: { value: 1 } } })).toBeNull();
+    expect(hideBonusFromParams({ x: { value: 1 } })).toBeNull();
+  });
+
+  it("reads the table (from game version 2491297) or else the module (before)", async () => {
+    const rows = { craft_make_basic_attribute_hp_bonus_1: { value: 0.16 } };
+    const get = (have: Record<string, unknown>) => async (name: string) => {
+      if (!(name in have)) throw new Error("missing " + name);
+      return have[name] as Value;
+    };
+    expect(
+      await loadGlobalParams(
+        get({
+          [GLOBAL_PARAMS_TABLE]: rows,
+          [GLOBAL_PARAMS_MODULE]: { data: {} },
+        }),
+      ),
+    ).toEqual({
+      key: GLOBAL_PARAMS_TABLE,
+      rows,
+    });
+    expect(
+      await loadGlobalParams(get({ [GLOBAL_PARAMS_MODULE]: { data: rows } })),
+    ).toEqual({
+      key: GLOBAL_PARAMS_MODULE,
+      rows,
+    });
+    expect(await loadGlobalParams(get({}))).toBeNull();
   });
 });
 

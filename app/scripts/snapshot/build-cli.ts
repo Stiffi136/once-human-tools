@@ -1,5 +1,5 @@
 /**
- * npm run snapshot:build [-- --game <folder>] [-- --out <folder>]
+ * npm run snapshot:build [-- --game <folder>] [-- --out <folder>] [-- --older-icons]
  *
  * Makes the data snapshot from the game files (default: ../gamefiles) in the snapshot folder
  * (default: $SNAPSHOT_DIR, else ../snapshot, the worktree of the branch data-snapshot).
@@ -30,6 +30,7 @@ try {
     gameDir,
     outDir,
     log: (l) => console.log(l),
+    olderIcons: process.argv.includes("--older-icons"),
   });
   const m = r.manifest;
   console.log(

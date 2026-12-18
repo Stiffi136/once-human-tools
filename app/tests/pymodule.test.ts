@@ -415,7 +415,7 @@ const SCRIPTS = path.join(GF, "scripts_out");
 const DATA = path.join(SCRIPTS, "game_common/data");
 const MODULES_JSON = path.join(GF, "json/modules");
 const haveGame =
-  fs.existsSync(path.join(DATA, "global_params_data.pyc")) &&
+  fs.existsSync(path.join(DATA, "private_server_popup_setting_data.pyc")) &&
   fs.existsSync(MODULES_JSON);
 
 const readPyc = (rel: string) =>
@@ -439,25 +439,23 @@ describe.skipIf(!haveGame)("game modules", () => {
     expect(opcodes.status.agree).toBe(opcodes.status.derived);
   });
 
-  it("global_params_data: the hide bonus per quality", () => {
+  it("private_server_popup_setting_data: reads completely, calls are recorded", () => {
+    // global_params_data was the large plain module up to game version 2464723; from 2491297 it
+    // is a bindict table (lib/global-params.ts)
     const m = readModule(
-      readPyc("game_common/data/global_params_data.pyc"),
+      readPyc("game_common/data/private_server_popup_setting_data.pyc"),
       opcodes.names,
     );
-    const data = m.data as Record<string, { value: number }>;
-    expect(Object.keys(data).length).toBeGreaterThan(1200);
-    for (const family of ["hp", "chaogan"]) {
-      const bonus = [1, 2, 3, 4].map(
-        (q) => data[`craft_make_basic_attribute_${family}_bonus_${q}`].value,
-      );
-      expect(bonus).toEqual([0.16, 0.25, 0.33, 0.4]);
-    }
+    const data = m.data as Record<string, Record<string, unknown>>;
+    expect(Object.keys(data).length).toBeGreaterThan(50);
     // calls are recorded, not made
-    expect(data.Manibus_server_name_cn).toEqual({
-      value: {
-        __call__: "lan_translate",
-        args: [["天空之触-X_$S@TIDS$_cd5|0"]],
-      },
+    expect(data["3001"].sub_tab_name).toEqual({
+      __call__: "lan_translate",
+      args: [
+        [
+          "灭绝者刷新坐标_$S@TIDS$_script/game_common/data/private_server_popup_setting_data|(10,1)",
+        ],
+      ],
     });
     expect(m).not.toHaveProperty("lan_translate");
   });
@@ -485,7 +483,8 @@ describe.skipIf(!haveGame)("game modules", () => {
       for (const f of fs.readdirSync(dir))
         if (f.endsWith(".json")) files.push(path.join(sub, f));
     }
-    expect(files.length).toBeGreaterThanOrEqual(8);
+    // 7 from game version 2491297 (global_params_data became a bindict table)
+    expect(files.length).toBeGreaterThanOrEqual(7);
     for (const f of files) {
       const pycFile = path.join(
         "game_common/data",

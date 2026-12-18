@@ -120,8 +120,15 @@ export class Reader {
     switch (t) {
       case 0x01:
         return this.varint();
-      case 0x11:
-        return -this.varint();
+      case 0x11: {
+        // a signed int in zigzag encoding (0x11 holds only odd numbers: negative values):
+        // v = 2|n| - 1 for n < 0. Checked against global_params_data, a Python module up to game
+        // version 2464723 and a bindict table from 2491297: -25 is stored as 49 (docs/data-format.md)
+        // the parity from the first byte: a varint beyond 2^53 (64-bit hashes) has lost its low bit
+        const odd = (this.b[this.pos] ?? 0) & 1;
+        const v = this.varint();
+        return odd ? -(v + 1) / 2 : v / 2;
+      }
       case 0x03:
         return this.b[this.pos++] !== 0;
       case 0x04:

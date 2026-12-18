@@ -15,9 +15,14 @@ Output (--write): app/src/lib/opcode-map.json
   extras  game opcodes without a CPython 3.11 counterpart (NeoX additions)
 
 Usage:
-  python3 tools/opcode_map.py [scripts_dir] [--stdlib DIR] [--write [FILE]] [--verify FILE] [--verbose]
+  python3 tools/opcode_map.py [scripts_dir] [--stdlib DIR] [--base FILE] [--write [FILE]] [--verify FILE] [--verbose]
   Default scripts_dir: gamefiles/scripts_out; stdlib: the running interpreter's.
   --verify FILE  compare the table in FILE with the game files; exit 1 if it is out of date.
+  --base FILE    take the names of FILE for the game opcodes that the compared modules do not show,
+                 when every opcode they show agrees with FILE (else exit 1, nothing is taken).
+                 From game version 2491297 most standard library modules are no plain .pyc any more
+                 (magic "LPY6", see docs/data-format.md): only about 30 modules can be compared, and
+                 opcodes such as BUILD_SET and SET_UPDATE of the data modules occur in none of them.
 Needs CPython 3.11 (the bytecode of other versions differs). Exit code 1 also if an opcode of
 a data module is not mapped.
 """
@@ -247,6 +252,7 @@ def main():
     ap.add_argument("--stdlib")
     ap.add_argument("--write", nargs="?", const=DEFAULT_OUT, metavar="FILE")
     ap.add_argument("--verify", metavar="FILE")
+    ap.add_argument("--base", metavar="FILE")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
     if sys.version_info[:2] != (3, 11):
@@ -274,6 +280,21 @@ def main():
     unseen = [dis.opname[r] for r in sorted(set(dis.opmap.values()) - set(mapping.values()))
               if dis.opname[r][0] != "<" and dis.opname[r] != "CACHE"]
     print("CPython 3.11 opcodes not seen in the compared modules (cannot be mapped):", ", ".join(unseen))
+    rc = 0
+    if a.base:
+        with open(a.base) as f:
+            base = json.load(f)["names"]
+        differ = {g: (base[str(g)], dis.opname[r]) for g, r in mapping.items()
+                  if str(g) in base and base[str(g)] != dis.opname[r]}
+        if differ:
+            print("the compared modules disagree with %s (game opcode: base, derived): %s" % (a.base, differ))
+            rc = 1
+        else:
+            kept = {int(k): nm for k, nm in base.items() if int(k) not in mapping and nm in dis.opmap}
+            for g, nm in kept.items():
+                mapping[g] = dis.opmap[nm]
+            print("all %d derived opcodes agree with %s; %d names taken from it: %s"
+                  % (len(mapping) - len(kept), a.base, len(kept), ", ".join(sorted(kept.values()))))
     if a.verbose:
         for g in sorted(mapping):
             print("  %3d -> %3d %-26s %d votes" % (g, mapping[g], dis.opname[mapping[g]], sum(res.votes[g].values())))
@@ -294,12 +315,13 @@ def main():
         print("core opcodes with fewer than 10 reference instructions:", weak)
 
     table = build_table(res, mapping, refs)
-    if a.write:
+    if a.write and rc:
+        print("not written: the mapping is not clear")
+    elif a.write:
         with open(a.write, "w") as f:
             json.dump(table, f, indent=1)
             f.write("\n")
         print("wrote", a.write)
-    rc = 0
     if a.verify:
         with open(a.verify) as f:
             old = json.load(f)

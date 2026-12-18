@@ -40,6 +40,7 @@ import {
   type EnemyEntry,
 } from "../enemies";
 import { loadEnemies } from "../enemy-target";
+import { GLOBAL_PARAMS_TABLE, loadGlobalParams } from "../global-params";
 import { facetOptionOf } from "./format";
 import { CRATE_KINDS, loadItemExtra, type CrateKind, type ItemExtra } from "./item-extra";
 import type {
@@ -1778,16 +1779,19 @@ const formulaKind: KbKindDef<KbFormula> = {
 export interface KbParam {
   id: string;
   value: Value;
+  /** The cache key of the parameters (lib/global-params.ts: the table or, before 2491297, the module). */
+  table: string;
 }
 
 const paramKind: KbKindDef<KbParam> = {
   kind: "param",
   load: async (ctx) => {
-    const mod = (await ctx.getTable("module/global_params_data").catch(() => null)) as { data?: Record<string, Row> } | null;
-    const data = mod?.data ?? {};
+    const params = await loadGlobalParams(ctx.getTable);
+    const data = (params?.rows ?? {}) as Record<string, Row | undefined>;
+    const table = params?.key ?? GLOBAL_PARAMS_TABLE;
     return Object.keys(data)
       .sort()
-      .map((id) => ({ id, value: data[id]?.value ?? null }));
+      .map((id) => ({ id, value: data[id]?.value ?? null, table }));
   },
   id: (p) => p.id,
   name: (p) => p.id,
@@ -1801,7 +1805,7 @@ const paramKind: KbKindDef<KbParam> = {
         if (isGameText(v)) return { game: v };
         return v === null || v === undefined ? null : JSON.stringify(v);
       },
-      source: (p) => ({ table: "module/global_params_data", row: p.id, column: "value" }),
+      source: (p) => ({ table: p.table, row: p.id, column: "value" }),
     },
   },
   facets: ["valueKind"],
@@ -1815,7 +1819,7 @@ const paramKind: KbKindDef<KbParam> = {
   },
   main: ["value"],
   list: ["value"],
-  sources: (p) => [{ table: "module/global_params_data", row: p.id }],
+  sources: (p) => [{ table: p.table, row: p.id }],
 };
 
 // ---------------------------------------------------------------- the registry

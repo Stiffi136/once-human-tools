@@ -13,7 +13,7 @@ Blob layout (all little endian):
 Value types (a type byte, then the value):
   0x01 int (unsigned varint)     0x05 string (varint index into the pool)
   0x0b node reference (varint; 0 = None)  0x12 float32  0x22 float64
-  0x11 negative int (varint, negated)  0x03 bool (1 byte)  0x04 None (no payload)
+  0x11 signed int (varint, zigzag: v = 2|n| - 1 for n < 0)  0x03 bool (1 byte)  0x04 None (no payload)
   further codes: see TYPE_* below (some still guesses).
 
 Node tags (the byte at a referenced offset):
@@ -73,8 +73,9 @@ class Reader:
         if t == 0x01:
             return self.varint(pos)
         if t == 0x11:
+            # zigzag: only odd values occur (negative ints); -25 is stored as 49
             v, pos = self.varint(pos)
-            return -v, pos
+            return (-((v + 1) >> 1) if v & 1 else v >> 1), pos
         if t == 0x03:
             return bool(self.b[pos]), pos + 1
         if t == 0x04:

@@ -52,7 +52,7 @@ describe("bindict", () => {
       0x11,
       0x02,
       0x03,
-      0x05, // 25: tuple of negative ints (-3, -5)
+      0x05, // 25: tuple of negative ints, zigzag (3 -> -2, 5 -> -3)
       0x76,
       0x01,
       0x0b,
@@ -74,8 +74,33 @@ describe("bindict", () => {
     expect(decode(blob(["name", "x", "hello"], body))).toEqual({
       "1": { name: "hello", x: 1.5 },
       "2": { x: 2 },
-      "300": [-3, -5],
+      "300": [-2, -3],
     });
+  });
+
+  it("reads 0x11 as a zigzag int (global_params_data: -25 is stored as 49)", () => {
+    // root map with int keys and 0x11 values: 1 -> 49 (-25), 2 -> 1 (-1), 3 -> 10801 (-5401)
+    const body = [
+      ...u32(4),
+      0x36,
+      0x01,
+      0x11,
+      0x03,
+      ...u32(0),
+      ...u32(32),
+      ...u32(0),
+      ...u32(34),
+      ...u32(0),
+      ...u32(36),
+      0x01,
+      0x31, // 32: 1 -> 49
+      0x02,
+      0x01, // 34: 2 -> 1
+      0x03,
+      0xb1,
+      0x54, // 36: 3 -> 10801
+    ];
+    expect(decode(blob([], body))).toEqual({ "1": -25, "2": -1, "3": -5401 });
   });
 
   it("decodes mixed maps, None references, bool and None values", () => {
