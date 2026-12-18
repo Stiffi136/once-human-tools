@@ -52,6 +52,11 @@ import {
   RunError,
   switchDataVersion,
 } from "../../lib/run-extract";
+import {
+  isIncremental,
+  readingPosition,
+  readingSteps,
+} from "../../lib/read-progress";
 import { updateAction } from "../../lib/versions";
 import { routes } from "../../site-routes";
 import { EmptyState } from "../common/empty-state";
@@ -164,7 +169,7 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
           const result = await runExtraction(
             files,
             (p) => {
-              if (p.step === "index") incremental.value = true;
+              incremental.value = isIncremental(incremental.value, p.step);
               progress.value = { step: p.step, done: p.done };
             },
             test,
@@ -343,7 +348,7 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
     const busy = !!progress.value;
     const p = progress.value;
     // plain numbers: derived props would be re-evaluated after progress became null
-    const percent = p ? Math.round(p.done * 100) : 0;
+    const percent = p ? Math.round(Math.min(1, Math.max(0, p.done)) * 100) : 0;
     const step = p ? p.step : null;
     // plain values for the translation params (the inline plugin wants simple expressions)
     const megabytes = m ? fn(Math.round(m.bytes / 1e6)) : "";
@@ -394,16 +399,13 @@ export const DataPanel = component$<{ meta: Signal<StoredMeta | null> }>(
           : "";
 
     // the incremental reading compares the indexes instead of searching the executable
-    const STEPS = incremental.value
-      ? (["index", "tables", "icons", "check", "save"] as const)
-      : (["exe", "tables", "icons", "check", "save"] as const);
-    const stepIndex = step ? (STEPS as readonly string[]).indexOf(step) : -1;
-    const stepNumber = stepIndex + 1;
+    const STEPS = readingSteps(incremental.value);
+    const stepIndex = step ? STEPS.indexOf(step) : -1;
+    const pos = p && step ? readingPosition(STEPS, step, p.done) : null;
+    const stepNumber = pos ? pos.stepNumber : 0;
     const stepCount = STEPS.length;
     // one bar for the whole run: each step is an equal part
-    const overall = p
-      ? Math.round(((stepIndex + Math.min(1, p.done)) / stepCount) * 100)
-      : 0;
+    const overall = pos ? pos.overall : 0;
     const stepLabel: Record<ExtractProgress["step"], string> = {
       index: t(
         "data.stepIndex@@Comparing your game files with the data of this site",

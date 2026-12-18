@@ -235,6 +235,7 @@ The data code in `app/src/lib/` has no framework dependency:
 | `snapshot-info.ts` | the game version and date of the site's snapshot as a constant of the build (landing page; no request, no snapshot code) |
 | `source-choice.ts`, `data-source.ts` | own data or snapshot (the newer game version, or the visitor's choice); the backend of `data.ts` |
 | `game-texts.ts` | translation tables: keys of a language, merging, lookup (a text that the language does not have, or has only in Chinese, comes from the English texts, then from the source text; `origin` says which; the pages mark an English stand-in with "(English game text)") |
+| `read-progress.ts` | the steps and the bar of the data page while it reads (the step list follows the worker's reports, also a fallback from the incremental to the full reading; pure functions) |
 | `versions.ts` | which version becomes active after an update, switching, fallback notices (pure functions) |
 | `validate.ts` | checks freshly extracted data (decode all tables, run the loaders, minimum counts) before it is stored |
 | `folder.ts` | folder access (File System Access API or `webkitdirectory`) |
@@ -552,6 +553,13 @@ await (0, eval)(code.replace("slotPanelsCheck();", "slotPanelsCheck('newbuild');
 All results must have `ok: true`. A failed result names the panel, the slot and the first text that
 differs. Run it after changes to a slot panel; remove `_testgame` and `_slot-check.js` afterwards.
 `tests/browser/armor-tabs-check.js` is a smaller check for the hide text of the armor panel.
+
+`tests/browser/data-progress-check.js` checks the progress display of the data page on the way a user reads the
+game data (the folder input, not `__ohRun`): every shown step is "Step 1 of 5" … "Step 5 of 5" (never "Step 0"), the
+bar stays in range, no error is logged, and at the end the new data is on the page without a reload. Build with a
+snapshot of an older game version than the test files (the incremental reading then falls back to the full one, the
+case of an earlier bug), serve the build with `_testgame` as above, copy the file to `_progress-check.js` next to the
+build, open `<base>/data/?devtest` and run it in the page (about 10 s; it deletes the database `once-human-data`).
 
 `tests/browser/landing-check.js` checks the landing page, the routes and the footer. It needs no game
 files: serve the build, open `http://localhost:5391/once-human-tools/` in a fresh tab and run the
