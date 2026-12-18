@@ -161,7 +161,7 @@ describe.skipIf(!haveGameData)("calc pack with the game data", () => {
     expect(files.chunks.length).toBeGreaterThan(10);
     expect(files.pack.trees!.names.length).toBe(files.pack.trees!.chunk.length);
     expect(files.texts.en.texts.length).toBeGreaterThan(5000);
-  }, 120_000);
+  }, 300_000);
 
   for (const lang of ["en", "de"]) {
     it(`gives the same context and results as the tables (${lang})`, async () => {

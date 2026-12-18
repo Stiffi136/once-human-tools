@@ -199,7 +199,7 @@ describe.skipIf(!haveGame)("game data, damaged on purpose", () => {
     });
     items = r.items;
     failed = r.meta.failed;
-  });
+  }, 600_000);
 
   const damaged = (mut: (key: string, blob: Uint8Array) => Uint8Array | null) =>
     items.flatMap(([k, v]) => {

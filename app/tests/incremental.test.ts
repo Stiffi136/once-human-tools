@@ -55,7 +55,7 @@ describe.skipIf(!haveGame)("incremental reading and diff", () => {
     await buildSnapshot({ gameDir: GF, outDir: snapFull, verify: false });
     await buildSnapshot({ gameDir: baseDir, outDir: snapBase, verify: false });
     changed = await changedGame(path.join(tmp, "changed"), new Set(await openSnapshot(snapFull).keys()));
-  });
+  }, 600_000); // two snapshot builds: 90-170 s under load, the default of 10 s for a hook is far too short
 
   const full = async (dir: string) => {
     let r = fullOf.get(dir);
