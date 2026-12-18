@@ -112,7 +112,7 @@ async function landingCheck() {
   }
 
   // ---- frames
-  const open = async (path, until, timeout = 20_000) => {
+  const open = async (path, until, timeout = 60_000) => {
     const frame = document.createElement("iframe");
     frame.style.cssText =
       "position:fixed;left:-99999px;top:0;width:1440px;height:900px;visibility:hidden";

@@ -119,6 +119,19 @@
  * calculator); then the link in this tab (only the hash changes): "Save as a new build and load
  * it" gives the original build (the stored build and every section), and the page equals a fresh page.
  *
+ * Waiting: the check waits for events, not for fixed times. `settle` waits until the page (or a fresh
+ * page in a frame) is not loading or calculating (`aria-busy`, `data-stale`) and its DOM was quiet for
+ * 150 ms, and then makes the page save its state (the `pagehide` event flushes lib/idle-save.ts);
+ * `settledRead` reads a fresh page until two reads agree; `diffSoon` and `soon` poll until the page
+ * equals the fresh page (a stale child never does and is reported after 10 s). The replay and a running
+ * search never rest: they use `quiet: 0` or wait for their result. The checks of the real time of the
+ * replay compare the fight time with the wall clock of the page, so they hold under load.
+ *
+ * Clean state: "setup" and "cradle" start with a new empty build, "switch" and "replace" build the
+ * slots if the stored build has none (or has a weapon), "enemy" and "wildcards" start with a new
+ * empty build with AUG, and the optimizer's item sources are set to "Best possible" where the numbers
+ * depend on them. "all" starts with a new empty build.
+ *
  * Use a test origin (own port): the check overwrites the current build.
  */
 async function slotPanelsCheck(step = "all") {
@@ -137,6 +150,99 @@ async function slotPanelsCheck(step = "all") {
     }
   };
   const norm = (s) => s.replace(/\s+/g, " ").trim();
+
+  /**
+   * Why the page is not settled (empty: it is): the calculator is loading or calculating (`aria-busy`
+   * on the loading panels and on the result, `data-stale` while a result is being calculated) or
+   * a picture is being loaded.
+   */
+  const busyWhy = (doc) => {
+    if (!doc.querySelector("h1")) return "the page is not shown";
+    const busy = doc.querySelector("[aria-busy=true]");
+    if (busy) return `aria-busy: ${busy.outerHTML.slice(0, 160)}`;
+    if (doc.querySelector("[data-stale]")) return "calculating";
+    if ([...doc.images].some((i) => !i.complete)) return "a picture is loading";
+    return "";
+  };
+  /**
+   * Waits for an event instead of a fixed time: until the page (this one or the document of a fresh
+   * page) shows no loading or calculating state and its DOM has not changed for `quiet` ms, so the
+   * render after an action and the answer of the calculation worker are in. The wait grows with the
+   * load of the machine by itself. A page that changes all the time (the replay while it plays, a
+   * running search) never settles: use `quiet: 0` there (only the loading state counts) or wait for
+   * the result you need.
+   */
+  const settle = async (doc = document, { quiet = 150, ms = 60000 } = {}) => {
+    const win = doc.defaultView;
+    let last = win.performance.now();
+    const touch = () => (last = win.performance.now());
+    const observer = new win.MutationObserver(touch);
+    observer.observe(doc.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+    doc.addEventListener("load", touch, true);
+    doc.addEventListener("error", touch, true);
+    try {
+      const t0 = Date.now();
+      for (;;) {
+        const why = busyWhy(doc);
+        if (!why && win.performance.now() - last >= quiet) {
+          // the page saves the build to localStorage a moment after a change (lib/idle-save.ts); a
+          // hidden page saves at once: do what the browser does, so the stored state is current
+          win.dispatchEvent(new win.Event("pagehide"));
+          return;
+        }
+        if (Date.now() - t0 > ms)
+          throw new Error(
+            `timeout: the page does not settle (${why || "it keeps changing"})`,
+          );
+        await sleep(25);
+      }
+    } finally {
+      observer.disconnect();
+      doc.removeEventListener("load", touch, true);
+      doc.removeEventListener("error", touch, true);
+    }
+  };
+  /**
+   * Reads a fresh page (`doc`) when it has settled and two reads, one after the other, agree (a
+   * stale read of a part that is still loading would be the expected value of the comparison).
+   */
+  const settledRead = async (doc, read) => {
+    await settle(doc);
+    let a = JSON.stringify(read());
+    for (let i = 0; i < 40; i++) {
+      await settle(doc);
+      const b = JSON.stringify(read());
+      if (a === b) return read();
+      a = b;
+    }
+    throw new Error("timeout: the fresh page keeps changing");
+  };
+  /**
+   * The difference of what the page shows (`read`) to the expected value, once the page has
+   * caught up: a late render or answer of the worker is no difference; a part that stays
+   * stale (a frozen prop) never catches up and is reported after `ms`.
+   */
+  const soon = async (fn, ms = 10000) => {
+    const t0 = Date.now();
+    for (;;) {
+      const d = fn();
+      if (!d || Date.now() - t0 > ms) return d;
+      await sleep(100);
+    }
+  };
+  const diffSoon = async (read, want, ms = 10000) => {
+    const t0 = Date.now();
+    for (;;) {
+      const d = diff(read(), want);
+      if (!d || Date.now() - t0 > ms) return d;
+      await sleep(100);
+    }
+  };
 
   // panels: title of the section and the label of the button that opens the picker
   const PANELS = [
@@ -224,7 +330,7 @@ async function slotPanelsCheck(step = "all") {
 
   const openPicker = async (p, i) => {
     tiles(document, p.title)[i].click();
-    await sleep(300);
+    await settle();
     let dlg = document.querySelector("dialog[open]");
     if (!dlg) {
       const btn = buttonByText(section(document, p.title), p.choose);
@@ -235,7 +341,7 @@ async function slotPanelsCheck(step = "all") {
         "dialog",
       );
     }
-    await sleep(300);
+    await settle();
     return dlg;
   };
   const pickRow = async (dlg, n) => {
@@ -249,7 +355,7 @@ async function slotPanelsCheck(step = "all") {
       () => !document.querySelector("dialog[open]"),
       "dialog closes",
     );
-    await sleep(400);
+    await settle();
   };
   const choose = async (p, i, n) => pickRow(await openPicker(p, i), n);
   const clickSwitch = async (re) => {
@@ -258,7 +364,7 @@ async function slotPanelsCheck(step = "all") {
     );
     if (!lbl) return false;
     lbl.querySelector("input")?.click();
-    await sleep(250);
+    await settle();
     return true;
   };
 
@@ -292,7 +398,7 @@ async function slotPanelsCheck(step = "all") {
   };
   const weaponTab = async (i) => {
     weaponTabs(document)[i].click();
-    await sleep(400);
+    await settle();
   };
   const pickIn = async (root, re, n) => {
     const btn = buttonByText(root, re);
@@ -302,7 +408,7 @@ async function slotPanelsCheck(step = "all") {
       () => document.querySelector("dialog[open]"),
       `dialog of ${re}`,
     );
-    await sleep(300);
+    await settle();
     await pickRow(dlg, n);
   };
   const setRadio = async (label, k) => {
@@ -312,7 +418,7 @@ async function slotPanelsCheck(step = "all") {
     const radios = g ? [...g.querySelectorAll("[role=radio]")] : [];
     if (radios.length) {
       radios[k % radios.length].click();
-      await sleep(250);
+      await settle();
     }
   };
   /** Main, secondary (tier, stars, its weapon mod, shiny) and melee weapon (tier, stars). */
@@ -338,7 +444,7 @@ async function slotPanelsCheck(step = "all") {
       /^Manual$/,
     );
     manual?.click();
-    await sleep(400);
+    await settle();
   };
   /** Secondary and melee weapon on (the tabs show the plan of the switches and the mod effects). */
   const setUse = async (on) => {
@@ -352,11 +458,11 @@ async function slotPanelsCheck(step = "all") {
       const box = lbl?.querySelector("input");
       if (box && box.checked !== on) {
         box.click();
-        await sleep(300);
+        await settle();
       }
     }
     await weaponTab(0);
-    await sleep(800);
+    await settle();
   };
 
   /** Expected tab contents from a fresh page: the first view of each tab cannot be stale. */
@@ -381,8 +487,7 @@ async function slotPanelsCheck(step = "all") {
           `weapon tabs loaded in the fresh page`,
         );
         weaponTabs(doc)[i].click();
-        await sleep(1500);
-        out[i] = weaponSignature(doc);
+        out[i] = await settledRead(doc, () => weaponSignature(doc));
       }
     } finally {
       frame.remove();
@@ -413,8 +518,8 @@ async function slotPanelsCheck(step = "all") {
     const bad = [];
     for (const i of [0, 1, 2, 1, 0, 2, 0, 1]) {
       await weaponTab(i);
-      await sleep(600);
-      const d = diff(weaponSignature(document), expected[i]);
+      await settle();
+      const d = await diffSoon(() => weaponSignature(document), expected[i]);
       if (d) bad.push(`tab ${i}: ${d}`);
     }
     check(
@@ -480,7 +585,7 @@ async function slotPanelsCheck(step = "all") {
     let n = 0;
     for (const i of [0, 1, 2, 1, 0, 2, 0, 1, 2]) {
       await weaponTab(i);
-      await sleep(400);
+      await settle();
       for (const name of ["Tier", "Stars"]) verify(`tab ${i} (visit)`, i, name);
       for (const name of ["Tier", "Stars"]) {
         const radios = [
@@ -490,7 +595,7 @@ async function slotPanelsCheck(step = "all") {
         const pick = [0, radios.length - 1, 1, radios.length >> 1][n++ % 4];
         const want = radios[pick].textContent.trim();
         radios[pick].click();
-        await sleep(500);
+        await settle();
         verify(`tab ${i} (click ${name} ${want})`, i, name, want);
         // the other group keeps its single mark
         const other = name === "Tier" ? "Stars" : "Tier";
@@ -500,7 +605,7 @@ async function slotPanelsCheck(step = "all") {
     // after the clicks: the visits show the stored values on every tab
     for (const i of [2, 0, 1, 0, 2, 1]) {
       await weaponTab(i);
-      await sleep(400);
+      await settle();
       for (const name of ["Tier", "Stars"])
         verify(`tab ${i} (revisit)`, i, name);
     }
@@ -519,7 +624,7 @@ async function slotPanelsCheck(step = "all") {
     let n = 0;
     for (const i of [...filledSlots, ...filledSlots.slice().reverse()]) {
       tiles(document, "Armor")[i].click();
-      await sleep(450);
+      await settle();
       for (const name of ["Tier", "Stars"]) {
         const g = box(document, "Armor")?.querySelector(
           `[role=radiogroup][aria-label=${name}]`,
@@ -529,7 +634,7 @@ async function slotPanelsCheck(step = "all") {
         const pick = [0, radios.length - 1, 1][n++ % 3];
         const want = radios[pick].textContent.trim();
         radios[pick].click();
-        await sleep(450);
+        await settle();
         const now = [...g.querySelectorAll("[role=radio]")];
         const on = now.filter((b) => b.getAttribute("aria-checked") === "true");
         const hi = now.filter((b) => /(^| )bg-primary( |$)/.test(b.className));
@@ -569,7 +674,7 @@ async function slotPanelsCheck(step = "all") {
         );
         if (sw) {
           sw.click();
-          await sleep(250);
+          await settle();
         }
       }
     }
@@ -586,7 +691,7 @@ async function slotPanelsCheck(step = "all") {
         const radios = g ? [...g.querySelectorAll("[role=radio]")] : [];
         if (radios.length) {
           radios[k % radios.length].click();
-          await sleep(200);
+          await settle();
         }
       }
       if (i < 3) {
@@ -597,7 +702,7 @@ async function slotPanelsCheck(step = "all") {
             () => document.querySelector("dialog[open]"),
             "hide dialog",
           );
-          await sleep(300);
+          await settle();
           await pickRow(dlg, 1 + 4 * i);
         }
       }
@@ -648,11 +753,10 @@ async function slotPanelsCheck(step = "all") {
             `${p.title} ${i} loaded in the fresh page`,
           );
           tiles(doc, p.title)[i].click();
-          await sleep(500);
-          (out[p.title] ??= {})[i] = {
+          (out[p.title] ??= {})[i] = await settledRead(doc, () => ({
             ...signature(doc, p.title),
             tile: tileText(tiles(doc, p.title)[i]),
-          };
+          }));
         }
       }
     } finally {
@@ -690,12 +794,12 @@ async function slotPanelsCheck(step = "all") {
       const bad = [];
       for (const i of order) {
         tiles(document, p.title)[i].click();
-        await sleep(450);
-        const d = diff(
-          {
+        await settle();
+        const d = await diffSoon(
+          () => ({
             ...signature(document, p.title),
             tile: tileText(tiles(document, p.title)[i]),
-          },
+          }),
           expected[p.title]?.[i],
         );
         if (d) bad.push(`slot ${i}: ${d}`);
@@ -746,7 +850,7 @@ async function slotPanelsCheck(step = "all") {
     const b = cradleButton(document, id);
     if (!b) throw new Error(`no override ${id} in the list`);
     b.click();
-    await sleep(450);
+    await settle();
   };
   /** Equips the overrides at these places of the list (counted over all stages). */
   const equipAt = async (places) => {
@@ -795,8 +899,10 @@ async function slotPanelsCheck(step = "all") {
             cradleCards(doc).length === 1,
           `cradle card ${id} in the fresh page`,
         );
-        await sleep(1500); // the simulation of the fresh page must have run
-        out[id] = signatureOf(cradleCards(doc)[0]);
+        // the simulation of the fresh page must have run
+        out[id] = await settledRead(doc, () =>
+          signatureOf(cradleCards(doc)[0]),
+        );
         core[id] = coreSignatureOf(cradleCards(doc)[0]);
       }
     } finally {
@@ -889,11 +995,8 @@ async function slotPanelsCheck(step = "all") {
       texts.size === ids.length,
       `${texts.size} of ${ids.length}`,
     );
-    check(
-      name(`${ids.length} cards match a fresh page`),
-      !cardsDiff(expected, ids),
-      cardsDiff(expected, ids),
-    );
+    const cardsBad = await soon(() => cardsDiff(expected, ids));
+    check(name(`${ids.length} cards match a fresh page`), !cardsBad, cardsBad);
 
     // tooltip: name and text of the override under the mouse, and what a click does
     const tipBad = [];
@@ -924,7 +1027,7 @@ async function slotPanelsCheck(step = "all") {
         );
       void panel;
       b.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
-      await sleep(250);
+      await settle();
     }
     check(
       name("the tooltip shows name, text and the action"),
@@ -939,7 +1042,9 @@ async function slotPanelsCheck(step = "all") {
       const rest = ids.filter((x) => x !== id);
       if (cradleIds().includes(id))
         bad.push(`${id} still stored after the click`);
-      const m1 = marksDiff(rest) || cardsDiff(expected, cradleIds());
+      const m1 = await soon(
+        () => marksDiff(rest) || cardsDiff(expected, cradleIds()),
+      );
       if (m1) bad.push(`${id} off: ${m1}`);
       await clickOverride(id);
       if (
@@ -949,7 +1054,7 @@ async function slotPanelsCheck(step = "all") {
         bad.push(
           `${id} on again: slots ${JSON.stringify(cradleState().slots)}`,
         );
-      const m2 = marksDiff(ids) || cardsDiff(expected, ids);
+      const m2 = await soon(() => marksDiff(ids) || cardsDiff(expected, ids));
       if (m2) bad.push(`${id} on again: ${m2}`);
     }
     check(
@@ -992,7 +1097,7 @@ async function slotPanelsCheck(step = "all") {
     const other = options.find((v) => v !== first);
     select.value = options[options.length - 2] ?? other;
     select.dispatchEvent(new Event("change", { bubbles: true }));
-    await sleep(600);
+    await settle();
     const listed = cradleStages(document)
       .flat()
       .map((b) => b.dataset.cradleOverride);
@@ -1016,7 +1121,7 @@ async function slotPanelsCheck(step = "all") {
     );
     select.value = first;
     select.dispatchEvent(new Event("change", { bubbles: true }));
-    await sleep(600);
+    await settle();
     check(
       name("back to the first list"),
       cradleStages(document)
@@ -1029,7 +1134,7 @@ async function slotPanelsCheck(step = "all") {
     // the switch "Use cradle": off keeps the overrides (dimmed, with a note), on again counts them
     const sw = sec.querySelector("input[data-cradle-switch]");
     sw.click();
-    await sleep(500);
+    await settle();
     const offState = cradleState();
     check(
       name("cradle off: stored, the overrides stay and are dimmed"),
@@ -1046,7 +1151,7 @@ async function slotPanelsCheck(step = "all") {
       `on: ${offState.on}; note: ${!!sec.querySelector("[data-cradle-off]")}; ${marksDiff(ids)} ${cardsDiff(expected, ids, true)}`,
     );
     sec.querySelector("input[data-cradle-switch]").click();
-    await sleep(500);
+    await settle();
     check(
       name("cradle on again"),
       cradleState().on === true &&
@@ -1060,11 +1165,11 @@ async function slotPanelsCheck(step = "all") {
     try {
       window.confirm = () => false;
       sec.querySelector("[data-cradle-clear]").click();
-      await sleep(400);
+      await settle();
       const kept = cradleIds().length === ids.length;
       window.confirm = () => true;
       sec.querySelector("[data-cradle-clear]").click();
-      await sleep(500);
+      await settle();
       check(
         name("unequip all: asks, then empties the cradle"),
         kept &&
@@ -1131,7 +1236,7 @@ async function slotPanelsCheck(step = "all") {
       () => devCard(document)?.dataset.deviationCard === id,
       `card ${id}`,
     );
-    await sleep(500);
+    await settle();
   };
   const toggleDeviationTrait = async (id) => {
     devSec(document).querySelector("[data-deviation-traits]").click();
@@ -1144,13 +1249,13 @@ async function slotPanelsCheck(step = "all") {
       `trait ${id}`,
     );
     row.click();
-    await sleep(300);
+    await settle();
     dlg.querySelector("button[aria-label=Close]")?.click();
     await waitFor(
       () => !document.querySelector("dialog[open]"),
       "dialog closes",
     );
-    await sleep(400);
+    await settle();
   };
   /** The card of a fresh page with the stored build (its first view cannot be stale). */
   const devTruth = async () => {
@@ -1170,8 +1275,7 @@ async function slotPanelsCheck(step = "all") {
         () => devCard(doc)?.dataset.deviationCard === id,
         `deviation card ${id} in the fresh page`,
       );
-      await sleep(1500);
-      return devSignature(doc);
+      return await settledRead(doc, () => devSignature(doc));
     } finally {
       frame.remove();
       localStorage.setItem(KEY, stored);
@@ -1190,7 +1294,7 @@ async function slotPanelsCheck(step = "all") {
     if (!sel) throw new Error("no game scenario select");
     sel.value = value || "1000";
     sel.dispatchEvent(new Event("change", { bubbles: true }));
-    await sleep(1200);
+    await settle();
   };
   const devMode = () =>
     devCard(document)?.querySelector("[data-deviation-mode]")?.dataset
@@ -1237,7 +1341,7 @@ async function slotPanelsCheck(step = "all") {
       (x) => x.textContent.trim() === "1",
     );
     a1.click();
-    await sleep(600);
+    await settle();
     const markedA = ratingButtons("Activity Rating").filter(
       (x) => x.getAttribute("aria-checked") === "true",
     );
@@ -1255,7 +1359,7 @@ async function slotPanelsCheck(step = "all") {
     );
     sel.value = "reload";
     sel.dispatchEvent(new Event("change", { bubbles: true }));
-    await sleep(400);
+    await settle();
     check(
       name("timing 'at a reload' is stored"),
       devState().skills.battle.timing === "reload",
@@ -1265,7 +1369,7 @@ async function slotPanelsCheck(step = "all") {
     skillCard("ultimate")
       .querySelector("[data-deviation-skill-use] , input[type=checkbox]")
       .click();
-    await sleep(800);
+    await settle();
     check(
       name("ultimate off: stored, no ultimate cast"),
       devState().skills.ultimate.use === false &&
@@ -1275,8 +1379,8 @@ async function slotPanelsCheck(step = "all") {
     const t = await devTruth();
     check(
       name("skills changed: matches a fresh page"),
-      !diff(devSignature(document), t),
-      diff(devSignature(document), t),
+      !(await diffSoon(() => devSignature(document), t)),
+      await diffSoon(() => devSignature(document), t),
     );
   };
   const visitDeviation = async (label) => {
@@ -1297,15 +1401,15 @@ async function slotPanelsCheck(step = "all") {
     await pickDeviation("99000001");
     if (!devState().traits.includes("300010"))
       await toggleDeviationTrait("300010");
-    await sleep(1500);
+    await settle();
     const a = await devTruth();
     check(
       name("Butterfly's Emissary with a trait matches a fresh page"),
-      !diff(devSignature(document), a) &&
+      !(await diffSoon(() => devSignature(document), a)) &&
         !!devCard(document).querySelector(
           '[data-deviation-trait-card="300010"]',
         ),
-      diff(devSignature(document), a),
+      await diffSoon(() => devSignature(document), a),
     );
     // Manibus: battle skill and ultimate; no automatic attack, own damage, level or command skill
     const card = () => devCard(document);
@@ -1334,28 +1438,28 @@ async function slotPanelsCheck(step = "all") {
         !!card().querySelector("select[data-deviation-level]") &&
         /Weakspot DMG/.test(card().innerText) &&
         ratingButtons("Activity Rating").length === 0 &&
-        !diff(devSignature(document), ad),
-      `mode ${devMode()}, game "${gameState()}"; ${diff(devSignature(document), ad)}`,
+        !(await diffSoon(() => devSignature(document), ad)),
+      `mode ${devMode()}, game "${gameState()}"; ${await diffSoon(() => devSignature(document), ad)}`,
     );
     // B: Lonewolf's Whisper in the same place
     await pickDeviation("99000011");
-    await sleep(1500);
+    await settle();
     const b = await devTruth();
     check(
       name(
         "Lonewolf's Whisper after Butterfly's Emissary matches a fresh page",
       ),
-      !diff(devSignature(document), b) &&
+      !(await diffSoon(() => devSignature(document), b)) &&
         devState().traits.length === 0 &&
         /Lonewolf/.test(
           devCard(document).querySelector("[data-deviation-name]").textContent,
         ),
-      diff(devSignature(document), b),
+      await diffSoon(() => devSignature(document), b),
     );
     // the Skill Rating: one marked button, the stored value, the numbers of the text
     const r2 = ratingButtons().find((x) => x.textContent.trim() === "2");
     r2.click();
-    await sleep(500);
+    await settle();
     const marked = ratingButtons().filter(
       (x) => x.getAttribute("aria-checked") === "true",
     );
@@ -1370,14 +1474,14 @@ async function slotPanelsCheck(step = "all") {
     const r2b = await devTruth();
     check(
       name("rating 2 matches a fresh page"),
-      !diff(devSignature(document), r2b),
-      diff(devSignature(document), r2b),
+      !(await diffSoon(() => devSignature(document), r2b)),
+      await diffSoon(() => devSignature(document), r2b),
     );
     // the level of the attack table
     const lvl = devSec(document).querySelector("select[data-deviation-level]");
     lvl.value = "30";
     lvl.dispatchEvent(new Event("change", { bubbles: true }));
-    await sleep(400);
+    await settle();
     check(
       name("level 30 is stored"),
       devState().level === 30,
@@ -1385,12 +1489,14 @@ async function slotPanelsCheck(step = "all") {
     );
     // A again: the card follows
     await pickDeviation("99000001");
-    await sleep(1500);
+    await settle();
     const a2 = await devTruth();
     check(
       name("Butterfly's Emissary again matches a fresh page"),
-      !diff(devSignature(document), a2) && devState().traits.length === 0,
-      diff(devSignature(document), a2) + ` traits ${devState().traits}`,
+      !(await diffSoon(() => devSignature(document), a2)) &&
+        devState().traits.length === 0,
+      (await diffSoon(() => devSignature(document), a2)) +
+        ` traits ${devState().traits}`,
     );
     // the skills: in Manibus
     await setGame("");
@@ -1406,7 +1512,7 @@ async function slotPanelsCheck(step = "all") {
       );
     const rowOn = !!row();
     sw.click();
-    await sleep(600);
+    await settle();
     check(
       name("off: stored, the card stays dimmed with a note, no result row"),
       devState().on === false &&
@@ -1417,7 +1523,7 @@ async function slotPanelsCheck(step = "all") {
       `on ${devState().on}; result row before ${rowOn}, after ${!!row()}`,
     );
     devSec(document).querySelector("input[data-deviation-switch]").click();
-    await sleep(600);
+    await settle();
     check(
       name("on again"),
       devState().on === true &&
@@ -1429,7 +1535,7 @@ async function slotPanelsCheck(step = "all") {
     await setGame("");
     // remove: the empty state with the picker button
     devSec(document).querySelector("[data-deviation-remove]").click();
-    await sleep(400);
+    await settle();
     check(
       name("remove: none chosen, switch off"),
       devState().id === null &&
@@ -1458,12 +1564,12 @@ async function slotPanelsCheck(step = "all") {
   const setSelect = async (sel, value) => {
     sel.value = value;
     sel.dispatchEvent(new Event("change", { bubbles: true }));
-    await sleep(500);
+    await settle();
   };
   const setRange = async (el, value) => {
     el.value = String(value);
     el.dispatchEvent(new Event("input", { bubbles: true }));
-    await sleep(500);
+    await settle();
   };
   /** The calibration panel of a weapon tab in a fresh page (first view: not stale). */
   const calibTruth = async (tab, slot) => {
@@ -1492,8 +1598,7 @@ async function slotPanelsCheck(step = "all") {
           (!want || calibPanel(doc, slot).querySelector("[data-calib-card]")),
         `calibration ${slot} in the fresh page`,
       );
-      await sleep(1200);
-      return calibSignature(doc, slot);
+      return await settledRead(doc, () => calibSignature(doc, slot));
     } finally {
       frame.remove();
       localStorage.setItem(KEY, stored);
@@ -1544,8 +1649,8 @@ async function slotPanelsCheck(step = "all") {
     const t1 = await calibTruth(0, "main");
     check(
       name("main: matches a fresh page"),
-      !diff(calibSignature(document, "main"), t1),
-      diff(calibSignature(document, "main"), t1),
+      !(await diffSoon(() => calibSignature(document, "main"), t1)),
+      await diffSoon(() => calibSignature(document, "main"), t1),
     );
     const subSel = calibPanel(document, "main").querySelector(
       "select[data-calib-sub]",
@@ -1574,8 +1679,8 @@ async function slotPanelsCheck(step = "all") {
     const t2 = await calibTruth(0, "main");
     check(
       name("main changed: matches a fresh page"),
-      !diff(calibSignature(document, "main"), t2),
-      diff(calibSignature(document, "main"), t2),
+      !(await diffSoon(() => calibSignature(document, "main"), t2)),
+      await diffSoon(() => calibSignature(document, "main"), t2),
     );
     // secondary weapon: the last blueprint of its list
     await weaponTab(1);
@@ -1594,8 +1699,8 @@ async function slotPanelsCheck(step = "all") {
     check(
       name("secondary: stored, matches a fresh page"),
       calibState("secondary").print === opts2[opts2.length - 1] &&
-        !diff(calibSignature(document, "secondary"), t3),
-      diff(calibSignature(document, "secondary"), t3),
+        !(await diffSoon(() => calibSignature(document, "secondary"), t3)),
+      await diffSoon(() => calibSignature(document, "secondary"), t3),
     );
     // switch back and forth: each tab shows its own calibration
     const bad = [];
@@ -1606,8 +1711,8 @@ async function slotPanelsCheck(step = "all") {
       [1, "secondary", t3],
     ]) {
       await weaponTab(tab);
-      await sleep(500);
-      const d = diff(calibSignature(document, slot), t);
+      await settle();
+      const d = await diffSoon(() => calibSignature(document, slot), t);
       if (d) bad.push(`${slot}: ${d}`);
     }
     check(
@@ -1630,7 +1735,7 @@ async function slotPanelsCheck(step = "all") {
       /inventory/i.test(x.getAttribute("aria-label") || x.title || ""),
     );
     (addBtn || invBtn)?.click();
-    await sleep(800);
+    await settle();
     const added = inv().find(
       (x) =>
         x.kind === "weapon" &&
@@ -1646,7 +1751,7 @@ async function slotPanelsCheck(step = "all") {
     );
     // remove
     calibPanel(document, "main").querySelector("[data-calib-remove]").click();
-    await sleep(500);
+    await settle();
     check(
       name("remove: none stored, no card"),
       calibState("main").print === "" &&
@@ -1680,7 +1785,7 @@ async function slotPanelsCheck(step = "all") {
       el.value = text;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      await sleep(600);
+      await settle();
     };
     const clickRadio = async (group, text) => {
       const g = section(document, WEAPONS)?.querySelector(
@@ -1691,7 +1796,7 @@ async function slotPanelsCheck(step = "all") {
       );
       if (!r) throw new Error(`no ${group} ${text}`);
       r.click();
-      await sleep(600);
+      await settle();
     };
     /** The main weapon from "All weapons" of the picker (an inventory row brings its own calibration). */
     const pickMain = async (weapon) => {
@@ -1706,11 +1811,11 @@ async function slotPanelsCheck(step = "all") {
         () => document.querySelector("dialog[open]"),
         "weapon dialog",
       );
-      await sleep(300);
+      await settle();
       const input = dlg.querySelector("input");
       input.value = weapon;
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      await sleep(600);
+      await settle();
       const all = [...dlg.querySelectorAll("section")].find(
         (g) =>
           g.querySelector(":scope > h3")?.textContent.trim() === "All weapons",
@@ -1724,11 +1829,11 @@ async function slotPanelsCheck(step = "all") {
         () => !document.querySelector("dialog[open]"),
         "dialog closes",
       );
-      await sleep(500);
+      await settle();
     };
     const compareFresh = async (tab, slot, what) => {
       const t = await calibTruth(tab, slot);
-      const d = diff(calibSignature(document, slot), t);
+      const d = await diffSoon(() => calibSignature(document, slot), t);
       check(name(`${what}: matches a fresh page`), !d, d);
     };
     // a secondary weapon first (setupWeapons also changes the main weapon)
@@ -1908,8 +2013,8 @@ async function slotPanelsCheck(step = "all") {
       [1, "secondary", tSec],
     ]) {
       await weaponTab(tab);
-      await sleep(500);
-      const d = diff(calibSignature(document, slot), t);
+      await settle();
+      const d = await diffSoon(() => calibSignature(document, slot), t);
       if (d) bad.push(`${slot}: ${d}`);
     }
     check(
@@ -1967,8 +2072,10 @@ async function slotPanelsCheck(step = "all") {
         () => ammoPanel(doc, slot)?.querySelector("[data-ammo-card]"),
         `ammunition ${slot} in the fresh page`,
       );
-      await sleep(1200);
-      return { sig: ammoSignature(doc, slot), dps: simDps(doc) };
+      return await settledRead(doc, () => ({
+        sig: ammoSignature(doc, slot),
+        dps: simDps(doc),
+      }));
     } finally {
       frame.remove();
       localStorage.setItem(KEY, stored);
@@ -2024,7 +2131,7 @@ async function slotPanelsCheck(step = "all") {
         values.length > 0,
       `${opts.length} options, ${bestName}, ${values.join(" ")}`,
     );
-    await sleep(1500);
+    await settle();
     const dpsBest = simDps(document);
     // the lowest bullet: stored, another card, a lower DPS
     await setSelect(sel, opts[opts.length - 1]);
@@ -2044,9 +2151,9 @@ async function slotPanelsCheck(step = "all") {
     const t1 = await ammoTruth(0, "main");
     check(
       name("main: panel and DPS match a fresh page"),
-      !diff(ammoSignature(document, "main"), t1.sig) &&
+      !(await diffSoon(() => ammoSignature(document, "main"), t1.sig)) &&
         t1.dps === simDps(document),
-      diff(ammoSignature(document, "main"), t1.sig) ||
+      (await diffSoon(() => ammoSignature(document, "main"), t1.sig)) ||
         `${t1.dps} / ${simDps(document)}`,
     );
     // secondary weapon: the second bullet of its list
@@ -2065,8 +2172,8 @@ async function slotPanelsCheck(step = "all") {
       name("secondary: stored, matches a fresh page"),
       ammoState("secondary").item === opts2[1] &&
         ammoState("main").item === opts[opts.length - 1] &&
-        !diff(ammoSignature(document, "secondary"), t2.sig),
-      diff(ammoSignature(document, "secondary"), t2.sig) ||
+        !(await diffSoon(() => ammoSignature(document, "secondary"), t2.sig)),
+      (await diffSoon(() => ammoSignature(document, "secondary"), t2.sig)) ||
         JSON.stringify(ammoState("secondary")),
     );
     // switch back and forth: each tab shows its own bullet
@@ -2078,8 +2185,8 @@ async function slotPanelsCheck(step = "all") {
       [1, "secondary", t2],
     ]) {
       await weaponTab(tab);
-      await sleep(500);
-      const d = diff(ammoSignature(document, slot), t.sig);
+      await settle();
+      const d = await diffSoon(() => ammoSignature(document, slot), t.sig);
       if (d) bad.push(`${slot}: ${d}`);
     }
     check(
@@ -2167,8 +2274,7 @@ async function slotPanelsCheck(step = "all") {
             Math.min(want, 4),
         "food in the fresh page",
       );
-      await sleep(1200);
-      return foodSignature(doc);
+      return await settledRead(doc, () => foodSignature(doc));
     } finally {
       frame.remove();
       localStorage.setItem(KEY, stored);
@@ -2180,7 +2286,7 @@ async function slotPanelsCheck(step = "all") {
       `food item ${id}`,
     );
     btn.click();
-    await sleep(600);
+    await settle();
   };
   const visitFood = async (label) => {
     const name = (x) => `${label}: food: ${x}`;
@@ -2192,13 +2298,13 @@ async function slotPanelsCheck(step = "all") {
     for (const id of [...foodState().items]) {
       const b = foodSec(document).querySelector(`[data-food-item="${id}"]`);
       if (b) b.click();
-      await sleep(300);
+      await settle();
     }
     // search and filter
     const search = foodSec(document).querySelector("input[data-food-search]");
     search.value = "crumbly";
     search.dispatchEvent(new Event("input", { bubbles: true }));
-    await sleep(400);
+    await settle();
     const found = [
       ...foodSec(document).querySelectorAll("[data-food-item]"),
     ].map((x) => x.dataset.foodItem);
@@ -2210,7 +2316,7 @@ async function slotPanelsCheck(step = "all") {
     search.value = "";
     search.dispatchEvent(new Event("input", { bubbles: true }));
     foodSec(document).querySelector('[data-food-filter="drink"]').click();
-    await sleep(400);
+    await settle();
     const kinds = new Set(
       [...foodSec(document).querySelectorAll("[data-food-item]")].map(
         (x) => x.dataset.foodItemKind,
@@ -2222,7 +2328,7 @@ async function slotPanelsCheck(step = "all") {
       [...kinds].join(","),
     );
     foodSec(document).querySelector('[data-food-filter="all"]').click();
-    await sleep(400);
+    await settle();
     // Crumbly Bread and a Whimsical Drink
     await eat("30110345");
     await eat("30110401");
@@ -2235,8 +2341,8 @@ async function slotPanelsCheck(step = "all") {
     const t1 = await foodTruth();
     check(
       name("two items match a fresh page"),
-      !diff(foodSignature(document), t1),
-      diff(foodSignature(document), t1),
+      !(await diffSoon(() => foodSignature(document), t1)),
+      await diffSoon(() => foodSignature(document), t1),
     );
     // a second food replaces the bread
     await eat("30110303");
@@ -2249,12 +2355,12 @@ async function slotPanelsCheck(step = "all") {
     const t2 = await foodTruth();
     check(
       name("replaced: matches a fresh page"),
-      !diff(foodSignature(document), t2),
-      diff(foodSignature(document), t2),
+      !(await diffSoon(() => foodSignature(document), t2)),
+      await diffSoon(() => foodSignature(document), t2),
     );
     // the Chef class: two food slots
     foodSec(document).querySelector("input[data-food-chef]").click();
-    await sleep(400);
+    await settle();
     await eat("30110345");
     check(
       name("Chef: two foods and a drink"),
@@ -2267,12 +2373,12 @@ async function slotPanelsCheck(step = "all") {
     const t3 = await foodTruth();
     check(
       name("Chef: matches a fresh page"),
-      !diff(foodSignature(document), t3),
-      diff(foodSignature(document), t3),
+      !(await diffSoon(() => foodSignature(document), t3)),
+      await diffSoon(() => foodSignature(document), t3),
     );
     // the switch "Use food"
     foodSec(document).querySelector("input[data-food-switch]").click();
-    await sleep(500);
+    await settle();
     check(
       name("off: stored, the note"),
       foodState().on === false &&
@@ -2280,7 +2386,7 @@ async function slotPanelsCheck(step = "all") {
       String(foodState().on),
     );
     foodSec(document).querySelector("input[data-food-switch]").click();
-    await sleep(500);
+    await settle();
     check(
       name("on again"),
       foodState().on === true &&
@@ -2312,14 +2418,14 @@ async function slotPanelsCheck(step = "all") {
       () => document.querySelector("dialog[open]"),
       "melee picker",
     );
-    await sleep(300);
+    await settle();
     const row = [...dlg.querySelectorAll("section button")].find((b) =>
       /Kukri/.test(b.textContent),
     );
     if (!row) throw new Error("no Kukri in the melee picker");
     row.click();
     await waitFor(() => !document.querySelector("dialog[open]"), "closes");
-    await sleep(400);
+    await settle();
     await setUse(true);
     check(
       name("Kukri chosen"),
@@ -2331,7 +2437,7 @@ async function slotPanelsCheck(step = "all") {
       w().querySelector("[data-melee-kill] label input[type=checkbox]");
     if (!killBox().checked) killBox().click();
     await storedSoon((b) => b.loadout.melee.kill === true);
-    await sleep(300);
+    await settle();
     check(
       name("switch on: stored, swing times and the ice cube check shown"),
       stored().loadout.melee.kill === true &&
@@ -2356,16 +2462,16 @@ async function slotPanelsCheck(step = "all") {
     const bad = [];
     for (const i of [2, 0, 2, 1, 2]) {
       await weaponTab(i);
-      await sleep(500);
+      await settle();
       if (i !== 2) continue;
-      const d = diff(weaponSignature(document), expected[2]);
+      const d = await diffSoon(() => weaponSignature(document), expected[2]);
       if (d) bad.push(d);
     }
     check(name("melee tab matches a fresh page"), !bad.length, bad[0] ?? "");
     // the manual plan: kill settings
     const plan = () => w().querySelector("[data-swap-plan]");
     buttonByText(plan(), /^Manual$/)?.click();
-    await sleep(400);
+    await settle();
     const cycle = (c) => plan().querySelector(`[data-kill-cycle="${c}"]`);
     check(
       name("manual plan shows the kill settings"),
@@ -2389,7 +2495,7 @@ async function slotPanelsCheck(step = "all") {
     const every = plan().querySelector("#plan-killevery");
     every.value = "8";
     every.dispatchEvent(new Event("input", { bubbles: true }));
-    await sleep(300);
+    await settle();
     const pre = plan().querySelector("#plan-prekills");
     pre.value = "1";
     pre.dispatchEvent(new Event("input", { bubbles: true }));
@@ -2409,7 +2515,7 @@ async function slotPanelsCheck(step = "all") {
       "kills in the result",
       20000,
     );
-    await sleep(800);
+    await settle();
     check(
       name("manual: kills, the buff window and the uptime in the result"),
       // a kill every 8 s in 60 s; a refresh of the secondary weapon goes first, so a kill can wait
@@ -2422,7 +2528,7 @@ async function slotPanelsCheck(step = "all") {
     );
     // automatic: the best plan with kills
     buttonByText(plan(), /^Automatic \(best\)$/)?.click();
-    await sleep(500);
+    await settle();
     await waitFor(
       () => /Best plan of the simulation/.test(plan().textContent),
       "best plan",
@@ -2466,13 +2572,13 @@ async function slotPanelsCheck(step = "all") {
   const firstTabs = async (doc) => {
     for (const title of ["Mods", "Armor"]) {
       tiles(doc, title)[0]?.click();
-      await sleep(300);
+      await settle();
       // the tile of an empty slot opens its picker
       doc.querySelector("dialog[open] button[aria-label=Close]")?.click();
-      await sleep(300);
+      await settle();
     }
     weaponTabs(doc)[0]?.click();
-    await sleep(600);
+    await settle();
   };
   /** The whole calculator of a page: build bar and every section (text, controls, marks, icons). */
   const pageSignature = (doc) => {
@@ -2525,9 +2631,9 @@ async function slotPanelsCheck(step = "all") {
         "the fresh page is loaded",
         30000,
       );
-      await sleep(2500);
+      await settle(doc);
       await firstTabs(doc);
-      return pageSignature(doc);
+      return await settledRead(doc, () => pageSignature(doc));
     } finally {
       frame.remove();
       localStorage.setItem(KEY, stored);
@@ -2551,7 +2657,7 @@ async function slotPanelsCheck(step = "all") {
     do {
       d = pageDiff(pageSignature(document), want);
       if (!d) return "";
-      await sleep(500);
+      await sleep(300); // polls until the page equals the fresh one
     } while (Date.now() - t0 < 15000);
     return d;
   };
@@ -2579,7 +2685,7 @@ async function slotPanelsCheck(step = "all") {
       () => document.querySelector("dialog[open]"),
       "builds dialog",
     );
-    await sleep(400);
+    await settle();
     return dlg;
   };
   const closedDialog = () =>
@@ -2594,6 +2700,9 @@ async function slotPanelsCheck(step = "all") {
       "the calculator is loaded",
       30000,
     );
+    // from an empty build: marks of the wildcards, a deviation and the like of an earlier step are
+    // not part of the build that the link and the fresh pages are compared with
+    await newEmptyBuild();
     await setup();
     await setupWeapons(n);
     await setUse(true);
@@ -2626,7 +2735,7 @@ async function slotPanelsCheck(step = "all") {
     );
     row.click();
     await closedDialog();
-    await sleep(600);
+    await settle();
     // food: two items
     const fsec = section(document, FOOD);
     await waitFor(
@@ -2638,9 +2747,79 @@ async function slotPanelsCheck(step = "all") {
       n + 2,
     )) {
       b.click();
-      await sleep(500);
+      await settle();
     }
-    await sleep(1500);
+    await settle();
+  };
+  /** "New empty build" (unless the stored build is empty already). */
+  const newEmptyBuild = async () => {
+    await settle();
+    if (localStorage.getItem(KEY) && !storedEmpty()) {
+      const askYes = window.confirm;
+      window.confirm = () => true;
+      try {
+        const dlg = await openBuilds();
+        buttonByText(dlg, /New empty build/).click();
+        await closedDialog();
+        await waitFor(storedEmpty, "stored build is empty", 5000);
+      } finally {
+        window.confirm = askYes;
+      }
+      await settle();
+    }
+  };
+  /**
+   * The state of the slot panels' steps ("setup", "switch", "replace", "cradle"): no weapon (with a
+   * weapon the simulated activity of an effect depends on the other slots, which the fresh pages of
+   * a slot leave out) and the slots filled. A step that runs alone, or after another one, gets it.
+   */
+  const ensureSlots = async () => {
+    const b = storedBuild();
+    const f = filled(b);
+    const ok =
+      !b.weaponId &&
+      !b.loadout.secondary.weaponId &&
+      !b.loadout.melee.weaponId &&
+      f.Mods.filter(Boolean).length >= 3 &&
+      f.Armor.filter(Boolean).length >= 3 &&
+      b.cradle.slots.filter(Boolean).length >= 3;
+    if (ok) return;
+    await newEmptyBuild();
+    await setup();
+  };
+  /**
+   * A clean start for a step whose numbers depend on the build (the earlier steps leave their
+   * weapons, mods, ammunition, food and deviation): a new empty build with AUG as the main weapon.
+   * The weapon is chosen by its name: the first rows of the picker are the weapons of the inventory,
+   * which the earlier steps fill, so a row number is not the same weapon in every run.
+   */
+  const cleanBuild = async (weapon = "AUGAssault Rifle") => {
+    await waitFor(
+      () => section(document, WEAPONS) && weaponTabs(document).length === 3,
+      "the calculator is loaded",
+      30000,
+    );
+    await newEmptyBuild();
+    await weaponTab(0);
+    buttonByText(
+      section(document, WEAPONS),
+      /^(Choose a weapon|Change weapon)$/,
+    ).click();
+    const dlg = await waitFor(
+      () => document.querySelector("dialog[open]"),
+      "the weapon picker",
+    );
+    const row = await waitFor(
+      () =>
+        [...dlg.querySelectorAll("section")]
+          .filter((g) => g.querySelector(":scope > h3"))
+          .flatMap((g) => [...g.querySelectorAll("button")])
+          .find((b) => norm(b.textContent).startsWith(weapon)),
+      `the weapon ${weapon} in the picker`,
+    );
+    row.click();
+    await closedDialog();
+    await settle();
   };
   const visitNewBuild = async (label) => {
     const name = (x) => `${label}: ${x}`;
@@ -2662,7 +2841,7 @@ async function slotPanelsCheck(step = "all") {
       );
       // save it as a build, then another filled build on screen
       buttonByText(document, /^Save$/).click();
-      await sleep(500);
+      await settle();
       // New empty build
       const dlg = await openBuilds();
       buttonByText(dlg, /New empty build/).click();
@@ -2700,7 +2879,7 @@ async function slotPanelsCheck(step = "all") {
       const dlg3 = await openBuilds();
       buttonByText(dlg3, /^Load$/).click();
       await closedDialog();
-      await sleep(800);
+      await settle();
       const d4 = await samePage();
       check(
         name("load over another filled build: every area like a fresh page"),
@@ -2767,7 +2946,8 @@ async function slotPanelsCheck(step = "all") {
       "the dialog of the shared build",
       60000,
     );
-    await sleep(1500); // the game data of the unknown-parts check
+    // the game data of the unknown-parts check
+    await settle(frame.contentDocument);
     return frame;
   };
   const savedCount = () =>
@@ -2844,7 +3024,7 @@ async function slotPanelsCheck(step = "all") {
       );
       fdoc.querySelector("[data-shared-discard]").click();
       await waitFor(() => !fdoc.querySelector("dialog[open]"), "discarded");
-      await sleep(800);
+      await settle(fdoc);
       check(
         name("discard: the hash is gone, nothing stored"),
         frame.contentWindow.location.hash === "" &&
@@ -2859,7 +3039,7 @@ async function slotPanelsCheck(step = "all") {
       frames.push(frame);
       fdoc = frame.contentDocument;
       fdoc.querySelector("[data-shared-compare]").click();
-      await sleep(1500);
+      await settle(fdoc);
       const cur = JSON.parse(localStorage.getItem(KEY));
       check(
         name(
@@ -2902,7 +3082,7 @@ async function slotPanelsCheck(step = "all") {
         de,
       );
       fdoc.querySelector("[data-shared-discard]").click();
-      await sleep(500);
+      await settle(fdoc);
       frame.remove();
 
       // a link with the old address (the landing page, where the calculator was): on to the calculator
@@ -2922,7 +3102,7 @@ async function slotPanelsCheck(step = "all") {
         `${old.slice(0, old.indexOf("#") + 6)}… -> ${frame.contentWindow.location.pathname}`,
       );
       fdoc.querySelector("[data-shared-discard]").click();
-      await sleep(500);
+      await settle(fdoc);
       frame.remove();
 
       // this tab: the link in the address (only the hash changes), save and load
@@ -2932,11 +3112,11 @@ async function slotPanelsCheck(step = "all") {
         "the dialog in this tab",
         20000,
       );
-      await sleep(1500);
+      await settle();
       document.querySelector("[data-shared-save]").click();
       await closedDialog();
       await waitFor(() => !storedEmpty(), "the shared build is stored", 5000);
-      await sleep(1000);
+      await settle();
       const after = JSON.parse(localStorage.getItem(KEY));
       check(
         name(
@@ -2954,7 +3134,7 @@ async function slotPanelsCheck(step = "all") {
       do {
         d = pageDiff(buildSignature(document), originalSig);
         if (!d) break;
-        await sleep(500);
+        await settle();
       } while (Date.now() - t0 < 20000);
       check(
         name("save and load: every section like the original build"),
@@ -3006,11 +3186,11 @@ async function slotPanelsCheck(step = "all") {
         "the result of the simulation",
         30000,
       );
-      await sleep(1500);
+      await settle();
       const resultTotal = digits(q('[data-testid="sim-total"]'));
       q('[data-testid="replay-open"]').click();
       await waitFor(root, "the replay dialog", 30000);
-      await sleep(300);
+      await settle(document, { quiet: 0 }); // it plays by itself: the page never rests
       const line = q('[data-testid="replay-timeline"]');
       const start = Number(line.getAttribute("aria-valuemin"));
       const end = Number(line.getAttribute("aria-valuemax"));
@@ -3024,17 +3204,28 @@ async function slotPanelsCheck(step = "all") {
       );
       // it plays (by itself, unless the system asks for reduced motion)
       if (!playing()) toggle();
+      // real time: the fight time that passes is measured against the wall clock of the page (the
+      // load of the machine stretches both), so the ratio is what counts, not seconds
       const t0 = time();
-      await sleep(800);
+      const w0 = performance.now();
+      await waitFor(
+        () => time() - t0 >= 0.5 || performance.now() - w0 > 8000,
+        "the replay plays",
+      );
       const t1 = time();
+      const wall = (performance.now() - w0) / 1000;
       check(
         name("plays in real time"),
-        playing() && t1 - t0 > 0.4 && t1 - t0 < 1.4,
-        `${t0} -> ${t1}`,
+        playing() &&
+          t1 - t0 > 0.4 &&
+          (t1 - t0) / wall > 0.5 &&
+          (t1 - t0) / wall < 1.5,
+        `${t0} -> ${t1} in ${wall.toFixed(2)} s`,
       );
       toggle();
+      await settle();
       const t2 = time();
-      await sleep(400);
+      await sleep(300); // paused: the time does not move
       check(name("pauses"), !playing() && time() === t2, `${t2} -> ${time()}`);
       // a click in the middle of the timeline jumps there
       const r = line.getBoundingClientRect();
@@ -3046,7 +3237,7 @@ async function slotPanelsCheck(step = "all") {
       };
       line.dispatchEvent(new PointerEvent("pointerdown", at));
       line.dispatchEvent(new PointerEvent("pointerup", at));
-      await sleep(200);
+      await settle();
       const mid = (start + end) / 2;
       const midTotal = Number(digits(q('[data-testid="replay-total"]')));
       check(
@@ -3057,13 +3248,13 @@ async function slotPanelsCheck(step = "all") {
       // single steps: to the next event and back
       const t3 = time();
       q('[data-act="next"]').click();
-      await sleep(100);
+      await settle();
       const t4 = time();
       q('[data-act="next"]').click();
-      await sleep(100);
+      await settle();
       const t5 = time();
       q('[data-act="prev"]').click();
-      await sleep(100);
+      await settle();
       check(
         name("single steps forward and back"),
         t4 > t3 && t5 > t4 && Math.abs(time() - t4) < 1e-6,
@@ -3071,24 +3262,30 @@ async function slotPanelsCheck(step = "all") {
       );
       // 4 × as fast
       q('[data-speed="4"]').click();
-      await sleep(100);
+      await settle();
       const t6 = time();
+      const w6 = performance.now();
       toggle();
-      await sleep(600);
+      await waitFor(
+        () => time() - t6 >= 1.5 || performance.now() - w6 > 8000,
+        "the replay plays 4 × as fast",
+      );
       toggle();
+      const wall4 = (performance.now() - w6) / 1000;
       const dt = time() - t6;
       check(
         name("speed 4 ×"),
         root().dataset.rate === "4" &&
           q('[data-speed="4"]').getAttribute("aria-checked") === "true" &&
           dt > 1.2 &&
-          dt < 4.5,
-        `${dt} s of the fight in 0.6 s`,
+          dt / wall4 > 2 &&
+          dt / wall4 < 6,
+        `${dt} s of the fight in ${wall4.toFixed(2)} s`,
       );
       q('[data-speed="1"]').click();
       // the end: the damage so far is the total damage of the result
       q('[data-act="end"]').click();
-      await sleep(200);
+      await settle();
       const total = digits(q('[data-testid="replay-total"]'));
       check(
         name("the damage at the end is the total damage of the result"),
@@ -3104,7 +3301,7 @@ async function slotPanelsCheck(step = "all") {
       // a click on a row of the log jumps to its time
       const log = q('[data-testid="replay-log"]');
       log.scrollTop = 0;
-      await sleep(200);
+      await settle();
       const row = [...log.querySelectorAll("[data-row]")].find(
         (b) => !b.hidden && b.dataset.group === "hit",
       );
@@ -3112,7 +3309,7 @@ async function slotPanelsCheck(step = "all") {
         row?.querySelector("[data-t]").textContent.replace(",", "."),
       );
       row?.click();
-      await sleep(200);
+      await settle();
       check(
         name("a click on a row of the log jumps to its time"),
         !!row && Math.abs(time() - rowTime) < 0.006,
@@ -3128,10 +3325,10 @@ async function slotPanelsCheck(step = "all") {
         "the random fight",
         30000,
       );
-      await sleep(300);
+      await settle(document, { quiet: 0 }); // it may play by itself
       if (playing()) toggle();
       q('[data-act="end"]').click();
-      await sleep(200);
+      await settle();
       check(
         name("one random fight"),
         /This fight/.test(q('[data-testid="replay-summary"]').textContent) &&
@@ -3163,6 +3360,10 @@ async function slotPanelsCheck(step = "all") {
     const c = document.createElement("div");
     c.appendChild(box.cloneNode(true));
     for (const n of c.querySelectorAll("dialog, q\\:template")) n.remove();
+    // the placeholder of a picture (initials while no picture is found): it depends on whether the
+    // icon of the card was looked up already (it loads when it scrolls into view), not on the data
+    for (const n of c.querySelectorAll("span.size-full.items-center"))
+      n.remove();
     for (const n of sec.querySelectorAll("input[id^=t-]")) {
       const x = document.createElement("input");
       x.type = "text";
@@ -3204,8 +3405,7 @@ async function slotPanelsCheck(step = "all") {
         "the enemy in the fresh page",
         30000,
       );
-      await sleep(800);
-      return enemySignature(doc);
+      return await settledRead(doc, () => enemySignature(doc));
     } finally {
       frame.remove();
       localStorage.setItem(KEY, stored);
@@ -3236,7 +3436,7 @@ async function slotPanelsCheck(step = "all") {
       () => !document.querySelector("dialog[open]"),
       "picker closes",
     );
-    await sleep(700);
+    await settle();
   };
   const enemyField = async (field, value) => {
     const el = section(document, TARGET).querySelector(
@@ -3252,19 +3452,25 @@ async function slotPanelsCheck(step = "all") {
         }),
       );
     }
-    await sleep(400);
+    await settle();
   };
-  const killText = async () => {
-    await sleep(500);
-    await waitFor(
-      () =>
-        /\d/.test(
-          document.querySelector('[data-testid="sim-kill"]')?.textContent ?? "",
-        ),
-      "the time to kill in the result",
-      30000,
+  const killTime = () =>
+    norm(
+      document.querySelector('[data-testid="sim-kill-time"]')?.textContent ??
+        "",
     );
-    await sleep(1200);
+  /**
+   * The time to kill of the result after a change: `before` is the time shown before it. The result
+   * of the change is there when the time differs (a result that was calculated before the change
+   * is not the answer) and the calculation is over.
+   */
+  const killText = async (before = "") => {
+    await waitFor(
+      () => /\d/.test(killTime()) && killTime() !== before,
+      "the time to kill in the result",
+      60000,
+    );
+    await settle();
     const box = document.querySelector('[data-testid="sim-kill"]');
     return {
       time: norm(
@@ -3281,12 +3487,8 @@ async function slotPanelsCheck(step = "all") {
    */
   const visitEnemy = async (label) => {
     const name = (x) => `${label}: enemy: ${x}`;
-    const w = () => section(document, WEAPONS);
-    const stored = () => JSON.parse(localStorage.getItem(KEY) ?? "{}").build;
-    if (!stored()?.weaponId) {
-      await weaponTab(0);
-      await pickIn(w(), /^(Choose a weapon|Change weapon)$/, 5);
-    }
+    // the time to kill depends on the whole build: a clean start, not the leftovers of earlier steps
+    await cleanBuild();
     const errors = [];
     const logError = console.error;
     console.error = (...a) => {
@@ -3295,7 +3497,7 @@ async function slotPanelsCheck(step = "all") {
     };
     const compare = async (what) => {
       const want = await enemyTruth();
-      const d = diff(enemySignature(document), want);
+      const d = await diffSoon(() => enemySignature(document), want);
       check(name(`${what}: matches a fresh page`), !d, d);
     };
     try {
@@ -3315,7 +3517,7 @@ async function slotPanelsCheck(step = "all") {
         "the enemy picker",
       );
       dlg.querySelector('[data-enemy-filter="boss"]').click();
-      await sleep(300);
+      await settle();
       const rows = [...dlg.querySelectorAll("[data-enemy]")];
       check(
         name("the filter 'Boss' shows bosses"),
@@ -3366,16 +3568,17 @@ async function slotPanelsCheck(step = "all") {
       check(name("level 30: less HP"), hp() < h0, `${h0} -> ${hp()}`);
       await compare("level 30");
       // own HP: a short fight with the lock of 40 s
+      const killBefore = killTime();
       await enemyField("hp", "60000");
       check(name("own HP"), hp() === 60000, String(hp()));
-      const k1 = await killText();
+      const k1 = await killText(killBefore);
       check(
         name("the time to kill in the result, with the phase"),
         /^[\d.,]+ s$/.test(k1.time) && /immunity phases/.test(k1.text),
         `${k1.time} | ${k1.text}`,
       );
       await enemyField("phases", false);
-      const k2 = await killText();
+      const k2 = await killText(k1.time);
       const sec = (x) => Number(x.time.replace(/[^\d.]/g, ""));
       // the lock lasts 40 s; the fight also shifts by its shot and reload timing, and with the best
       // bullets of the ammunition panel (Attack bonus, on by default) the difference is 42.8 s (main
@@ -3394,9 +3597,9 @@ async function slotPanelsCheck(step = "all") {
         "the replay",
         30000,
       );
-      await sleep(400);
       const toggle = document.querySelector('[data-testid="replay-toggle"]');
       if (root.dataset.playing === "true") toggle.click();
+      await settle();
       check(
         name("replay: the enemy instead of the dummy"),
         root.querySelector('[data-target="enemy"]') &&
@@ -3419,7 +3622,7 @@ async function slotPanelsCheck(step = "all") {
       });
       line.dispatchEvent(new PointerEvent("pointerdown", at(0.5)));
       line.dispatchEvent(new PointerEvent("pointerup", at(0.5)));
-      await sleep(300);
+      await settle();
       const hpText = () =>
         norm(root.querySelector('[data-testid="replay-hp-text"]').textContent);
       check(
@@ -3430,7 +3633,7 @@ async function slotPanelsCheck(step = "all") {
         hpText(),
       );
       root.querySelector('[data-act="end"]').click();
-      await sleep(300);
+      await settle();
       check(
         name("replay: the kill at the end"),
         /Killed at/.test(hpText()) && end > 40,
@@ -3476,7 +3679,7 @@ async function slotPanelsCheck(step = "all") {
       const budget = document.querySelector("dialog[open] [data-opt-budget]");
       budget.value = "10";
       budget.dispatchEvent(new Event("change", { bubbles: true }));
-      await sleep(200);
+      await settle();
       document.querySelector("dialog[open] [data-opt-start]").click();
       await waitFor(
         () => document.querySelector("dialog[open] [data-opt-results]"),
@@ -3504,7 +3707,7 @@ async function slotPanelsCheck(step = "all") {
       const runMixed = async (armor, mods, label) => {
         srcBtn("armor", armor).click();
         srcBtn("mods", mods).click();
-        await sleep(300);
+        await settle();
         const inv = JSON.parse(localStorage.getItem("oh-inventory-v1") ?? "[]");
         const own = { armor: 0, mods: 0 };
         for (const x of inv) {
@@ -3584,7 +3787,7 @@ async function slotPanelsCheck(step = "all") {
       // the defaults again (the settings are stored)
       srcBtn("armor", "best").click();
       srcBtn("mods", "best").click();
-      await sleep(300);
+      await settle();
       document.querySelector("dialog[open] button[aria-label=Close]")?.click();
       await waitFor(
         () => !document.querySelector("dialog[open]"),
@@ -3593,7 +3796,7 @@ async function slotPanelsCheck(step = "all") {
       ).catch(() => {});
       // back to the training dummy
       buttonByText(section(document, TARGET), /^Training dummy$/).click();
-      await sleep(600);
+      await settle();
       check(
         name("back to the training dummy"),
         enemyState().enemy === null &&
@@ -3619,19 +3822,7 @@ async function slotPanelsCheck(step = "all") {
     const name = (x) => `${label}: wildcards: ${x}`;
     const stored = () => JSON.parse(localStorage.getItem(KEY) ?? "{}").build;
     // a light build (a new empty build with a main weapon): the search of 10 s and its wildcard check end in time
-    if (localStorage.getItem(KEY)) {
-      const dlg0 = await openBuilds();
-      buttonByText(dlg0, /New empty build/).click();
-      await closedDialog();
-      await waitFor(storedEmpty, "stored build is empty", 5000);
-    }
-    await weaponTab(0);
-    await pickIn(
-      section(document, WEAPONS),
-      /^(Choose a weapon|Change weapon)$/,
-      5,
-    );
-    await sleep(1500);
+    await cleanBuild();
     const errors = [];
     const logError = console.error;
     console.error = (...a) => {
@@ -3666,10 +3857,17 @@ async function slotPanelsCheck(step = "all") {
       document
         .querySelector('dialog[open] [data-opt-mode="sustained"]')
         .click();
+      // the settings are stored: an earlier step may have left the items of the inventory
+      for (const cat of ["armor", "mods"]) {
+        const best = document.querySelector(
+          `dialog[open] [data-opt-source="${cat}:best"]`,
+        );
+        if (best && best.getAttribute("aria-checked") !== "true") best.click();
+      }
       const budget = document.querySelector("dialog[open] [data-opt-budget]");
       budget.value = String(secs);
       budget.dispatchEvent(new Event("change", { bubbles: true }));
-      await sleep(200);
+      await settle();
       const before = document.querySelector("dialog[open] [data-opt-results]");
       document.querySelector("dialog[open] [data-opt-start]").click();
       await waitFor(
@@ -3731,7 +3929,7 @@ async function slotPanelsCheck(step = "all") {
         .length;
       // save as build: the marks go along
       document.querySelector('dialog[open] [data-opt-save="1"]').click();
-      await sleep(800);
+      await settle();
       const saved = JSON.parse(localStorage.getItem("oh-builds-v1") ?? "[]").at(
         -1,
       )?.build;
@@ -3748,7 +3946,7 @@ async function slotPanelsCheck(step = "all") {
         "closes",
         5000,
       );
-      await sleep(1500);
+      await settle();
       const b = stored();
       check(
         name("'Take over' takes the result's changes"),
@@ -3821,7 +4019,7 @@ async function slotPanelsCheck(step = "all") {
           .flat()
           .find((x) => x.getAttribute("aria-pressed") !== "true");
         await clickOverride(btn.dataset.cradleOverride);
-        await sleep(1200);
+        await settle();
         const b2 = stored();
         const n2 = Number(
           document.querySelector("[data-cradle-wild]")?.dataset.cradleWild ?? 0,
@@ -3904,7 +4102,7 @@ async function slotPanelsCheck(step = "all") {
   };
   /** Waits until the result of a page is there and the calculation is done. */
   const planSettled = async (doc, what) => {
-    await sleep(500);
+    await settle();
     await waitFor(
       () =>
         !doc.querySelector("[aria-busy=true]") &&
@@ -3915,7 +4113,7 @@ async function slotPanelsCheck(step = "all") {
       `result of ${what}`,
       40000,
     );
-    await sleep(400);
+    await settle();
   };
   /** The result of a fresh page that starts with the stored build (its first view cannot be stale). */
   const planTruth = async () => {
@@ -3969,7 +4167,7 @@ async function slotPanelsCheck(step = "all") {
     const storedSoon = (fn) =>
       waitFor(() => fn(planStored()), "stored", 5000).catch(() => false);
     const compare = async (title, extra) => {
-      await sleep(1200);
+      await settle();
       await planSettled(document, title);
       const got = planSignature(document);
       const want = await planTruth();
@@ -3981,7 +4179,7 @@ async function slotPanelsCheck(step = "all") {
     const setAuto = async () => {
       await weaponTab(0);
       buttonByText(plan(), /^Automatic \(best\)$/)?.click();
-      await sleep(500);
+      await settle();
       await waitFor(
         () => /Best plan of the simulation/.test(plan().textContent),
         "best plan",
@@ -4070,7 +4268,7 @@ async function slotPanelsCheck(step = "all") {
     }
     // the manual plan: its own steps, with another secondary weapon
     buttonByText(plan(), /^Manual$/)?.click();
-    await sleep(400);
+    await settle();
     for (const [id, v] of [
       ["plan-open", "2"],
       ["plan-below", "3"],
@@ -4078,7 +4276,7 @@ async function slotPanelsCheck(step = "all") {
       const f = plan().querySelector(`#${id}`);
       f.value = v;
       f.dispatchEvent(new Event("input", { bubbles: true }));
-      await sleep(200);
+      await settle();
     }
     const empty = [...plan().querySelectorAll("label")].find((l) =>
       /instead of reloading/.test(l.textContent),
@@ -4136,7 +4334,7 @@ async function slotPanelsCheck(step = "all") {
     await compare("kill switch off");
     // the skill plan of the deviation (battle skill and ultimate, automatic timing)
     await pickDeviation("99000001");
-    await sleep(500);
+    await settle();
     const dev = await compare("deviation skill plan");
     check(name("the result has a skill plan"), !!dev.skillPlan, dev.skillPlan);
     await pickDeviation("99000011");
@@ -4151,7 +4349,7 @@ async function slotPanelsCheck(step = "all") {
       );
     }
     devSec(document).querySelector("[data-deviation-remove]")?.click();
-    await sleep(400);
+    await settle();
     await compare("deviation removed");
   };
 
@@ -4178,7 +4376,7 @@ async function slotPanelsCheck(step = "all") {
   };
   /** Waits until the result of a page is calculated (the activity of the rows comes from it). */
   const featuresSettled = async (doc, what) => {
-    await sleep(500);
+    await settle(doc);
     await waitFor(
       () =>
         !doc.querySelector("[aria-busy=true]") &&
@@ -4188,24 +4386,24 @@ async function slotPanelsCheck(step = "all") {
       `result of ${what}`,
       40000,
     );
-    await sleep(500);
+    await settle(doc);
   };
   /** The weapon features of the three tabs of a page. */
   const featureTabs = async (doc) => {
     const out = [];
     for (let i = 0; i < 3; i++) {
       weaponTabs(doc)[i].click();
-      await sleep(300);
+      await settle(doc);
       await waitFor(
         () => featureSignature(doc),
         `weapon features of tab ${i}`,
         15000,
       ).catch(() => null);
-      await sleep(400);
+      await settle(doc);
       out[i] = featureSignature(doc);
     }
     weaponTabs(doc)[0].click();
-    await sleep(300);
+    await settle(doc);
     return out;
   };
   /** The weapon features of a fresh page with the stored build (its first view cannot be stale). */
@@ -4245,11 +4443,11 @@ async function slotPanelsCheck(step = "all") {
       () => document.querySelector("dialog[open]"),
       `dialog of ${re}`,
     );
-    await sleep(300);
+    await settle();
     const input = dlg.querySelector("input");
     input.value = name;
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    await sleep(600);
+    await settle();
     const rows = [...dlg.querySelectorAll("section")]
       .filter((g) => g.querySelector(":scope > h3"))
       .flatMap((g) => [...g.querySelectorAll("button")]);
@@ -4260,7 +4458,7 @@ async function slotPanelsCheck(step = "all") {
       () => !document.querySelector("dialog[open]"),
       "dialog closes",
     );
-    await sleep(500);
+    await settle();
     await weaponTab(0);
   };
   const visitFeatures = async (label) => {
@@ -4271,7 +4469,7 @@ async function slotPanelsCheck(step = "all") {
       30000,
     );
     const compare = async (title) => {
-      await sleep(1200);
+      await settle();
       await featuresSettled(document, title);
       const got = await featureTabs(document);
       const want = await featuresTruth();
@@ -4414,7 +4612,7 @@ async function slotPanelsCheck(step = "all") {
         cancelable: true,
       });
       el.dispatchEvent(ev);
-      await sleep(300);
+      await settle();
       return ev;
     };
     const openView = async (doc = document) => {
@@ -4439,7 +4637,7 @@ async function slotPanelsCheck(step = "all") {
           ),
         `the tab ${slot}`,
       );
-      await sleep(400);
+      await settle();
     };
     const groupCodes = (doc = document) =>
       [
@@ -4453,7 +4651,7 @@ async function slotPanelsCheck(step = "all") {
         open[open.length - 1]
           .querySelector("button[aria-label=Close]")
           ?.click();
-        await sleep(500);
+        await settle();
       }
     };
     const errors = [];
@@ -4687,7 +4885,7 @@ async function slotPanelsCheck(step = "all") {
       );
       top.querySelector("button[aria-label=Close]").click();
       await waitFor(() => !view(), "the view closes");
-      await sleep(400);
+      await settle();
       const list = norm(
         document.querySelector("dialog[open]")?.innerText ?? "no dialog",
       );
@@ -4726,7 +4924,7 @@ async function slotPanelsCheck(step = "all") {
         m ? m[0] : norm(optDlg.innerText).slice(0, 200),
       );
       if (wasBest) source("best").click();
-      await sleep(300);
+      await settle();
       await closeAll();
 
       // a fresh page shows the stored mods on the tiles
@@ -4745,7 +4943,7 @@ async function slotPanelsCheck(step = "all") {
           "the fresh page is loaded",
           30000,
         );
-        await sleep(1500);
+        await settle(doc);
         await openView(doc);
         await tab("helmet", doc);
         check(
@@ -4782,15 +4980,30 @@ async function slotPanelsCheck(step = "all") {
   };
 
   try {
+    // a step may start right after the page was opened: the calculator must be shown, loaded and quiet
+    await waitFor(
+      () =>
+        section(document, "Mods") &&
+        weaponTabs(document).length === 3 &&
+        section(document, CRADLE)?.querySelector("[data-cradle-override]"),
+      "the calculator is loaded",
+      60000,
+    );
+    await settle();
+    // the same start for every run: the leftovers of an earlier run or step change the numbers
+    if (step === "all") await newEmptyBuild();
     if (step === "deviation" || step === "all")
       await visitDeviation("deviation");
     if (step === "cradle") {
+      await newEmptyBuild();
       await setupCradle();
       await visitCradle("cradle");
       await replaceCradle();
       await visitCradle("cradle replaced");
     }
+    if (step === "setup") await newEmptyBuild();
     if (step === "all" || step === "setup") await setup();
+    if (step === "switch" || step === "replace") await ensureSlots();
     if (step === "all" || step === "switch") await visit("switch");
     if (step === "all" || step === "switch") await visitCradle("switch");
     if (step === "all" || step === "switch") await checkArmorSegmented("armor");

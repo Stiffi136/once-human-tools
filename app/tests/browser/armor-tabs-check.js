@@ -26,7 +26,13 @@ async function armorTabsCheck() {
   const out = [];
   for (const i of [0, 1, 0, 1, 1, 0]) {
     tabs()[i].click();
-    await new Promise((r) => setTimeout(r, 500));
+    // wait for the text of this slot (a stale panel never shows it: reported after 10 s)
+    const t0 = Date.now();
+    while (
+      !want[i].every((w) => read().includes(w)) &&
+      Date.now() - t0 < 10_000
+    )
+      await new Promise((r) => setTimeout(r, 50));
     const text = read();
     out.push({ tab: i, ok: want[i].every((w) => text.includes(w)), text });
   }

@@ -33,6 +33,38 @@ async function kbCheck() {
   const check = (name, ok, detail = "") =>
     results.push({ name, ok: !!ok, detail: String(detail) });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** Polls `fn` until it is true (events, not a fixed time); false after `ms`. */
+  const until = async (fn, ms = 15_000) => {
+    const t0 = performance.now();
+    for (;;) {
+      try {
+        if (fn()) return true;
+      } catch {
+        // the frame is between two documents
+      }
+      if (performance.now() - t0 > ms) return false;
+      await sleep(50);
+    }
+  };
+  /** Waits until the DOM of a page has not changed for `quiet` ms (a render after the last event is in). */
+  const quiet = async (doc, quiet = 250, ms = 15_000) => {
+    const win = doc.defaultView;
+    let last = performance.now();
+    const observer = new win.MutationObserver(() => (last = performance.now()));
+    observer.observe(doc.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+    try {
+      const t0 = performance.now();
+      while (performance.now() - last < quiet && performance.now() - t0 < ms)
+        await sleep(25);
+    } finally {
+      observer.disconnect();
+    }
+  };
   const base = location.pathname.replace(/(\/de)?\/kb\/.*$/, "");
   if (!/\/kb\//.test(location.pathname)) {
     check("start", false, `not a knowledge base page: ${location.pathname}`);
@@ -248,7 +280,7 @@ async function kbCheck() {
     query(w),
   );
   d.body.click();
-  await sleep(200);
+  await until(() => !d.querySelector("[data-kb-facet-options]"));
   check(
     "filter: a click outside closes the list of options",
     !d.querySelector("[data-kb-facet-options]"),
@@ -362,7 +394,7 @@ async function kbCheck() {
       listReady(w, d) &&
       d.querySelector('[data-kb-list="mod"]'),
   );
-  await sleep(500);
+  await quiet(frame.contentDocument);
   {
     const fd = frame.contentDocument;
     const fw = frame.contentWindow;
@@ -397,7 +429,7 @@ async function kbCheck() {
         listReady(w, d) &&
         d.querySelector('[data-kb-list="weapon"]'),
     );
-    await sleep(500);
+    await quiet(frame.contentDocument);
     const back = ok ? read(frame.contentDocument) : null;
     check(
       "navigation: back shows the weapons with their query again",
@@ -416,7 +448,7 @@ async function kbCheck() {
         listReady(w, d) &&
         d.querySelector('[data-kb-list="mod"]'),
     );
-    await sleep(500);
+    await quiet(frame.contentDocument);
     const again = ok ? read(frame.contentDocument) : null;
     check(
       "navigation: forward shows the mods with their filter again",
@@ -604,7 +636,7 @@ async function kbCheck() {
         );
       const start = col(0);
       table.querySelector('[data-kb-sort-col="2"]').click();
-      await sleep(300);
+      await until(() => table.dataset.kbSort === "2:desc");
       const desc = col(2);
       check(
         "entity: the HP table sorts by a column, from the highest",
@@ -614,14 +646,14 @@ async function kbCheck() {
         `${table.dataset.kbSort}: ${desc.slice(0, 4).join(", ")}`,
       );
       table.querySelector('[data-kb-sort-col="2"]').click();
-      await sleep(300);
+      await until(() => table.dataset.kbSort === "2:asc");
       check(
         "entity: second click from the lowest",
         table.dataset.kbSort === "2:asc" && ordered(col(2), "asc"),
         col(2).slice(0, 4).join(", "),
       );
       table.querySelector('[data-kb-sort-col="2"]').click();
-      await sleep(300);
+      await until(() => !table.dataset.kbSort);
       check(
         "entity: third click shows the order of the data again",
         !table.dataset.kbSort && col(0).join() === start.join(),
