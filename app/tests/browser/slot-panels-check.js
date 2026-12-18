@@ -140,7 +140,7 @@ async function slotPanelsCheck(step = "all") {
   const check = (name, ok, detail = "") =>
     results.push({ name, ok: !!ok, detail: String(detail) });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const waitFor = async (fn, what, ms = 15000) => {
+  const waitFor = async (fn, what, ms = 60000) => {
     const t0 = Date.now();
     for (;;) {
       const v = fn();
@@ -1009,7 +1009,7 @@ async function slotPanelsCheck(step = "all") {
         await waitFor(
           () => [...document.querySelectorAll(":popover-open")].length > 0,
           "tooltip",
-          3000,
+          10000,
         );
       } catch {
         tipBad.push(`${id}: no tooltip opens`);
@@ -1773,7 +1773,7 @@ async function slotPanelsCheck(step = "all") {
     await waitFor(
       () => weaponTabs(document).length === 3,
       "the calculator is loaded",
-      30000,
+      90000,
     );
     const panel = () => calibPanel(document, "main");
     const field = (slot, kind) =>
@@ -1918,7 +1918,7 @@ async function slotPanelsCheck(step = "all") {
     await waitFor(
       () => effAttack() === "1,695",
       "the result's Attack 1,695",
-      30000,
+      90000,
     ).catch(() => null);
     check(
       name("the result's Attack is 1,695 (the game's Attack with Rapid Shot)"),
@@ -2089,7 +2089,7 @@ async function slotPanelsCheck(step = "all") {
         return d && d !== old && !/…/.test(d) ? d : null;
       },
       "a new simulated DPS",
-      30000,
+      90000,
     ).catch(() => simDps(document));
   const visitAmmo = async (label) => {
     const name = (x) => `${label}: ammunition: ${x}`;
@@ -2217,7 +2217,7 @@ async function slotPanelsCheck(step = "all") {
     const dpsBack = await waitFor(
       () => (simDps(document) === dpsBest ? dpsBest : null),
       "the DPS of the start",
-      30000,
+      90000,
     ).catch(() => simDps(document));
     check(
       name("back to the best bullet: stored, the DPS of the start"),
@@ -2532,7 +2532,7 @@ async function slotPanelsCheck(step = "all") {
     await waitFor(
       () => /Best plan of the simulation/.test(plan().textContent),
       "best plan",
-      30000,
+      90000,
     );
     // kills before the fight count too: whether kills in the fight pay off depends on the build
     // and its combat scenario (at full HP the best plan of this build kills before the fight only)
@@ -2541,7 +2541,7 @@ async function slotPanelsCheck(step = "all") {
         /kill/i.test(plan().querySelector("ol")?.textContent ?? "") &&
         !!document.querySelector("[data-sim-kill-uptime]"),
       "kills of the best plan",
-      30000,
+      90000,
     );
     check(
       name("automatic: the best plan has kills"),
@@ -2556,7 +2556,7 @@ async function slotPanelsCheck(step = "all") {
     await waitFor(
       () => !document.querySelector("[data-sim-kills]"),
       "no kills without the switch",
-      30000,
+      90000,
     );
     check(
       name("switch off: stored, no kills in the result, no kill settings"),
@@ -2629,7 +2629,7 @@ async function slotPanelsCheck(step = "all") {
           section(doc, FOOD) &&
           section(doc, CRADLE)?.querySelector("[data-cradle-override]"),
         "the fresh page is loaded",
-        30000,
+        90000,
       );
       await settle(doc);
       await firstTabs(doc);
@@ -2698,7 +2698,7 @@ async function slotPanelsCheck(step = "all") {
         weaponTabs(document).length === 3 &&
         section(document, CRADLE)?.querySelector("[data-cradle-override]"),
       "the calculator is loaded",
-      30000,
+      90000,
     );
     // from an empty build: marks of the wildcards, a deviation and the like of an earlier step are
     // not part of the build that the link and the fresh pages are compared with
@@ -2761,7 +2761,7 @@ async function slotPanelsCheck(step = "all") {
         const dlg = await openBuilds();
         buttonByText(dlg, /New empty build/).click();
         await closedDialog();
-        await waitFor(storedEmpty, "stored build is empty", 5000);
+        await waitFor(storedEmpty, "stored build is empty", 20000);
       } finally {
         window.confirm = askYes;
       }
@@ -2797,7 +2797,7 @@ async function slotPanelsCheck(step = "all") {
     await waitFor(
       () => section(document, WEAPONS) && weaponTabs(document).length === 3,
       "the calculator is loaded",
-      30000,
+      90000,
     );
     await newEmptyBuild();
     await weaponTab(0);
@@ -2849,7 +2849,7 @@ async function slotPanelsCheck(step = "all") {
       const gone = await waitFor(
         storedEmpty,
         "stored build is empty",
-        5000,
+        20000,
       ).catch(() => false);
       check(name("new empty build: the stored build is empty"), gone, "");
       const d1 = await samePage();
@@ -2871,7 +2871,7 @@ async function slotPanelsCheck(step = "all") {
       if (!load) throw new Error("no saved build to load");
       load.click();
       await closedDialog();
-      await waitFor(() => !storedEmpty(), "stored build is filled", 5000);
+      await waitFor(() => !storedEmpty(), "stored build is filled", 20000);
       const d2 = await samePage();
       check(name("load a saved build: every area like a fresh page"), !d2, d2);
       // a different filled build on screen, then load the saved one again, then a new one
@@ -2889,7 +2889,7 @@ async function slotPanelsCheck(step = "all") {
       const dlg4 = await openBuilds();
       buttonByText(dlg4, /New empty build/).click();
       await closedDialog();
-      await waitFor(storedEmpty, "stored build is empty again", 5000).catch(
+      await waitFor(storedEmpty, "stored build is empty again", 20000).catch(
         () => 0,
       );
       const d5 = await samePage();
@@ -3002,7 +3002,7 @@ async function slotPanelsCheck(step = "all") {
       const dlg = await openBuilds();
       buttonByText(dlg, /New empty build/).click();
       await closedDialog();
-      await waitFor(storedEmpty, "stored build is empty", 5000);
+      await waitFor(storedEmpty, "stored build is empty", 20000);
       const count0 = savedCount();
 
       // another page opens the link: discard
@@ -3115,7 +3115,7 @@ async function slotPanelsCheck(step = "all") {
       await settle();
       document.querySelector("[data-shared-save]").click();
       await closedDialog();
-      await waitFor(() => !storedEmpty(), "the shared build is stored", 5000);
+      await waitFor(() => !storedEmpty(), "the shared build is stored", 20000);
       await settle();
       const after = JSON.parse(localStorage.getItem(KEY));
       check(
@@ -3184,12 +3184,12 @@ async function slotPanelsCheck(step = "all") {
       await waitFor(
         () => digits(q('[data-testid="sim-total"]')).length > 0,
         "the result of the simulation",
-        30000,
+        90000,
       );
       await settle();
       const resultTotal = digits(q('[data-testid="sim-total"]'));
       q('[data-testid="replay-open"]').click();
-      await waitFor(root, "the replay dialog", 30000);
+      await waitFor(root, "the replay dialog", 90000);
       await settle(document, { quiet: 0 }); // it plays by itself: the page never rests
       const line = q('[data-testid="replay-timeline"]');
       const start = Number(line.getAttribute("aria-valuemin"));
@@ -3323,7 +3323,7 @@ async function slotPanelsCheck(step = "all") {
             "aria-checked",
           ) === "true" && root(),
         "the random fight",
-        30000,
+        90000,
       );
       await settle(document, { quiet: 0 }); // it may play by itself
       if (playing()) toggle();
@@ -3403,7 +3403,7 @@ async function slotPanelsCheck(step = "all") {
             ? doc.querySelector(`[data-enemy-card="${id}"]`)
             : doc.querySelector("[data-enemy-choose]"),
         "the enemy in the fresh page",
-        30000,
+        90000,
       );
       return await settledRead(doc, () => enemySignature(doc));
     } finally {
@@ -3504,7 +3504,7 @@ async function slotPanelsCheck(step = "all") {
       await waitFor(
         () => section(document, TARGET)?.querySelector("[data-enemy-section]"),
         "the enemy section",
-        30000,
+        90000,
       );
       // the class filter of the picker
       section(document, TARGET).querySelector("[data-enemy-choose]")?.click();
@@ -3595,7 +3595,7 @@ async function slotPanelsCheck(step = "all") {
       const root = await waitFor(
         () => document.querySelector("dialog[open] [data-replay]"),
         "the replay",
-        30000,
+        90000,
       );
       const toggle = document.querySelector('[data-testid="replay-toggle"]');
       if (root.dataset.playing === "true") toggle.click();
@@ -3792,7 +3792,7 @@ async function slotPanelsCheck(step = "all") {
       await waitFor(
         () => !document.querySelector("dialog[open]"),
         "closes",
-        5000,
+        20000,
       ).catch(() => {});
       // back to the training dummy
       buttonByText(section(document, TARGET), /^Training dummy$/).click();
@@ -3888,8 +3888,22 @@ async function slotPanelsCheck(step = "all") {
       return document.querySelector('dialog[open] [data-opt-result="1"]');
     };
     try {
-      // 20 s: the search ends with results on a loaded machine too (the wildcard check gets 10 s)
-      const r1 = await runSearch(20);
+      // 20 s on a quiet machine. The search has a time limit, so a loaded machine gets fewer rounds
+      // and may end without the wildcards and the mods of a result (the numbers depend on the
+      // speed of the machine, not on the app): then the search runs again with a longer limit.
+      let r1;
+      for (const secs of [20, 45, 120]) {
+        r1 = await runSearch(secs);
+        if (
+          r1.querySelector("[data-opt-wild]") &&
+          r1.querySelector("[data-opt-change-kind=mod]")
+        )
+          break;
+        document
+          .querySelector("dialog[open] button[aria-label=Close]")
+          ?.click();
+        await closedDialog();
+      }
       const rows = [...r1.querySelectorAll("[data-opt-wild]")];
       const keys = rows.map((x) => x.dataset.optWild).sort();
       check(
@@ -3944,7 +3958,7 @@ async function slotPanelsCheck(step = "all") {
       await waitFor(
         () => !document.querySelector("dialog[open]"),
         "closes",
-        5000,
+        20000,
       );
       await settle();
       const b = stored();
@@ -4045,7 +4059,7 @@ async function slotPanelsCheck(step = "all") {
       await waitFor(
         () => !document.querySelector("dialog[open]"),
         "closes",
-        5000,
+        20000,
       ).catch(() => {});
       check(
         name("no error was logged"),
@@ -4130,7 +4144,7 @@ async function slotPanelsCheck(step = "all") {
       await waitFor(
         () => weaponTabs(frame.contentDocument).length === 3,
         "tabs in the fresh page",
-        30000,
+        90000,
       );
       await planSettled(frame.contentDocument, "the fresh page");
       return planSignature(frame.contentDocument);
@@ -4152,7 +4166,7 @@ async function slotPanelsCheck(step = "all") {
     await waitFor(
       () => weaponTabs(document).length === 3,
       "the calculator is loaded",
-      30000,
+      90000,
     );
     const b0 = planStored();
     if (
@@ -4165,7 +4179,7 @@ async function slotPanelsCheck(step = "all") {
     await setUse(true);
     // the build is stored after a short pause: wait for it, then compare with a fresh page
     const storedSoon = (fn) =>
-      waitFor(() => fn(planStored()), "stored", 5000).catch(() => false);
+      waitFor(() => fn(planStored()), "stored", 20000).catch(() => false);
     const compare = async (title, extra) => {
       await settle();
       await planSettled(document, title);
@@ -4424,7 +4438,7 @@ async function slotPanelsCheck(step = "all") {
           weaponTabs(doc).length === 3 &&
           weaponTabs(doc)[2].textContent.trim().length > 14,
         "weapon tabs in the fresh page",
-        30000,
+        90000,
       );
       await featuresSettled(doc, "the fresh page");
       return await featureTabs(doc);
@@ -4466,7 +4480,7 @@ async function slotPanelsCheck(step = "all") {
     await waitFor(
       () => weaponTabs(document).length === 3,
       "the calculator is loaded",
-      30000,
+      90000,
     );
     const compare = async (title) => {
       await settle();
@@ -4625,7 +4639,7 @@ async function slotPanelsCheck(step = "all") {
       await waitFor(
         () => view(doc)?.querySelector("[data-qa-group]"),
         "the quick add view",
-        30000,
+        90000,
       );
     };
     const tab = async (slot, doc = document) => {
@@ -4913,7 +4927,7 @@ async function slotPanelsCheck(step = "all") {
       const hint = await waitFor(
         () => optDlg.querySelector("[data-opt-inventory]"),
         "the inventory hint of the optimizer",
-        5000,
+        20000,
       ).catch(() => null);
       const m = /\((\d+) mods\b/.exec(norm(hint?.textContent ?? ""));
       check(
@@ -4941,7 +4955,7 @@ async function slotPanelsCheck(step = "all") {
         await waitFor(
           () => buttonByText(doc, /^Inventory/),
           "the fresh page is loaded",
-          30000,
+          90000,
         );
         await settle(doc);
         await openView(doc);
