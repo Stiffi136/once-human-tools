@@ -271,6 +271,8 @@ The data code in `app/src/lib/` has no framework dependency:
 | `builds.ts` | builds (with secondary and melee weapon, the plan of the switches and the combat deviation), saved builds and inventory (also melee weapons and deviations): data, `localStorage` (with migration), export / import |
 | `wildcards.ts` | the wildcards of a build ("Any", set by the optimizer): the marks, which hold while their place keeps its item |
 | `kb/site-counts.ts` | the counts of the knowledge base start page for the build's snapshot, a constant of the build, and when they hold |
+| `plain-codec.ts` | a value graph as JSON and back (maps, sets, shared objects, `undefined`, special numbers): the precomputed game context of the calculator |
+| `calc-site.ts` | the files of the precomputed game context of the calculator for the build's snapshot, a constant of the build |
 | `sw-routes.ts` | the rules of the service worker (`src/sw/sw.ts`): cache first, network first or not its business; the files a new build drops |
 
 ### Main thread and worker
@@ -280,7 +282,7 @@ answers at once (see [research notes](research.md#main-thread-and-worker)):
 
 | Main thread | Calculation worker (`components/calculator/calc.worker.ts`) |
 |---|---|
-| the build (a store), the panels with their texts and views (mods, armor, cradle, trait), the numbers of the formula for the build on screen (`computeBuild`: base values, damage per hit), saving to `localStorage` (in an idle moment) | its own copy of the game data (weapons, melee weapons, keywords and formula, mods, armor, cradle, logic trees), read once per version and language (from IndexedDB or the snapshot, the same source as the page); the simulation of the build on screen (with the search for the best plan of the switches and the random runs), builds A and B of the comparison (numbers and simulation), the last 24 simulations |
+| the build (a store), the panels with their texts and views (mods, armor, cradle, trait), the numbers of the formula for the build on screen (`computeBuild`: base values, damage per hit), saving to `localStorage` (in an idle moment) | its own copy of the game context (weapons, melee weapons, keywords and formula, mods, armor, cradle, logic trees), made once per version and language from the precomputed game context (below; the same source as the page); the simulation of the build on screen (with the search for the best plan of the switches and the random runs), builds A and B of the comparison (numbers and simulation), the last 24 simulations |
 
 The page sends the build as plain data (`calc-client.ts`); each request has a running number, and
 only the answer to the newest one of a channel (build on screen, B, A) counts. A newer build stops
@@ -290,6 +292,55 @@ header and dims the last result; an error of the worker is a message in the pane
 `app/tests/browser/calc-perf.js` measures the response times in the browser (served like the slot
 check below; `calcPerf('setup')` sets up a build with a secondary and a melee weapon, then
 `calcPerf()` returns the times per input).
+
+**Precomputed game context** (`components/calculator/calc-pack.ts`, `calc-source.ts`). The page, the
+calculation worker and each optimizer worker build their `GameContext` from a compact pack instead of the
+tables: what the loaders make of the tables (weapons, mods, armor, cradle, deviations, calibrations, food,
+enemies, ammunition; `loadCalcData`), the tables that the views and the simulation still read at run time
+(`buff_data` and `buff_level_data` cut to the buffs that the calculator can reach, `equip_data` cut to the
+armor parts, a few small tables whole), the derived data of the buff evaluator (`EvaluatorPresets`: the
+buffs a build can have, the sub tags …) and the game texts of one language that all of this uses. The
+logic trees are in chunks (about 15 kB each): before a job, `runCalc` loads the chunks of the build's items
+in one round (`calc-items.ts`, `GameContext.prefetch`); a tree outside them still loads when it is read. A
+table or tree that the pack lacks comes from the data in use, so a reader that the pack does not know only
+gets slower. Where the pack comes from:
+
+- the snapshot of this build in use: the build makes the pack from its snapshot with the app's own code
+  (`scripts/calc/site-calc.ts`, plugin `calcPack` in `vite.config.ts`, about 10 s, `CALC_PACK=off` leaves it
+  out; the files `snapshot/calc-context-<hash>.json.zst`, `calc-context-texts-<lang>-<hash>.json.zst`,
+  `calc-context-trees-<hash>.json.zst`, named by `lib/calc-site.ts`). The page starts loading the pack and
+  its texts at once (`preloadCalcPack`), before the data in use is decided; a visitor with own data loads
+  them for nothing once (then they are in the service worker's cache).
+- other data (the visitor's own data, another snapshot, the dev server): `makeCalcPack` makes it in the
+  browser from the tables (as long as reading the tables took before) and keeps it in IndexedDB (kv
+  `calc-pack:<lang>`, with the id of the data version and of the app build; not in the dev server); the
+  trees then come from the data in use.
+- the pack cannot be loaded or made: `loadGameContext` from the tables, as before.
+
+The pack holds plain data (`lib/plain-codec.ts`: maps, sets, shared objects, `undefined` and numbers that
+JSON lacks); the few functions of the loaders' data (`attrName`, the lookups of `ModData`) are made again on
+the kept tables. `tests/calc-pack.test.ts` compares the context and the results (numbers, simulation,
+replay) of the pack with the tables for about 450 builds in English and German (`tests/calc-exercise.ts`:
+every gun, melee weapon, cradle override and bullet, every third mod, set, deviation, food and blueprint,
+enemies, full builds), checks that the prefetch loads every chunk a build's job reads, and the files that
+the site build makes from `../snapshot`. A change of a loader or of what the views read at run time shows
+up there; a table that the views start to read belongs into `CALC_WHOLE_TABLES` (or it loads from the
+snapshot). Bump `CALC_PACK_FORMAT` when the format changes (kept packs are made again).
+
+Game version 2464723: the pack is 416 kB (9.7 MB unpacked), the English texts 177 kB, the 4,811 trees 65
+chunks of 9–20 kB (785 kB in all). The calculator with a full build (SN700 - Finale with AWS.338 - Bullseye,
+Long Axe, a mod and five armor parts; production build, Chromium, local HTTP/2 server like GitHub Pages,
+no service worker), before → after:
+
+| | before (tables) | after (pack) |
+|---|---|---|
+| snapshot files, cold | 10.3 MB in 24 files | 0.94 MB in 15 (pack, texts, 10 chunks, manifest, index, icon index) |
+| first result, Fast 4G, cold / warm | 13.7 s / 2.1 s | 3.0 s / 0.9 s |
+| first result, local, cold | 1.6 s | 0.7 s |
+| CPU while loading: page / worker | 1.42 s / 1.28 s | 0.52 s / 0.34 s |
+| JS heap after GC: page / worker | 186 / 174 MB | 44 / 32 MB |
+| optimizer (30 s, 6 workers): heap per worker after GC, peak | 181 MB, 476 MB | 43 MB, 236 MB |
+| optimizer: renderer memory, peak | 5.4 GB | 2.6 GB |
 
 ### Service worker and caching
 

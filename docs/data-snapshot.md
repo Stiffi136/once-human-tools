@@ -198,7 +198,7 @@ the snapshot files without the icons, then the icons):
 
 | Page | Snapshot files | Icons |
 |---|---|---|
-| calculator (a build) | 19.2 → 10.3 MB (data, client, texts-en, module, buff, tree, behavior → 24 packs) | 1.17 → 0.31 MB (119) |
+| calculator (a build) | 19.2 → 10.3 MB (data, client, texts-en, module, buff, tree, behavior → 24 packs); with the precomputed game context 0.94 MB (below) | 1.17 → 0.31 MB (119) |
 | KB weapons | 17.2 → 7.3 MB | 2.05 → 0.17 MB (99) |
 | KB items | 8.9 → 3.8 MB (item-data, texts-en) | – |
 | KB mods | 8.9 → 1.8 MB | 0.10 → 0.02 MB (26) |
@@ -206,7 +206,15 @@ the snapshot files without the icons, then the icons):
 | data page | 177 → 156 kB (manifest, index) | – |
 
 The list pages of the knowledge base load no pack with the build's own snapshot: the build makes their
-lists from it (docs/knowledge-base.md, "Precomputed lists"). Schema 7 without → with them: weapons 7.8 →
+lists from it (docs/knowledge-base.md, "Precomputed lists"). The calculator neither: the build makes its game
+context from the snapshot (`scripts/calc/site-calc.ts`, files `calc-context-*.json.zst` next to the
+snapshot; [development guide, "Main thread and worker"](development.md#main-thread-and-worker)), and the
+calculator with a build loads 10.3 → 0.94 MB of snapshot files (the pack 416 kB, the texts 177 kB, the trees
+of the build in 10 chunks of about 13 kB, the manifest and the index). The packs `calc`, `buff-data`,
+`buff-level-data` … stay in the snapshot: own data is read incrementally from them, and a calculator with
+other data than the build's snapshot makes its pack from the tables. These files are made by the build,
+not stored on the branch `data-snapshot` (like the lists: they depend on the app's code); a new snapshot
+needs no step for them. Schema 7 without → with them: weapons 7.8 →
 0.77 MB in all (ready 0.90 → 0.25 s), items 4.2 → 1.0 MB (0.70 → 0.29 s).
 
 The full extraction is 163 MB in IndexedDB.
@@ -263,8 +271,9 @@ The full extraction is 163 MB in IndexedDB.
   each file is checked (size, SHA-256 when `crypto.subtle` exists, unpacked size) and unpacked with
   `zstd.wasm` (`zstdUnpack`: the module is compiled once per page or worker, each file gets a new
   instance, so the decoder's memory goes with the file; Node: `nodeUnpack` of `verify.ts`, the same
-  wasm). Each unpacking is a user timing `snapshot unpack <file>` (DevTools, Performance). The page and
-  the calculation worker both load and unpack the packs they read. The packs stay in memory for the
+  wasm). Each unpacking is a user timing `snapshot unpack <file>` (DevTools, Performance). The calculator
+  and its workers read no pack with the build's own snapshot: they load the precomputed game context
+  that the build made from it (below); with other data they read the packs through `makeCalcPack`. The packs stay in memory for the
   life of the page or worker. There is no copy in IndexedDB: the files never change (hash in the name).
   GitHub Pages sends them with `max-age=600` (an ETag after that, and new ETags after each deploy), so the
   HTTP cache alone keeps them only 10 minutes; the service worker of the site keeps the files with a hash

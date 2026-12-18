@@ -5,12 +5,13 @@
  * buff_level_data cut to the buffs that the calculator can reach), the derived data of the buff
  * evaluator (the buffs a build can have, …), the game texts of one language that all of this uses,
  * and the logic trees in chunks. With it the calculator page and its workers build the GameContext
- * from about 0.5 MB instead of reading 10 MB of tables and decoding them (about 1.5 s of CPU and
+ * from about 0.6 MB instead of reading 10 MB of tables and decoding them (about 1.5 s of CPU and
  * 180 MB of memory each).
  *
  * The same function makes it everywhere (`makeCalcPack`): the site build from its snapshot
- * (scripts/calc/site-calc.ts, files next to the snapshot; the trees in chunks that a page loads when
- * the simulation asks for one of their trees), the browser for the visitor's own data (kept in
+ * (scripts/calc/site-calc.ts, files next to the snapshot; the trees in chunks: a job loads the chunks
+ * of its build's items in one round, `GameContext.prefetch`, and any other chunk when one of its trees
+ * is read), the browser for the visitor's own data (kept in
  * IndexedDB, calc-source.ts; the trees then come from the own data). `openCalcPack` gives the same
  * GameContext as `loadGameContext` on the tables (tests/calc-pack.test.ts compares the results of
  * many builds). A table or tree that the pack lacks comes from the data in use (`base`), so a reader

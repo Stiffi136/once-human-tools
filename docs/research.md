@@ -2807,9 +2807,11 @@ Code: `app/src/lib/calc-jobs.ts` (requests and jobs, pure), `app/src/components/
 `calc-engine.ts` (game data and jobs of the worker), `calc.worker.ts`, `calc-client.ts` (the page's
 side), `calc-status.tsx` (the label in the result panel); tests in `app/tests/calc-jobs.test.ts`.
 
-- One long-lived worker per page. It reads the game data itself from IndexedDB (`data.ts` works in
-  a worker): weapons, melee weapons, keywords with the formula, mods, armor, cradle and, on demand,
-  the logic trees. The page sends `init` with a stamp of the active version (fingerprint and date
+- One long-lived worker per page. It makes the game context itself (`data.ts` works in a worker),
+  from the precomputed game context of the build or of IndexedDB (`calc-source.ts`, `calc-pack.ts`; see
+  [development guide, "Main thread and worker"](development.md#main-thread-and-worker)): weapons, melee
+  weapons, keywords with the formula, mods, armor, cradle and, on demand, the logic trees (the chunks
+  of the build's items before a job). The page sends `init` with a stamp of the active version (fingerprint and date
   of the extraction) and the language; a new stamp makes the worker drop its decoded data and read
   it again (a game update, another version, a new extraction).
 - The page sends only the build (settings and ids, as JSON) with a channel ("main": the build on
@@ -4923,7 +4925,8 @@ static values, and in the burst the damage over time after the last shot.
 ### Workers
 
 `OptPool`: one worker per core but one, at most 6, and one per 2 GB of `navigator.deviceMemory`: each
-worker reads its own copy of the game data (the same source as the page) and keeps a shared program of
+worker makes its own copy of the game context from the precomputed one (the same source as the page; about
+43 MB of heap instead of 181 MB) and keeps a shared program of
 the logic trees that grows with the builds (`sharedPrograms`; one program per set of roots would hold
 thousands). A list of builds is cut into small chunks; a free worker takes the next one. The scores do
 not depend on the worker. The workers end when the dialog closes.
