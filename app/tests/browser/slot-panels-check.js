@@ -4183,10 +4183,17 @@ async function slotPanelsCheck(step = "all") {
     const compare = async (title, extra) => {
       await settle();
       await planSettled(document, title);
-      const got = planSignature(document);
       const want = await planTruth();
-      const d = planDiff(got, want);
-      const more = extra ? extra(got) : "";
+      // the page catches up with the change (a stale plan panel never does: reported after 15 s)
+      let got, d, more;
+      const t0 = Date.now();
+      for (;;) {
+        got = planSignature(document);
+        d = planDiff(got, want);
+        more = extra ? extra(got) : "";
+        if ((!d && !more) || Date.now() - t0 > 15000) break;
+        await sleep(200);
+      }
       check(name(title), !d && !more && got.steps.length > 0, d || more);
       return got;
     };
