@@ -4213,10 +4213,16 @@ async function slotPanelsCheck(step = "all") {
       await weaponTab(0);
     };
     /** The old name of the secondary weapon must not be in the plan text any more. */
-    const noOld = (old, now) => (got) =>
-      old && old !== now && got.steps.join(" ").includes(old)
+    // A name that is part of the name of another weapon of the build ("AKM" in "AKM - Cinder") cannot
+    // be told apart in the text: then the check stays silent (which weapons are chosen depends on the
+    // inventory the earlier steps filled).
+    const noOld = (old, now) => (got) => {
+      const others = [tabWeapon(0), tabWeapon(2), now].filter(Boolean);
+      if (!old || old === now || others.some((x) => x.includes(old))) return "";
+      return got.steps.join(" ").includes(old)
         ? `the plan still names ${old}`
         : "";
+    };
 
     await setAuto();
     await compare("automatic plan");
@@ -4265,7 +4271,9 @@ async function slotPanelsCheck(step = "all") {
     await storedSoon((b) => b.loadout.secondary.use === false);
     await weaponTab(0);
     const off = await compare("secondary weapon off", (got) =>
-      got.steps.join(" ").includes(tabWeapon(1)) && tabWeapon(1)
+      got.steps.join(" ").includes(tabWeapon(1)) &&
+      tabWeapon(1) &&
+      ![tabWeapon(0), tabWeapon(2)].some((x) => x.includes(tabWeapon(1)))
         ? "the plan still names the secondary weapon"
         : "",
     );
