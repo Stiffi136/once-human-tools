@@ -4,7 +4,8 @@
  * from the pack as from the tables: the context parts (names, lists, views), and the numbers,
  * simulation and replay of many builds (tests/calc-exercise.ts: every gun, melee weapon, cradle
  * override and bullet, every third mod, set, deviation, food and blueprint, enemies, full builds), in
- * English and German, with the trees from chunks and nothing read from the tables; and the files
+ * English and German, with the trees from chunks and nothing read from the tables; the prefetch of
+ * a build's chunks (no chunk loads later in its job); and the files
  * that the site build makes from its snapshot (../snapshot, else skipped).
  */
 import fs from "node:fs";
@@ -197,48 +198,29 @@ describe.skipIf(!haveGameData)("calc pack with the game data", () => {
       expect(chunksRead.size).toBeLessThan(files.chunks.length);
     }, 300_000);
   }
-});
 
-describe.skipIf(!haveGameData)(
-  "calc pack: the trees of a build in one round",
-  () => {
-    it("prefetch loads every chunk that the build's jobs read", async () => {
-      const keys = async (prefix: string) =>
-        prefix.startsWith("tree/") ? treeKeys(prefix.slice(5)) : [];
-      const files = JSON.parse(
-        JSON.stringify(
-          await makeCalcPack(
-            getTable,
-            keys,
-            { en: languageTranslator("en") },
-            { chunks: true },
-          ),
-        ),
-      ) as CalcPackFiles;
-      const ctl = { checkpoint: () => Promise.resolve(), progress: () => {} };
-      const probe = openCalcPack(files.pack, files.texts.en, getTable).context;
-      const late: string[] = [];
-      for (const b of exerciseBuilds(probe, 12)) {
-        let running = false;
-        const o = openCalcPack(
-          files.pack,
-          files.texts.en,
-          getTable,
-          async (i) => {
-            if (running)
-              late.push(`${buildItemKeys(b, probe).join(",")}: chunk ${i}`);
-            return files.chunks[i];
-          },
-        );
-        const g = o.context;
-        await g.prefetch!(buildItemKeys(b, g));
-        running = true;
-        await runCalc(g, { kind: "eval", build: b }, ctl);
-      }
-      expect(late).toEqual([]);
-    }, 300_000);
-  },
-);
+  it("prefetch loads every chunk that a build's job reads", async () => {
+    const probe = openCalcPack(files.pack, files.texts.en, getTable).context;
+    const late: string[] = [];
+    for (const b of exerciseBuilds(probe, 24)) {
+      let running = false;
+      const g = openCalcPack(
+        files.pack,
+        files.texts.en,
+        getTable,
+        async (i) => {
+          if (running)
+            late.push(`${buildItemKeys(b, probe).join(",")}: chunk ${i}`);
+          return files.chunks[i];
+        },
+      ).context;
+      await g.prefetch!(buildItemKeys(b, g));
+      running = true;
+      await runCalc(g, { kind: "eval", build: b }, ctl);
+    }
+    expect(late).toEqual([]);
+  }, 300_000);
+});
 
 const SNAPSHOT = path.resolve(
   process.env.SNAPSHOT_DIR ?? path.join(__dirname, "../../snapshot"),
