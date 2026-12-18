@@ -20,7 +20,7 @@ import {
   type CalcResult,
 } from "./calc-engine";
 import type { GameContext } from "./build-calc";
-import { loadCalcGame } from "./calc-source";
+import { loadCalcGame, preloadCalcPack } from "./calc-source";
 
 const post = (m: FromWorker<CalcResult>) =>
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
@@ -64,6 +64,7 @@ self.onmessage = (ev: MessageEvent<ToWorker<CalcPayload>>) => {
       lang = m.lang;
       cache.clear();
       // the precomputed game context of the data in use (calc-source.ts, calc-pack.ts)
+      preloadCalcPack(lang);
       game = loadCalcGame(lang).then((x) => x.context);
       game.catch(() => {}); // the jobs report it
     }

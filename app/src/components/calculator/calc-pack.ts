@@ -28,6 +28,7 @@ import { modLookups } from "../../lib/mods";
 import { decodePlain, encodePlain, functionsLeft } from "../../lib/plain-codec";
 import type { GetTable } from "../../lib/weapons";
 import type { GameContext } from "./build-calc";
+import { ITEM_KINDS } from "./calc-items";
 import { gameContextOf, loadCalcData, type CalcData } from "./calc-engine";
 
 /** Version of the format; a kept pack of another version is made again. */
@@ -86,7 +87,12 @@ export interface CalcPack {
    * The chunk of each tree that the calculator can reach ("tree/<name>" → index into the chunk
    * files); absent: the trees come from the data in use.
    */
-  trees?: { names: string[]; chunk: number[] };
+  trees?: {
+    names: string[];
+    chunk: number[];
+    /** The chunks of the trees that an item reaches, by item key (calc-items.ts). */
+    items: Record<string, number[]>;
+  };
 }
 
 /** The content of a pack. */
@@ -227,38 +233,53 @@ function buffRows(t: Rows, buffs: Set<number>): Rows {
   return out;
 }
 
-/** The root buffs of each item of the data (an item's trees go into one chunk where they can). */
-function itemRoots(d: CalcData, tables: Record<string, Value>): Set<number>[] {
-  const out: Set<number>[] = [];
-  const of = (...v: unknown[]) => {
+/** The root buffs of each item of the data by item key (calc-items.ts; an item's trees go into one chunk where they can). */
+function itemRoots(
+  d: CalcData,
+  tables: Record<string, Value>,
+): [string, Set<number>][] {
+  const out: [string, Set<number>][] = [];
+  const of = (key: string, ...v: unknown[]) => {
     const s = new Set<number>();
     for (const x of v) ints(x, s);
-    out.push(s);
+    out.push([key, s]);
   };
   const entries = (tables["data/mod_entry_data"] ?? {}) as Rows;
   const entryRows = (e: number) =>
     Object.keys(entries)
       .filter((k) => k.startsWith(`(${e}, `))
       .map((k) => entries[k]);
-  for (const w of d.weapons) of(w);
-  for (const m of d.melee ?? []) of(m);
-  for (const k of d.keywords?.list ?? []) of(k);
+  const K = ITEM_KINDS;
+  for (const w of d.weapons) of(`${K.weapon}:${w.id}`, w);
+  for (const m of d.melee ?? []) of(`${K.weapon}:${m.id}`, m);
+  for (const k of d.keywords?.list ?? []) of(`${K.keyword}:${k.spec.id}`, k);
   for (const m of d.mods?.mods ?? [])
     of(
+      `${K.mod}:${m.code}`,
       m,
       entryRows(m.mainEntry),
       ...(d.mods?.frames.get(m.frame)?.subEntries ?? []).map(entryRows),
+      // the keyword of its genre: a weapon mod's effects run on the keyword's trees
+      d.keywords?.byStatus.get(m.genre) ?? null,
     );
-  for (const s of d.armor?.sets ?? []) of(s);
-  for (const p of d.armor?.parts ?? []) of(p);
-  for (const h of d.armor?.hides?.hides ?? []) of(h);
-  for (const s of d.armor?.hides?.sets ?? []) of(s);
-  for (const o of d.cradle?.overrides ?? []) of(o);
-  for (const x of d.deviations?.list ?? []) of(x);
-  for (const t of d.deviations?.traits ?? []) of(t);
-  for (const p of d.calib?.prints ?? []) of(p);
-  for (const f of d.food?.items ?? []) of(f);
-  for (const a of d.ammo?.byId.values() ?? []) of(a);
+  for (const m of d.mods?.mods ?? [])
+    if (m.shinyCode)
+      of(
+        `${K.mod}:${m.shinyCode}`,
+        m,
+        entryRows(m.mainEntry),
+        d.keywords?.byStatus.get(m.genre) ?? null,
+      );
+  for (const s of d.armor?.sets ?? []) of(`${K.set}:${s.id}`, s);
+  for (const p of d.armor?.parts ?? []) of(`${K.part}:${p.id}`, p);
+  for (const h of d.armor?.hides?.hides ?? []) of(`${K.hide}:${h.id}`, h);
+  for (const s of d.armor?.hides?.sets ?? []) of(`${K.hideSet}:${s.tag}`, s);
+  for (const o of d.cradle?.overrides ?? []) of(`${K.cradle}:${o.id}`, o);
+  for (const x of d.deviations?.list ?? []) of(`${K.deviation}:${x.id}`, x);
+  for (const t of d.deviations?.traits ?? []) of(`${K.trait}:${t.id}`, t);
+  for (const p of d.calib?.prints ?? []) of(`${K.print}:${p.id}`, p);
+  for (const f of d.food?.items ?? []) of(`${K.food}:${f.id}`, f);
+  for (const a of d.ammo?.byId.values() ?? []) of(`${K.bullet}:${a.id}`, a);
   return out;
 }
 
@@ -271,7 +292,7 @@ function chunkTrees(
   items: Set<number>[],
   treesOf: (id: number) => string[],
   isBuff: (id: number) => boolean,
-): string[][] {
+): { chunks: string[][]; itemChunks: number[][] } {
   // the trees of an item: its buffs' trees, then the trees those reach (depth first)
   const closureOf = (roots: Set<number>): string[] => {
     const order: string[] = [];
@@ -336,7 +357,12 @@ function chunkTrees(
     if (curSize >= CHUNK_RAW) close();
   }
   close();
-  return chunks;
+  const chunkOf = new Map<string, number>();
+  chunks.forEach((c, i) => c.forEach((n) => chunkOf.set(n, i)));
+  const itemChunks = lists.map((l) =>
+    [...new Set(l.map((n) => chunkOf.get(n)!))].sort((a, b) => a - b),
+  );
+  return { chunks, itemChunks };
 }
 
 /** What makeCalcPack gives: the pack, the texts per language and the chunks of trees (if asked). */
@@ -425,14 +451,20 @@ export async function makeCalcPack(
   }
   const chunks: CalcTreeChunk[] = [];
   if (opts.chunks) {
-    const lists = chunkTrees(
+    const items = itemRoots(data, tables);
+    const { chunks: lists, itemChunks } = chunkTrees(
       r.trees,
-      itemRoots(data, tables),
+      items.map(([, roots]) => roots),
       r.treesOf,
       (id) => r.buffs.has(id),
     );
     const names: string[] = [];
     const chunk: number[] = [];
+    const byItem: Record<string, number[]> = {};
+    items.forEach(([key], i) => {
+      if (itemChunks[i].length)
+        byItem[key] = [...new Set([...(byItem[key] ?? []), ...itemChunks[i]])];
+    });
     lists.forEach((l, i) => {
       chunks.push({
         format: CALC_PACK_FORMAT,
@@ -443,7 +475,7 @@ export async function makeCalcPack(
         chunk.push(i);
       }
     });
-    pack.trees = { names, chunk };
+    pack.trees = { names, chunk, items: byItem };
   }
   return { pack, texts, chunks };
 }
@@ -519,8 +551,16 @@ export function openCalcPack(
   const ev = new BuffEvaluator(getTable);
   ev.usePresets(body.presets);
   const tr = texts ? packTranslator(texts) : null;
+  const context = gameContextOf(data, ev, tr, getTable);
+  const items = pack.trees?.items;
+  if (items && chunk)
+    context.prefetch = async (keys) => {
+      const want = new Set<number>();
+      for (const k of keys) for (const i of items[k] ?? []) want.add(i);
+      await Promise.all([...want].map((i) => loadChunk(i).catch(() => null)));
+    };
   return {
-    context: gameContextOf(data, ev, tr, getTable),
+    context,
     getTable,
     tr,
     weaponIcons: body.weaponIcons,

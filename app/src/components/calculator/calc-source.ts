@@ -25,7 +25,7 @@ import {
 import { activeData } from "../../lib/data-source";
 import { BEHAVIOR_PREFIX } from "../../lib/deviations";
 import type { WeaponIconNames } from "../../lib/icons";
-import { siteSnapshot } from "../../lib/snapshot";
+import { BUILD_SNAPSHOT, siteFile } from "../../lib/snapshot";
 import { getKV, setKV } from "../../lib/store";
 import type { GetTable } from "../../lib/weapons";
 import type { GameContext } from "./build-calc";
@@ -64,10 +64,39 @@ const keeps = () => !import.meta.env.DEV;
 const json = <T>(bytes: Uint8Array): T =>
   JSON.parse(new TextDecoder().decode(bytes)) as T;
 
+/** The build's pack and texts, loading (preloadCalcPack). */
+let early: {
+  pack: Promise<CalcPack>;
+  texts: Map<string, Promise<CalcTexts>>;
+} | null = null;
+
+/**
+ * Start loading the build's pack (and the texts of `lang`) before the data in use is decided: the
+ * files have a hash in their name, and the build's snapshot is the data in use for most visitors,
+ * so the pack does not wait for the snapshot's manifest and index. Nothing without the build's pack.
+ */
+export function preloadCalcPack(lang?: string): void {
+  const site = SITE_CALC_PACK;
+  if (!site || BUILD_SNAPSHOT !== site.snapshot) return;
+  if (!early) {
+    const e = (early = {
+      pack: siteFile(site.pack).then(json<CalcPack>),
+      texts: new Map(),
+    });
+    e.pack.catch(() => {
+      if (early === e) early = null; // the next access tries again
+    });
+  }
+  const t = lang ? site.texts[lang] : undefined;
+  if (lang && t && !early.texts.has(lang)) {
+    const p = siteFile(t).then(json<CalcTexts>);
+    early.texts.set(lang, p);
+    p.catch(() => early?.texts.delete(lang));
+  }
+}
+
 /** The pack of the data in use from the build's files or IndexedDB; null: none. */
-async function storedPack(
-  lang: string,
-): Promise<{
+async function storedPack(lang: string): Promise<{
   pack: CalcPack;
   texts: CalcTexts;
   chunk?: (i: number) => Promise<CalcTreeChunk>;
@@ -81,17 +110,18 @@ async function storedPack(
     a.snapshot.state === "ok" &&
     site?.snapshot === a.snapshot.manifest.id
   ) {
-    const snap = siteSnapshot(a.snapshot.manifest);
-    const t = site.texts[lang];
-    if (!t) return null;
+    if (!site.texts[lang]) return null;
+    preloadCalcPack(lang);
+    const files = early;
+    if (!files) return null;
     const [pack, texts] = await Promise.all([
-      snap.file(site.pack).then(json<CalcPack>),
-      snap.file(t).then(json<CalcTexts>),
+      files.pack,
+      files.texts.get(lang)!,
     ]);
     const chunk = (i: number) => {
       const f = site.trees[i];
       return f
-        ? snap.file(f).then(json<CalcTreeChunk>)
+        ? siteFile(f).then(json<CalcTreeChunk>)
         : Promise.reject(new Error(`calc pack: no chunk ${i}`));
     };
     return { pack, texts, chunk, from: "site" };

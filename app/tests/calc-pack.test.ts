@@ -28,6 +28,7 @@ import {
   encodePlain,
   functionsLeft,
 } from "../src/lib/plain-codec";
+import { buildItemKeys } from "../src/components/calculator/calc-items";
 import { exerciseBuilds } from "./calc-exercise";
 import { snapshotCalcPack } from "../scripts/calc/site-calc";
 import { blobSource } from "../scripts/snapshot/select";
@@ -197,6 +198,47 @@ describe.skipIf(!haveGameData)("calc pack with the game data", () => {
     }, 300_000);
   }
 });
+
+describe.skipIf(!haveGameData)(
+  "calc pack: the trees of a build in one round",
+  () => {
+    it("prefetch loads every chunk that the build's jobs read", async () => {
+      const keys = async (prefix: string) =>
+        prefix.startsWith("tree/") ? treeKeys(prefix.slice(5)) : [];
+      const files = JSON.parse(
+        JSON.stringify(
+          await makeCalcPack(
+            getTable,
+            keys,
+            { en: languageTranslator("en") },
+            { chunks: true },
+          ),
+        ),
+      ) as CalcPackFiles;
+      const ctl = { checkpoint: () => Promise.resolve(), progress: () => {} };
+      const probe = openCalcPack(files.pack, files.texts.en, getTable).context;
+      const late: string[] = [];
+      for (const b of exerciseBuilds(probe, 12)) {
+        let running = false;
+        const o = openCalcPack(
+          files.pack,
+          files.texts.en,
+          getTable,
+          async (i) => {
+            if (running)
+              late.push(`${buildItemKeys(b, probe).join(",")}: chunk ${i}`);
+            return files.chunks[i];
+          },
+        );
+        const g = o.context;
+        await g.prefetch!(buildItemKeys(b, g));
+        running = true;
+        await runCalc(g, { kind: "eval", build: b }, ctl);
+      }
+      expect(late).toEqual([]);
+    }, 300_000);
+  },
+);
 
 const SNAPSHOT = path.resolve(
   process.env.SNAPSHOT_DIR ?? path.join(__dirname, "../../snapshot"),

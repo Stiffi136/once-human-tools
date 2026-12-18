@@ -79,7 +79,8 @@ import {
 } from "../../lib/calibration";
 import { ammoOf, ammoWeapon } from "../../lib/ammo";
 import { gameLang, routePath } from "../../speak-config";
-import { loadCalcGame } from "./calc-source";
+import { loadCalcGame, preloadCalcPack } from "./calc-source";
+import { buildItemKeys } from "./calc-items";
 import { DataNotice, type DataNoticeInfo } from "../common/data-notice";
 import { EmptyState } from "../common/empty-state";
 import { Hint } from "../common/hint";
@@ -456,6 +457,8 @@ export const Calculator = component$(() => {
     restored.value = true;
     // a shared build in the address: its dialog shows when the calculator is ready
     void readShareHash();
+    // the build's game context of the calculator loads while the data in use is decided
+    preloadCalcPack(gameLang(locale.lang));
     // the visitor's own data or the snapshot of the site (see lib/data-source.ts)
     const data = await activeData();
     const meta = data.meta;
@@ -505,6 +508,8 @@ export const Calculator = component$(() => {
       const game = await loadCalcGame(gameLang(locale.lang), getTable);
       const g = game.context;
       const tr = game.tr;
+      // the trees of the build's items in one round (the weapon features and the mod effects read them)
+      void g.prefetch?.(buildItemKeys(build, g));
       const list = [...g.weapons.values()];
       const names = new Map<string, string>();
       const kinds = new Map<string, string>();

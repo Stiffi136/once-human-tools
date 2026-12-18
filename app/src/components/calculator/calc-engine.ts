@@ -28,6 +28,7 @@ import {
 } from "../../lib/weapons";
 import { armorContext } from "./armor-view";
 import { evaluateBuild, type GameContext } from "./build-calc";
+import { buildItemKeys } from "./calc-items";
 import { cradleContext } from "./cradle-view";
 import { calibContext } from "./calibration-view";
 import { foodContext } from "./food-view";
@@ -234,6 +235,8 @@ export async function runCalc(
 ): Promise<CalcResult> {
   const b = job.build;
   const key = JSON.stringify(b);
+  // the trees of the build's items in one round of requests (the precomputed context, calc-pack.ts)
+  await g.prefetch?.(buildItemKeys(b, g)).catch(() => {});
   const sim = async (): Promise<SimView | null> => {
     const hit = cache.get(key);
     if (hit !== undefined) return hit;

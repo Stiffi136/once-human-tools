@@ -7,7 +7,7 @@
 import { resetDataCache } from "../../lib/data";
 import { pinStamp } from "../../lib/data-source";
 import type { GameContext } from "./build-calc";
-import { loadCalcGame } from "./calc-source";
+import { loadCalcGame, preloadCalcPack } from "./calc-source";
 import { OptEngine } from "./optimizer-engine";
 import type { FromOptWorker, ToOptWorker } from "./opt-client";
 
@@ -33,6 +33,7 @@ async function handle(m: ToOptWorker): Promise<void> {
       lang = m.lang;
       engine = null;
       // the precomputed game context (calc-source.ts), like the calculation worker
+      preloadCalcPack(lang);
       game = loadCalcGame(lang).then((x) => x.context);
       game.catch(() => {});
     }

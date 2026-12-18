@@ -350,6 +350,17 @@ async function fetchFile(file: string): Promise<Uint8Array> {
   return new Uint8Array(await res.arrayBuffer());
 }
 
+/**
+ * A file next to the site's snapshot with a hash in its name (the precomputed files of the build:
+ * lib/calc-site.ts), checked and unpacked like the snapshot's files; no manifest needed.
+ */
+export function siteFile(f: SnapshotFile): Promise<Uint8Array> {
+  return readChecked(fetchFile, siteUnpack, f);
+}
+
+/** Id of the snapshot that the build copied ("" without one; null outside a build: tests, dev server). */
+export const BUILD_SNAPSHOT: string | null = typeof __OH_SNAPSHOT__ === "string" ? __OH_SNAPSHOT__ : null;
+
 /** The content of the site's snapshot (one object per manifest id). */
 export function siteSnapshot(manifest: SnapshotManifest): SnapshotData {
   if (data?.manifest.id !== manifest.id) data = new SnapshotData(manifest, fetchFile, snapshotUrl);

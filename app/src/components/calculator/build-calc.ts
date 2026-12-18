@@ -460,6 +460,11 @@ export interface GameContext {
   enemies?: EnemyContext | null;
   /** Ammunition of the guns (null / missing: not loaded; no ammunition counts). */
   ammo?: AmmoContext | null;
+  /**
+   * Load the logic trees of these items (calc-items.ts keys) in one go before they are read (the
+   * precomputed game context with its trees in chunks; missing: the trees load when they are read).
+   */
+  prefetch?: (keys: string[]) => Promise<void>;
 }
 
 /** A build with its numbers and the names for display (plain data, serializable). */
