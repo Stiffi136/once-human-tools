@@ -3326,8 +3326,18 @@ async function slotPanelsCheck(step = "all") {
         90000,
       );
       await settle(document, { quiet: 0 }); // it may play by itself
+      await waitFor(
+        () =>
+          /This fight/.test(
+            q('[data-testid="replay-summary"]')?.textContent ?? "",
+          ),
+        "the log of the random fight",
+        90000,
+      );
       if (playing()) toggle();
       q('[data-act="end"]').click();
+      // at its end the replay stops (a replay that starts playing late is stopped by the end)
+      await waitFor(() => !playing(), "the replay stops at its end", 30000);
       await settle();
       check(
         name("one random fight"),
