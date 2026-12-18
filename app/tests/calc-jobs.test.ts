@@ -340,7 +340,9 @@ describe.skipIf(!haveGameData)("calculation jobs with the game data", () => {
     for (let i = 0; i < 50 && !posted.some((m) => m.seq === 3); i++)
       await tick();
     expect(posted.find((m) => m.seq === 3)).toMatchObject({ type: "result" });
-    expect(performance.now() - t).toBeLessThan(50);
+    // a timing indicator, not a benchmark: the answer from the cache needs no calculation (about 1 ms on
+    // a quiet machine, 86-92 ms measured on a loaded one); the limit only catches a new calculation
+    expect(performance.now() - t).toBeLessThan(1000);
     expect(runs).toEqual(["13512301", "13421201", "13421201"]);
   }, 30000);
 });

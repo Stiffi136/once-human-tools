@@ -612,7 +612,7 @@ describe.skipIf(!haveGameData)("phase 2 axes with the game data", () => {
     expect(complete.evaluated.final).toBe(all.length);
     expect(complete.ranked[0].final).toBeCloseTo(best, 9);
     expect(searched.ranked[0].final).toBeCloseTo(best, 9);
-  });
+  }, 300_000); // 40 s on a quiet machine: two searches and a brute force
 
   it("food places follow the order of the game (the newest items count)", () => {
     const f = g.food!.data.items.filter((x) => x.kind === "food");

@@ -268,15 +268,25 @@ describe("files of the site", () => {
   });
 });
 
+/**
+ * Timeout of the tests that build a snapshot from the game files or extract all tables (about 50-100 s
+ * on a quiet machine, several times that when other agents load it): the default of 120 s is too short.
+ */
+const HEAVY = 600_000;
+
 describe.skipIf(!haveGame)("snapshot of the game files", () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "oh-snapshot-"));
   let built: Awaited<ReturnType<typeof buildSnapshot>>;
 
-  it("builds, validates and checks itself", async () => {
-    built = await buildSnapshot({ gameDir: GF, outDir: out });
-    expect(built.report.critical).toEqual([]);
-    expect(built.unchanged).toBe(false);
-  });
+  it(
+    "builds, validates and checks itself",
+    async () => {
+      built = await buildSnapshot({ gameDir: GF, outDir: out });
+      expect(built.report.critical).toEqual([]);
+      expect(built.unchanged).toBe(false);
+    },
+    HEAVY,
+  );
 
   it("writes a manifest that matches its files", async () => {
     const m = JSON.parse(
@@ -591,19 +601,23 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
     expect(items.loaded).not.toContain("calc");
   });
 
-  it("makes the same files again from the same game files", async () => {
-    const before = fs.readFileSync(path.join(out, "manifest.json"), "utf8");
-    const again = await buildSnapshot({
-      gameDir: GF,
-      outDir: out,
-      verify: false,
-    });
-    expect(again.unchanged).toBe(true);
-    expect(fs.readFileSync(path.join(out, "manifest.json"), "utf8")).toBe(
-      before,
-    );
-    fs.rmSync(out, { recursive: true });
-  });
+  it(
+    "makes the same files again from the same game files",
+    async () => {
+      const before = fs.readFileSync(path.join(out, "manifest.json"), "utf8");
+      const again = await buildSnapshot({
+        gameDir: GF,
+        outDir: out,
+        verify: false,
+      });
+      expect(again.unchanged).toBe(true);
+      expect(fs.readFileSync(path.join(out, "manifest.json"), "utf8")).toBe(
+        before,
+      );
+      fs.rmSync(out, { recursive: true });
+    },
+    HEAVY,
+  );
 
   it.skipIf(!fs.existsSync(TAR))(
     "takes the icons along when the folder has resource archives",
@@ -644,5 +658,6 @@ describe.skipIf(!haveGame)("snapshot of the game files", () => {
       fs.rmSync(game, { recursive: true });
       fs.rmSync(dir, { recursive: true });
     },
+    HEAVY,
   );
 });

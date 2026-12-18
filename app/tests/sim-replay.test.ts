@@ -675,15 +675,20 @@ describe.skipIf(!haveGameData)("replay of real builds", () => {
     const first = await runCalc(g, { kind: "sim", build: SWAP }, ctl, cache);
     const t0 = performance.now();
     const d = await replay(SWAP, false, cache);
-    const ms = performance.now() - t0;
-    // no new search for the plan: the plan of the cached result
-    expect(ms).toBeLessThan(first.sim!.plan!.searchMs + 60);
+    const cachedMs = performance.now() - t0;
     expect(d.log.summary.total).toBe(first.sim!.total);
     const again = await runCalc(g, { kind: "sim", build: SWAP }, ctl, cache);
     expect(again.sim!.total).toBe(first.sim!.total);
     expect(again.sim!.plan).toEqual(first.sim!.plan);
     // without a cache the simulation runs first: the same log
+    const t1 = performance.now();
     const cold = await replay(SWAP);
+    const coldMs = performance.now() - t1;
+    // no new search for the plan (the plan of the cached result): the replay is much faster than
+    // the one without a cache. Measured against it, in the same moment and under the same load
+    // (about 11 ms against 67 ms on a quiet machine, where the search takes 65 ms).
+    expect(first.sim!.plan!.searchMs).toBeGreaterThan(0);
+    expect(cachedMs).toBeLessThan(coldMs * 0.6);
     expect(cold.log.summary.total).toBe(first.sim!.total);
     expect(cold.log.events).toEqual(d.log.events);
   });

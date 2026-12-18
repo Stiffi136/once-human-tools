@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { loadGameContext, runCalc } from "../src/components/calculator/calc-engine";
 import { blobSource as storeSource, memoryStore } from "../src/lib/blob-source";
 import { restoreBuild } from "../src/lib/builds";
@@ -36,6 +36,10 @@ import { baseGame, changedGame, GF, KUKRI, WASM, type ChangedGame } from "./game
 
 const haveGame = fs.existsSync(path.join(GF, "script.npk"));
 
+// Tests that build snapshots and read all tables again: about 15-90 s each on a quiet machine, several times that when other agents
+// load it. The default of 120 s for a test and 10 s for a hook is too short for them.
+vi.setConfig({ testTimeout: 600_000, hookTimeout: 600_000 });
+
 describe.skipIf(!haveGame)("incremental reading and diff", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oh-incremental-"));
   const wasm = fs.readFileSync(WASM);
@@ -51,7 +55,7 @@ describe.skipIf(!haveGame)("incremental reading and diff", () => {
     await buildSnapshot({ gameDir: GF, outDir: snapFull, verify: false });
     await buildSnapshot({ gameDir: baseDir, outDir: snapBase, verify: false });
     changed = await changedGame(path.join(tmp, "changed"), new Set(await openSnapshot(snapFull).keys()));
-  }, 120_000);
+  });
 
   const full = async (dir: string) => {
     let r = fullOf.get(dir);
