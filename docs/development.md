@@ -320,7 +320,7 @@ gets slower. Where the pack comes from:
 The pack holds plain data (`lib/plain-codec.ts`: maps, sets, shared objects, `undefined` and numbers that
 JSON lacks); the few functions of the loaders' data (`attrName`, the lookups of `ModData`) are made again on
 the kept tables. `tests/calc-pack.test.ts` compares the context and the results (numbers, simulation,
-replay) of the pack with the tables for about 450 builds in English and German (`tests/calc-exercise.ts`:
+replay) of the pack with the tables for about 550 builds in English and German (`tests/calc-exercise.ts`:
 every gun, melee weapon, cradle override and bullet, every third mod, set, deviation, food and blueprint,
 enemies, full builds), checks that the prefetch loads every chunk a build's job reads, and the files that
 the site build makes from `../snapshot`. A change of a loader or of what the views read at run time shows
