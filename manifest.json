@@ -2,42 +2,42 @@
   "format": "once-human-tools/data-snapshot",
   "schema": 7,
   "compression": "zstd",
-  "extractSchema": 5,
-  "id": "a15b86f4064b958f",
-  "createdAt": "2026-12-17T20:02:39.934Z",
+  "extractSchema": 6,
+  "id": "a771ca1e277b8aeb",
+  "createdAt": "2026-12-18T13:12:07.671Z",
   "game": {
-    "svn": 2464723,
-    "packageType": "steam_global_pub62",
-    "fingerprint": "c5:18195:d1c942f9efd2e3c8|icons:1511:01e0f67fd490a738"
+    "svn": 2491297,
+    "packageType": "steam_global_pub64",
+    "fingerprint": "c6:18378:5c4cb1f25ade2d8f|icons:1510:a5b6e0e331d4fe6d"
   },
   "langs": [
     "en",
     "de"
   ],
   "counts": {
-    "tables": 8630,
-    "modules": 8,
+    "tables": 8685,
+    "modules": 7,
     "texts": {
-      "en": 58037,
-      "de": 64324
+      "en": 58981,
+      "de": 65670
     },
-    "icons": 1511,
+    "icons": 1510,
     "iconsWanted": 1519,
     "resArchives": 57
   },
   "extracted": {
-    "tables": 18151,
-    "translations": 10,
-    "modules": 8,
-    "bytes": 169490652
+    "tables": 18339,
+    "translations": 12,
+    "modules": 7,
+    "bytes": 171759599
   },
   "validation": {
     "warnings": [],
     "counts": {
       "knownUndecodable": 8,
-      "tables": 18161,
-      "decoded": 18153,
-      "modules": 8,
+      "tables": 18351,
+      "decoded": 18343,
+      "modules": 7,
       "weapons": 99,
       "mods": 871,
       "armorParts": 174,
@@ -45,284 +45,285 @@
       "hides": 71,
       "cradle": 87,
       "deviations": 35,
-      "deviationTrees": 1452,
+      "deviationTrees": 1474,
       "deviationTraits": 102,
       "deviationSkills": 68,
       "keywords": 9,
       "glossary": 10,
-      "enemies": 775,
+      "enemies": 781,
       "enemyIcons": 129,
       "enemyPhases": 29,
       "textsEn": 153567,
-      "icons": 1511,
+      "icons": 1510,
       "iconsWanted": 1519
     }
   },
   "index": {
-    "file": "index-c6b73594fab521cb.json.zst",
-    "sha256": "c6b73594fab521cbb0530981459bc2b12a72df31ecb6b011957ea9417c64fc40",
-    "bytes": 156557,
-    "rawBytes": 558949
+    "file": "index-a4dda186b4bbe411.json.zst",
+    "sha256": "a4dda186b4bbe411fd32245f6cdd143c7e58a346dd23af32191850e88ee1e63c",
+    "bytes": 157347,
+    "rawBytes": 562190
   },
   "sources": {
-    "file": "sources-063431104e4d1379.json.zst",
-    "sha256": "063431104e4d1379940e3914069e6e7686748abdf4f140de6384fd3b20c3411a",
-    "bytes": 468823,
-    "rawBytes": 3654897
+    "file": "sources-9cce3225b343aaf8.json.zst",
+    "sha256": "9cce3225b343aaf83aa4267997def7a235dee938557f69ac6b5527fcd0f0916b",
+    "bytes": 467867,
+    "rawBytes": 3685429
   },
   "packs": [
     {
       "name": "base-npc-data",
       "keys": 1,
-      "file": "base-npc-data-8cbc5ff6be31fabd.bin.zst",
-      "sha256": "8cbc5ff6be31fabd22c507be6afe68328524cf14ebe58e5ccf56069eab0f63a4",
-      "bytes": 253366,
-      "rawBytes": 1051359
+      "file": "base-npc-data-2b5feac1da8d5127.bin.zst",
+      "sha256": "2b5feac1da8d51275cda9cfe22df67b9dd3078b52ba8ebd9d297d47a345ce79d",
+      "bytes": 255420,
+      "rawBytes": 1062741
     },
     {
       "name": "buff-data",
       "keys": 1,
-      "file": "buff-data-8da8371724e73a41.bin.zst",
-      "sha256": "8da8371724e73a41d92e3a27519aea9d1418d5fcb5901378a314ecb91dcbb8aa",
-      "bytes": 417332,
-      "rawBytes": 1120197
+      "file": "buff-data-bc2f5115cc644162.bin.zst",
+      "sha256": "bc2f5115cc6441629b5888a01082f059c30772f9d52b938b6480b309d0837c94",
+      "bytes": 423391,
+      "rawBytes": 1152616
     },
     {
       "name": "buff-level-data",
       "keys": 1,
-      "file": "buff-level-data-83a94a6839844674.bin.zst",
-      "sha256": "83a94a6839844674ccd1512d61753d23f9ec842c7e5fd9967065d4b291047ead",
-      "bytes": 272855,
-      "rawBytes": 1055478
+      "file": "buff-level-data-cb3c3002f38600bf.bin.zst",
+      "sha256": "cb3c3002f38600bf3e56b9d2133faf30a3350773743ee8dc4d52b7c898b40482",
+      "bytes": 271552,
+      "rawBytes": 1055503
     },
     {
       "name": "calc",
-      "keys": 1753,
-      "file": "calc-0eff906f41361c23.bin.zst",
-      "sha256": "0eff906f41361c23ac87c411352bd25cfe9f10eb3a35cab34839ddaf10d3fdc6",
-      "bytes": 1445233,
-      "rawBytes": 5156176
+      "keys": 1780,
+      "file": "calc-2ad0c628b7df3b6b.bin.zst",
+      "sha256": "2ad0c628b7df3b6b1fe2e26907accc225a7a386fb989768f1687cec0c6f88894",
+      "bytes": 1463173,
+      "rawBytes": 5198766
     },
     {
       "name": "entity-item",
       "keys": 7,
-      "file": "entity-item-fd14dee10e9d638a.bin.zst",
-      "sha256": "fd14dee10e9d638acfb8e4a84f948af2e35f9b9987bd4e955339110bb52002c9",
-      "bytes": 577250,
-      "rawBytes": 1457101
+      "file": "entity-item-bfaae8d2c619a2a3.bin.zst",
+      "sha256": "bfaae8d2c619a2a3af3eb11605093941d6186eb0452fba6887ecc0ef0e19d13e",
+      "bytes": 583345,
+      "rawBytes": 1471568
     },
     {
       "name": "forge-data",
       "keys": 1,
-      "file": "forge-data-6fb8bd5a5e76982d.bin.zst",
-      "sha256": "6fb8bd5a5e76982d4c8579ec2e4033fcb0dfe87b187cda19784ef8bdfb210ec2",
-      "bytes": 603099,
-      "rawBytes": 1890092
+      "file": "forge-data-191b1453324379bc.bin.zst",
+      "sha256": "191b1453324379bc33f6169f3d4b46a4fee831a19751064f9d89c8dd8cc44162",
+      "bytes": 608158,
+      "rawBytes": 1904018
     },
     {
       "name": "gift-input-data-client",
       "keys": 1,
-      "file": "gift-input-data-client-d568c3f4a602e911.bin.zst",
-      "sha256": "d568c3f4a602e911072c22f90203f33718652ce73739fe67b805f24b5919ea67",
-      "bytes": 626674,
-      "rawBytes": 1930539
+      "file": "gift-input-data-client-90440c4d62f67e0d.bin.zst",
+      "sha256": "90440c4d62f67e0d182a9127979f0b1528fc7b16700c08770bfae3fb6b24f369",
+      "bytes": 633552,
+      "rawBytes": 1932710
     },
     {
       "name": "item-data",
       "keys": 1,
-      "file": "item-data-adb265bd6fee6797.bin.zst",
-      "sha256": "adb265bd6fee679705d14679afc0bd7814dd48e9b005717904b8ba3337304fdf",
-      "bytes": 2583697,
-      "rawBytes": 11697137
+      "file": "item-data-8b6142ec1502db78.bin.zst",
+      "sha256": "8b6142ec1502db78f2fee72fe8507900a96027420bb95fe5cbf43eb2fd20d640",
+      "bytes": 2606076,
+      "rawBytes": 11835698
     },
     {
       "name": "rest-behavior",
-      "keys": 1281,
-      "file": "rest-behavior-7155a93b8a22c97e.bin.zst",
-      "sha256": "7155a93b8a22c97e2bc37452a1b36ee711bacd25d703701a4ae547e982d36dd3",
-      "bytes": 1018446,
-      "rawBytes": 4633095
+      "keys": 1295,
+      "file": "rest-behavior-d163c1a3bcf31f2d.bin.zst",
+      "sha256": "d163c1a3bcf31f2d0fffac53cb6e7010c4aadc091fa8b3c7f88ba77a1e19b05f",
+      "bytes": 1022268,
+      "rawBytes": 4673887
     },
     {
       "name": "rest-module",
       "keys": 6,
-      "file": "rest-module-2f4824a2d84e687c.bin.zst",
-      "sha256": "2f4824a2d84e687ce078450b85befa4584de4b4c572d45c6c81f4351b22b8e65",
-      "bytes": 17753,
-      "rawBytes": 146450
+      "file": "rest-module-36e1135fa0dff81e.bin.zst",
+      "sha256": "36e1135fa0dff81e3d5502ba5891cacb3870acc667cabab28af11c936d4d4a3f",
+      "bytes": 19778,
+      "rawBytes": 163800
     },
     {
       "name": "rest-tree",
-      "keys": 1427,
-      "file": "rest-tree-035db9d22b4f43fb.bin.zst",
-      "sha256": "035db9d22b4f43fb51fee50a658f0372f5bbaeed78698a38a5e3fcf954ca47e0",
-      "bytes": 1160237,
-      "rawBytes": 3334510
+      "keys": 1432,
+      "file": "rest-tree-c31183c21d954bd9.bin.zst",
+      "sha256": "c31183c21d954bd983b81b7abbd1053ea74e3191e6ad8761963cd876147b63ae",
+      "bytes": 1166436,
+      "rawBytes": 3355146
     },
     {
       "name": "shared-0b0138b2",
       "keys": 92,
-      "file": "shared-0b0138b2-7647999446b618ef.bin.zst",
-      "sha256": "7647999446b618ef32831db0db54bf906c942ea141760d0528908ebca07147a1",
-      "bytes": 284847,
-      "rawBytes": 973953
+      "file": "shared-0b0138b2-bd1d81de1ee0642e.bin.zst",
+      "sha256": "bd1d81de1ee0642ef1831363db173b330d4bb4368294979d01d2298a643829e4",
+      "bytes": 282933,
+      "rawBytes": 977796
+    },
+    {
+      "name": "shared-322515c6",
+      "keys": 11,
+      "file": "shared-322515c6-29372a37b9501982.bin.zst",
+      "sha256": "29372a37b9501982bf1b29adadc7369442fabb0de7983280672d76c24c80e87d",
+      "bytes": 39219,
+      "rawBytes": 147879
     },
     {
       "name": "shared-36e7fd6d",
       "keys": 1,
-      "file": "shared-36e7fd6d-c9be55540e10cfce.bin.zst",
-      "sha256": "c9be55540e10cfcead99a617cbfb52e39d79e77ab2a4972d0cf8a6004e800153",
-      "bytes": 23180,
+      "file": "shared-36e7fd6d-b431906497bdd939.bin.zst",
+      "sha256": "b431906497bdd939f0af6bf01a2c9e6f01c7f1aaacb1ab25dc89ac6f670f8f91",
+      "bytes": 23209,
       "rawBytes": 79145
     },
     {
       "name": "shared-3e27b9bf",
       "keys": 4,
-      "file": "shared-3e27b9bf-37a64c8d5c349e53.bin.zst",
-      "sha256": "37a64c8d5c349e53b1c808e3a06b89da1a4aee3e5c33e5963fcc223d611047fa",
-      "bytes": 72893,
-      "rawBytes": 199732
+      "file": "shared-3e27b9bf-038982d432c4b1c1.bin.zst",
+      "sha256": "038982d432c4b1c17f67eae69049a55294aa0f86e3775a99f191f91f298726e3",
+      "bytes": 72404,
+      "rawBytes": 199726
     },
     {
       "name": "shared-42971e6f",
-      "keys": 3399,
-      "file": "shared-42971e6f-3c97d5d4380eda70.bin.zst",
-      "sha256": "3c97d5d4380eda70c640901e89372f70283c6348c7331b16c3ebfdc182ba54b9",
-      "bytes": 1741062,
-      "rawBytes": 5893247
+      "keys": 3408,
+      "file": "shared-42971e6f-af66d87477957ff6.bin.zst",
+      "sha256": "af66d87477957ff67cd8ddb8f63eb40c59efa357213554a19f0e71dfe20d6f56",
+      "bytes": 1757279,
+      "rawBytes": 5934878
     },
     {
       "name": "shared-9cb0ef3e",
       "keys": 35,
-      "file": "shared-9cb0ef3e-95ff3f84bca6f1f3.bin.zst",
-      "sha256": "95ff3f84bca6f1f345943e68ea4aed0ef149f2a595f831032e8a783244e00415",
-      "bytes": 146748,
-      "rawBytes": 381506
+      "file": "shared-9cb0ef3e-8f4380acfe1a4112.bin.zst",
+      "sha256": "8f4380acfe1a41124221d4d27762c1ed13c41983ae89c9050c5a7520b3a97ea1",
+      "bytes": 147699,
+      "rawBytes": 382746
     },
     {
       "name": "shared-b5d54212",
       "keys": 6,
-      "file": "shared-b5d54212-95aa71582a04a759.bin.zst",
-      "sha256": "95aa71582a04a759523b09d690b1910e04a9ad6141190c8b5ac14cca18018793",
-      "bytes": 131371,
-      "rawBytes": 443678
+      "file": "shared-b5d54212-4d9c16044ff97b45.bin.zst",
+      "sha256": "4d9c16044ff97b45d1ee37cff3acc34207fb2fb0f41ea97c63f4ff12d5d7a6c2",
+      "bytes": 131059,
+      "rawBytes": 443689
     },
     {
       "name": "shared-bc2dcf94",
-      "keys": 443,
-      "file": "shared-bc2dcf94-ac49d28c7339d3e0.bin.zst",
-      "sha256": "ac49d28c7339d3e013172730e76a33216f8efd064ab2a75b46fe1caf44e0719c",
-      "bytes": 734050,
-      "rawBytes": 2233814
+      "keys": 442,
+      "file": "shared-bc2dcf94-d2f14d44efbe97d3.bin.zst",
+      "sha256": "d2f14d44efbe97d36a911ed047a49c6d58f6511d783379ca341bbb0e4d2da29b",
+      "bytes": 732978,
+      "rawBytes": 2235848
     },
     {
       "name": "shared-caaa9c93",
       "keys": 1,
-      "file": "shared-caaa9c93-99cd8667b689c5cd.bin.zst",
-      "sha256": "99cd8667b689c5cd29a641f871055f536b2c45e402bc4515c478102dbf4b6a86",
-      "bytes": 44952,
-      "rawBytes": 577018
+      "file": "shared-caaa9c93-06698404a9116832.bin.zst",
+      "sha256": "06698404a91168326b6663ef30d03d7d163c22a80dd298e101771ec205eb9d9a",
+      "bytes": 45249,
+      "rawBytes": 582432
     },
     {
       "name": "shared-d1f27dbc",
       "keys": 8,
-      "file": "shared-d1f27dbc-13be32c904c40cb8.bin.zst",
-      "sha256": "13be32c904c40cb85ad013a43dc0de197fcd7cb57ba85af7d84a5aa5c09157b3",
-      "bytes": 72145,
-      "rawBytes": 300829
-    },
-    {
-      "name": "shared-d454893b",
-      "keys": 17,
-      "file": "shared-d454893b-70af53f57398a0cb.bin.zst",
-      "sha256": "70af53f57398a0cb4a3d1666ba505dd3735da6d4508c1b98fff75fe007f4127f",
-      "bytes": 32517,
-      "rawBytes": 106625
+      "file": "shared-d1f27dbc-718f06a6a2011fc0.bin.zst",
+      "sha256": "718f06a6a2011fc0705a14c29d82193d377aafbc86e91d35dcf2af52d35b5f30",
+      "bytes": 72200,
+      "rawBytes": 300823
     },
     {
       "name": "shared-e07ad0e5",
       "keys": 2,
-      "file": "shared-e07ad0e5-dd3b3e265f2c4294.bin.zst",
-      "sha256": "dd3b3e265f2c429457d3c335267184e99feacdf0e3d284a42187967cf853cb01",
-      "bytes": 247713,
-      "rawBytes": 807756
+      "file": "shared-e07ad0e5-64d91e01c8bea287.bin.zst",
+      "sha256": "64d91e01c8bea287680496e3cb4a63cc8090bb518f1cb419d701a7f0d21dcf61",
+      "bytes": 250794,
+      "rawBytes": 809573
     },
     {
       "name": "shared-eb984e12",
       "keys": 1,
-      "file": "shared-eb984e12-d93111652a43d3ef.bin.zst",
-      "sha256": "d93111652a43d3ef4df5e20596c731ea9e14b8425d1244bfefed56e9ac934c41",
-      "bytes": 45927,
-      "rawBytes": 129721
+      "file": "shared-eb984e12-cae7c8072213cd93.bin.zst",
+      "sha256": "cae7c8072213cd93cf947095546f4885879dfb296a6ed129cb3c49a411ff803f",
+      "bytes": 46306,
+      "rawBytes": 130178
     },
     {
       "name": "shared-f8fb15a3",
       "keys": 1,
-      "file": "shared-f8fb15a3-3a4609fd7206b9d0.bin.zst",
-      "sha256": "3a4609fd7206b9d02b13a3adc3f476091071b9fb586fda2f52814433cf3e6e24",
-      "bytes": 26092,
-      "rawBytes": 135545
+      "file": "shared-f8fb15a3-c22a435a61086ab2.bin.zst",
+      "sha256": "c22a435a61086ab20b6e376c54ff0af5a8b2c54b4fbf4d71e4e7f5b81351b8b7",
+      "bytes": 26842,
+      "rawBytes": 138869
     },
     {
       "name": "shared-f96eccb3",
       "keys": 149,
-      "file": "shared-f96eccb3-a77f7a5889c995f5.bin.zst",
-      "sha256": "a77f7a5889c995f50a7d655c33af499650a25308d6935e56f986de758f9689cd",
-      "bytes": 335423,
-      "rawBytes": 1208708
+      "file": "shared-f96eccb3-8613afb15dbaacdf.bin.zst",
+      "sha256": "8613afb15dbaacdfb03117c0220742b646b1bb5ae2674f7cb29cbfec717ade54",
+      "bytes": 335371,
+      "rawBytes": 1209661
     },
     {
       "name": "shared-fd9cd5f2",
       "keys": 1,
-      "file": "shared-fd9cd5f2-8f565df196cecd51.bin.zst",
-      "sha256": "8f565df196cecd51ff6699587ae8a67ac3ba87009ffe010ab6db3a22916fe427",
-      "bytes": 30246,
-      "rawBytes": 121335
+      "file": "shared-fd9cd5f2-bb0fda7a96a26d19.bin.zst",
+      "sha256": "bb0fda7a96a26d193d8d9a2bddae6c13e9460b61e1c35cf647179ff612fd931f",
+      "bytes": 32335,
+      "rawBytes": 68815
     },
     {
       "name": "small",
-      "keys": 15,
-      "file": "small-275e604216788cd3.bin.zst",
-      "sha256": "275e604216788cd3f92b3117fb1b34fd8ffca9a2302f08d37b464304cf5b374b",
-      "bytes": 85832,
-      "rawBytes": 220462
+      "keys": 14,
+      "file": "small-b98393977bc95b46.bin.zst",
+      "sha256": "b98393977bc95b46fe91ee07117acba1ff4830bb1414c51ae009fdd6441f0c45",
+      "bytes": 78778,
+      "rawBytes": 190668
     },
     {
       "name": "texts-de",
       "keys": 1,
-      "file": "texts-de-647779ee029aad1a.bin.zst",
-      "sha256": "647779ee029aad1aecabd8e970a0a34c8245e0c3b14a0765223d5f6dffe0cccd",
-      "bytes": 1269595,
-      "rawBytes": 7134366
+      "file": "texts-de-e795ea0666473fbb.bin.zst",
+      "sha256": "e795ea0666473fbb2e16834f604b39dabe5cb8818563e6ce43e244d4a860f2bb",
+      "bytes": 1287338,
+      "rawBytes": 7269047
     },
     {
       "name": "texts-en",
       "keys": 1,
-      "file": "texts-en-1d0579f62532c339.bin.zst",
-      "sha256": "1d0579f62532c339e0ecae46e3ecfe50d422b86d1248af16f929320fcfce939f",
-      "bytes": 1104776,
-      "rawBytes": 5654012
+      "file": "texts-en-1fdf6c892ce1889b.bin.zst",
+      "sha256": "1fdf6c892ce1889bbec91e9f2c964366a3ba1dc9a09624713315c2f46e34da41",
+      "bytes": 1120006,
+      "rawBytes": 5739852
     }
   ],
   "icons": {
     "index": {
-      "file": "icons-43295c219c8ac99f.json.zst",
-      "sha256": "43295c219c8ac99f095d665cd8b9f43785693b27f48a7ae98d226d95a6e156f3",
-      "bytes": 53588,
-      "rawBytes": 142748
+      "file": "icons-410f8bae32ac131e.json.zst",
+      "sha256": "410f8bae32ac131e084e121cc8383281e0eaf804481629c17fa3e234f1a580e1",
+      "bytes": 53526,
+      "rawBytes": 142651
     },
-    "count": 1511,
-    "files": 1509,
-    "bytes": 25132049,
+    "count": 1510,
+    "files": 1508,
+    "bytes": 25130393,
     "webp": {
-      "files": 1505,
-      "bytes": 8620290,
+      "files": 1504,
+      "bytes": 8619344,
       "thumbs": 1174,
       "thumbBytes": 3081020
     },
     "from": "pack",
-    "pack": "oh-icons-2464723.tar"
+    "pack": "oh-icons-2464723.tar",
+    "svn": 2464723
   },
-  "bytes": 52917638,
-  "rawBytes": 101263539
+  "bytes": 53044645,
+  "rawBytes": 101869105
 }
